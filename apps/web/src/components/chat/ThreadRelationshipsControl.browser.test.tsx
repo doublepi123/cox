@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   commandSucceeds: false,
   relatedShells: [] as unknown[],
   reopenedRemoteTaskIds: new Set<string>(),
+  threadHasSubagents: false,
   family: null as OrchestrationV2ThreadFamily | null,
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
 }));
@@ -46,6 +47,7 @@ vi.mock(import("../../state/entities"), () => ({
       : [(state.projection as { thread: unknown }).thread, ...state.relatedShells]) as never,
   useReopenedRemoteTasks: (() => state.reopenedRemoteTaskIds) as never,
   useProjects: (() => []) as never,
+  useThreadHasSubagents: (() => state.threadHasSubagents) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
@@ -113,10 +115,53 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
   await expect.element(screen.getByRole("list", { name: "Related threads" })).toHaveFocus();
 });
 
+it("does not offer the subagents panel for an archived settled child alone", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  state.projection = {
+    ...projection,
+    subagents: [
+      {
+        id: NodeId.make("archived"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: "codex",
+        providerInstanceId: projection.thread.providerInstanceId,
+        providerThreadId: null,
+        childThreadId: ThreadId.make("child-archived"),
+        nativeTaskRef: null,
+        prompt: "Inspect the change",
+        title: "Archived task",
+        model: null,
+        status: "completed",
+        result: null,
+        startedAt: null,
+        completedAt: projection.thread.updatedAt,
+        updatedAt: projection.thread.updatedAt,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await expect.element(screen.getByText("Archived task", { exact: true })).toBeVisible();
+  expect(screen.container.querySelector("[data-lineage-subagents]")).toBeNull();
+});
+
 function setup() {
   state.commandSucceeds = false;
   state.relatedShells = [];
   state.reopenedRemoteTaskIds.clear();
+  state.threadHasSubagents = false;
   state.family = null;
   state.providers.clear();
   state.projection = {

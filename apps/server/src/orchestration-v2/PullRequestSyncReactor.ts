@@ -882,6 +882,7 @@ export const make = Effect.gen(function* () {
         switch (event.type) {
           case "thread.pull-request-link-updated":
             return event.payload.snapshot === null ? requestSync(event.payload) : Effect.void;
+          case "thread.created":
           case "thread.pull-request-synced":
             return Effect.forEach(
               visibleThreadPullRequests(event.payload.pullRequests ?? []).filter(

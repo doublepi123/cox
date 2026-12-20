@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -155,7 +156,10 @@ function setGrant(environmentId: EnvironmentId, allowed: boolean) {
 // Default selection only picks recently active projects, so pin "now".
 const NOW = Date.parse("2026-01-01T00:00:00.000Z");
 
-function candidate(path: string): AgentSessionProjectCandidate {
+function candidate(
+  path: string,
+  overrides: Partial<AgentSessionProjectCandidate> = {},
+): AgentSessionProjectCandidate {
   return {
     path,
     title: path.split("/").at(-1)!,
@@ -163,6 +167,7 @@ function candidate(path: string): AgentSessionProjectCandidate {
     threadCount: 10,
     lastActiveAt: new Date(NOW - 60_000).toISOString(),
     alreadyImported: false,
+    ...overrides,
   };
 }
 
@@ -335,4 +340,17 @@ it("finishes setup without landing when the imported project never reaches the c
   await click("Import 1 project");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.onDone).toHaveBeenCalledWith(undefined);
+});
+
+it("names the bulk-select checkboxes when importing projects", async () => {
+  using _now = setup();
+  const repository = { remoteKey: "remote:acme/app", repository: "acme/app" };
+  state.candidates = [
+    candidate("/projects/acme/app-one", { git: repository }),
+    candidate("/projects/acme/app-two", { git: repository }),
+    candidate("/projects/other", { git: null }),
+  ];
+  await using _screen = await mountImport();
+  await expect.element(page.getByRole("checkbox", { name: "acme/app" })).toBeVisible();
+  await expect.element(page.getByRole("checkbox", { name: "Other folders" })).toBeVisible();
 });

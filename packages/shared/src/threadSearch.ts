@@ -52,7 +52,7 @@ function scanThreadSearchOccurrences(
   const foldedQuery = foldThreadSearchCase(query);
   const composed = foldThreadSearchCase(query.normalize("NFC"));
   const decomposed = foldThreadSearchCase(query.normalize("NFD"));
-  const forms = [...new Set([foldedQuery, composed, decomposed])];
+  const forms = [...new Set([decomposed, foldedQuery, composed])];
   const words = foldedQuery.split(/\s+/);
   if (words.length > 1 || forms.length > 1) {
     let count = 0;
@@ -61,7 +61,8 @@ function scanThreadSearchOccurrences(
     const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
     if (forms.length > 1) {
       alternatives[forms.indexOf(decomposed)] += WHOLE_CHARACTER_END;
-      if (forms.length > 2) alternatives[0] += wholeCharacterEndFor(foldedQuery);
+      if (forms.length > 2)
+        alternatives[forms.indexOf(foldedQuery)] += wholeCharacterEndFor(foldedQuery);
       const literal = alternatives[forms.indexOf(composed)]!;
       const mixed = matchMixedForms(literal);
       if (mixed !== literal) alternatives.push(mixed);

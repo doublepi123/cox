@@ -2,9 +2,11 @@ import type { ProviderInstanceId } from "@t3tools/contracts";
 import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Path from "effect/Path";
@@ -76,6 +78,10 @@ export class ProviderInstallationGate extends Context.Service<
       instanceIds: ReadonlyArray<ProviderInstanceId>,
       effect: Effect.Effect<A, E, R>,
       installation?: LocatedInstallation | null,
+      options?: {
+        readonly drainTimeout: Duration.Input;
+        readonly onTimeout: Effect.Effect<A, E, R>;
+      },
     ) => Effect.Effect<A, E | null, R>;
     readonly setInstallationResolver: (
       resolve: (instanceId: ProviderInstanceId) => Effect.Effect<Installation | null>,
@@ -134,24 +140,31 @@ export const make = (marker: InstallingMarker) => {
     instanceIds: ReadonlyArray<ProviderInstanceId>,
     effect: Effect.Effect<A, E, R>,
     installing?: LocatedInstallation | null,
+    options?: {
+      readonly drainTimeout: Duration.Input;
+      readonly onTimeout: Effect.Effect<A, E, R>;
+    },
   ) {
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
-    const marked = installing
-      ? Effect.scoped(Effect.andThen(marker.hold(installing), effect))
-      : effect;
-    const drainSessions = Effect.gen(function* () {
-      const sessions = instanceGates.flatMap((gate) => [...gate.sessions]);
-      for (const session of sessions)
-        yield* Deferred.succeed(session.requestIdleRelease, undefined);
-      for (const session of sessions) yield* Deferred.await(session.closed);
-    });
-    const drained = instanceGates.reduceRight(
-      (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),
-      Effect.andThen(drainSessions, marked),
-    );
-    return yield* instanceGates.reduceRight(
-      (inner, gate) => gate.turnstile.withPermits(1)(inner),
-      drained,
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        for (const gate of instanceGates) yield* gate.turnstile.takeScoped(1);
+        const drain = Effect.gen(function* () {
+          for (const gate of instanceGates) yield* gate.room.takeScoped(ROOM_PERMITS);
+          const sessions = instanceGates.flatMap((gate) => [...gate.sessions]);
+          for (const session of sessions)
+            yield* Deferred.succeed(session.requestIdleRelease, undefined);
+          for (const session of sessions) yield* Deferred.await(session.closed);
+        });
+        if (options !== undefined) {
+          if (Option.isNone(yield* drain.pipe(Effect.timeoutOption(options.drainTimeout))))
+            return yield* options.onTimeout;
+        } else {
+          yield* drain;
+        }
+        if (installing) yield* marker.hold(installing);
+        return yield* effect;
+      }),
     );
   });
 

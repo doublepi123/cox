@@ -482,3 +482,40 @@ it("clips scrolled header dividers out of the select-all corner", () => {
   expect(pixel(headers.width, 5)).toEqual([189, 189, 189, 255]);
   expect(pixel(5, headers.height)).toEqual([189, 189, 189, 255]);
 });
+
+it("copies the selected cell with Ctrl+C on a non-Latin layout", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  );
+  archive.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
+  );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes,
+      onDetails: vi.fn(),
+      onError: vi.fn(),
+    }),
+    { container },
+  );
+  const summary = screen.getByRole("grid", { name: "Summary" });
+  await expect.element(summary).toBeVisible();
+  const root = summary.element();
+  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const init = { bubbles: true, cancelable: true, code: "KeyC", ctrlKey: true };
+  await vi.waitFor(() =>
+    expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "с" }))).toBe(false),
+  );
+  expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "j" }))).toBe(true);
+  await vi.waitFor(() => expect(write).toHaveBeenCalledWith("42"));
+});

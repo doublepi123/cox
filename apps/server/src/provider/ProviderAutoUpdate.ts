@@ -66,6 +66,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
   const now = yield* Clock.currentTimeMillis;
+  const skippedInstallations = new Set<string>();
   for (const { instanceId } of yield* registry.refresh()) {
     const next = (yield* registry.getProviders).find(
       (provider) => provider.instanceId === instanceId,
@@ -88,6 +89,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       seen.delete(installation);
       continue;
     }
+    if (skippedInstallations.has(installation)) continue;
     let release = seen.get(installation);
     if (release?.version !== latest) {
       release = { version: latest, installAt: now + DAY_MS, attempts: 0 };
@@ -100,6 +102,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       .updateProvider({
         provider: next.driver,
         instanceId,
+        dropIfBusy: true,
         canStart: (version) =>
           version === null || version.replace(/^v/, "") === latest.replace(/^v/, "")
             ? isEligible
@@ -112,6 +115,8 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     if (after?.updateState?.finishedAt !== finishedAt) {
       release.attempts += 1;
       release.installAt = now + DAY_MS;
+    } else {
+      skippedInstallations.add(installation);
     }
   }
 });

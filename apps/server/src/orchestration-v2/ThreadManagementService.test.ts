@@ -68,6 +68,12 @@ it("stamps authoritative provenance on commands that create threads or messages"
     interactionMode: "default",
     branch: null,
     worktreePath: null,
+    reviewPullRequest: {
+      host: "github.com",
+      repository: "acme/app",
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+    },
   };
 
   const stamped = ThreadManagementService.withCreationProvenance(command, {
@@ -78,6 +84,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
     createdBy: "user",
     creationSource: "web",
   });
+  expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
 });

@@ -13,6 +13,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 const platformFixture = vi.hoisted(() => ({ enabled: false }));
 const commandFixture = vi.hoisted(() => ({ mutate: vi.fn() }));
 
+const settingsScope = vi.hoisted(() => ({ kind: "environment" }));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => {
@@ -33,7 +34,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       },
     };
     return {
-      scope: { kind: "environment" },
+      scope: { kind: settingsScope.kind, members: [] },
       environment,
       environments: [environment],
       connectedEnvironments: [environment],
@@ -377,6 +378,20 @@ it.each([
     }
   },
 );
+
+it("keeps environment-wide keybindings read-only while a project is selected", async () => {
+  settingsScope.kind = "project";
+  try {
+    await using screen = await render(<KeybindingsSettingsPanel />);
+
+    await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeDisabled();
+    await expect
+      .element(screen.getByText("Environment-wide setting. Select All projects to change it."))
+      .toBeVisible();
+  } finally {
+    settingsScope.kind = "environment";
+  }
+});
 
 it("wraps Add keybinding inside a narrow Settings window", async () => {
   using stack = new DisposableStack();

@@ -119,6 +119,7 @@ describe("Oh My Pi environment", () => {
     ["kimi-code", "KIMI_API_KEY"],
     ["kimi-code-global", "KIMI_CODE_GLOBAL_API_KEY"],
     ["moonshot", "MOONSHOT_API_KEY"],
+    ["subq", "SUBQ_API_KEY"],
   ])("scopes %s credentials and the agent directory", (provider, variable) => {
     const config = settings({ provider, apiKey: "test-omp-key", agentDir: "/isolated/omp" });
     expect(ompEnvironment(config, { PATH: "/bin", [variable]: "old" })).toEqual({

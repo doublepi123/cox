@@ -175,6 +175,13 @@ describe("runMigrations", () => {
         [138, "LiveRunForkIndex"],
         [139, "ProjectSettledThreadsIndex"],
         [140, "TimelineHistoryReadIndexes"],
+        [141, "LegacyCommandReceiptsIndex"],
+        [142, "ThreadMessageCjkSearch"],
+        [143, "ProviderThreadNativeIdIndex"],
+        [144, "ProviderTurnUsageIndex"],
+        [145, "PendingMergeBackTransferIndex"],
+        [146, "RemoteDelegatedTaskIndex"],
+        [147, "TurnPlanningIndexes"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

@@ -49,6 +49,14 @@ describe("parseIgnoreFile", () => {
     expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
+  it("matches Git's ASCII named classes inside bracket expressions", () => {
+    expect(decide("run-[[:digit:]].log", "out/run-7.log")).toBe("ignored");
+    expect(decide("run-[[:digit:]].log", "out/run-٧.log")).toBeUndefined();
+    expect(decide("[[:digit:]A-Z_].log", "F.log")).toBe("ignored");
+    expect(decide("[[:digit:]A-Z_].log", "f.log")).toBeUndefined();
+    expect(decide("[![:xdigit:]].log", "b.log")).toBeUndefined();
+  });
+
   it("drops trailing spaces unless a backslash escapes them, like git", () => {
     expect(decide("build  ", "build")).toBe("ignored");
     expect(decide("keep\\ ", "keep ")).toBe("ignored");

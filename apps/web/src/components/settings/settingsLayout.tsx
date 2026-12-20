@@ -467,9 +467,11 @@ export function SettingsRow({
     unavailable && control
       ? inertControl(
           !settingsReachable
-            ? context && (context.environments.length > 0 || primarySettingsAvailable)
-              ? t("Reconnect the selected environment to change this setting.")
-              : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+            ? context?.configPending
+              ? t("Loading…")
+              : context && (context.environments.length > 0 || primarySettingsAvailable)
+                ? t("Reconnect the selected environment to change this setting.")
+                : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
             : t("This connection lacks permission to change settings on {environment}.", {
                 environment: context
                   ? context.connectedEnvironments
@@ -480,7 +482,7 @@ export function SettingsRow({
               }),
         )
       : environmentWide && control
-        ? inertControl(t("Environment-wide setting. Select an environment to change it."))
+        ? inertControl(t("Environment-wide setting. Select All projects to change it."))
         : isProjectScope && devicePreference && control
           ? inertControl(t("Saved on this device. Select All projects to change it."))
           : control;

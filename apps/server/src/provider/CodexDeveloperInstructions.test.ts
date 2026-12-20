@@ -81,9 +81,26 @@ describe("Codex orchestration context", () => {
     NodeAssert.ok(orchestration.includes("when no native subagent capability exists"));
     NodeAssert.ok(orchestration.includes("never silently switch to Cox delegation"));
     NodeAssert.ok(
-      orchestration.includes("Every new delegate review or re-check is a new `delegate_task`"),
+      orchestration.includes(
+        "Start a new `delegate_task` by default for reviews and re-checks. Include the original brief, prior findings and objections.",
+      ),
     );
-    NodeAssert.ok(orchestration.includes("never a `cox_thread_send`"));
+    NodeAssert.ok(
+      orchestration.includes(
+        "If the user wants to keep working with a reviewer, continue the delegate's thread with `cox_thread_send` even after the review ends. For native reviewers, use the provider's follow-up tool if available.",
+      ),
+    );
+    NodeAssert.ok(
+      orchestration.includes(
+        "Give reviewers in separate worktrees a commit they can access or a patch. Before asking a remote reviewer to check unpushed work, run `git diff --binary` locally against their base. Include relevant new files and uncommitted edits, then paste the complete patch into the initial task or follow-up.",
+      ),
+    );
+    NodeAssert.ok(
+      orchestration.includes(
+        "Fix small findings yourself. If the user asks for fewer delegates or none, use `task_cancel` to stop the extras without replacing them.",
+      ),
+    );
+    NodeAssert.ok(!orchestration.includes("never a `cox_thread_send`"));
     NodeAssert.ok(!orchestration.includes("inheritedOptions"));
     NodeAssert.ok(!orchestration.includes("Prefer native"));
     // The ACP terminal fallback is ACP-only; Codex agents never need it.

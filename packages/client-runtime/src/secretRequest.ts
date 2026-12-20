@@ -5,7 +5,6 @@ import {
   type OrchestrationV2TurnItem,
   type SecretProviderId,
   type SecretRequestAnswerInput,
-  type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
@@ -216,7 +215,6 @@ export interface SecretRequestSource {
   readonly invalidReferenceMessage: string;
 }
 
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const decodeConfigByKind = new Map(
   builtInSecretProviderDefinitions.definitions.map((definition) => [
     definition.kind,
@@ -224,11 +222,9 @@ const decodeConfigByKind = new Map(
   ]),
 );
 
-export function secretRequestSources(
-  config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
+export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
 ): ReadonlyArray<SecretRequestSource> {
-  if (config?.secretRequestReferences !== true) return NO_SOURCES;
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
     const definition =

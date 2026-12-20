@@ -17,7 +17,17 @@ export function materializeReplayTranscriptRuntimeInstructions(
             ? "fx"
             : undefined;
   if (harness === undefined) return transcript;
-  const instructions = buildRuntimeInstructions({ harness, model: runtime.model });
+  const sessionModels = new Map<unknown, string>();
+  const sessionEfforts = new Map<unknown, string>();
+  let lastRequestSessionId: unknown;
+  let configUpdates = 0;
+  let configUpdatesAtWrite: number | undefined;
+  const notesFor = (sessionId: unknown) =>
+    buildRuntimeInstructions({
+      harness,
+      model: sessionModels.get(sessionId) ?? runtime.model,
+      reasoningEffort: sessionEfforts.get(sessionId),
+    });
   let deliveredCursorNotes: string | undefined;
   let cursorAgentId: string | undefined;
   let interruptedCursorNotes:
@@ -83,6 +93,44 @@ export function materializeReplayTranscriptRuntimeInstructions(
           }
           return entry;
         }
+        const update =
+          frame?.method === "session/update" && isRecord(frame.params)
+            ? frame.params.update
+            : undefined;
+        if (isRecord(update) && update.sessionUpdate === "config_option_update") configUpdates++;
+        const isConfigWriteResult =
+          frame?.kind === "response" && frame.method === "session/set_config_option";
+        const supersededWrite = isConfigWriteResult && configUpdatesAtWrite !== configUpdates;
+        if (isConfigWriteResult) configUpdatesAtWrite = undefined;
+        const configOptions =
+          frame?.kind === "response" &&
+          !supersededWrite &&
+          isRecord(frame.result) &&
+          typeof frame.method === "string" &&
+          CONFIG_RESPONSE_METHODS.has(frame.method)
+            ? {
+                sessionId: frame.result.sessionId ?? lastRequestSessionId,
+                options: Array.isArray(frame.result.configOptions)
+                  ? frame.result.configOptions
+                  : [],
+              }
+            : isRecord(update) &&
+                update.sessionUpdate === "config_option_update" &&
+                Array.isArray(update.configOptions) &&
+                isRecord(frame?.params)
+              ? { sessionId: frame.params.sessionId, options: update.configOptions }
+              : undefined;
+        if (configOptions !== undefined) {
+          const thoughtLevel = configOptions.options.find(
+            (option: unknown) =>
+              isRecord(option) && option.type === "select" && option.category === "thought_level",
+          );
+          if (isRecord(thoughtLevel) && typeof thoughtLevel.currentValue === "string") {
+            sessionEfforts.set(configOptions.sessionId, thoughtLevel.currentValue);
+          } else {
+            sessionEfforts.delete(configOptions.sessionId);
+          }
+        }
         return entry;
       }
       if (entry.type !== "expect_outbound") return entry;
@@ -126,8 +174,23 @@ export function materializeReplayTranscriptRuntimeInstructions(
               isRecord(options?.model) && typeof options.model.id === "string"
                 ? options.model.id
                 : runtime.model;
-            const expected =
-              model === runtime.model ? instructions : buildRuntimeInstructions({ harness, model });
+            const params = isRecord(options?.model) ? options.model.params : undefined;
+            const effortParam = Array.isArray(params)
+              ? params.find(
+                  (param) =>
+                    isRecord(param) &&
+                    typeof param.id === "string" &&
+                    ["effort", "reasoning", "reasoning_effort"].includes(param.id),
+                )
+              : undefined;
+            const expected = buildRuntimeInstructions({
+              harness,
+              model,
+              reasoningEffort:
+                isRecord(effortParam) && typeof effortParam.value === "string"
+                  ? effortParam.value
+                  : undefined,
+            });
             const recorded = frame.message.endsWith(expected);
             const resend = !recorded && deliveredCursorNotes !== expected;
             interruptedCursorNotes = undefined;
@@ -150,6 +213,30 @@ export function materializeReplayTranscriptRuntimeInstructions(
       }
       if (
         "method" in frame &&
+        (frame.method === "session/close" || frame.method === "initialize")
+      ) {
+        deliveredCursorNotes = undefined;
+        return entry;
+      }
+      const params = "params" in frame && isRecord(frame.params) ? frame.params : undefined;
+      if (params !== undefined && "sessionId" in params) lastRequestSessionId = params.sessionId;
+      if ("method" in frame && frame.method === "session/set_config_option") {
+        configUpdatesAtWrite = configUpdates;
+      }
+      const selectedModel =
+        "method" in frame && frame.method === "session/set_config_option"
+          ? params?.configId === "model"
+            ? params.value
+            : undefined
+          : "method" in frame && frame.method === "session/set_model"
+            ? params?.modelId
+            : undefined;
+      if (typeof selectedModel === "string") {
+        sessionModels.set(params?.sessionId, selectedModel);
+        return entry;
+      }
+      if (
+        "method" in frame &&
         frame.method === "session/prompt" &&
         "params" in frame &&
         typeof frame.params === "object" &&
@@ -157,31 +244,20 @@ export function materializeReplayTranscriptRuntimeInstructions(
         "prompt" in frame.params &&
         Array.isArray(frame.params.prompt)
       ) {
+        const promptSessionId = "sessionId" in frame.params ? frame.params.sessionId : undefined;
         const prompt: ReadonlyArray<unknown> = frame.params.prompt;
-        const first = prompt[0];
-        if (
-          isRecord(first) &&
-          first.type === "text" &&
-          typeof first.text === "string" &&
-          first.text.trimStart().startsWith("/")
-        )
-          return entry;
-        const lastPart = prompt.at(-1);
-        if (
-          typeof lastPart === "object" &&
-          lastPart !== null &&
-          "type" in lastPart &&
-          lastPart.type === "text" &&
-          "text" in lastPart &&
-          lastPart.text === instructions
-        ) {
+        const firstText = promptPartText(prompt[0])?.trim();
+        if (firstText?.startsWith("/") === true) return entry;
+        const lastText = promptPartText(prompt.at(-1));
+        const expected = notesFor(promptSessionId);
+        if (lastText === expected || lastText?.startsWith("<runtime_info>") === true) {
           return entry;
         }
         return {
           ...entry,
           frame: {
             ...frame,
-            params: { ...frame.params, prompt: [...prompt, { type: "text", text: instructions }] },
+            params: { ...frame.params, prompt: [...prompt, { type: "text", text: expected }] },
           },
         };
       }
@@ -190,11 +266,33 @@ export function materializeReplayTranscriptRuntimeInstructions(
   };
 }
 
+const CONFIG_RESPONSE_METHODS = new Set([
+  "session/new",
+  "session/load",
+  "session/resume",
+  "session/fork",
+  "session/set_config_option",
+]);
+
+function promptPartText(part: unknown): string | undefined {
+  return typeof part === "object" &&
+    part !== null &&
+    "type" in part &&
+    part.type === "text" &&
+    "text" in part &&
+    typeof part.text === "string"
+    ? part.text
+    : undefined;
+}
+
 type ReplayFrame = {
   readonly type?: unknown;
   readonly agentId?: unknown;
   readonly update?: unknown;
   readonly result?: unknown;
+  readonly method?: unknown;
+  readonly params?: unknown;
+  readonly kind?: unknown;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

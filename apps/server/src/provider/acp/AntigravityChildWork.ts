@@ -400,6 +400,7 @@ const TranscriptLine = Schema.Struct({
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
+  truncated_fields: Schema.optional(Schema.Array(Schema.String)),
 });
 type TranscriptStep = typeof TranscriptLine.Type;
 const decodeTranscriptLine = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptLine));
@@ -758,6 +759,30 @@ function transcriptToolCallToAcpState(input: {
   };
 }
 
+const TRUNCATION_MARKER = /<truncated \d+ bytes>/;
+const CUT_PROBE_LENGTH = 64;
+const CUT_EDGE_SLACK = 4;
+
+function isCutLaunchEnvelope(step: TranscriptStep, launchPrompt: string): boolean {
+  const content = step.content;
+  if (content === undefined || step.truncated_fields?.includes("content") !== true) return false;
+  const marker = TRUNCATION_MARKER.exec(content);
+  if (marker === null) return false;
+  const head = content.slice(0, marker.index).trimEnd().slice(0, -CUT_EDGE_SLACK);
+  const tail = content
+    .slice(marker.index + marker[0].length)
+    .trimStart()
+    .slice(CUT_EDGE_SLACK);
+  const headProbe = head.slice(-CUT_PROBE_LENGTH);
+  const tailProbe = tail.slice(0, CUT_PROBE_LENGTH);
+  return (
+    headProbe.length === CUT_PROBE_LENGTH &&
+    tailProbe.length === CUT_PROBE_LENGTH &&
+    launchPrompt.includes(headProbe) &&
+    launchPrompt.includes(tailProbe)
+  );
+}
+
 function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: string): number {
   if (steps[0]?.step_index !== 0) return -1;
   if (launchPrompt === "") return steps[0].type === "SYSTEM_MESSAGE" ? 0 : -1;
@@ -770,7 +795,8 @@ function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: 
     if (step.type === "CHECKPOINT") continue;
     if (step.type !== "SYSTEM_MESSAGE") return -1;
     const content = step.content ?? "";
-    if (parts.every((part) => content.includes(part))) return index;
+    if (parts.every((part) => content.includes(part)) || isCutLaunchEnvelope(step, launchPrompt))
+      return index;
   }
   return -1;
 }
@@ -965,7 +991,7 @@ function transcriptSteps(
         step.step_index === 0 &&
         step.type === "SYSTEM_MESSAGE" &&
         launchPrompt !== "" &&
-        step.content?.includes(launchPrompt) === true
+        (step.content?.includes(launchPrompt) === true || isCutLaunchEnvelope(step, launchPrompt))
           ? []
           : [
               {

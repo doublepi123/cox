@@ -261,9 +261,11 @@ function OpenContentSearchDialog(props: {
             ? "Checking file access…"
             : !search.canReadFiles
               ? search.error
-              : search.hasQuery && !search.isPending && !search.error
-                ? "No results found."
-                : "Type to search across your project."}
+              : !search.hasQuery
+                ? "Type to search across your project."
+                : !search.isPending && !search.error && !search.invalidRegex
+                  ? "No results found."
+                  : null}
         </div>
       ) : (
         <ScrollArea sizing="flex" scrollFade>

@@ -448,7 +448,7 @@ const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null =
   if (normalized.includes("glab auth login") || normalized.includes("invalid_grant")) {
     return "authentication";
   }
-  if (normalized.includes("not found") || normalized.includes("404")) return "not-found";
+  if (normalized.includes("not found") || normalized.includes("(http 404)")) return "not-found";
   return null;
 };
 

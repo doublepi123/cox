@@ -215,6 +215,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png" data-bare-drive-path="">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
   ],
   [
+    "[file](<C:\\work\\my chart.ts>) and C:\\Users\\me\\100%\\shot.png",
+    '<p dir="ltr"><a href="file:///C:/work/my%20chart.ts">file</a> and <a href="file:///C:/Users/me/100%25/shot.png" data-bare-drive-path="">C:\\Users\\me\\100%\\shot.png</a></p>',
+  ],
+  [
     '```ts title="a.ts"\nconst a = 1;\n```',
     '<pre><code class="language-ts" data-code-meta="title=&#x22;a.ts&#x22;">const a = 1;\n</code></pre>',
   ],
@@ -588,12 +592,14 @@ describe("wordsHast", () => {
   it("makes a saved file's Markdown inert", () => {
     expect(
       wordsHtml(
-        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y>\n\n```mermaid\nA\n```",
+        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> [**d** e](f)\n\n```mermaid\nA\n```",
         {
           extensions: { inert: true },
         },
       ),
-    ).toBe('<p dir="ltr">a b c </p>\n<pre><code class="language-text">A\n</code></pre>');
+    ).toBe(
+      '<p dir="ltr">a b c  <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
+    );
   });
 
   it("links a change request's references and resolves its root-relative media", () => {

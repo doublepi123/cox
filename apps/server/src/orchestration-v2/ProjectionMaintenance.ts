@@ -753,37 +753,27 @@ export const layer: Layer.Layer<
         const rows = yield* sql<{
           readonly row_id: number;
           readonly command_id: string;
-          readonly is_legacy: number;
-          readonly imported_legacy_thread: number;
+          readonly imported: number;
         }>`
           SELECT
             receipt.rowid AS row_id,
             receipt.command_id,
-            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AS is_legacy,
-            CASE
-              WHEN receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread'
-              THEN EXISTS (
-                SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
-                WHERE legacy_import.thread_id = receipt.aggregate_id
-                  AND legacy_import.transcript_imported_at IS NOT NULL
-              )
-              ELSE 0
-            END AS imported_legacy_thread
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
+              WHERE legacy_import.thread_id = receipt.aggregate_id
+                AND legacy_import.transcript_imported_at IS NOT NULL
+            ) AS imported
           FROM orchestration_command_receipts AS receipt
-          WHERE receipt.rowid <= ${throughReceiptRowId}
+          WHERE receipt.command_type = 'legacy'
+            AND receipt.aggregate_kind = 'thread'
+            AND receipt.rowid <= ${throughReceiptRowId}
           ORDER BY receipt.rowid DESC
           LIMIT ${COMPACTION_PAGE_SIZE + 1}
         `.pipe(NodeSqliteClient.readOnly);
         const page = rows.slice(0, COMPACTION_PAGE_SIZE);
-        const obsolete = page
-          .filter((row) => row.imported_legacy_thread === 1)
-          .map((row) => row.command_id);
+        const obsolete = page.filter((row) => row.imported === 1).map((row) => row.command_id);
         for (const row of page) {
-          if (
-            row.is_legacy === 1 &&
-            row.imported_legacy_thread === 0 &&
-            row.row_id > nextLegacyReceiptsThrough
-          ) {
+          if (row.imported === 0 && row.row_id > nextLegacyReceiptsThrough) {
             nextLegacyReceiptsThrough = row.row_id;
           }
         }

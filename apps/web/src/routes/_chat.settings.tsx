@@ -13,6 +13,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeftIcon, RotateCcwIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
@@ -103,7 +104,7 @@ function RestoreDeviceDefaultsButton({
 
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
   const { t } = useTranslation();
-  const { scope, connectedEnvironments } = useSettingsScope();
+  const { scope, connectedEnvironments, configPending } = useSettingsScope();
   const { environments } = useEnvironments();
   const hash = useLocation({
     select: (location) => (location.pathname === pathname ? location.hash : ""),
@@ -114,6 +115,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     : null;
   if (
     scope.kind !== "unavailable" &&
+    !configPending &&
     searchTarget &&
     autoSettlementAvailability &&
     !autoSettlementAvailability.isTargetAvailable
@@ -161,6 +163,16 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         <p className="text-sm text-muted-foreground">{scope.message}</p>
       </SettingsPageContainer>
     );
+  if (scope.kind === "environment" && configPending) {
+    return (
+      <SettingsPageContainer>
+        <p role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner size="sm" tone="muted" aria-hidden />
+          {t("Loading…")}
+        </p>
+      </SettingsPageContainer>
+    );
+  }
   if (scope.kind === "environment" && connectedEnvironments.length === 0) {
     return (
       <SettingsPageContainer>

@@ -380,7 +380,11 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-const restartAfterInterruptedRun = (accepted: boolean, schedule: "once" | "interval" = "once") =>
+const restartAfterInterruptedRun = (
+  accepted: boolean,
+  schedule: "once" | "interval" = "once",
+  savedNext?: string,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runAt = "2026-09-09T12:00:00.000Z";
@@ -389,7 +393,7 @@ const restartAfterInterruptedRun = (accepted: boolean, schedule: "once" | "inter
       sql,
       {
         id: "once-interrupted",
-        next: runAt,
+        next: savedNext ?? runAt,
         enabled: 1,
         status: "running",
         scheduleJson:
@@ -478,7 +482,89 @@ it.effect("a restart does not resend an interval run with an accepted receipt", 
     assert.deepEqual(launches, []);
     // The next run stays on the hourly cadence of the slot that was due.
     assert.equal(row?.next_run_at, "2026-09-09T13:00:00.000Z");
+
+    const saved = "2026-09-09T13:00:30.000Z";
+    const edited = yield* restartAfterInterruptedRun(true, "interval", saved);
+    assert.deepEqual(edited.launches, []);
+    assert.equal(edited.row?.next_run_at, saved);
   }),
+);
+
+it.effect("a server stop before a one-time run is dispatched still sends it after restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runAt = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(
+      sql,
+      {
+        id: "once-stopped",
+        next: runAt,
+        enabled: 1,
+        status: "never",
+        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+      },
+      runAt,
+    );
+    yield* TestClock.setTime(Date.parse(runAt));
+    const dispatching = yield* Deferred.make<void>();
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          Layer.provideMerge(
+            ScheduledTaskService.layer,
+            Layer.mergeAll(
+              Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+                launch: () =>
+                  Deferred.succeed(dispatching, undefined).pipe(Effect.andThen(Effect.never)),
+              }),
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: "/projects",
+                isScratchProject: () => Effect.succeed(false),
+              }),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              NodeCrypto.layer,
+              Scheduler.layer,
+            ),
+          ),
+        );
+        yield* TestClock.adjust("6 seconds");
+        yield* Deferred.await(dispatching);
+      }),
+    );
+
+    const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          Layer.provideMerge(
+            ScheduledTaskService.layer,
+            Layer.mergeAll(
+              Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+                launch: (input) =>
+                  Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                    Effect.as({
+                      threadId: ThreadId.make("thread:once-stopped"),
+                      resumed: false,
+                    } as never),
+                  ),
+              }),
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: "/projects",
+                isScratchProject: () => Effect.succeed(false),
+              }),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              NodeCrypto.layer,
+              Scheduler.layer,
+            ),
+          ),
+        );
+        yield* TestClock.adjust("6 seconds");
+      }),
+    );
+    assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect(

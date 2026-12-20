@@ -56,6 +56,15 @@ describe("workflows route search", () => {
     expect(matchedSearch(`/workflows?${new URLSearchParams({ file: long })}`)?.file).toBe(long);
   });
 
+  it("keeps every-servers definitions and single-server definitions distinct", () => {
+    const validate = WorkflowsRoute.options.validateSearch as (
+      raw: Record<string, unknown>,
+    ) => Record<string, unknown>;
+    expect(validate({ definitions: "all" }).definitions).toBe("all");
+    expect(validate({ definitions: "true" }).definitions).toBe(true);
+    expect(validate({ definitions: "other" }).definitions).toBeUndefined();
+  });
+
   it("clears an unusable pane or tab instead of keeping the raw search value", () => {
     const pane = JSON.stringify([
       { kind: "issue", key: "i412" },

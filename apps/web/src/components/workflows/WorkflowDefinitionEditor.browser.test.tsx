@@ -61,6 +61,7 @@ function Screen({ initialFile }: { initialFile: string }) {
       <div ref={setActions} />
       <WorkflowDefinitionEditor
         environmentId={environmentId}
+        grouped={false}
         file={file}
         away={null}
         onOpen={setFile}

@@ -1,5 +1,6 @@
 import { textDirection } from "~/textDirection";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { observeResize } from "~/lib/observeResize";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
@@ -603,16 +604,17 @@ function SpreadsheetGrid(props: {
         event.preventDefault();
         return;
       }
-      if (command && !event.shiftKey && event.key.toLowerCase() === "c") {
+      if (command && !event.shiftKey && resolveEventKeys(event).has("c")) {
         event.preventDefault();
         copy();
         return;
       }
-      const action = selectionKeyReducer(selection, event, {
+      const limits = {
         rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
-      });
+      };
+      const action = selectionKeyReducer(selection, event, limits);
       if (action.type !== "move") return;
       event.preventDefault();
       select(
@@ -621,6 +623,7 @@ function SpreadsheetGrid(props: {
           settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
           layout.hidden,
           layout.merges,
+          command ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined,
         ),
       );
       reveal();

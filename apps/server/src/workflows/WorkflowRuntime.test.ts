@@ -155,6 +155,11 @@ it.effect(
           'Cox.workflow("late", { version: 1, payload: Cox.Tick, triggers: [Cox.daily("9am")] }, () => Effect.void);\n',
         );
         assert.include(late.problems[0]?.message ?? "", "24-hour time");
+        const weekday = yield* definitions.save(
+          "weekday.ts",
+          'Cox.workflow("weekday", { version: 1, payload: Cox.Tick, triggers: [Cox.daily("09:00", 1)] }, () => Effect.void);\n',
+        );
+        assert.include(weekday.problems[0]?.message ?? "", "options must be an object");
         const banana = yield* definitions.save(
           "banana.ts",
           'Cox.workflow("banana", { version: 1, payload: Cox.Tick, triggers: [Cox.every("banana")] }, () => Effect.void);\n',

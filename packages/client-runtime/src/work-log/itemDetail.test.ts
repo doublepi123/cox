@@ -67,6 +67,21 @@ it("highlights JSON scalars inline and keeps structured JSON in blocks", () => {
   ]);
 });
 
+it("shows include string lists inline while keeping other structured lists in blocks", () => {
+  const { args } = toolCallLines({
+    args: {
+      include: ["README.md", "src/index.ts"],
+      exclude: ["dist"],
+      includeMixed: ["README.md", 1],
+    },
+  });
+  expect(args?.map((arg) => [arg.key, arg.inlineJson])).toEqual([
+    ["include", true],
+    ["exclude", false],
+    ["includeMixed", false],
+  ]);
+});
+
 it("uses a thread read's saved link and keeps unfinished calls in their requested environment", () => {
   const source = EnvironmentId.make("source");
   const remote = EnvironmentId.make("remote");
@@ -562,6 +577,13 @@ describe("tool text output formatting", () => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
       JSON.stringify(JSON.parse(text), null, 2),
     );
+  });
+
+  it.each([
+    ['{"a":1}\n\n{"b":2}', '{\n  "a": 1\n}\n\n{\n  "b": 2\n}'],
+    ['{"a":1}\nnot json\n{"b":2}', '{"a":1}\nnot json\n{"b":2}'],
+  ])("formats %j line by line only when every line is JSON", (text, expected) => {
+    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(expected);
   });
 });
 

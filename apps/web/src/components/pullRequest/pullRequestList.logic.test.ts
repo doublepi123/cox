@@ -51,6 +51,7 @@ import {
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
   settlePullRequestOverrides,
+  isPullRequestSearchShortcut,
 } from "./pullRequestList.logic";
 import {
   readPullRequestListPreferences,
@@ -1302,5 +1303,23 @@ describe("pullRequestLabelCandidateMatches", () => {
     expect(matching("ΚΟΣ")).toEqual([labels[0]]);
     expect(matching("κός")).toEqual([labels[1]]);
     expect(matching("")).toEqual(labels);
+  });
+});
+
+describe("isPullRequestSearchShortcut", () => {
+  const plain = {
+    key: "f",
+    code: "KeyF",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+  };
+  it.each([
+    ["Ctrl+F", { ...plain, ctrlKey: true }, true],
+    ["Cmd+F on a Russian layout", { ...plain, key: "а", metaKey: true }, true],
+    ["Cmd on the Dvorak key that types u", { ...plain, key: "u", metaKey: true }, false],
+  ] as const)("%s", (_, event, expected) => {
+    expect(isPullRequestSearchShortcut(event)).toBe(expected);
   });
 });

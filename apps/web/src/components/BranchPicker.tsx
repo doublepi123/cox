@@ -157,6 +157,7 @@ export function BranchPicker({
       {children}
       <ComboboxPopup {...popupProps}>
         <ComboboxSearchInput
+          pending={isLoadingRefs || isFetchingNextPage}
           placeholder={t("Search refs...")}
           value={query}
           onChange={(event) => {
@@ -178,7 +179,9 @@ export function BranchPicker({
           }}
         />
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {!isLoadingRefs ? <ComboboxEmpty>{t("No refs found.")}</ComboboxEmpty> : null}
+          <ComboboxEmpty>
+            {isLoadingRefs ? t("Loading refs...") : t("No refs found.")}
+          </ComboboxEmpty>
           <div className="relative flex min-h-0 w-full max-h-56 flex-1 flex-col overflow-hidden">
             <ComboboxListVirtualized column>
               <LegendList<string>
@@ -240,7 +243,11 @@ export function BranchPicker({
               }
             />
           ) : null}
-          {statusText ? <ComboboxStatus>{statusText}</ComboboxStatus> : null}
+          {isFetchingNextPage ? (
+            <ComboboxStatus>{t("Loading more refs...")}</ComboboxStatus>
+          ) : statusText ? (
+            <ComboboxStatus>{statusText}</ComboboxStatus>
+          ) : null}
         </div>
       </ComboboxPopup>
     </Combobox>

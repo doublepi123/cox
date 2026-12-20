@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
+  backgroundCompactionTokenCounts,
   providerThreadUsageByRun,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
@@ -58,6 +59,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeFindRemovedWorktree,
@@ -404,6 +406,7 @@ export const layer: Layer.Layer<
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree(
       worktreeRestore.markSetupPending,
@@ -443,22 +446,20 @@ export const layer: Layer.Layer<
           readonly threadId: ThreadId;
           readonly providerThreadId: OrchestrationV2ProviderThread["id"];
         }) =>
-          projectionStore.getThreadRecords(turn.threadId, ["providerTurns"]).pipe(
-            Effect.map((records) =>
-              Math.max(
-                0,
-                ...records.providerTurns
-                  .filter((stored) => stored.providerThreadId === turn.providerThreadId)
-                  .map((stored) => stored.ordinal),
+          projectionStore
+            .getThreadRecords(turn.threadId, ["providerTurns"], {
+              providerTurnThreadIds: [turn.providerThreadId],
+              latestProviderTurnOnly: true,
+            })
+            .pipe(
+              Effect.map((records) => records.providerTurns[0]?.ordinal ?? 0),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to read stored provider turn ordinals.", {
+                  threadId: turn.threadId,
+                  cause,
+                }).pipe(Effect.as(0)),
               ),
             ),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to read stored provider turn ordinals.", {
-                threadId: turn.threadId,
-                cause,
-              }).pipe(Effect.as(0)),
-            ),
-          ),
         shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),
         shouldFinalizeRun: () =>
           projectionStore.getRuntimeRecoveryProjection(input.threadId).pipe(
@@ -566,7 +567,7 @@ export const layer: Layer.Layer<
           | Pick<Extract<OrchestrationV2TurnItem, { type: "error" }>, "type" | "title" | "failure">
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "compaction" }>,
-              "type" | "title" | "driver" | "summary"
+              "type" | "title" | "driver" | "summary" | "beforeTokenCount" | "afterTokenCount"
             >
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
@@ -714,15 +715,18 @@ export const layer: Layer.Layer<
               Effect.orElseSucceed(() => input.projection.turnItems),
             )
         : [];
+      const usageByRun = matches
+        ? providerThreadUsageByRun(
+            { ...input.projection, turnItems: compactions },
+            providerThread.id,
+            run.ordinal,
+          )
+        : [];
       const reason = matches
         ? backgroundCompactionApplyReason({
             compaction,
             message: input.message,
-            usageByRun: providerThreadUsageByRun(
-              { ...input.projection, turnItems: compactions },
-              providerThread.id,
-              run.ordinal,
-            ),
+            usageByRun,
             sessionThreshold: input.sessionThreshold,
           })
         : null;
@@ -760,6 +764,7 @@ export const layer: Layer.Layer<
           type: "compaction" as const,
           title: "Context compacted",
           driver: input.driver,
+          ...backgroundCompactionTokenCounts(compaction, usageByRun.at(-1)),
         };
         const signal = "background-compaction";
         // The copy holds everything the source session did, so history delivered to the source
@@ -1230,6 +1235,9 @@ export const layer: Layer.Layer<
                       yield* setup.completion.pipe(Effect.forkDetach);
                     } else {
                       const { exitCode } = yield* setup.completion;
+                      if (Option.isSome(providerRegistry)) {
+                        yield* providerRegistry.value.rescanWorkspace(worktreePath);
+                      }
                       if (exitCode !== 0)
                         return yield* new WorktreeSetupScriptFailedError({
                           worktreePath,
@@ -1562,6 +1570,11 @@ export const layer: Layer.Layer<
         text: message.text,
         records: message.context?.records ?? [],
       });
+      const fullTurnRecords = yield* Effect.cached(
+        projection.omittedCompletedRuns
+          ? projectionStore.getThreadRecords(threadId, ["runs", "attempts", "providerTurns"])
+          : Effect.succeed(projection),
+      );
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -1599,7 +1612,7 @@ export const layer: Layer.Layer<
           rootNode,
           attempt,
           providerThread,
-          projection,
+          projection: { ...projection, ...(yield* fullTurnRecords) },
           driver: session.driver,
         });
         if (applied === "settled" || applied === "stopped") return;
@@ -1661,21 +1674,27 @@ export const layer: Layer.Layer<
       // The turn start context omits settled tasks, so read them only after a Stop disposed some.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
       const stoppedRunIds = stoppedRunIdsOnProviderThread(projection.runs, run.providerThreadId);
-      const stoppedTasks =
+      const interruptedTasks =
         stoppedRunIds.length === 0 || compactionMessageIds.has(run.userMessageId)
           ? []
-          : pendingStoppedDelegatedTasks({
-              providerThreadId: run.providerThreadId,
-              runs: projection.runs,
-              providerTurns: projection.providerTurns,
-              attempts: projection.attempts,
-              compactionMessageIds,
-              subagents: (yield* projectionStore.getThreadRecords(
-                projection.thread.id,
-                ["subagents"],
-                { subagentRunIds: stoppedRunIds },
-              )).subagents,
-            });
+          : (yield* projectionStore.getThreadRecords(projection.thread.id, ["subagents"], {
+              subagentRunIds: stoppedRunIds,
+              subagentStatuses: ["interrupted"],
+            })).subagents;
+      const pendingTasks = (
+        records: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
+      ) =>
+        pendingStoppedDelegatedTasks({
+          ...records,
+          providerThreadId: run.providerThreadId,
+          compactionMessageIds,
+          subagents: interruptedTasks,
+        });
+      const candidates = interruptedTasks.length === 0 ? [] : pendingTasks(projection);
+      const stoppedTasks =
+        candidates.length > 0 && projection.omittedCompletedRuns
+          ? pendingTasks(yield* fullTurnRecords)
+          : candidates;
       const stoppedPullRequestWatches = compactionMessageIds.has(run.userMessageId)
         ? []
         : pendingStoppedPullRequestWatches({
@@ -1761,64 +1780,70 @@ export const layer: Layer.Layer<
           (source) =>
             source.providerThreadId === providerThread.id && deliveredAttemptIds.has(source.id),
         );
-        const nativeInputRunIds = new Set(
-          acceptedAttempts
-            .filter(
-              (source) =>
-                source.nativeThreadId !== undefined &&
-                source.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId,
-            )
-            .map((source) => source.runId),
-        );
-        const legacyInputRunIds = new Set(
-          acceptedAttempts
-            .filter((source) => source.nativeThreadId === undefined)
-            .map((source) => source.runId),
-        );
-        const legacyRecoveredRunIds = new Set(
-          projection.runs
-            .filter(
-              (source) =>
-                source.providerThreadId === providerThread.id &&
-                settledHandoffs.some(
-                  (handoff) =>
-                    handoff.strategy === "full_thread_summary" &&
-                    handoff.fromProviderThreadIds.includes(providerThread.id) &&
-                    source.ordinal >= handoff.coveredRunOrdinals.from &&
-                    source.ordinal <= handoff.coveredRunOrdinals.to,
-                ),
-            )
-            .map((source) => source.id),
-        );
-        const rolledBackRunIds = new Set(
-          projection.runs
-            .filter((source) => source.status === "rolled_back")
-            .map((source) => source.id),
-        );
         // Row identity survives recovery; only accepted native input and delivered history occupy the new session.
         const nativeContextEstimate = Effect.gen(function* () {
-          return sameNativeThread
-            ? yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
-                const acceptedNatively =
-                  item.providerThreadId === providerThread.id &&
-                  item.runId !== null &&
-                  (nativeInputRunIds.has(item.runId) ||
-                    (legacyInputRunIds.has(item.runId) &&
-                      !coveredItemIds.has(item.id) &&
-                      !legacyRecoveredRunIds.has(item.runId) &&
-                      !rolledBackRunIds.has(item.runId)));
-                if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
-                  return 0;
-                const historical = historicalMessage(item);
-                const nativeAttachments =
-                  item.type === "user_message" && acceptedNatively
-                    ? attachmentTokenAllowance(item.attachments)
-                    : 0;
-                return (
-                  (historical === null ? 0 : Buffer.byteLength(historical.text)) + nativeAttachments
-                );
-              })
-            : 0;
+          if (!sameNativeThread) return 0;
+          const records = yield* fullTurnRecords;
+          const delivered = new Set(
+            records.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
+          );
+          const accepted = records.attempts.filter(
+            (source) => source.providerThreadId === providerThread.id && delivered.has(source.id),
+          );
+          const nativeInputRunIds = new Set(
+            accepted
+              .filter(
+                (source) =>
+                  source.nativeThreadId !== undefined &&
+                  source.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId,
+              )
+              .map((source) => source.runId),
+          );
+          const legacyInputRunIds = new Set(
+            accepted
+              .filter((source) => source.nativeThreadId === undefined)
+              .map((source) => source.runId),
+          );
+          const legacyRecoveredRunIds = new Set(
+            records.runs
+              .filter(
+                (source) =>
+                  source.providerThreadId === providerThread.id &&
+                  settledHandoffs.some(
+                    (handoff) =>
+                      handoff.strategy === "full_thread_summary" &&
+                      handoff.fromProviderThreadIds.includes(providerThread.id) &&
+                      source.ordinal >= handoff.coveredRunOrdinals.from &&
+                      source.ordinal <= handoff.coveredRunOrdinals.to,
+                  ),
+              )
+              .map((source) => source.id),
+          );
+          const rolledBackRunIds = new Set(
+            records.runs
+              .filter((source) => source.status === "rolled_back")
+              .map((source) => source.id),
+          );
+          return yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
+            const acceptedNatively =
+              item.providerThreadId === providerThread.id &&
+              item.runId !== null &&
+              (nativeInputRunIds.has(item.runId) ||
+                (legacyInputRunIds.has(item.runId) &&
+                  !coveredItemIds.has(item.id) &&
+                  !legacyRecoveredRunIds.has(item.runId) &&
+                  !rolledBackRunIds.has(item.runId)));
+            if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
+              return 0;
+            const historical = historicalMessage(item);
+            const nativeAttachments =
+              item.type === "user_message" && acceptedNatively
+                ? attachmentTokenAllowance(item.attachments)
+                : 0;
+            return (
+              (historical === null ? 0 : Buffer.byteLength(historical.text)) + nativeAttachments
+            );
+          });
         });
         const modelContextWindow =
           knownModelWindow ??
@@ -1846,8 +1871,6 @@ export const layer: Layer.Layer<
           deliveredItemIds,
           coveredItemIds,
           acceptedAttempts,
-          nativeInputRunIds,
-          legacyInputRunIds,
           missedRuns,
           missedRunIds,
           budget: Effect.gen(function* () {
@@ -1927,23 +1950,36 @@ export const layer: Layer.Layer<
           return { handoffs, attachments };
         },
       );
+      const handoffRuns = yield* Effect.cached(
+        projection.omittedCompletedRuns
+          ? projectionStore
+              .getThreadRecords(threadId, ["runs"])
+              .pipe(Effect.map((records) => records.runs))
+          : Effect.succeed(projection.runs),
+      );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
+          const history = yield* projectionStore.getTurnStartHistory(input.threadId);
+          const runs = yield* handoffRuns;
+          const isIncludedRun = (source: OrchestrationV2Run) =>
+            source.ordinal < run.ordinal && source.status !== "rolled_back";
+          const includedRunIds = new Set<OrchestrationV2Run["id"]>();
+          let to = 1;
+          for (const source of runs) {
+            if (!isIncludedRun(source)) continue;
+            includedRunIds.add(source.id);
+            to = Math.max(to, source.ordinal);
+          }
+          const items = historyWithPromptReference(
+            history.filter((item) => item.runId === null || includedRunIds.has(item.runId)),
+          );
+          if (items.length === 0) return undefined;
           const transferId = yield* idAllocator.allocate.contextTransfer({
             sourceThreadId: projection.thread.id,
             targetThreadId: projection.thread.id,
             type: "provider_resume_fallback",
           });
           const createdAt = yield* DateTime.now;
-          const isIncludedRun = (source: OrchestrationV2Run) =>
-            source.ordinal < run.ordinal && source.status !== "rolled_back";
-          const includedRunIds = new Set<OrchestrationV2Run["id"]>();
-          let to = 1;
-          for (const source of projection.runs) {
-            if (!isIncludedRun(source)) continue;
-            includedRunIds.add(source.id);
-            to = Math.max(to, source.ordinal);
-          }
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
             targetRunId: run.id,
@@ -1954,20 +1990,16 @@ export const layer: Layer.Layer<
             toProviderInstanceId: run.providerInstanceId,
             coveredRunOrdinals: { from: 1, to },
             strategy: "full_thread_summary",
-            runs: projection.runs,
-            items: historyWithPromptReference(
-              (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
-                (item) => item.runId === null || includedRunIds.has(item.runId),
-              ),
-            ),
+            runs,
+            items,
             createdAt,
           });
           return { handoff, transferId, createdAt };
         },
       );
       const recoveryHandoff = yield* Effect.cached(prepareRecoveryHandoff());
-      const withRecoveryHandoff = (handoff: OrchestrationV2ContextHandoff) => {
-        if (handoff === rewoundHandoff) return effectiveHandoffs;
+      const withRecoveryHandoff = (handoff: OrchestrationV2ContextHandoff | undefined) => {
+        if (handoff === undefined || handoff === rewoundHandoff) return effectiveHandoffs;
         // Delivery ranks later handoffs as newer history. Pending handoffs from
         // earlier runs predate this summary; handoffs for this run (provider-switch
         // delta, merge-back) are newer and must stay last.
@@ -1984,7 +2016,9 @@ export const layer: Layer.Layer<
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
         if (rewoundHandoff !== undefined)
           return { handoff: rewoundHandoff, turnItem: undefined, events: [] };
-        const { handoff, transferId, createdAt } = yield* recoveryHandoff;
+        const recovery = yield* recoveryHandoff;
+        if (recovery === undefined) return { handoff: undefined, turnItem: undefined, events: [] };
+        const { handoff, transferId, createdAt } = recovery;
         const previousRun = projection.runs.findLast(
           (candidate) =>
             candidate.providerThreadId === providerThread.id &&
@@ -2441,7 +2475,7 @@ export const layer: Layer.Layer<
           if (fits) return resumed.success;
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread);
-          const handoff = rewoundHandoff ?? (yield* recoveryHandoff).handoff;
+          const handoff = rewoundHandoff ?? (yield* recoveryHandoff)?.handoff;
           const fitsFresh = yield* deliverContextHandoffs({
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
@@ -2523,16 +2557,65 @@ export const layer: Layer.Layer<
       }
       const now = yield* DateTime.now;
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
-      const {
-        sameNativeThread,
-        handoffUsage,
-        deliveredItemIds,
-        acceptedAttempts,
-        nativeInputRunIds,
-        legacyInputRunIds,
-        budget,
-      } = handoffContext;
+      const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, budget } =
+        handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const deliveryRuns = effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
+      const unansweredRunIds = new Set(
+        effectiveHandoffs.flatMap((handoff) => {
+          if (
+            handoff.threadId !== projection.thread.id ||
+            handoff.toProviderThreadId !== providerThread.id
+          )
+            return [];
+          const covered = deliveryRuns.filter(
+            (source) =>
+              source.ordinal >= handoff.coveredRunOrdinals.from &&
+              source.ordinal <= handoff.coveredRunOrdinals.to &&
+              source.ordinal < run.ordinal &&
+              source.providerThreadId !== null &&
+              (source.providerThreadId === providerThread.id ||
+                handoff.fromProviderThreadIds.includes(source.providerThreadId)),
+          );
+          const coveredIds = new Set(covered.map((source) => source.id));
+          const lastAnswered = Math.max(
+            0,
+            ...deliveryRuns
+              .filter(
+                (source) =>
+                  source.ordinal < run.ordinal &&
+                  source.status === "completed" &&
+                  !slashCommandMessageIds.has(source.userMessageId) &&
+                  (source.providerThreadId === providerThread.id || coveredIds.has(source.id)),
+              )
+              .map((source) => source.ordinal),
+          );
+          return covered
+            .filter(
+              (source) =>
+                source.providerThreadId !== providerThread.id &&
+                (source.status === "failed" || source.status === "interrupted") &&
+                source.ordinal > lastAnswered,
+            )
+            .map((source) => source.id);
+        }),
+      );
+      const handedOffAttachments =
+        unansweredRunIds.size === 0
+          ? []
+          : (yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]))
+              .filter(
+                (item) =>
+                  item.type === "user_message" &&
+                  item.runId !== null &&
+                  unansweredRunIds.has(item.runId),
+              )
+              .flatMap((item) => (item.type === "user_message" ? item.attachments : []));
+      const pendingAttachments = (retry: typeof retryHandoff) =>
+        [...retry.attachments, ...handedOffAttachments].filter(
+          (attachment, index, all) =>
+            all.findIndex((other) => other.id === attachment.id) === index,
+        );
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -2822,7 +2905,7 @@ export const layer: Layer.Layer<
           const missedAttachments =
             compact || slashCommand
               ? []
-              : retryHandoff.attachments.filter(
+              : pendingAttachments(retryHandoff).filter(
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
@@ -3026,7 +3109,7 @@ export const layer: Layer.Layer<
       const deliverySession =
         effectiveHandoffs.length === 0 &&
         retryHandoff.handoffs.length === 0 &&
-        retryHandoff.attachments.length === 0 &&
+        pendingAttachments(retryHandoff).length === 0 &&
         sideChatHandoffForThread(providerThread) === undefined &&
         restartNote === "" &&
         !noteContinuation
@@ -3090,8 +3173,12 @@ export const layer: Layer.Layer<
               .map((turn) => turn.ordinal),
           ) + 1,
         nativeThreadHasTurns:
-          nativeInputRunIds.size > 0 ||
-          (legacyInputRunIds.size > 0 &&
+          acceptedAttempts.some(
+            (source) =>
+              source.nativeThreadId !== undefined &&
+              source.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId,
+          ) ||
+          (acceptedAttempts.length > 0 &&
             sameNativeThread &&
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
         readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,

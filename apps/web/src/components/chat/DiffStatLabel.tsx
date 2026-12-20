@@ -2,6 +2,14 @@ import { memo } from "react";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import { cn } from "~/lib/utils";
 
+let compactFormat: { locale: string | undefined; format: Intl.NumberFormat } | undefined;
+function compactDiffFormat(locale: string | undefined): Intl.NumberFormat {
+  if (compactFormat === undefined || compactFormat.locale !== locale) {
+    compactFormat = { locale, format: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }) };
+  }
+  return compactFormat.format;
+}
+
 export function hasNonZeroStat(stat: { additions: number; deletions: number }): boolean {
   return stat.additions > 0 || stat.deletions > 0;
 }
@@ -27,7 +35,7 @@ export function formatCompactDiffCount(value: number, decimal: Intl.NumberFormat
 export function formatDiffTotal(count: number, locale: string | undefined): string {
   return count < 100_000
     ? new Intl.NumberFormat(locale).format(count)
-    : formatCompactDiffCount(count, new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }));
+    : formatCompactDiffCount(count, compactDiffFormat(locale));
 }
 
 export function useDiffTotalFormat(): (count: number) => string {
@@ -43,7 +51,7 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
 }) {
   const { additions, deletions, className, layout = "aligned" } = props;
   const { t } = useTranslation();
-  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 1 });
+  const decimal = compactDiffFormat(useFormattingLocale());
   return (
     <span
       role="group"

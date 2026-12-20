@@ -249,7 +249,10 @@ it.effect("preserves pull request context without inheriting any watches", () =>
           },
         }) satisfies ThreadPullRequestLink,
     );
-    const watchedLinks: ReadonlyArray<ThreadPullRequestLink> = links.map((link, index) =>
+    const reviewedLinks: ReadonlyArray<ThreadPullRequestLink> = links.map((link, index) =>
+      index === 0 ? { ...link, reviewTarget: true } : link,
+    );
+    const watchedLinks: ReadonlyArray<ThreadPullRequestLink> = reviewedLinks.map((link, index) =>
       index < 2 ? { ...link, watch } : link,
     );
     const legacyLink = {
@@ -272,6 +275,8 @@ it.effect("preserves pull request context without inheriting any watches", () =>
     assert.deepEqual(result.targetThread.pullRequests, links);
     assert.deepEqual(result.targetThread.linkedPullRequest, legacyLink);
     assert.deepEqual(result.targetThread.branchPullRequest, legacyLink);
+    assert.equal(reviewedLinks[0]?.reviewTarget, true);
+    assert.isUndefined(result.targetThread.pullRequests?.[0]?.reviewTarget);
     assert.deepEqual(sourceProjection.thread.pullRequests, watchedLinks);
     assert.deepEqual(sourceProjection.thread.pullRequests[0]?.watch, watch);
     assert.deepEqual(sourceProjection.thread.pullRequests[1]?.watch, watch);
@@ -301,15 +306,23 @@ it.effect("marks only requested forks as side chats and inherits the source perm
     assert.equal(sideChat.targetThread.runtimeMode, "full-access");
 
     const sideChatSource = makeSourceProjection(sourceRun);
+    const contextThreadId = ThreadId.make("thread:context-source");
     const sideChatProjection = {
       ...sideChatSource,
       thread: {
         ...sideChatSource.thread,
-        lineage: { ...sideChatSource.thread.lineage, sideChat: true },
+        lineage: {
+          rootThreadId: ThreadId.make("thread:family-root"),
+          parentThreadId: contextThreadId,
+          relationshipToParent: "fork" as const,
+          sideChat: true,
+        },
       },
     };
     const forkOfSideChat = yield* planFork(sourceRun, sideChatProjection);
     assert.isUndefined(forkOfSideChat.targetThread.lineage.sideChat);
+    assert.equal(forkOfSideChat.targetThread.lineage.sideChatContextThreadId, contextThreadId);
+    assert.equal(forkOfSideChat.targetThread.lineage.parentThreadId, sourceThreadId);
     assert.equal(forkOfSideChat.targetThread.runtimeMode, "full-access");
 
     const nested = yield* planFork(sourceRun, sideChatProjection, { sideChat: true }).pipe(

@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type ThreadPullRequestKey,
   type ThreadToolOverrides,
   ProjectId,
   type RunId,
@@ -101,6 +102,7 @@ export interface ThreadLaunchInput {
   readonly projectCheckStartedAt?: string;
   readonly projectId: ProjectId;
   readonly title: string;
+  readonly reviewPullRequest?: ThreadPullRequestKey & { readonly url: string };
   readonly generateTitle?: boolean;
   /** The caller chose `title`, so a first message keeps it. */
   readonly titleRenamed?: boolean;
@@ -895,6 +897,7 @@ const make = Effect.gen(function* () {
               yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
               return;
             }
+            yield* providerRegistry.rescanWorkspace(setup.cwd);
             yield* setupTracker.stageStatus(
               threadId,
               "setup-script",
@@ -1294,6 +1297,9 @@ const make = Effect.gen(function* () {
                 interactionMode: input.interactionMode,
                 branch: initialBranch,
                 worktreePath: initialWorktreePath,
+                ...(input.reviewPullRequest === undefined
+                  ? {}
+                  : { reviewPullRequest: input.reviewPullRequest }),
                 ...(input.toolOverrides === undefined
                   ? {}
                   : { toolOverrides: input.toolOverrides }),

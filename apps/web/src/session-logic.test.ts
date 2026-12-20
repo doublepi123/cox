@@ -186,6 +186,28 @@ describe("V2 session presentation", () => {
     ).toMatchObject({ label: "Provider error after 10/10 retries" });
   });
 
+  it("marks optimistic messages so unread steers stay pending in the timeline", () => {
+    const runId = RunId.make("run-optimistic-steer");
+    const createdAt = "2026-06-20T00:00:00.000Z";
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [],
+      optimisticMessages: [
+        {
+          id: MessageId.make("message-optimistic-steer"),
+          role: "user",
+          text: "Steer",
+          runId,
+          inputIntent: "steer",
+          streaming: false,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      ],
+    });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ kind: "message", optimistic: true });
+  });
+
   it("assigns run rollback to the turn-start message instead of a later steer", () => {
     const runId = RunId.make("run-steered");
     const turnStartMessageId = MessageId.make("message-turn-start");

@@ -143,6 +143,9 @@ export const layer = Layer.effect(
             reason: "This thread cannot change workspace.",
           });
         }
+        if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
+          return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
+        }
         yield* ensureIdle(thread);
         const projectId =
           target.type === "scratch"

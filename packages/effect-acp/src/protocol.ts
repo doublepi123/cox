@@ -23,7 +23,7 @@ import * as AcpSchema from "./schema.ts";
 import * as AcpSchemaV1 from "./_generated/schema-v1.gen.ts";
 import { CLIENT_METHODS } from "./_generated/meta.gen.ts";
 import * as AcpError from "./errors.ts";
-import { isolateNotificationHandler } from "./_internal/shared.ts";
+import { groupV2SessionUpdateVariants, isolateNotificationHandler } from "./_internal/shared.ts";
 const isAcpError = Schema.is(AcpError.AcpError);
 
 export interface AcpProtocolLogEvent {
@@ -174,10 +174,10 @@ const backgroundSnapshot = Schema.optionalKey(
     ),
   ),
 );
-const decodeSessionUpdate = Schema.decodeUnknownEffect(
-  Schema.Union([
-    // Claude ACP v2 reports prompt failures on idle; alpha.3 omits that field.
-    Schema.Struct({
+const sessionUpdateExtensions = [
+  {
+    kinds: ["state_update"],
+    schema: Schema.Struct({
       ...AcpSchema.UpdateSessionNotification.fields,
       update: Schema.Struct({
         sessionUpdate: Schema.Literal("state_update"),
@@ -189,7 +189,10 @@ const decodeSessionUpdate = Schema.decodeUnknownEffect(
         _meta: AcpSchema.UpdateSessionNotification.fields._meta,
       }),
     }),
-    Schema.Struct({
+  },
+  {
+    kinds: ["state_update"],
+    schema: Schema.Struct({
       ...AcpSchema.UpdateSessionNotification.fields,
       update: Schema.Struct({
         sessionUpdate: Schema.Literal("state_update"),
@@ -198,10 +201,62 @@ const decodeSessionUpdate = Schema.decodeUnknownEffect(
         _meta: AcpSchema.UpdateSessionNotification.fields._meta,
       }),
     }),
-    AcpSchema.UpdateSessionNotification,
-    AcpSchemaV1.SessionNotification,
-  ]),
+  },
+];
+const sessionUpdateUnion = Schema.Union([
+  ...sessionUpdateExtensions.map((extension) => extension.schema),
+  AcpSchema.UpdateSessionNotification,
+  AcpSchemaV1.SessionNotification,
+]);
+type DecodeSessionUpdate = (
+  payload: unknown,
+) => Effect.Effect<typeof sessionUpdateUnion.Type, Schema.SchemaError>;
+const decodeSessionUpdateFully: DecodeSessionUpdate =
+  Schema.decodeUnknownEffect(sessionUpdateUnion);
+
+const v2SessionUpdateVariants = groupV2SessionUpdateVariants();
+const makeSessionUpdateKindDecoder = (kind: string | undefined): DecodeSessionUpdate => {
+  const v2Variants =
+    (kind === undefined ? undefined : v2SessionUpdateVariants.byKind.get(kind)) ??
+    v2SessionUpdateVariants.catchAll;
+  const decode = Schema.decodeUnknownExit(
+    Schema.Union([
+      ...sessionUpdateExtensions
+        .filter((extension) => kind !== undefined && extension.kinds.includes(kind))
+        .map((extension) => extension.schema),
+      Schema.Struct({
+        ...AcpSchema.UpdateSessionNotification.fields,
+        update: Schema.Union(
+          v2Variants.map((variant) => Schema.make<Schema.Codec<unknown>>(variant)),
+        ),
+      }),
+      AcpSchemaV1.SessionNotification,
+    ]),
+  ) as (payload: unknown) => Exit.Exit<typeof sessionUpdateUnion.Type, Schema.SchemaError>;
+  return (payload) => {
+    const decoded = decode(payload);
+    return Exit.isSuccess(decoded) ? decoded : decodeSessionUpdateFully(payload);
+  };
+};
+const sessionUpdateKindDecoders = new Map(
+  [
+    ...v2SessionUpdateVariants.byKind.keys(),
+    ...sessionUpdateExtensions.flatMap((extension) => extension.kinds),
+  ].map((kind) => [kind, makeSessionUpdateKindDecoder(kind)]),
 );
+const decodeCustomSessionUpdate = makeSessionUpdateKindDecoder(undefined);
+const decodeSessionUpdate: DecodeSessionUpdate = (payload) => {
+  const update =
+    typeof payload === "object" && payload !== null && "update" in payload
+      ? payload.update
+      : undefined;
+  const kind =
+    typeof update === "object" && update !== null && "sessionUpdate" in update
+      ? update.sessionUpdate
+      : undefined;
+  if (typeof kind !== "string") return decodeSessionUpdateFully(payload);
+  return (sessionUpdateKindDecoders.get(kind) ?? decodeCustomSessionUpdate)(payload);
+};
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );

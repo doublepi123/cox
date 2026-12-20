@@ -14,6 +14,7 @@ import {
   isTerminalSubagentStatus,
   type VisibleSubagentInstance,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import { settledGoneChildThreadIds } from "@t3tools/client-runtime/state/thread-subagents";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import {
   NodeId,
@@ -37,7 +38,11 @@ import { useId, useState } from "react";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { useTranslation } from "../../i18n";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
-import { useQuietThreadProjection } from "../../state/entities";
+import {
+  useDescendantSubagentShells,
+  useQuietThreadProjection,
+  useSubagentChildShellsComplete,
+} from "../../state/entities";
 import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
@@ -299,10 +304,22 @@ export function ThreadSubagentsPanel(
   const threadId = "threadRef" in props ? props.threadRef.threadId : props.threadId;
   const isRightPanel = "threadRef" in props;
   const { t } = useTranslation();
-  const thread = useQuietThreadProjection(scopeThreadRef(environmentId, threadId));
+  const ref = scopeThreadRef(environmentId, threadId);
+  const thread = useQuietThreadProjection(ref);
+  const childShells = useDescendantSubagentShells(ref);
+  const childShellsComplete = useSubagentChildShellsComplete(ref);
   const providers =
     useEnvironmentProvidersIgnoringCheckedAt().get(environmentId) ?? EMPTY_PROVIDERS;
-  const agents = deriveVisibleSubagentInstances(thread?.projection.subagents ?? []);
+  const goneChildren = settledGoneChildThreadIds({
+    projection: thread?.projection ?? null,
+    shells: childShells,
+    childShellsComplete,
+  });
+  const agents = deriveVisibleSubagentInstances(
+    (thread?.projection.subagents ?? []).filter(
+      (subagent) => subagent.childThreadId === null || !goneChildren.has(subagent.childThreadId),
+    ),
+  );
   if (agents.length === 0) {
     return isRightPanel ? (
       <div

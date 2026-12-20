@@ -1175,9 +1175,13 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
   const clock = yield* Latch.make(true);
   /** With `registered`, a server whose files define only those. */
   const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>, registered = all) =>
-    Effect.raceFirst(
-      Effect.scoped(Effect.provide(use, engineOf(registered))),
-      Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
+    TestClock.adjust("1 second").pipe(
+      Effect.andThen(
+        Effect.raceFirst(
+          Effect.scoped(Effect.provide(use, engineOf(registered))),
+          Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
+        ),
+      ),
     );
   return { counts, failures, latch, boot, agents, forge, clock, database };
 });
@@ -3180,6 +3184,17 @@ it.effect("a daily schedule written another way after a restart keeps its next t
     ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it("a daily schedule keeps its weekdays when the caller's array changes", () => {
+  const weekdays = [3, 1, 1];
+  const trigger = daily("09:00", { weekdays });
+  weekdays.splice(0, weekdays.length, 0);
+  assert.deepStrictEqual(trigger, {
+    kind: "schedule",
+    id: "daily:09:00:1,3",
+    schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 3] },
+  });
+});
 
 it.effect("the sweep deletes skipped runs past the number the settings keep", () =>
   Effect.gen(function* () {

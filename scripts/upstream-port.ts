@@ -17,7 +17,10 @@ import {
   type UpstreamCommit,
 } from "./lib/upstream-port.ts";
 import {
+  compareCommits,
+  compareVersions,
   defaultLookupIO,
+  describeCommitHead,
   lookupRelease,
   lookupRemoteHead,
   newerVersions,
@@ -207,22 +210,51 @@ async function versionStatus(
   );
   console.log(`  last checked ${entry.lastChecked}`);
   if (!io) console.log("  registries: skipped (--offline)");
-  for (const release of releases) {
+  for (const [index, release] of releases.entries()) {
     if (release.error || !release.latest) {
       console.log(`  ${release.source}: unavailable (${release.error ?? "no version"})`);
       continue;
     }
-    const versions = release.versions ?? [];
-    const registry = entry.sources[releases.indexOf(release)];
+    const registry = entry.sources[index]!;
     const from = reviewBase(entry, registry);
     const seen = entry.latestSeen[release.source];
+    if (registry.type === "git-head") {
+      const changed = from !== release.latest;
+      const sinceSeen =
+        seen === undefined
+          ? ", not seen before"
+          : seen === release.latest
+            ? `, unchanged since ${seen} seen on ${entry.lastChecked}`
+            : `, changed after ${seen} seen on ${entry.lastChecked}`;
+      const comparison = changed
+        ? await compareCommits(registry.repo, from, release.latest, io!)
+        : undefined;
+      console.log(
+        describeCommitHead(
+          release.source,
+          release.branch,
+          from,
+          release.latest,
+          comparison,
+          sinceSeen,
+        ),
+      );
+      continue;
+    }
+    const versions = release.versions ?? [];
+    const includePrerelease = registry.includePrerelease === true;
     const sinceSeen =
       seen === undefined
         ? ", not seen before"
-        : `, ${newerVersions(versions, seen, release.latest).length} after ${seen} seen on ${entry.lastChecked}`;
+        : `, ${newerVersions(versions, seen, release.latest, includePrerelease).length} after ${seen} seen on ${entry.lastChecked}`;
+    const kind = includePrerelease ? "releases (including prereleases)" : "stable releases";
+    const older =
+      compareVersions(release.latest, from) < 0
+        ? "; latest is older than the review base, not an update"
+        : "";
     const note = release.note ? `; ${release.note}` : "";
     console.log(
-      `  ${release.source}: latest ${release.latest}, ${newerVersions(versions, from, release.latest).length} stable releases after ${from}${sinceSeen}${note}`,
+      `  ${release.source}: latest ${release.latest}, ${newerVersions(versions, from, release.latest, includePrerelease).length} ${kind} after ${from}${sinceSeen}${older}${note}`,
     );
   }
   for (const data of sources.upstreams) {

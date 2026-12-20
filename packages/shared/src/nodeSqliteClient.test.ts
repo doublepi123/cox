@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -800,4 +801,22 @@ it.live("retries a pinned small WAL after the deadline and clears once released"
       yield* Effect.promise(() => released).pipe(Effect.timeout("2 seconds"));
     }),
   ),
+);
+
+it.effect("fails with the statement error when SQLite already rolled the transaction back", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE blobs(value BLOB)`;
+    yield* sql`PRAGMA max_page_count = 20`;
+    const exit = yield* sql
+      .withTransaction(
+        Effect.forEach(
+          Array.from({ length: 100 }),
+          () => sql`INSERT INTO blobs VALUES (randomblob(4000))`,
+        ),
+      )
+      .pipe(Effect.exit);
+    assert.isTrue(Exit.hasFails(exit), String(exit));
+    assert.isFalse(Exit.hasDies(exit), String(exit));
+  }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
 );

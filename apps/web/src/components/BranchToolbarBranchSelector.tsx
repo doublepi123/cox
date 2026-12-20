@@ -67,6 +67,7 @@ import {
   shouldIncludeBranchPickerItem,
   toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
+import { resolveDefaultWorktreeBaseBranch } from "./ChatView.logic";
 import {
   useLinkedThreadPullRequest,
   ThreadPullRequestBadgeControl,
@@ -265,7 +266,7 @@ export function BranchToolbarBranchSelector({
   const createBranchItemValue = canCreateBranch
     ? `__create_new_branch__:${trimmedBranchQuery}`
     : null;
-  const defaultBranchName = refs.find((refName) => refName.isDefault)?.name ?? null;
+  const defaultBranchName = resolveDefaultWorktreeBaseBranch(refs);
   const pickerCreateBranchItemValue = hasExactBranchMatch ? null : createBranchItemValue;
   const branchPickerItems = [
     ...(checkoutPullRequestItemValue ? [checkoutPullRequestItemValue] : []),
@@ -348,13 +349,9 @@ export function BranchToolbarBranchSelector({
         : null;
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
-  const branchStatusText = branchRefState.isLoadingFirstPage
-    ? t("Loading refs...")
-    : isFetchingNextPage
-      ? t("Loading more refs...")
-      : hasNextPage
-        ? t("Showing {count} of {total} refs", { count: refs.length, total: totalBranchCount })
-        : null;
+  const branchStatusText = hasNextPage
+    ? t("Showing {count} of {total} refs", { count: refs.length, total: totalBranchCount })
+    : null;
 
   const copyBranchName = (branchName: string) => {
     void writeTextToClipboard(branchName, "branch name").then(

@@ -64,6 +64,7 @@ import {
   codexContinuationIdentity,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
@@ -215,23 +216,24 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
-    const processEnv = gatewayRuntime.environment;
+    const instanceEnvironment = gatewayRuntime.environment;
     const gatewayModels =
       !modelService && hasGatewayConfiguration(config)
         ? yield* makeGatewayModels({
             instanceId,
             driver: DRIVER_KIND,
             baseUrl: config.baseUrl,
-            apiKey: config.apiKey || processEnv.OPENAI_API_KEY,
+            apiKey: config.apiKey || instanceEnvironment.OPENAI_API_KEY,
             customModels: config.customModels,
           })
         : undefined;
-    const environmentHome = processEnv.CODEX_HOME;
+    const environmentHome = instanceEnvironment.CODEX_HOME;
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    const processEnv = withCodexSqliteHome(homeLayout, instanceEnvironment);
     let loginChanged = Deferred.makeUnsafe<void>();
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampIdentity = withInstanceIdentity({

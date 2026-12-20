@@ -1,3 +1,4 @@
+import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import {
   CommandId,
@@ -21,6 +22,8 @@ import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
+import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
+import { normalizeThreadPullRequestKey } from "../../../sourceControl/threadPullRequests.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -78,6 +81,15 @@ const projectWorktreePath = Effect.fn("mcp.projectWorktreePath")(function* (
   });
 });
 
+const reviewPullRequestTarget = (url: string) => {
+  const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+  if (parsed === undefined) return null;
+  return {
+    ...normalizeThreadPullRequestKey(parsed),
+    url: canonicalizeGitCafePullRequestUrl(url),
+  };
+};
+
 const access = Effect.gen(function* () {
   yield* readCaller();
   return yield* Project.ProjectService;
@@ -111,7 +123,7 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
 /**
- * For `notifyOnCompletion`: queues one message to the caller once the launch's first run and the
+ * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
  * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
  * any error drops it. Stable ids make a launch retry's second notice a replay.
  */
@@ -144,7 +156,7 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
       messageId: MessageId.make(`message:launch-notice:${key}`),
       text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with cox_thread_read threadId ${launched.threadId}.`,
       notification: {
-        source: { kind: "system" },
+        source: { kind: "system", launchedThreadId: launched.threadId },
         outcome:
           status === "completed" || status === "failed"
             ? status
@@ -170,6 +182,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const context = yield* readCaller();
         const { caller } = context;
+        if (input.reviewPullRequest !== undefined && !scope.capabilities.has("pull-requests")) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "A review thread requires pull request access.",
+          });
+        }
+        const reviewPullRequest =
+          input.reviewPullRequest === undefined
+            ? undefined
+            : reviewPullRequestTarget(input.reviewPullRequest);
+        if (reviewPullRequest === null)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass a recognized pull request URL in reviewPullRequest.",
+          });
         // A retry with the same key replays the first launch: the ids derive
         // from the caller and the key, and the launch service replays a
         // command it already accepted.
@@ -354,6 +381,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           commandId,
           threadId,
           projectId,
+          ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
           title: firstLineTitle(input.title) ?? input.title,
           ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
           ...(input.generateTitle === true ? {} : { titleRenamed: true }),

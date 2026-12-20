@@ -142,6 +142,12 @@ describe("GhosttyTerminalSurface visibility", () => {
       width = 300;
       height = 150;
       value = "";
+      selectionStart = 0;
+      selectionEnd = 0;
+      textContent = "";
+      className = "";
+      id = "";
+      hidden = false;
       children: TerminalTestElement[] = [];
       private readonly captures = new Set<number>();
 
@@ -152,6 +158,10 @@ describe("GhosttyTerminalSurface visibility", () => {
       }
       getAttribute(name: string) {
         return this.attributes.get(name) ?? null;
+      }
+      setSelectionRange(start: number, end: number) {
+        this.selectionStart = start;
+        this.selectionEnd = end;
       }
       append(...children: TerminalTestElement[]) {
         for (const child of children) child.parentElement = this;
@@ -366,6 +376,106 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("exposes rendered text for browse mode without leaking concealed cells", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("界ok\r\n\x1b[8msecret\x1b[28m!");
+    harness.flushFrame();
+    const output = harness.mount.children.find((child) => child.className === "sr-only");
+    expect(output?.textContent).toBe("界ok\n      !");
+    const wrapped = "x".repeat(harness.renderedSnapshot.cols + 1);
+    surface.resetAndWrite(wrapped);
+    harness.flushFrame();
+    expect(output?.textContent).toBe(wrapped);
+  });
+
+  it("holds the cursor's line and caret in the focused input, but never while text arrives in it", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const input = surface.input as unknown as {
+      value: string;
+      selectionStart: number;
+      selectionEnd: number;
+    };
+    const description = harness.mount.children.find((child) => child.id.length > 0);
+    const announcement = harness.mount.children.filter((child) => child.className === "sr-only")[1];
+    surface.focus();
+    surface.write("$ echo hi");
+    harness.flushFrame();
+    expect([input.value, description?.textContent]).toEqual(["", "$ echo hi"]);
+
+    key(surface, "ArrowLeft", "ArrowLeft");
+    surface.write("\b");
+    harness.flushFrame();
+    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["$ echo hi", 8, 8]);
+    expect(description?.textContent).toBe("");
+    expect(announcement?.textContent).toBe("");
+
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\r\x1b[K$ echo 界 ");
+    harness.flushFrame();
+    expect([input.value, input.selectionStart]).toEqual(["$ echo 界 ", 9]);
+    expect(announcement?.textContent).toBe("$ echo 界 ");
+    surface.write("x");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("$ echo 界 ");
+    key(surface, "x", "KeyX");
+    expect(announcement?.textContent).toBe("");
+
+    const wrapped = "x".repeat(harness.renderedSnapshot.cols + 2);
+    surface.resetAndWrite(wrapped);
+    harness.flushFrame();
+    expect([input.value, input.selectionStart]).toEqual([wrapped, wrapped.length]);
+
+    surface.input.dispatchEvent(new Event("beforeinput"));
+    expect(input.value).toBe("");
+    input.value = "@";
+    surface.input.dispatchEvent(new Event("input"));
+    expect(harness.onData.mock.calls.at(-1)).toEqual(["@"]);
+    surface.write("@");
+    harness.flushFrame();
+    expect(input.value).toBe(`${wrapped}@`);
+
+    key(surface, "Unidentified", "", { keyCode: 229 });
+    expect(input.value).toBe("");
+    surface.write("y");
+    harness.flushFrame();
+    expect([input.value, description?.textContent]).toEqual(["", `${wrapped}@y`]);
+
+    key(surface, "ArrowLeft", "ArrowLeft");
+    harness.flushFrame();
+    expect(input.value).toBe(`${wrapped}@y`);
+    surface.input.dispatchEvent(new Event("blur"));
+    harness.flushFrame();
+    expect([input.value, description?.textContent]).toEqual(["", ""]);
+  });
+
+  it("announces a recalled line redrawn over several frames, but not a full-screen program", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const announcement = harness.mount.children.filter((child) => child.className === "sr-only")[1];
+    surface.focus();
+    surface.write("> ");
+    harness.flushFrame();
+
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\x1b[1G");
+    harness.flushFrame();
+    surface.write("\x1b[0J");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("");
+    surface.write("> echo hi\x1b[10G");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("> echo hi");
+
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\x1b[?1049hvim");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("");
   });
 
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
@@ -734,7 +844,10 @@ describe("GhosttyTerminalSurface visibility", () => {
     setLanguagePreference("en");
     const pending = harness.create();
     try {
-      const [, input, scrollbar] = harness.mount.children;
+      const input = harness.mount.children.find((child) => child.className === "t3-ghostty-input");
+      const scrollbar = harness.mount.children.find(
+        (child) => child.getAttribute("role") === "scrollbar",
+      );
       expect(input?.getAttribute("aria-label")).toBe("Terminal input");
       expect(scrollbar?.getAttribute("aria-label")).toBe("Terminal scrollback");
       setLanguagePreference("zh");
@@ -758,7 +871,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
     const pending = harness.create();
-    harness.mount.children[1]?.focus();
+    harness.mount.children.find((child) => child.className === "t3-ghostty-input")?.focus();
     const surface = await pending;
 
     surface.write("\x1b[?1004h");
@@ -856,15 +969,20 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
-  it("does not send a pending paste into the next prompt after Ctrl+C", async () => {
+  it.each([
+    { name: "Ctrl+C", key: "c", code: "KeyC", kitty: false, sent: "\x03" },
+    { name: "Ctrl+D", key: "d", code: "KeyD", kitty: false, sent: "\x04" },
+    { name: "Kitty Ctrl+D", key: "D", code: "KeyD", kitty: true, sent: "\x1b[100;5u" },
+  ])("does not send a pending paste into the next prompt after $name", async (press) => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
     const surface = await harness.create({ beforeKey: () => true });
+    if (press.kitty) surface.write("\x1b[>1u");
     const pending = surface.pasteFromClipboard(() => Promise.resolve("stale"));
-    key(surface, "c", "KeyC", { ctrlKey: true });
+    key(surface, press.key, press.code, { ctrlKey: true });
     await pending;
     await surface.pasteFromClipboard(() => Promise.resolve("fresh"));
-    expect(harness.onData.mock.calls).toEqual([["\x03"], ["fresh"]]);
+    expect(harness.onData.mock.calls).toEqual([[press.sent], ["fresh"]]);
   });
 
   it("does not paste on Alt+Shift+Insert or Ctrl+Alt+Shift+V", async () => {
@@ -1175,6 +1293,71 @@ describe("GhosttyTerminalSurface visibility", () => {
     lookup.mockClear();
     harness.pointer("pointermove", 21, 0);
     expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrolls a visible scrollbar even when the terminal program tracks the mouse", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("build output\r\n".repeat(30) + "\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    expect(surface.scrollbar.hidden).toBe(false);
+    const scroll = vi.spyOn(GhosttyTerminalCore.prototype, "scroll");
+    const wheel = (x: number) =>
+      Object.assign(new Event("wheel", { cancelable: true }), {
+        deltaY: -48,
+        deltaMode: 0,
+        clientX: x,
+        clientY: 38,
+        buttons: 0,
+      });
+
+    surface.scrollbar.dispatchEvent(wheel(165));
+    expect(scroll).toHaveBeenCalledWith(-3);
+    expect(harness.onData).not.toHaveBeenCalled();
+
+    harness.canvas.dispatchEvent(wheel(21));
+    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<64;"));
+  });
+
+  it("keeps fractional wheel carry-over within one scroll target", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("build output\r\n".repeat(30) + "\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    const scroll = vi.spyOn(GhosttyTerminalCore.prototype, "scroll");
+    const wheel = (target: EventTarget, deltaY: number, clientX: number) =>
+      target.dispatchEvent(
+        Object.assign(new Event("wheel", { cancelable: true }), {
+          deltaY,
+          deltaMode: 0,
+          clientX,
+          clientY: 38,
+          buttons: 0,
+        }),
+      );
+
+    wheel(surface.scrollbar, -10, 165);
+    wheel(surface.scrollbar, -10, 165);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll).toHaveBeenLastCalledWith(-1);
+    scroll.mockClear();
+
+    wheel(surface.scrollbar, -10, 165);
+    wheel(harness.canvas, -10, 21);
+    expect(harness.onData).not.toHaveBeenCalled();
+    wheel(harness.canvas, -10, 21);
+    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<64;"));
+    wheel(harness.canvas, -10, 21);
+    scroll.mockClear();
+    harness.onData.mockClear();
+
+    surface.resetAndWrite("build output\r\n".repeat(30) + "\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    wheel(surface.scrollbar, -10, 165);
+    expect(scroll).not.toHaveBeenCalled();
+    wheel(surface.scrollbar, -10, 165);
+    expect(scroll).toHaveBeenCalledWith(-1);
+    expect(harness.onData).not.toHaveBeenCalled();
   });
 
   it("scrolls when the wheel turns over the scrollbar", async () => {
@@ -1499,6 +1682,30 @@ const cell = (text: string): GhosttyCell => ({
 });
 
 describe("terminalLinkAtPositionWithRange", () => {
+  it("keeps a wrap placeholder before a wide filename outside the link", async () => {
+    const core = await GhosttyTerminalCore.create(
+      8,
+      3,
+      8,
+      16,
+      {
+        foreground: { r: 255, g: 255, b: 255 },
+        background: { r: 0, g: 0, b: 0 },
+        cursor: { r: 255, g: 255, b: 255 },
+      },
+      () => {},
+    );
+    try {
+      core.write("       界/a.ts");
+      const rows = core.snapshot().rowData;
+      expect(terminalLinkAtPositionWithRange(rows, 0, 7)).toBeNull();
+      expect(terminalLinkAtPositionWithRange(rows, 1, 0)?.text).toBe("界/a.ts");
+      expect(terminalLinkAtPositionWithRange(rows, 1, 1)?.text).toBe("界/a.ts");
+    } finally {
+      core.dispose();
+    }
+  });
+
   it.each([
     { text: "https://example.com/日本", cols: 80, end: { x: 23, y: 0 } },
     { text: "src/日本/main.ts:3:1", cols: 80, end: { x: 19, y: 0 } },

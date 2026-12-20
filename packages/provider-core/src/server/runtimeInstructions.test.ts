@@ -45,6 +45,39 @@ describe("buildRuntimeInstructions", () => {
     assert.include(instructions, "call unwatch_pull_request");
   });
 
+  it("omits auto and default model and effort labels from runtime notes", () => {
+    const note = (instruction: string) =>
+      instruction.slice(0, instruction.indexOf("</runtime_info>"));
+    const auto = note(
+      buildRuntimeInstructions({
+        harness: "Codex",
+        model: "AUTO",
+        reasoningEffort: "Default",
+      }),
+    );
+    assert.notInclude(auto, ", as AUTO");
+    assert.notInclude(auto, "with Default");
+    assert.notInclude(auto, "reasoning effort");
+    const named = note(
+      buildRuntimeInstructions({
+        harness: "Codex",
+        model: "gpt-5",
+        reasoningEffort: "high",
+      }),
+    );
+    assert.include(named, ", as gpt-5");
+    assert.include(named, "with high reasoning effort");
+    const defaultEffort = note(
+      buildRuntimeInstructions({
+        harness: "Codex",
+        model: "gpt-5",
+        reasoningEffort: "auto",
+      }),
+    );
+    assert.include(defaultEffort, ", as gpt-5");
+    assert.notInclude(defaultEffort, "reasoning effort");
+  });
+
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });

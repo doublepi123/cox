@@ -34,6 +34,8 @@ export interface StoryProviderConfig {
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly prefersMessageReferences?: boolean;
+  readonly reportsSteerAcceptance?: boolean;
+  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
 }
 
@@ -108,6 +110,7 @@ export const make = (input: {
         threadId: providerThread.appThreadId ?? session.threadId,
         providerThreadId: providerThread.id,
       });
+      let freshThreads = 0;
       const newProviderThread = (
         threadId: ThreadId,
         at: DateTime.Utc,
@@ -177,8 +180,25 @@ export const make = (input: {
         },
         supportsRestartSteerReceipts: () => driver === "codex",
         prefersMessageReferences: input.config.prefersMessageReferences === true,
+        reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
+        ...(input.config.hasPendingBackgroundWork === undefined
+          ? {}
+          : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
         events: Stream.fromQueue(events),
-        ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
+        ensureThread: ({ threadId, forceNewNativeThread }) => {
+          const thread = newProviderThread(threadId, now, null);
+          return Effect.succeed(
+            forceNewNativeThread === true && thread.nativeThreadRef !== null
+              ? {
+                  ...thread,
+                  nativeThreadRef: {
+                    ...thread.nativeThreadRef,
+                    nativeId: `${thread.nativeThreadRef.nativeId}:fresh-${++freshThreads}`,
+                  },
+                }
+              : thread,
+          );
+        },
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
             yield* calls.suspend("resumeThread", {
@@ -196,6 +216,7 @@ export const make = (input: {
             runId: turn.runId,
             messageId: turn.message.messageId,
             text: turn.message.text,
+            attachments: turn.message.attachments.map((attachment) => attachment.name),
             model: turn.modelSelection.model,
             providerThreadId: turn.providerThread.id,
             raw: turn,
@@ -222,6 +243,7 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+              requeuedIfUnread: steer.requeuedIfUnread === true,
               raw: steer,
             })
             .pipe(Effect.asVoid),

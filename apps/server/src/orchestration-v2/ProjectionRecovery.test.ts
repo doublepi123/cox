@@ -458,6 +458,35 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       },
     });
     const outboxOnly = yield* createThread("outbox-only");
+    const unread = yield* createThread("unread-launch");
+    const finishedRun = yield* createRun(unread, "completed");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:unread-launch"),
+      type: "turn-item.updated",
+      threadId: unread,
+      runId: finishedRun,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:unread-launch"),
+        threadId: unread,
+        runId: finishedRun,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        type: "notification",
+        source: { kind: "system", launchedThreadId: queued },
+        outcome: "completed",
+        summary: "Launched thread completed",
+        status: "pending",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      },
+    });
     yield* outbox.enqueue([
       {
         id: "effect:recovery:outbox-only",
@@ -507,6 +536,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       new Set([queued, archived, blocked, background, outboxOnly, requestOnly]),
     );
     assert.deepEqual(yield* projections.getRecoveryThreadIds("delegated-completions"), [delivery]);
+    assert.deepEqual(yield* projections.getRecoveryThreadIds("unread-steers"), [unread]);
     assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), []);
     const recoveryState = yield* projections.getRuntimeRecoveryProjection(queued);
     assert.deepEqual(

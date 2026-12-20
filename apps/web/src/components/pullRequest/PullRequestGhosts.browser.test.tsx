@@ -7,7 +7,7 @@ import { expect, it } from "vite-plus/test";
 
 import appCss from "~/index.css?inline";
 import { render } from "../../../test/render";
-import { PullRequestDetailGhost } from "./PullRequestGhosts";
+import { PullRequestDetailGhost, PullRequestListGhost } from "./PullRequestGhosts";
 
 const title = "إصلاح عرض قائمة طلبات الدمج";
 
@@ -60,4 +60,9 @@ it("wraps a long pull request title to two lines while details load", async () =
   const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
   expect(element.clientHeight).toBeGreaterThan(lineHeight * 1.5);
   expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+});
+
+it("lets a list caller name what it is loading", async () => {
+  await using screen = await render(<PullRequestListGhost ariaLabel="Loading issues" />);
+  await expect.element(screen.getByRole("status", { name: "Loading issues" })).toBeInTheDocument();
 });

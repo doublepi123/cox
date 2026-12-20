@@ -33,7 +33,7 @@ export function normalizeSearchText(value: string): string {
   }
   return value
     .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
+    .replace(/(?=\p{M})[\p{Diacritic}\p{Variation_Selector}\p{scx=Arabic}]/gu, "")
     .toLowerCase()
     .replace(/ς/g, "σ")
     .replace(/\s+/g, " ")

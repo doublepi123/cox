@@ -23,6 +23,7 @@ export interface Pin {
 interface RegistryBase {
   readonly basePin?: string;
   readonly reviewedThrough?: string | null;
+  readonly includePrerelease?: boolean;
 }
 
 export type Registry = RegistryBase &
@@ -30,6 +31,7 @@ export type Registry = RegistryBase &
     | { readonly type: "npm"; readonly package: string }
     | { readonly type: "go"; readonly module: string }
     | { readonly type: "git-tags"; readonly repo: string }
+    | { readonly type: "git-head"; readonly repo: string }
   );
 
 interface UpstreamBase {
@@ -175,16 +177,22 @@ function parsePin(raw: Raw, at: string): Pin {
 function parseRegistry(raw: Raw, at: string): Registry {
   const type = text(raw, "type", at);
   const basePin = optionalText(raw, "basePin", at);
+  const includePrerelease = raw.includePrerelease;
+  if (includePrerelease !== undefined && typeof includePrerelease !== "boolean") {
+    throw new Error(`${at}.includePrerelease must be a boolean.`);
+  }
   const base = {
     ...(basePin === undefined ? {} : { basePin }),
     ...(raw.reviewedThrough === undefined
       ? {}
       : { reviewedThrough: nullableText(raw, "reviewedThrough", at) }),
+    ...(includePrerelease === undefined ? {} : { includePrerelease }),
   };
   if (type === "npm") return { type, package: text(raw, "package", at), ...base };
   if (type === "go") return { type, module: text(raw, "module", at), ...base };
   if (type === "git-tags") return { type, repo: text(raw, "repo", at), ...base };
-  throw new Error(`${at}.type must be npm, go or git-tags.`);
+  if (type === "git-head") return { type, repo: text(raw, "repo", at), ...base };
+  throw new Error(`${at}.type must be npm, go, git-tags or git-head.`);
 }
 
 function parseEntry(raw: Raw, at: string): UpstreamSource {
@@ -380,40 +388,80 @@ export function verifyUpstreamSources(
   return { ok: problems.length === 0, problems, checked };
 }
 
+const VERSION_PATTERN =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
 export function parseVersion(
   value: string,
 ): { readonly parts: number[]; readonly pre: string } | undefined {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-    value.trim(),
-  );
+  const match = VERSION_PATTERN.exec(value.trim());
   if (!match) return undefined;
-  return { parts: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] ?? "" };
+  const pre = match[4] ?? "";
+  if (pre.split(".").some((id) => /^\d+$/.test(id) && !/^(0|[1-9]\d*)$/.test(id))) {
+    return undefined;
+  }
+  return { parts: [Number(match[1]), Number(match[2]), Number(match[3])], pre };
+}
+
+function comparePrerelease(left: string, right: string): number {
+  if (left === right) return 0;
+  if (left === "") return 1;
+  if (right === "") return -1;
+  const a = left.split(".");
+  const b = right.split(".");
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const x = a[index];
+    const y = b[index];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const xNumeric = /^\d+$/.test(x);
+    const yNumeric = /^\d+$/.test(y);
+    if (xNumeric && yNumeric) {
+      if (x.length !== y.length) return Math.sign(x.length - y.length);
+      return x < y ? -1 : 1;
+    }
+    if (xNumeric) return -1;
+    if (yNumeric) return 1;
+    if (x < y) return -1;
+    if (x > y) return 1;
+  }
+  return 0;
 }
 
 export function compareVersions(left: string, right: string): number {
   const a = parseVersion(left);
   const b = parseVersion(right);
-  if (!a || !b) return left.localeCompare(right);
+  if (!a || !b) {
+    throw new Error(`Not strict SemVer: ${!a ? JSON.stringify(left) : JSON.stringify(right)}`);
+  }
   for (let index = 0; index < 3; index += 1) {
     const difference = a.parts[index]! - b.parts[index]!;
     if (difference !== 0) return Math.sign(difference);
   }
-  if (a.pre === b.pre) return 0;
-  if (a.pre === "") return 1;
-  if (b.pre === "") return -1;
-  return a.pre.localeCompare(b.pre, "en", { numeric: true });
+  return comparePrerelease(a.pre, b.pre);
 }
 
 export function stableVersions(values: ReadonlyArray<string>): string[] {
-  return values.filter((value) => parseVersion(value)?.pre === "").toSorted(compareVersions);
+  return channelVersions(values, false);
+}
+
+function channelVersions(values: ReadonlyArray<string>, includePrerelease: boolean): string[] {
+  return values
+    .filter((value) => {
+      const parsed = parseVersion(value);
+      return parsed !== undefined && (includePrerelease || parsed.pre === "");
+    })
+    .toSorted(compareVersions);
 }
 
 export function newerVersions(
   values: ReadonlyArray<string>,
   base: string,
   through?: string,
+  includePrerelease = false,
 ): string[] {
-  return stableVersions(values).filter(
+  return channelVersions(values, includePrerelease).filter(
     (value) =>
       compareVersions(value, base) > 0 &&
       (through === undefined || compareVersions(value, through) <= 0),
@@ -423,6 +471,7 @@ export function newerVersions(
 export function registryLabel(registry: Registry): string {
   if (registry.type === "npm") return `npm ${registry.package}`;
   if (registry.type === "go") return `go ${registry.module}`;
+  if (registry.type === "git-head") return `head ${registry.repo}`;
   return `tags ${registry.repo}`;
 }
 
@@ -430,6 +479,7 @@ export interface Release {
   readonly source: string;
   readonly latest?: string;
   readonly versions?: ReadonlyArray<string>;
+  readonly branch?: string;
   readonly note?: string;
   readonly error?: string;
 }
@@ -511,8 +561,36 @@ export async function lookupRelease(registry: Registry, io: LookupIO): Promise<R
         .split("\n")
         .map((line) => /\trefs\/tags\/(.+)$/.exec(line)?.[1])
         .filter((tag): tag is string => tag !== undefined && parseVersion(tag) !== undefined);
-      const latest = stableVersions(versions).at(-1);
+      const latest = registry.includePrerelease
+        ? channelVersions(versions, true).at(-1)
+        : stableVersions(versions).at(-1);
       return latest ? { source, latest, versions } : { source, error: "no version tags" };
+    } catch (error) {
+      return failure(source, error);
+    }
+  }
+  if (registry.type === "git-head") {
+    const source = registryLabel(registry);
+    try {
+      const output = await io.run("git", [
+        "-c",
+        "protocol.version=2",
+        "ls-remote",
+        "--symref",
+        `https://github.com/${registry.repo}.git`,
+        "HEAD",
+      ]);
+      const lines = output
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const symrefs = lines.filter((line) => line.startsWith("ref: "));
+      const heads = lines.filter((line) => !line.startsWith("ref: ") && line.endsWith("\tHEAD"));
+      const branch =
+        symrefs.length === 1 ? /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(symrefs[0]!)?.[1] : undefined;
+      const sha = heads.length === 1 ? /^([0-9a-f]{40})\tHEAD$/.exec(heads[0]!)?.[1] : undefined;
+      if (!branch || !sha) return { source, error: "no unique default branch HEAD" };
+      return { source, latest: sha, versions: [], branch };
     } catch (error) {
       return failure(source, error);
     }
@@ -540,6 +618,121 @@ export async function lookupRelease(registry: Registry, io: LookupIO): Promise<R
   } catch (error) {
     return failure(source, error);
   }
+}
+
+export interface CommitComparison {
+  readonly status: "ahead" | "behind" | "diverged" | "identical" | "unavailable";
+  readonly aheadBy: number;
+  readonly behindBy: number;
+  readonly baseVerified: boolean;
+  readonly targetVerified: boolean;
+  readonly error?: string;
+}
+
+function comparisonUnavailable(error: string): CommitComparison {
+  return {
+    status: "unavailable",
+    aheadBy: 0,
+    behindBy: 0,
+    baseVerified: false,
+    targetVerified: false,
+    error,
+  };
+}
+
+export async function compareCommits(
+  repo: string,
+  base: string,
+  targetSha: string,
+  io: LookupIO,
+): Promise<CommitComparison> {
+  if (!SHA.test(base) || !SHA.test(targetSha)) return comparisonUnavailable("invalid commit SHA");
+  try {
+    const verifyCommit = async (sha: string) => {
+      const response = await io.fetch(
+        `https://api.github.com/repos/${repo}/commits/${sha}`,
+        "application/vnd.github.sha",
+      );
+      if (response.status !== 200) return `commit ${sha.slice(0, 12)} returned ${response.status}`;
+      if (response.body.trim() !== sha) return `commit ${sha.slice(0, 12)} mismatch`;
+      return undefined;
+    };
+    const baseError = await verifyCommit(base);
+    if (baseError) return comparisonUnavailable(baseError);
+    const targetError = await verifyCommit(targetSha);
+    if (targetError) return comparisonUnavailable(targetError);
+    const response = await io.fetch(
+      `https://api.github.com/repos/${repo}/compare/${base}...${targetSha}?per_page=1`,
+      "application/vnd.github+json",
+    );
+    if (response.status !== 200) {
+      return comparisonUnavailable(`compare returned ${response.status}`);
+    }
+    const raw = JSON.parse(response.body) as Raw;
+    const status = raw.status;
+    const aheadBy = raw.ahead_by;
+    const behindBy = raw.behind_by;
+    if (
+      !["ahead", "behind", "diverged", "identical"].includes(String(status)) ||
+      typeof aheadBy !== "number" ||
+      !Number.isInteger(aheadBy) ||
+      aheadBy < 0 ||
+      typeof behindBy !== "number" ||
+      !Number.isInteger(behindBy) ||
+      behindBy < 0
+    ) {
+      return comparisonUnavailable("compare returned incomplete data");
+    }
+    if (status === "ahead" && !(aheadBy > 0 && behindBy === 0))
+      return comparisonUnavailable("compare ahead counts inconsistent");
+    if (status === "behind" && !(aheadBy === 0 && behindBy > 0))
+      return comparisonUnavailable("compare behind counts inconsistent");
+    if (status === "diverged" && !(aheadBy > 0 && behindBy > 0))
+      return comparisonUnavailable("compare diverged counts inconsistent");
+    if (status === "identical" && !(aheadBy === 0 && behindBy === 0))
+      return comparisonUnavailable("compare identical counts inconsistent");
+    if (base === targetSha && status !== "identical")
+      return comparisonUnavailable("compare disagrees with identical commits");
+    if (base !== targetSha && status === "identical")
+      return comparisonUnavailable("compare reported identical for different commits");
+    return {
+      status: status as "ahead" | "behind" | "diverged" | "identical",
+      aheadBy,
+      behindBy,
+      baseVerified: true,
+      targetVerified: true,
+    };
+  } catch (error) {
+    return comparisonUnavailable(error instanceof Error ? error.message : String(error));
+  }
+}
+
+export function describeCommitHead(
+  source: string,
+  branch: string | undefined,
+  base: string,
+  targetSha: string,
+  comparison: CommitComparison | undefined,
+  sinceSeen = "",
+): string {
+  const branchText = branch ? ` default branch ${branch}` : "";
+  if (base === targetSha) {
+    return `  ${source}:${branchText} head ${targetSha}, matches ${base}${sinceSeen}`;
+  }
+  if (!comparison || comparison.status === "unavailable") {
+    const error = comparison?.error ?? "not compared";
+    return `  ${source}:${branchText} head ${targetSha}, moved from ${base}${sinceSeen}; comparison unavailable (${error}); not confirmed forward, wait (not an upgrade target)`;
+  }
+  if (comparison.status === "ahead") {
+    return `  ${source}:${branchText} head ${targetSha}, ahead of ${base} by ${comparison.aheadBy}, behind 0, base and target verified${sinceSeen}`;
+  }
+  if (comparison.status === "behind") {
+    return `  ${source}:${branchText} head ${targetSha}, behind ${base} by ${comparison.behindBy}, ahead 0, base and target verified${sinceSeen}; rollback, wait (not an upgrade target)`;
+  }
+  if (comparison.status === "diverged") {
+    return `  ${source}:${branchText} head ${targetSha}, diverged from ${base} (ahead ${comparison.aheadBy}, behind ${comparison.behindBy}), base and target verified${sinceSeen}; wait (not an upgrade target)`;
+  }
+  return `  ${source}:${branchText} head ${targetSha}, identical to ${base}${sinceSeen}`;
 }
 
 export interface RemoteHead {

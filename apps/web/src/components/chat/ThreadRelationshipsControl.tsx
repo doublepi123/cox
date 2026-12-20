@@ -1,4 +1,3 @@
-import { partitionProjectionSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import {
   rightPanelHostRef,
@@ -74,6 +73,7 @@ import {
   useProjects,
   useQuietThreadShellSelector,
   useReopenedRemoteTasks,
+  useThreadHasSubagents,
   useThreadProjection,
   useThreadRelationshipShells,
 } from "../../state/entities";
@@ -488,6 +488,7 @@ export function ThreadRelationshipsPanel(props: {
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
+  const threadHasSubagents = useThreadHasSubagents(ref);
   const allProjects = useProjects();
   const archived = useArchivedThreadSnapshots([props.environmentId]);
   const archivedShells = archived.snapshots.find(
@@ -658,11 +659,7 @@ export function ThreadRelationshipsPanel(props: {
   const delegatedFrom = currentThread?.delegatedFrom;
 
   const hasSubagents =
-    active.length > 0 ||
-    previous.length > 0 ||
-    remoteActive.length > 0 ||
-    remotePrevious.length > 0 ||
-    partitionProjectionSubagents(projection).eligible.length > 0;
+    subagentsOpen || active.length > 0 || remoteActive.length > 0 || threadHasSubagents;
   const lineageVisible =
     props.showLineage &&
     (hasSubagents ||

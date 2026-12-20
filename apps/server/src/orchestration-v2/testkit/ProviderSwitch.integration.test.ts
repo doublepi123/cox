@@ -1788,6 +1788,169 @@ describe("orchestration v2 provider switching", () => {
   );
 
   it.live.each([
+    { run3: "completed", answered: true },
+    { run3: "interrupted", answered: false },
+  ] as const)(
+    "keeps a handed-off voice note owed across a resume fallback after run 3 %s",
+    ({ run3, answered }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* checkpointWorkspace(`voice-note-resume-fallback-${run3}`);
+          const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+          const failResumeOnce = yield* Ref.make(false);
+          const generation = yield* Ref.make(0);
+          const recording: ChatAttachment = {
+            type: "file",
+            id: "voice-note-12345678-1234-1234-1234-123456789abc",
+            name: "recording.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 1,
+          };
+          const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+            makeTestAdapter({
+              instanceId: CODEX_MODEL_SELECTION.instanceId,
+              driver: CODEX_DRIVER,
+              capabilities: CodexProviderCapabilitiesV2,
+              modelSelection: CODEX_MODEL_SELECTION,
+              responseByRunOrdinal: {},
+              capturedTurns,
+              failedRunOrdinals: new Set([1]),
+              failure: makeProviderFailure({
+                message: "Usage limit reached",
+                class: "usage_limit",
+                code: "usage_limit",
+              }),
+            }),
+            makeTestAdapter({
+              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              driver: CLAUDE_DRIVER,
+              capabilities: ClaudeProviderCapabilitiesV2,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              responseByRunOrdinal: {},
+              capturedTurns,
+              interruptedRunOrdinals: run3 === "interrupted" ? new Set([2, 3]) : new Set([2]),
+              promptDroppedRunOrdinals: new Set([2]),
+              failResumeOnce,
+              nativeThreadGeneration: generation,
+            }),
+          ]);
+          yield* Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            const testThreadId = ThreadId.make(`thread:voice-note-resume-fallback-${run3}`);
+            const send = Effect.fn("send")(function* (
+              ordinal: number,
+              text: string,
+              modelSelection: ModelSelection,
+              attachments: ReadonlyArray<ChatAttachment>,
+            ) {
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`voice-note-fallback:${ordinal}`),
+                threadId: testThreadId,
+                messageId: MessageId.make(`voice-note-fallback:${ordinal}`),
+                createdBy: "user",
+                creationSource: "web",
+                text,
+                attachments: [...attachments],
+                modelSelection,
+                dispatchMode: { type: "start_immediately" },
+              });
+              yield* orchestrator.streamStoredEvents.pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "run.updated" &&
+                    event.payload.ordinal === ordinal &&
+                    (event.payload.status === "completed" ||
+                      event.payload.status === "failed" ||
+                      event.payload.status === "interrupted" ||
+                      event.payload.status === "cancelled"),
+                ),
+                Stream.runHead,
+              );
+              yield* worker.drain();
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("voice-note-fallback:create"),
+              threadId: testThreadId,
+              projectId,
+              createdBy: "user",
+              creationSource: "web",
+              title: "Voice note resume fallback",
+              modelSelection: CODEX_MODEL_SELECTION,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+            });
+            yield* send(1, "", CODEX_MODEL_SELECTION, [recording]);
+            yield* orchestrator.dispatch({
+              type: "provider.switch",
+              commandId: CommandId.make("voice-note-fallback:switch"),
+              threadId: testThreadId,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+            });
+            yield* worker.drain();
+            yield* send(2, "continue", CLAUDE_MODEL_SELECTION, []);
+            yield* send(3, "retry", CLAUDE_MODEL_SELECTION, []);
+            const claudeSessionId = (yield* orchestrator.getThreadProjection(
+              testThreadId,
+            )).providerThreads.find(
+              (thread) => thread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
+            )?.providerSessionId;
+            if (claudeSessionId != null) {
+              yield* orchestrator.dispatch({
+                type: "provider-session.detach",
+                commandId: CommandId.make("voice-note-fallback:detach"),
+                threadId: testThreadId,
+                providerSessionId: claudeSessionId,
+              });
+              yield* worker.drain();
+            }
+            yield* Ref.set(failResumeOnce, true);
+            yield* send(4, "unrelated question", CLAUDE_MODEL_SELECTION, []);
+
+            const projection = yield* orchestrator.getThreadProjection(testThreadId);
+            assert.deepEqual(
+              projection.runs.map((run) => run.status),
+              ["failed", "interrupted", answered ? "completed" : "interrupted", "completed"],
+            );
+            const turns = yield* Ref.get(capturedTurns);
+            assert.equal(turns.length, 4);
+            assert.deepEqual(
+              turns.map((turn) => turn.driver),
+              [CODEX_DRIVER, CLAUDE_DRIVER, CLAUDE_DRIVER, CLAUDE_DRIVER],
+            );
+            assert.deepEqual(
+              turns.slice(0, 3).map((turn) => turn.attachments.map((item) => item.name)),
+              [["recording.wav"], ["recording.wav"], ["recording.wav"]],
+            );
+            assert.notEqual(turns[3]?.nativeThreadId, turns[2]?.nativeThreadId);
+            assert.deepEqual(
+              turns[3]?.attachments.map((item) => item.name),
+              answered ? [] : ["recording.wav"],
+            );
+          }).pipe(
+            Effect.provide(
+              ProviderReplayHarness.layerWithRegistry(
+                {
+                  name: `voice-note-resume-fallback-${run3}`,
+                  runtimePolicyOverride: {
+                    cwd,
+                    approvalPolicy: "never",
+                    sandboxPolicy: { type: "readOnly" },
+                  },
+                },
+                layerRegistry,
+              ),
+            ),
+          );
+        }),
+      ),
+  );
+
+  it.live.each([
     ["background work", new ClaudeBackgroundWorkBlocksQueryReplacementError()],
     ["an unreadable append file", new ClaudeAppendSystemPromptFileError({ path: "missing.md" })],
     [

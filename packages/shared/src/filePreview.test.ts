@@ -349,6 +349,8 @@ describe("attachment preview classification", () => {
     ["download", "text/rtf", "rtf"],
     ["analysis.IPYNB", "application/json", "ipynb"],
     ["clip.weba", "", "audio"],
+    ["radio.pls", "audio/x-scpls", "text"],
+    ["station.PLS", "audio/x-scpls; charset=utf-8", "text"],
     ["report.csv", "application/csv", "text"],
     ["image.bmp", "application/octet-stream", "image"],
     ["photo.heic", "application/octet-stream", "image"],

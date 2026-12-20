@@ -25,7 +25,6 @@ import type * as EffectAcpProtocol from "effect-acp/protocol";
 import { ACP_PROTOCOL } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
@@ -178,7 +177,7 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
 }
 
 /** Replaces T3-owned request content. User prompt text, clientCapabilities, and _meta stay. */
-function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructions: string) {
+function normalizeOutboundFrame(frame: Record<string, unknown>) {
   const params = isRecord(frame.params) ? frame.params : undefined;
   if (params === undefined) return frame;
   switch (frame.method) {
@@ -201,7 +200,13 @@ function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructi
     case "session/prompt": {
       if (!Array.isArray(params.prompt)) return frame;
       const prompt = params.prompt.filter(
-        (part) => !(isRecord(part) && part.type === "text" && part.text === runtimeInstructions),
+        (part) =>
+          !(
+            isRecord(part) &&
+            part.type === "text" &&
+            typeof part.text === "string" &&
+            part.text.startsWith("<runtime_info>")
+          ),
       );
       return {
         ...frame,
@@ -273,7 +278,6 @@ function normalizeEntries(input: {
   readonly workspace: string;
   readonly home: string;
   readonly user: string;
-  readonly runtimeInstructions: string;
   readonly skillNames: ReadonlyArray<string>;
   readonly gatewayApiKey?: string;
 }): Array<ProviderReplayEntry> {
@@ -312,7 +316,7 @@ function normalizeEntries(input: {
     if (entry.type === "runtime_exit" || !isRecord(entry.frame)) return entry;
     const frame =
       entry.type === "expect_outbound"
-        ? normalizeOutboundFrame(entry.frame, input.runtimeInstructions)
+        ? normalizeOutboundFrame(entry.frame)
         : normalizeInboundFrame(entry.frame);
     return {
       ...entry,
@@ -477,10 +481,6 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
         ...(process.env.AI_GATEWAY_API_KEY === undefined
           ? {}
           : { gatewayApiKey: process.env.AI_GATEWAY_API_KEY }),
-        runtimeInstructions: buildRuntimeInstructions({
-          harness: "fx",
-          model: variant.modelSelection.model,
-        }),
       }),
       { type: "runtime_exit", status: closedCleanly ? "success" : "cancelled" } as const,
     ],

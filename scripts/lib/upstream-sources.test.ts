@@ -5,13 +5,16 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  compareCommits,
   compareVersions,
   dataFingerprint,
+  describeCommitHead,
   goProxyPath,
   lookupRelease,
   lookupRemoteHead,
   newerVersions,
   parseUpstreamSources,
+  parseVersion,
   readPin,
   reviewBase,
   verifyUpstreamSources,
@@ -127,6 +130,15 @@ function cli(root: string, ...args: string[]) {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
+function cliWithPath(root: string, bin: string, ...args: string[]) {
+  const result = spawnSync(
+    process.execPath,
+    [NodePath.join(repoRoot, "scripts/upstream-port.ts"), ...args, "--repo", root],
+    { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` } },
+  );
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
 describe("upstream sources", () => {
   it("rejects malformed records", () => {
     const duplicate = sources();
@@ -150,6 +162,16 @@ describe("upstream sources", () => {
     expect(() => parseUpstreamSources(JSON.stringify(sources({ latestSeen: "1.2.4" })))).toThrow(
       "must map source names to versions",
     );
+    expect(() =>
+      parseUpstreamSources(
+        JSON.stringify(
+          sources({ sources: [{ type: "npm", package: "tool", includePrerelease: "yes" }] }),
+        ),
+      ),
+    ).toThrow("includePrerelease must be a boolean");
+    expect(() =>
+      parseUpstreamSources(JSON.stringify(sources({ sources: [{ type: "git-head" }] }))),
+    ).toThrow("must be a string");
   });
 
   it("fails verification when a pin in code differs from the record", () => {
@@ -197,9 +219,17 @@ describe("upstream sources", () => {
     ]);
   });
 
-  it("orders versions and counts only stable releases up to the latest tag", () => {
+  it("orders versions, counts prereleases when asked and never counts a downgrade", () => {
     expect(compareVersions("v1.10.0", "1.9.9")).toBe(1);
     expect(compareVersions("1.0.0-beta.2", "1.0.0")).toBe(-1);
+    expect(compareVersions("0.3.0-rc.10", "0.3.0-rc.4")).toBe(1);
+    expect(compareVersions("0.3.0-rc.a2", "0.3.0-rc.a10")).toBe(1);
+    expect(compareVersions("0.3.0-alpha", "0.3.0-1")).toBe(1);
+    expect(parseVersion("0.3.0-rc.01")).toBeUndefined();
+    expect(parseVersion("01.2.3")).toBeUndefined();
+    expect(parseVersion("a".repeat(40))).toBeUndefined();
+    expect(() => compareVersions("a".repeat(40), "0.3.0")).toThrow(/Not strict SemVer/);
+    expect(() => compareVersions("not-a-version", "0.3.0")).toThrow(/Not strict SemVer/);
     expect(
       newerVersions(
         ["1.0.0", "1.1.0", "1.2.0-beta.1", "v1.2.0", "1.3.0", "nightly"],
@@ -207,6 +237,30 @@ describe("upstream sources", () => {
         "1.2.0",
       ),
     ).toEqual(["1.1.0", "v1.2.0"]);
+    const prereleases = [
+      "0.2.2-rc.4",
+      "0.2.2-rc.5",
+      "0.2.3-alpha.1",
+      "0.3.0-rc.4",
+      "0.3.0-rc.10",
+      "0.3.0-rc.a10",
+      "0.3.0-rc.a2",
+      "0.3.0",
+      "nightly",
+    ];
+    expect(newerVersions(prereleases, "0.2.2-rc.5", "0.3.0-rc.10", true)).toEqual([
+      "0.2.3-alpha.1",
+      "0.3.0-rc.4",
+      "0.3.0-rc.10",
+    ]);
+    expect(newerVersions(prereleases, "0.3.0-rc.1", undefined, true)).toEqual([
+      "0.3.0-rc.4",
+      "0.3.0-rc.10",
+      "0.3.0-rc.a10",
+      "0.3.0-rc.a2",
+      "0.3.0",
+    ]);
+    expect(newerVersions(prereleases, "0.3.0-rc.4", "0.3.0-rc.3", true)).toEqual([]);
     expect(goProxyPath("github.com/router-for-me/CLIProxyAPI/v8")).toBe(
       "github.com/router-for-me/!c!l!i!proxy!a!p!i/v8",
     );
@@ -253,6 +307,59 @@ describe("upstream sources", () => {
       source: "npm other",
       error: "offline: npm view other dist-tags.latest versions --json",
     });
+    const prereleaseIO = fakeIO({
+      "npm view @deepseek-ai/dsh dist-tags.latest versions --json": JSON.stringify({
+        "dist-tags.latest": "0.3.0-rc.4",
+        versions: ["0.2.2-rc.5", "0.2.3-alpha.1", "0.3.0-rc.4"],
+      }),
+    });
+    expect(await lookupRelease({ type: "npm", package: "@deepseek-ai/dsh" }, prereleaseIO)).toEqual(
+      {
+        source: "npm @deepseek-ai/dsh",
+        latest: "0.3.0-rc.4",
+        versions: ["0.2.2-rc.5", "0.2.3-alpha.1", "0.3.0-rc.4"],
+      },
+    );
+  });
+
+  it("reads the real default branch HEAD as a commit source and fails safely", async () => {
+    const sha = "6".repeat(40);
+    const base = "d".repeat(40);
+    const command =
+      "git -c protocol.version=2 ls-remote --symref https://github.com/AndPuQing/dsh-acp-plus.git HEAD";
+    const io = fakeIO({
+      [command]: `ref: refs/heads/main\tHEAD\n${sha}\tHEAD\n`,
+    });
+    expect(await lookupRelease({ type: "git-head", repo: "AndPuQing/dsh-acp-plus" }, io)).toEqual({
+      source: "head AndPuQing/dsh-acp-plus",
+      latest: sha,
+      versions: [],
+      branch: "main",
+    });
+    const renamed = fakeIO({
+      [command]: `ref: refs/heads/next-main\tHEAD\n${sha}\tHEAD\n`,
+    });
+    expect(
+      (await lookupRelease({ type: "git-head", repo: "AndPuQing/dsh-acp-plus" }, renamed)).branch,
+    ).toBe("next-main");
+    expect(
+      await lookupRelease(
+        { type: "git-head", repo: "AndPuQing/dsh-acp-plus" },
+        fakeIO({ [command]: `${sha}\tHEAD\n` }),
+      ),
+    ).toEqual({ source: "head AndPuQing/dsh-acp-plus", error: "no unique default branch HEAD" });
+    expect(
+      await lookupRelease(
+        { type: "git-head", repo: "AndPuQing/dsh-acp-plus" },
+        fakeIO({ [command]: `ref: refs/heads/main\tHEAD\n${sha}\tHEAD\n${base}\tHEAD\n` }),
+      ),
+    ).toEqual({ source: "head AndPuQing/dsh-acp-plus", error: "no unique default branch HEAD" });
+    expect(
+      await lookupRelease({ type: "git-head", repo: "AndPuQing/dsh-acp-plus" }, fakeIO({})),
+    ).toEqual({
+      source: "head AndPuQing/dsh-acp-plus",
+      error: `offline: ${command}`,
+    });
   });
 
   it("takes each source's review base from its own pin or review", () => {
@@ -263,6 +370,7 @@ describe("upstream sources", () => {
             { type: "npm", package: "tool" },
             { type: "npm", package: "tool-next", basePin: "ci" },
             { type: "npm", package: "tool-next-client", basePin: "ci", reviewedThrough: "2.1.0" },
+            { type: "git-head", repo: "example/tool", basePin: "ci" },
           ],
           pins: [
             { name: "ci", file: "ci.yml", pattern: "v(\\S+)", value: "2.0.0" },
@@ -282,6 +390,7 @@ describe("upstream sources", () => {
       "1.2.3",
       "2.0.0",
       "2.1.0",
+      "2.0.0",
     ]);
     expect(reviewBase({ ...entry, reviewedThrough: "1.4.0" }, entry.sources[0])).toBe("1.4.0");
     expect(() =>
@@ -339,6 +448,142 @@ describe("upstream sources", () => {
     });
   });
 
+  it("verifies base/target commits and classifies GitHub compare ahead/behind/diverged/unavailable", async () => {
+    const base = "d".repeat(40);
+    const target = "6".repeat(40);
+    const commitBase = `https://api.github.com/repos/AndPuQing/dsh-acp-plus/commits/${base}`;
+    const commitTarget = `https://api.github.com/repos/AndPuQing/dsh-acp-plus/commits/${target}`;
+    const compare = `https://api.github.com/repos/AndPuQing/dsh-acp-plus/compare/${base}...${target}?per_page=1`;
+    const fetches = (status: string, aheadBy: number, behindBy: number) => ({
+      [commitBase]: { status: 200, body: base },
+      [commitTarget]: { status: 200, body: target },
+      [compare]: {
+        status: 200,
+        body: JSON.stringify({ status, ahead_by: aheadBy, behind_by: behindBy }),
+      },
+    });
+    expect(
+      await compareCommits(
+        "AndPuQing/dsh-acp-plus",
+        base,
+        target,
+        fakeIO({}, fetches("ahead", 3, 0)),
+      ),
+    ).toEqual({
+      status: "ahead",
+      aheadBy: 3,
+      behindBy: 0,
+      baseVerified: true,
+      targetVerified: true,
+    });
+    expect(
+      await compareCommits(
+        "AndPuQing/dsh-acp-plus",
+        base,
+        target,
+        fakeIO({}, fetches("behind", 0, 2)),
+      ),
+    ).toEqual({
+      status: "behind",
+      aheadBy: 0,
+      behindBy: 2,
+      baseVerified: true,
+      targetVerified: true,
+    });
+    expect(
+      await compareCommits(
+        "AndPuQing/dsh-acp-plus",
+        base,
+        target,
+        fakeIO({}, fetches("diverged", 2, 1)),
+      ),
+    ).toEqual({
+      status: "diverged",
+      aheadBy: 2,
+      behindBy: 1,
+      baseVerified: true,
+      targetVerified: true,
+    });
+
+    const missingTarget = fakeIO(
+      {},
+      {
+        [commitBase]: { status: 200, body: base },
+        [commitTarget]: { status: 404, body: "" },
+      },
+    );
+    expect(await compareCommits("AndPuQing/dsh-acp-plus", base, target, missingTarget)).toEqual({
+      status: "unavailable",
+      aheadBy: 0,
+      behindBy: 0,
+      baseVerified: false,
+      targetVerified: false,
+      error: `commit ${target.slice(0, 12)} returned 404`,
+    });
+    const mismatched = fakeIO(
+      {},
+      {
+        [commitBase]: { status: 200, body: base },
+        [commitTarget]: { status: 200, body: "f".repeat(40) },
+      },
+    );
+    expect(
+      (await compareCommits("AndPuQing/dsh-acp-plus", base, target, mismatched)).error,
+    ).toMatch(/mismatch/);
+    const badCounts = fakeIO(
+      {},
+      {
+        ...fetches("ahead", 0, 0),
+      },
+    );
+    expect((await compareCommits("AndPuQing/dsh-acp-plus", base, target, badCounts)).error).toBe(
+      "compare ahead counts inconsistent",
+    );
+    const compareMissing = fakeIO(
+      {},
+      {
+        [commitBase]: { status: 200, body: base },
+        [commitTarget]: { status: 200, body: target },
+        [compare]: { status: 500, body: "" },
+      },
+    );
+    expect(
+      (await compareCommits("AndPuQing/dsh-acp-plus", base, target, compareMissing)).error,
+    ).toBe("compare returned 500");
+
+    expect(
+      describeCommitHead("head AndPuQing/dsh-acp-plus", "main", base, target, {
+        status: "behind",
+        aheadBy: 0,
+        behindBy: 2,
+        baseVerified: true,
+        targetVerified: true,
+      }),
+    ).toContain("behind");
+    expect(
+      describeCommitHead("head AndPuQing/dsh-acp-plus", "main", base, target, {
+        status: "diverged",
+        aheadBy: 2,
+        behindBy: 1,
+        baseVerified: true,
+        targetVerified: true,
+      }),
+    ).toContain("diverged");
+    expect(
+      describeCommitHead("head AndPuQing/dsh-acp-plus", "main", base, target, {
+        status: "unavailable",
+        aheadBy: 0,
+        behindBy: 0,
+        baseVerified: false,
+        targetVerified: false,
+        error: "compare returned 503",
+      }),
+    ).toContain("comparison unavailable (compare returned 503)");
+    expect(
+      describeCommitHead("head AndPuQing/dsh-acp-plus", "main", base, base, undefined),
+    ).toContain(`matches ${base}`);
+  });
+
   it("runs verify, status and plan from the command line for a version upstream", () => {
     const { root, write } = workspace();
     write("docs/upstreams.json", JSON.stringify(withFingerprint(root)));
@@ -376,6 +621,82 @@ describe("upstream sources", () => {
     expect(data.stdout).toContain("open tool-chains-ref: unknown ref");
   });
 
+  it("prints prerelease versions, default-branch commits and lookup failures separately", () => {
+    const { root, write } = workspace();
+    const bin = NodePath.join(root, "bin");
+    NodeFS.mkdirSync(bin, { recursive: true });
+    const npm = NodePath.join(bin, "npm");
+    const git = NodePath.join(bin, "git");
+    const base = "d".repeat(40);
+    write(
+      "src/compat.ts",
+      `export const TOOL_MINIMUM_VERSION = "0.2.2-rc.5";\nexport const BRIDGE_COMMIT = "${base}";\n`,
+    );
+    NodeFS.writeFileSync(
+      npm,
+      '#!/bin/sh\nprintf \'%s\\n\' \'{"dist-tags.latest":"0.3.0-rc.4","versions":["0.2.2-rc.5","0.2.3-alpha.1","0.3.0-rc.4"]}\'\n',
+    );
+    NodeFS.writeFileSync(
+      git,
+      `#!/bin/sh\nprintf 'ref: refs/heads/main\\tHEAD\\n${base}\\tHEAD\\n'\n`,
+    );
+    NodeFS.chmodSync(npm, 0o755);
+    NodeFS.chmodSync(git, 0o755);
+    write(
+      "docs/upstreams.json",
+      JSON.stringify(
+        withFingerprint(root, {
+          sources: [
+            { type: "npm", package: "tool", basePin: "minimum", includePrerelease: true },
+            { type: "git-head", repo: "AndPuQing/dsh-acp-plus", basePin: "bridge" },
+          ],
+          pins: [
+            {
+              name: "minimum",
+              file: "src/compat.ts",
+              constant: "TOOL_MINIMUM_VERSION",
+              value: "0.2.2-rc.5",
+            },
+            {
+              name: "bridge",
+              file: "src/compat.ts",
+              constant: "BRIDGE_COMMIT",
+              value: base,
+            },
+          ],
+          latestSeen: {
+            "npm tool": "0.3.0-rc.4",
+            "head AndPuQing/dsh-acp-plus": base,
+          },
+        }),
+      ),
+    );
+    const current = cliWithPath(root, bin, "status", "--upstream", "tool");
+    expect(current.status).toBe(0);
+    expect(current.stdout).toContain(
+      "npm tool: latest 0.3.0-rc.4, 2 releases (including prereleases) after 0.2.2-rc.5, 0 after 0.3.0-rc.4 seen on 2026-12-18",
+    );
+    expect(current.stdout).toContain(
+      `head AndPuQing/dsh-acp-plus: default branch main head ${base}, matches ${base}, unchanged since ${base} seen on 2026-12-18`,
+    );
+
+    NodeFS.writeFileSync(
+      npm,
+      '#!/bin/sh\nprintf \'%s\\n\' \'{"dist-tags.latest":"0.2.1-rc.9","versions":["0.2.1-rc.9","0.2.2-rc.5"]}\'\n',
+    );
+    const downgrade = cliWithPath(root, bin, "status", "--upstream", "tool");
+    expect(downgrade.status).toBe(0);
+    expect(downgrade.stdout).toContain(
+      "npm tool: latest 0.2.1-rc.9, 0 releases (including prereleases) after 0.2.2-rc.5",
+    );
+    expect(downgrade.stdout).toContain("latest is older than the review base, not an update");
+
+    NodeFS.writeFileSync(git, "#!/bin/sh\necho fatal: offline >&2\nexit 1\n");
+    const failed = cliWithPath(root, bin, "status", "--upstream", "tool");
+    expect(failed.status).toBe(0);
+    expect(failed.stdout).toContain("head AndPuQing/dsh-acp-plus: unavailable (git -c:");
+  });
+
   it("keeps the repository record in step with the pins and data in code", () => {
     const record = parseUpstreamSources(
       NodeFS.readFileSync(NodePath.join(repoRoot, "docs/upstreams.json"), "utf8"),
@@ -391,6 +712,14 @@ describe("upstream sources", () => {
       "version:pi",
       "version:opencode",
       "version:cliproxyapi",
+      "version:dsh",
+    ]);
+    const dsh = record.upstreams.find((entry) => entry.name === "dsh");
+    if (!dsh || dsh.kind !== "version") throw new Error("expected dsh version upstream");
+    expect(dsh.reviewedThrough).toBeNull();
+    expect(dsh.sources.map((source) => `${source.type}:${reviewBase(dsh, source)}`)).toEqual([
+      "npm:0.2.2-rc.5",
+      "git-head:d595dae88948b14484c09a72eab71fcbf6fcb4e2",
     ]);
   });
 });

@@ -347,6 +347,63 @@ it.effect("reports all equally deep projects for an unregistered worktree", () =
   ),
 );
 
+it.effect("resolves external tracked folders without overriding registered projects", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "cox-thread-tracked-path-" });
+    const primary = path.join(root, "primary");
+    const external = path.join(root, "shared");
+    const cwd = path.join(external, "src");
+    const unrelated = path.join(root, "shared-copy");
+    yield* fs.makeDirectory(primary);
+    yield* fs.makeDirectory(cwd, { recursive: true });
+    yield* fs.makeDirectory(unrelated);
+    const first = {
+      id: ProjectId.make("primary-project"),
+      title: "Primary project",
+      workspaceRoot: primary,
+      trackedFolders: [{ path: external, name: "Shared" }],
+    };
+    const other = {
+      ...first,
+      id: ProjectId.make("other-project"),
+      title: "Other project",
+      workspaceRoot: unrelated,
+    };
+    const registered = {
+      id: ProjectId.make("shared-project"),
+      title: "Shared project",
+      workspaceRoot: external,
+    };
+    let projects: ReadonlyArray<typeof first | typeof registered> = [first];
+    const resolve = (identifier = ".") =>
+      resolveProject(
+        scriptedTools({ cox_project_list: [{ projects, nextCursor: null }] }).tools,
+        identifier,
+      ).pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd));
+
+    assert.equal((yield* resolve()).id, first.id);
+    assert.equal((yield* resolve(path.join(external, "src", "not-created.ts"))).id, first.id);
+    const notFound = yield* Effect.flip(resolve(unrelated));
+    assert.include(notFound.message, "No Cox project matches");
+
+    projects = [first, other];
+    const ambiguous = yield* Effect.flip(resolve());
+    assert.include(ambiguous.message, "Primary project (primary-project)");
+    assert.include(ambiguous.message, "Other project (other-project)");
+    assert.include(ambiguous.message, "Pass a project id instead.");
+
+    projects = [first, { ...other, trackedFolders: [{ path: cwd, name: "Nested" }] }];
+    assert.equal((yield* resolve()).id, other.id);
+    projects = [first, other, registered];
+    assert.equal((yield* resolve()).id, registered.id);
+  }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.provideService(HostProcess.Platform, process.platform),
+  ),
+);
+
 it.effect("show counts the replacement reply even when a withdrawn draft sorts last", () =>
   Effect.gen(function* () {
     const message = { type: "assistant_message", status: "completed", text: "" };

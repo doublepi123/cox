@@ -28,6 +28,7 @@ const API_KEY_VARIABLES: Readonly<Record<string, string>> = {
   "vercel-ai-gateway": "AI_GATEWAY_API_KEY",
   zai: "ZAI_API_KEY",
   minimax: "MINIMAX_API_KEY",
+  subq: "SUBQ_API_KEY",
 };
 
 function modelProvider(settings: OmpSettings): string | undefined {

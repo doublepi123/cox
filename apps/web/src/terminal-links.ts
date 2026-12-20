@@ -41,7 +41,7 @@ const APOSTROPHE = /(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])/u.source;
 const LINK_CHAR = /(?:[^\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}]))/u.source;
 const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
-const NODE_LOCATION = String.raw`(?:\/(?!\/)|[A-Za-z]:[\\/]|file:\/\/\/(?:[A-Za-z]:)?)[^:]+:\d+:\d+`;
+const NODE_LOCATION = String.raw`(?:(?:\/(?!\/)|[A-Za-z]:[\\/])(?:[^:]|:(?!\s|\/\/))+|file:\/\/\/(?:[A-Za-z]:)?[^:]+):\d+:\d+`;
 const NODE_FRAME_PATTERN = new RegExp(
   String.raw`^\s*at (?:[^(]+ \((${NODE_LOCATION})\)|(?:async )?(${NODE_LOCATION}))$`,
   "du",
@@ -55,17 +55,21 @@ const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d
 const SED_LOCATION = String.raw`(?<=^sed: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`;
 const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
 const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`;
-const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
+const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
 const INCLUDE_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^(?:In file included | {17})from )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
+  String.raw`(?<=^(?:In file included | {17})from )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
   "u",
 );
 const GDB_FRAME_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=\) at )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
+  String.raw`(?<=\) at )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
   "u",
 );
+const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
+  String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
+  "du",
+);
 const PSQL_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^psql:)${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
+  String.raw`(?<=^psql:)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
   "u",
 );
 const XMLLINT_LOCATION_PATTERN = new RegExp(
@@ -108,15 +112,26 @@ const FLAWFINDER_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=:  \[[0-5]\] \([a-z]+\) )`,
   "u",
 );
-const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
+const IVERILOG_LOCATION_PATTERN = new RegExp(String.raw`^${BARE_CHAR}+\.s?vh?:\d+(?=: )`, "u");
+const GRAPHVIZ_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^Error: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
+  "u",
+);
+const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
+const RAKU_FRAME_FILE_PATTERN = new RegExp(
+  String.raw`(?<=\bat )${BARE_CHAR}+\.raku(?= line \d+$)`,
+  "u",
+);
 const PHP_ERROR_PATTERN = new RegExp(
   String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in (${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
   "du",
 );
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
+const BASH_SPACED_SCRIPT_PATTERN =
+  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
 const TSC_SUMMARY_LOCATION_PATTERN =
@@ -124,8 +139,12 @@ const TSC_SUMMARY_LOCATION_PATTERN =
 const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
 const PATH_SEGMENTS = String.raw`(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|${ROUTE_GROUP})+)+`;
 const PATH_LOCATION = String.raw`(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|${D_PASCAL_SEVERITY}))`;
+const SHELL_LINK_CHAR =
+  /(?:[^\s"'`<>“”‘’«»„‟‹›|;&]|(?<=(?<!\\)\\)[|;&]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}]))/u.source;
+const ESCAPED_FIRST_SEGMENT_CHAR = String.raw`(?:${BARE_CHAR}|[#,%!^~])`;
+const ESCAPED_PATH = String.raw`(?<escaped>(?:~\/|\.{1,2}\/|\/|(?<!${ESCAPED_FIRST_SEGMENT_CHAR})${BARE_CHAR}${ESCAPED_FIRST_SEGMENT_CHAR}*\/)${SHELL_LINK_CHAR}+(?:(?<=\\) ${SHELL_LINK_CHAR}+)+|(?<!${ESCAPED_FIRST_SEGMENT_CHAR}|(?<!\\)\\ )${BARE_CHAR}${ESCAPED_FIRST_SEGMENT_CHAR}*(?:\\ ${ESCAPED_FIRST_SEGMENT_CHAR}*)+\/${SHELL_LINK_CHAR}*(?:(?<=\\) ${SHELL_LINK_CHAR}+)*)`;
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${PRETTIER_FILE}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|pot?|pyi?|rake|e?rb|[sS])):\d+: |(?<=\.(?:rake|e?rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \(|(?<=\.(?:md|markdown)):\d+(?: (?:(?:error|warning) )?MD\d+\/|: MD\d{3} )))${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+[:,])|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
+  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${PRETTIER_FILE}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|${ESCAPED_PATH}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|exs?|go|hx|java|ll?|lua|m4|ninja|pot?|pyi?|rake|e?rb|scala|t(?:exi(?:nfo)?|xi)|[sS])):\d+: |(?<=\.(?:rake|e?rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \(|(?<=\.(?:md|markdown)):\d+(?: (?:(?:error|warning) )?MD\d+\/|: MD\d{3} )))${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+[:,])|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
   "gu",
 );
 const QUOTED_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._ ,&!-]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])|${JOINER})`;
@@ -140,12 +159,14 @@ const LATIN_WORD_CHARACTER_PATTERN = /^[\p{Script=Latin}\p{N}]$/u;
 const STRING_PREFIX_PATTERN = /(?<![\p{L}\p{N}_])[bfru]{1,2}$/iu;
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
+const LINE_AND_COLUMN_END_PATTERN = /(?::\d+){2}$/u;
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:[,:] ?(\d+))?\)$/u;
 const CONTEXT_LINE_POSITION_PATTERN = /^(.*?\.[\p{L}\p{N}_]+)-(\d+)-/u;
 const SPAN_POSITION_PATTERN = /(?<![\\/]):\((\d+),(\d+)\)-\(\d+,\d+\)$/u;
 const SPAN_AFTER_PATH_PATTERN = /^:\((\d+),\d+\)-\(\d+,\d+\)/u;
 const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
+const KSH_POSITION_PATTERN = /(?<=\.\p{L}[\p{L}\p{N}]*)\[(\d+)\]$/u;
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 const LINE_AFTER_QUOTE_PATTERN = /^(?:",? line |' line: |': line )(\d+)\b/u;
@@ -158,7 +179,16 @@ const DASH_SCRIPT_NAME_PATTERN = new RegExp(
 );
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
 const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
-const BABEL_PREFIX_BEFORE_PATH_PATTERN = /(?:SyntaxError:|\[plugin:[\w:-]+\]) $/u;
+const BABEL_PLUGIN_NAME_PATTERN = /^[\w:-]+$/u;
+function isBabelPrefix(before: string): boolean {
+  if (before.endsWith("SyntaxError: ")) return true;
+  if (!before.endsWith("] ")) return false;
+  const open = before.lastIndexOf("[plugin:", before.length - 2);
+  if (open === -1) return false;
+  const name = before.slice(open + "[plugin:".length, before.length - 2);
+  return name.length > 0 && BABEL_PLUGIN_NAME_PATTERN.test(name);
+}
+const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
 const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
 const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
 const ROLLUP_POSITION_AFTER_PATH_PATTERN = /^ \((\d+):\d+\)(?=: |\s*$)/u;
@@ -213,17 +243,56 @@ function trimClosingDelimiters(rawValue: string, punctuation: RegExp, emphasis: 
 }
 
 function openingEmphasisBefore(line: string, start: number): string {
-  const text = line.slice(0, start).replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
-  if (text.includes("`") && line.indexOf("`", start) !== -1) return "";
-  const open: string[] = [];
+  const { backticks, runs } = emphasisRunsOf(line);
+  const backticksBefore = countBelow(backticks, start, (index) => index);
+  if (backticksBefore % 2 === 1 && backticksBefore < backticks.length) return "";
+  const complete = countBelow(runs, start, (run) => run.end);
+  const open = complete > 0 ? runs[complete - 1]!.open : undefined;
+  const cut = runs[complete];
+  if (cut === undefined || cut.index >= start || cut.opensAfterSpace) return open?.value ?? "";
+  return open?.value === "*".repeat(start - cut.index)
+    ? (open.parent?.value ?? "")
+    : (open?.value ?? "");
+}
+
+type OpenEmphasis = { value: string; parent: OpenEmphasis | undefined };
+type EmphasisRun = {
+  index: number;
+  end: number;
+  opensAfterSpace: boolean;
+  open: OpenEmphasis | undefined;
+};
+
+let emphasisRunsCache: { line: string; backticks: number[]; runs: EmphasisRun[] } | undefined;
+
+function emphasisRunsOf(line: string) {
+  if (emphasisRunsCache?.line === line) return emphasisRunsCache;
+  const text = line.replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
+  const backticks = Array.from(line.matchAll(/`/gu), (match) => match.index);
+  const runs: EmphasisRun[] = [];
+  let open: OpenEmphasis | undefined;
   for (const run of text.matchAll(/\*+/gu)) {
-    const before = text.charAt(run.index - 1);
-    const after = text.charAt(run.index + run[0].length);
-    if (/^[\s([{]?$/u.test(before)) {
-      if (after !== "" && !/\s/u.test(after)) open.push(run[0]);
-    } else if (open.at(-1) === run[0]) open.pop();
+    const end = run.index + run[0].length;
+    const opensAfterSpace = /^[\s([{]?$/u.test(text.charAt(run.index - 1));
+    if (opensAfterSpace) {
+      const after = text.charAt(end);
+      if (after !== "" && !/\s/u.test(after)) open = { value: run[0], parent: open };
+    } else if (open?.value === run[0]) open = open.parent;
+    runs.push({ index: run.index, end, opensAfterSpace, open });
   }
-  return open.at(-1) ?? "";
+  emphasisRunsCache = { line, backticks, runs };
+  return emphasisRunsCache;
+}
+
+function countBelow<T>(items: T[], limit: number, offset: (item: T) => number): number {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (offset(items[middle]!) < limit) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 function toPosition(_: string, row: string, column?: string): string {
@@ -274,28 +343,43 @@ function* quotedPathCandidates(line: string): Generator<LinkCandidate> {
   }
 }
 
-// Blanks the `](` that ends a Markdown label so a URL in the label stops there. Same length, so
 // match offsets still index `line`; a `[` inside a URL (`?q[0]=1`) does not open a label.
 function separateMarkdownLinkDestinations(line: string): string {
   if (!line.includes("](")) return line;
   const labelOpeners: boolean[] = [];
   let inUrl = false;
-  return line.replace(
-    /\\[\\[\]]|\[|\]\(?|(?:https?|file):\/\/|[\s"'`<>“”‘«»„‟‹›]+|(?<![\p{L}\p{N}])’|’(?![\p{L}\p{N}])/giu,
-    (token) => {
-      if (token === "[") {
-        labelOpeners.push(!inUrl);
-      } else if (token.startsWith("]")) {
-        if (labelOpeners.pop() && token === "](") {
-          inUrl = false;
-          return "  ";
-        }
-      } else if (!token.startsWith("\\")) {
-        inUrl = token.includes("://");
-      }
+  let depth = 0;
+  let inAngle = false;
+  const tokens = /\\[\\[\]<>]|\[|\](?:\([^\S\n]*<?)?|[()]|(?:https?|file):\/\/|[\s"'`<>]+/giu;
+  return line.replace(tokens, (token) => {
+    if (inAngle) {
+      if (!token.startsWith("\\") && token.includes(">")) inAngle = false;
       return token;
-    },
-  );
+    }
+    if (token === "[") {
+      labelOpeners.push(!inUrl);
+    } else if (token.startsWith("]")) {
+      const opensDestination = token.startsWith("](");
+      if (labelOpeners.pop() && opensDestination) {
+        inUrl = false;
+        depth = 1;
+        inAngle = token.endsWith("<");
+        return `  ${token.slice(2)}`;
+      }
+      if (opensDestination && depth > 0) depth += 1;
+    } else if (token === "(" || token === ")") {
+      if (depth > 0) {
+        depth += token === "(" ? 1 : -1;
+        if (depth === 0) {
+          inUrl = false;
+          return " ";
+        }
+      }
+    } else if (!token.startsWith("\\")) {
+      inUrl = token.includes("://");
+    }
+    return token;
+  });
 }
 
 function toContextLineLocation(text: string): string {
@@ -318,6 +402,17 @@ function collectMatches(
   continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
+  const accepted = [...existing].sort((a, b) => a.start - b.start);
+  const firstOverlapping = (candidate: { start: number; end: number }): number => {
+    let low = 0;
+    let high = accepted.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (accepted[middle]!.end > candidate.start) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
 
   for (const rawMatch of candidates) {
     const quotedPath = rawMatch.groups?.path;
@@ -350,59 +445,70 @@ function collectMatches(
       (kind === "path" && quotedPath === undefined
         ? FILE_BEFORE_DASH_PATTERN.exec(trimmed)?.[1]
         : undefined) ??
-      (cut !== undefined && !POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length))
+      (cut !== undefined &&
+      (!POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length)) ||
+        LINE_AND_COLUMN_END_PATTERN.test(cut))
         ? cut
         : undefined);
+    const text =
+      kind === "path" && /^:\s+(?:error|warning) TS\d+:/u.test(line.slice(start + trimmed.length))
+        ? trimmed.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
+        : trimmed;
     const located =
       kind === "path" && quotedPath === undefined
         ? toContextLineLocation(
-            trimmed
+            text
               .replace(SPAN_POSITION_PATTERN, ":$1:$2")
               .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
-              .replace(BRACKETED_POSITION_PATTERN, toPosition),
+              .replace(BRACKETED_POSITION_PATTERN, toPosition)
+              .replace(KSH_POSITION_PATTERN, ":$1"),
           ).replace(LINE_WORD_PATTERN, (word) => {
             const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
             return row ? `:${row[1]}` : word;
           })
-        : trimmed;
+        : text;
     const frame =
       kind === "path" && quotedPath === undefined
-        ? POSITION_BEFORE_FUNCTION_PATTERN.exec(trimmed)?.[0]
+        ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
         : undefined;
     const name =
       kind === "path" && quotedPath === undefined
-        ? NAME_BEFORE_TEXT_PATTERN.exec(trimmed)?.[0]
+        ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
         : undefined;
     const afterPath = line.slice(start + trimmed.length);
-    const diagnosticRow =
-      kind === "path" && located === trimmed && splitFilePathPosition(trimmed).line === undefined
-        ? (quotedPath === undefined
-            ? (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
+    const before = line.slice(0, start);
+    const lineAfterPath =
+      kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
+        ? (quotedPath !== undefined
+            ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
+            : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
-              (!continues && BABEL_PREFIX_BEFORE_PATH_PATTERN.test(line.slice(0, start))
+              (!continues && isBabelPrefix(before)
                 ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
-              (!continues && /^\[error\] $/u.test(line.slice(0, start))
+              (!continues && /^\[error\] $/u.test(before)
                 ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
-              (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
+              (!continues && before === "Error: "
+                ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(afterPath)
+                : null) ??
+              (!continues && /^(?:ERROR|WARNING) in $/u.test(before)
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
               (continues ? null : ROLLUP_POSITION_AFTER_PATH_PATTERN.exec(afterPath)) ??
               SPAN_AFTER_PATH_PATTERN.exec(afterPath) ??
               POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
-            : LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
           )?.[1]
         : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
-      text: diagnosticRow === undefined ? trimmed : `${trimmed}:${diagnosticRow}`,
+      text: lineAfterPath === undefined ? text : `${text}:${lineAfterPath}`,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),
       ...(fallback !== undefined
         ? { fallback: { text: fallback, end: start + fallback.length } }
-        : located !== trimmed
+        : located !== text
           ? { fallback: { text: located, end: start + trimmed.length } }
           : frame !== undefined
             ? {
@@ -416,10 +522,26 @@ function collectMatches(
               : {}),
     };
 
-    const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));
+    if (rawMatch.groups?.escaped) {
+      candidate.text = candidate.text.replaceAll("\\ ", " ");
+      if (candidate.fallback)
+        candidate.fallback.text = candidate.fallback.text.replaceAll("\\ ", " ");
+    }
+
+    const from = firstOverlapping(candidate);
+    let collides = false;
+    for (let index = from; index < accepted.length; index += 1) {
+      const other = accepted[index]!;
+      if (other.start >= candidate.end) break;
+      if (overlaps(candidate, other)) {
+        collides = true;
+        break;
+      }
+    }
     if (collides) continue;
 
     matches.push(candidate);
+    accepted.splice(from, 0, candidate);
   }
 
   return matches;
@@ -467,12 +589,29 @@ export function extractTerminalLinks(
   folder?: string,
   continues = false,
 ): TerminalLinkMatch[] {
+  if (!/[.:/\\(]/u.test(line) && !(folder && /\s/u.test(folder))) return [];
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
   const location = frame?.[1] ?? frame?.[2];
-  if (location && !line.startsWith("file:", location[0])) {
-    const [start, end] = location;
-    return [{ kind: "path", text: line.slice(start, end), start, end }];
+  if (!location || line.startsWith("file:", location[0])) {
+    return extractUnframedLinks(line, folder, continues, location);
   }
+  const [start, end] = location;
+  const whole: TerminalLinkMatch = { kind: "path", text: line.slice(start, end), start, end };
+  if (whole.text.replace(/^[A-Za-z]:/u, "").split(":").length === 3) return [whole];
+  const unframed = extractUnframedLinks(line, folder, continues);
+  const inner = unframed.filter((match) => match.kind === "path" && overlaps(match, whole));
+  return [
+    { ...whole, ...(inner.length > 0 ? { inner } : {}) },
+    ...unframed.filter((match) => !overlaps(match, whole)),
+  ].toSorted((a, b) => a.start - b.start);
+}
+
+function extractUnframedLinks(
+  line: string,
+  folder: string | undefined,
+  continues: boolean,
+  location?: [number, number],
+): TerminalLinkMatch[] {
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
@@ -518,6 +657,7 @@ export function extractTerminalLinks(
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
+    BASH_SPACED_SCRIPT_PATTERN.exec(line) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
@@ -538,12 +678,17 @@ export function extractTerminalLinks(
   const goConfigFile = GO_CONFIG_LOCATION_PATTERN.exec(separatedLine);
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const rakuFile = continues ? null : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
   const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
   const phpFile = phpError?.indices?.[1]
     ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
     : null;
   const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
   const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const valgrindFrame = continues ? null : VALGRIND_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const valgrindFrameFile = valgrindFrame?.indices?.[1]
+    ? { 0: valgrindFrame[1] ?? "", index: valgrindFrame.indices[1][0] }
+    : null;
   const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
@@ -555,6 +700,8 @@ export function extractTerminalLinks(
   const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
   const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
   const flawfinderFile = FLAWFINDER_LOCATION_PATTERN.exec(separatedLine);
+  const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
+  const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -562,9 +709,11 @@ export function extractTerminalLinks(
       ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
+      ...(rakuFile ? [rakuFile] : []),
       ...(phpFile ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
+      ...(valgrindFrameFile ? [valgrindFrameFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
       ...(hadolintFile ? [hadolintFile] : []),
@@ -576,6 +725,8 @@ export function extractTerminalLinks(
       ...(docutilsFile ? [docutilsFile] : []),
       ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...(flawfinderFile ? [flawfinderFile] : []),
+      ...(iverilogFile ? [iverilogFile] : []),
+      ...(graphvizFile ? [graphvizFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],

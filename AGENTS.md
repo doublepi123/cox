@@ -31,6 +31,6 @@ Cox is a Web UI and desktop client for coding agents, derived from T3 Code.
 - `pnpm build` builds the browser and local server.
 - `pnpm start` serves the built browser from the local server.
 - Keep development data isolated and do not seed from another application's database.
-- Port upstream T3 changes and follow OMO Native, Oh My Pi, Pi, OpenCode and CLIProxyAPI releases by following `docs/upstream-porting-runbook.md`; `docs/upstreams.json` records each upstream, and pin or copied-data changes must update it.
+- Port upstream T3 changes and follow OMO Native, Oh My Pi, Pi, OpenCode, CLIProxyAPI and DSH (DeepSeek Harness) releases by following `docs/upstream-porting-runbook.md`; `docs/upstreams.json` records each upstream, and pin or copied-data changes must update it.
 
 The MIT license and upstream attribution must remain intact.

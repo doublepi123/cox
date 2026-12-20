@@ -52,6 +52,20 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
     }),
   );
 
+const isLsofProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
+  input.command === "/bin/sh" && input.args[2] === "lsof";
+
+const lsofNotInstalled = Effect.succeed<ProcessRunner.ProcessRunOutput>({
+  stdout: "",
+  stderr: "sh: exec: lsof: not found\n",
+  code: ChildProcessSpawner.ExitCode(127),
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
+
 const layerNoProc = FileSystem.layerNoop({});
 const testPortScannerLayer = PortScanner.layer.pipe(
   Layer.provide(
@@ -649,9 +663,9 @@ effectIt.effect.each([
                 : missing.readLink(path),
         }),
         Layer.succeed(ProcessRunner.ProcessRunner, {
-          run: (input) => {
+          run: () => {
             lsofSpawns += 1;
-            if (mode === "fd-budget-no-lsof") return processProbeFailure(input);
+            if (mode === "fd-budget-no-lsof") return lsofNotInstalled;
             return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
           },
         }),
@@ -829,8 +843,8 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
-      input.command === "lsof"
-        ? processProbeFailure(input)
+      isLsofProbe(input)
+        ? lsofNotInstalled
         : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
     FileSystem.layerNoop({
@@ -960,7 +974,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) =>
               Effect.succeed(
                 processOutput(
-                  input.command === "lsof"
+                  isLsofProbe(input)
                     ? `p4242\ncnode\nn127.0.0.1:${appPort}\np6000\ncchrome\nn127.0.0.1:${devToolsPort}\n`
                     : input.args.includes("-E")
                       ? `  4242 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
@@ -1016,7 +1030,7 @@ effectIt.effect(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) =>
-              input.command === "lsof"
+              isLsofProbe(input)
                 ? Effect.succeed(processOutput(lsofStdout))
                 : Effect.succeed(
                     processOutput(
@@ -1074,7 +1088,7 @@ effectIt.effect.each(["arguments", "environment"] as const)(
           layerNoProc,
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
               }
               if (input.args[0] === "-A") {
@@ -1142,7 +1156,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 lsofCalls += 1;
                 exitDuringLsof?.();
                 return lsofFails
@@ -1282,7 +1296,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) =>
               Effect.succeed(
                 processOutput(
-                  input.command === "lsof"
+                  isLsofProbe(input)
                     ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
                         "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
                     : input.args.includes("-E")
@@ -1369,7 +1383,7 @@ effectIt.effect.each(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(
                   processOutput(
                     listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),

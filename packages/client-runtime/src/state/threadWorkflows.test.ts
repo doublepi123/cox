@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
 import {
+  canForkFromRun,
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
@@ -460,6 +461,20 @@ describe("thread workflows", () => {
       }),
     ).toBe(false);
   });
+
+  it.each(["waiting", "completed", "interrupted", "failed", "cancelled"] as const)(
+    "allows forking from a %s run",
+    (status) => {
+      expect(canForkFromRun({ status })).toBe(true);
+    },
+  );
+
+  it.each(["preparing", "starting", "running", "rolled_back"] as const)(
+    "does not fork from a %s run",
+    (status) => {
+      expect(canForkFromRun({ status })).toBe(false);
+    },
+  );
 
   it("merges the newest provider-finished run while checkpoint capture is pending", () => {
     const projection = {

@@ -73,6 +73,7 @@ export function useComposerMenuItems({
   computerTaskAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  forkAvailable,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
   selectedProvider,
@@ -93,6 +94,7 @@ export function useComposerMenuItems({
   readonly computerTaskAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly forkAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -275,6 +277,17 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        ...(forkAvailable
+          ? ([
+              {
+                id: "slash:fork",
+                type: "slash-command",
+                command: "fork",
+                label: "/fork",
+                description: translateCurrent("Fork from the last response"),
+              },
+            ] as const)
+          : []),
         ...(freshSessionAvailable
           ? ([
               {
@@ -321,6 +334,7 @@ export function useComposerMenuItems({
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
+          item.command.name !== "fork" &&
           (item.command.name !== "clear" || !freshSessionAvailable) &&
           (item.command.name !== "computer" || !sideChatAvailable || !computerTaskAvailable),
       );

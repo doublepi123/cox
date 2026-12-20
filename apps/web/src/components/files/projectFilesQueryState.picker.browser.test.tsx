@@ -109,13 +109,11 @@ describe("project file picker search", () => {
     await expect.element(screen.getByText("appview:src/appView.tsx")).toBeInTheDocument();
   });
 
-  it("opens the highlighted row on Enter after a refined query changes the rows", async () => {
+  it("ignores stale Enter/click while a narrower search loads and opens the highlighted result once it arrives", async () => {
     const registry = resetSearches();
     const allEntries = fileResults("src/alpha.ts", "src/beta.ts", "src/gamma.ts").entries;
-    const narrowedEntries = fileResults("src/alpha.ts", "src/delta.ts").entries;
     searches.results.set("", searchResult(allEntries, "", false));
     searches.results.set("d", searchResult(allEntries, "", true));
-    searches.results.set("de", searchResult(narrowedEntries, "d", true));
     searches.results.set(
       "delta",
       searchResult(fileResults("src/delta.ts").entries, "delta", false),
@@ -131,25 +129,32 @@ describe("project file picker search", () => {
       .spyOn(useRightPanelStore.getState(), "openFile")
       .mockImplementation(() => {});
 
-    await expect.element(screen.getByRole("option", { name: /beta\.ts/ })).toBeVisible();
+    await expect
+      .element(screen.getByRole("option", { name: /alpha\.ts/ }))
+      .toHaveAttribute("data-active", "true");
     const search = screen.getByPlaceholder("Search files…");
     await userEvent.type(search, "d");
-    await userEvent.keyboard("{ArrowDown}");
-    await expect.element(screen.getByRole("option", { name: /beta\.ts/ })).toBeVisible();
+    await expect.poll(() => searches.requested).toContain("d");
+    await expect
+      .element(screen.getByRole("option", { name: /alpha\.ts/ }))
+      .toHaveAttribute("data-active", "true");
+
+    await userEvent.type(search, "e");
+    await vi.waitFor(() => expect(searches.requested).toContain("de"));
 
     await userEvent.keyboard("{Enter}");
+    await screen.getByRole("option", { name: /alpha\.ts/ }).click();
     expect(openFile).not.toHaveBeenCalled();
     expect(setOpen).not.toHaveBeenCalled();
 
-    await userEvent.type(search, "e");
-    await userEvent.keyboard("{ArrowDown}");
     await userEvent.type(search, "lta");
+    await userEvent.keyboard("{ArrowDown}");
     await expect
       .element(screen.getByRole("option", { name: /delta\.ts/ }))
       .toHaveAttribute("data-active", "true");
 
     await userEvent.keyboard("{Enter}");
-    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(activeThreadRef, "src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
   });
 

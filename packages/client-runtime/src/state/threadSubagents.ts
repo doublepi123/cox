@@ -45,6 +45,25 @@ function orderKey(subagent: Subagent): number {
   return DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
 }
 
+function deduplicateSubagentsByThread(subagents: ReadonlyArray<Subagent>): ReadonlyArray<Subagent> {
+  const latestByChildThread = selectLatestSubagentsByChildThread(subagents);
+  const latestByRemoteKey = new Map<string, Subagent>();
+  const threadless: Subagent[] = [];
+  for (const subagent of subagents) {
+    if (subagent.childThreadId !== null) continue;
+    if (subagent.remoteChild !== undefined) {
+      const key = `${subagent.remoteChild.environmentId}:${subagent.remoteChild.threadId}`;
+      const existing = latestByRemoteKey.get(key);
+      if (existing === undefined || isPreferredRemoteSubagent(subagent, existing)) {
+        latestByRemoteKey.set(key, subagent);
+      }
+      continue;
+    }
+    threadless.push(subagent);
+  }
+  return [...latestByChildThread.values(), ...latestByRemoteKey.values(), ...threadless];
+}
+
 export function deriveThreadTurnSubagents(
   projection: Pick<Projection, "runs" | "subagents">,
 ): ThreadTurnSubagents | null {
@@ -81,11 +100,13 @@ export function deriveThreadTurnSubagents(
   const runId =
     activeRun?.id ?? (latestStartedRunHasAgents ? latestStartedRun.id : latestUpdated.runId);
   const subagents = copySorted(
-    eligible.filter(
-      (subagent) =>
-        subagent.runId === runId ||
-        isActiveSubagentStatus(subagent.status) ||
-        subagent.workflow !== undefined,
+    deduplicateSubagentsByThread(
+      eligible.filter(
+        (subagent) =>
+          subagent.runId === runId ||
+          isActiveSubagentStatus(subagent.status) ||
+          subagent.workflow !== undefined,
+      ),
     ),
     (left, right) => orderKey(left) - orderKey(right) || left.id.localeCompare(right.id),
   );
@@ -452,11 +473,42 @@ export function filterNonRolledBackSubagentShells(
   });
 }
 
+export function hasSettledDelegatedChild(
+  projection: Pick<Projection, "runs" | "subagents"> | null | undefined,
+): boolean {
+  return partitionProjectionSubagents(projection).eligible.some(
+    (subagent) =>
+      subagent.childThreadId !== null &&
+      !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status)),
+  );
+}
+
+export function settledGoneChildThreadIds(input: {
+  readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
+  readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly childShellsComplete?: boolean | undefined;
+}): ReadonlySet<ThreadId> {
+  if (input.childShellsComplete !== true) return new Set();
+  const { eligible } = partitionProjectionSubagents(input.projection);
+  const shellIds = new Set(input.shells.map((shell) => shell.id));
+  const gone = new Set<ThreadId>();
+  for (const [childThreadId, subagent] of selectLatestSubagentsByChildThread(eligible)) {
+    if (
+      !shellIds.has(childThreadId) &&
+      !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
+    ) {
+      gone.add(childThreadId);
+    }
+  }
+  return gone;
+}
+
 /** Lightweight check for whether a thread has any non-rolled-back subagents across all turns. */
 export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly childShellsComplete?: boolean | undefined;
 }): boolean {
   const projection = input.projection;
   let rolledBackRunIds: Set<RunId> | null = null;
@@ -467,14 +519,18 @@ export function hasAnyThreadSubagents(input: {
         rolledBackRunIds.add(run.id);
       }
     }
+    let shellIds: Set<ThreadId> | null = null;
     for (const subagent of projection.subagents) {
+      if (subagent.runId !== null && rolledBackRunIds?.has(subagent.runId) === true) continue;
       if (
-        subagent.runId === null ||
-        rolledBackRunIds === null ||
-        !rolledBackRunIds.has(subagent.runId)
+        input.childShellsComplete === true &&
+        subagent.childThreadId !== null &&
+        !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
       ) {
-        return true;
+        shellIds ??= new Set(input.shells.map((shell) => shell.id));
+        if (!shellIds.has(subagent.childThreadId)) continue;
       }
+      return true;
     }
   }
   if (input.shells.length === 0) return false;
@@ -504,9 +560,17 @@ export function deriveThreadSubagentsOverview(input: {
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
+  readonly childShellsComplete?: boolean | undefined;
 }): ThreadSubagentsOverview {
-  const isHidden = (threadId: ThreadId) => input.isThreadHidden?.(threadId) === true;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
+  const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
+  const goneChildThreadIds = settledGoneChildThreadIds({
+    projection: input.projection,
+    shells: input.shells,
+    childShellsComplete: input.childShellsComplete,
+  });
+  const isHidden = (threadId: ThreadId) =>
+    goneChildThreadIds.has(threadId) || input.isThreadHidden?.(threadId) === true;
 
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const childSubagentsByParentId = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
@@ -527,7 +591,6 @@ export function deriveThreadSubagentsOverview(input: {
     else childSubagentsByParentId.set(parentId, [shell]);
   }
 
-  const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
   const latestByRemoteKey = new Map<string, Subagent>();
   const threadlessNative: Subagent[] = [];
   for (const subagent of eligible) {

@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup } from "~/components/ui/radio-group";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
@@ -1738,26 +1739,34 @@ function CheckoutGitActionsControl({
                 {changesBaseLabel}
               </SharedTooltipTrigger>
             ) : null}
-            <span className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
-              <span
-                className={
-                  changesTotals.insertions
-                    ? "text-diff-addition-foreground"
-                    : "text-muted-foreground"
-                }
-              >
-                +{formatDiffTotal(changesTotals.insertions)}
+            {resolvedChangesTotals ? (
+              <span className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
+                <span
+                  className={
+                    changesTotals.insertions
+                      ? "text-diff-addition-foreground"
+                      : "text-muted-foreground"
+                  }
+                >
+                  +{formatDiffTotal(changesTotals.insertions)}
+                </span>
+                <span
+                  className={
+                    changesTotals.deletions
+                      ? "text-diff-deletion-foreground"
+                      : "text-muted-foreground"
+                  }
+                >
+                  -{formatDiffTotal(changesTotals.deletions)}
+                </span>
               </span>
-              <span
-                className={
-                  changesTotals.deletions
-                    ? "text-diff-deletion-foreground"
-                    : "text-muted-foreground"
-                }
-              >
-                -{formatDiffTotal(changesTotals.deletions)}
+            ) : gitStatusError ? null : (
+              <span className="ml-auto flex shrink-0 items-center gap-2 self-center ps-2">
+                <Skeleton shape="pill" width={20} height={12} />
+                <Skeleton shape="pill" width={20} height={12} />
+                <span className="sr-only">{t("Loading totals")}</span>
               </span>
-            </span>
+            )}
           </span>
         </ThreadDetailsControl>
       ) : null}

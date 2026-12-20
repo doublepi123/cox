@@ -16,6 +16,7 @@ function bannerItem(resetAt: Date, timestampFormat: TimestampFormat = "24-hour")
     runId: RunId.make("run-1"),
     errorCode: null,
     resetAt: resetAt.toISOString(),
+    isRetry: false,
     stoppedAt: stoppedAt.toISOString(),
     settled: false,
     requestPending: false,
@@ -32,6 +33,7 @@ describe("usageLimitRecoveryBannerItem", () => {
       runId: RunId.make("run-limit"),
       errorCode,
       resetAt,
+      isRetry: false,
       stoppedAt: stoppedAt.toISOString(),
       settled: false,
       requestPending: false,
@@ -127,6 +129,7 @@ describe("usageLimitRecoveryBannerItem", () => {
         settled: false,
         requestPending: false,
         snoozedUntil: snoozedUntil.toISOString(),
+        isRetry: false,
         recovery: {
           runId,
           resetAt: resetAt.toISOString(),
@@ -147,5 +150,26 @@ describe("usageLimitRecoveryBannerItem", () => {
         .mockReturnValue(new Date(2026, 9, 20, 16, 5).getTime());
       expect(makeScheduled().description).toBe("Reset 15:00");
     }
+  });
+
+  it("waits to retry once a refused continuation's armed retry has passed", () => {
+    const resetAt = new Date(2026, 9, 20, 15, 0);
+    const item = usageLimitRecoveryBannerItem(
+      {
+        runId: RunId.make("run-1"),
+        errorCode: null,
+        resetAt: resetAt.toISOString(),
+        isRetry: true,
+        stoppedAt: stoppedAt.toISOString(),
+        settled: false,
+        requestPending: false,
+        snoozedUntil: null,
+        recovery: null,
+        timestampFormat: "24-hour",
+        onChange: async () => {},
+      },
+      true,
+    );
+    expect(item.description).toBe("Waiting to retry");
   });
 });

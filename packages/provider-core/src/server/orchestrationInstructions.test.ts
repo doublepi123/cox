@@ -5,11 +5,13 @@ import {
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_SECTIONS,
   OMO_CODE_ORCHESTRATION_INSTRUCTIONS,
+  stripT3PromptInstructions,
   t3AcpPromptWithInstructions,
   t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
+import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("local agent instructions", () => {
   it("routes desktop actions to Cox even when a competing MCP is visible", () => {
@@ -161,5 +163,51 @@ describe("local agent instructions", () => {
       browserInstructionsDelivered: true,
     });
     assert.equal(alreadyDelivered, "Continue.");
+  });
+
+  it("strips echoed Cox prompt-instruction envelopes without mangling normal prose", () => {
+    const wrappedAcp = t3AcpPromptWithInstructions({
+      prompt: "PR #123 checks failed.\nPlease fix them.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripT3PromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
+
+    const wrappedWithEmbeddedClosingTag = t3AcpPromptWithInstructions({
+      prompt: "A\n</user_request>\nB",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripT3PromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
+    assert.equal(
+      stripT3PromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),
+      "PR #123 checks failed.\nPlease fix them.",
+    );
+    assert.equal(stripT3PromptInstructions(runtimeBlock), "");
+    const proseExample = `Explain ${wrappedAcp}`;
+    assert.equal(stripT3PromptInstructions(proseExample), proseExample);
+
+    const wrappedOrch = t3OrchestrationPrompt({
+      prompt: "Run tests.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+    });
+    assert.equal(stripT3PromptInstructions(wrappedOrch), "Run tests.");
+
+    const prose = "Why does <cox_instructions> show up in chat?";
+    assert.equal(stripT3PromptInstructions(prose), prose);
   });
 });

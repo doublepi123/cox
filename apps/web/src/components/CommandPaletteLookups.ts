@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   type ClientSettings,
   type EnvironmentId,
@@ -6,9 +7,13 @@ import {
 
 import { useTranslation } from "../i18n";
 import { useClientSettings } from "../hooks/useSettings";
-import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  getProjectOrderKey,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { projectIconFallbacksByKeyAtom } from "../state/projects";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
@@ -41,10 +46,12 @@ export function useEnvironmentLookups() {
 
 export function useProjectLookups() {
   const projects = useProjects();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const projectIconFallbacksByKey = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings));
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
   );
-  return { projectByKey };
+  return { projectByKey, projectIconFallbacksByKey };
 }
 
 export const selectCommandPaletteClientSettings = (settings: ClientSettings) => ({

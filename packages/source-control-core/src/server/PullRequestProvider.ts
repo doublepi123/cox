@@ -224,6 +224,22 @@ export interface ProviderCheckRerun {
   readonly detail: string | null;
 }
 
+const LOG_TAIL_MAX_CHARS = 32_000;
+
+export function tailLogLines(
+  text: string,
+  lines: number,
+): { readonly log: string; readonly truncated: boolean } {
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  const window = lines > 0 && Number.isInteger(lines) ? body.slice(-LOG_TAIL_MAX_CHARS - 1) : body;
+  const all = window.split("\n");
+  const log = all.slice(-lines).join("\n");
+  if (log.length <= LOG_TAIL_MAX_CHARS) return { log, truncated: all.length > lines };
+  const start = log.length - LOG_TAIL_MAX_CHARS;
+  const splitsPair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(log.slice(start - 1, start + 1));
+  return { log: log.slice(splitsPair ? start + 1 : start), truncated: true };
+}
+
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;

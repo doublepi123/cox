@@ -598,3 +598,45 @@ it("keeps pending requests through streamed text and follows an edit to the pend
   ]);
   registry.dispose();
 });
+
+it("offers /fork from the latest completed response only while its run can be forked", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const runId = RunId.make("run-1");
+  const completed = {
+    ...assistant,
+    runId,
+    status: "completed" as const,
+    streaming: false,
+  };
+  const run = (status: string) => ({ id: runId, status }) as never;
+  const stateAtom = Atom.make(
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some<OrchestrationV2ThreadProjection>({
+        ...withItem(completed),
+        runs: [run("completed")],
+      }),
+    }),
+  );
+  const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+  const targetAtom = details.latestForkTargetAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(targetAtom);
+  expect(registry.get(targetAtom)).toEqual({
+    sourceThreadId: v2ThreadId,
+    runId,
+  });
+
+  registry.set(
+    stateAtom,
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some<OrchestrationV2ThreadProjection>({
+        ...withItem(completed),
+        runs: [run("running")],
+      }),
+    }),
+  );
+  expect(registry.get(targetAtom)).toBeNull();
+  registry.dispose();
+});

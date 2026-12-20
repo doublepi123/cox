@@ -28,6 +28,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
+  backgroundCompactionTokenCounts,
   invalidatesBackgroundCompaction,
   providerThreadUsageByRun,
   shouldPrepareBackgroundCompaction,
@@ -297,6 +298,10 @@ describe("backgroundCompactionApplyReason", () => {
         usageByRun: [usage(60_000, 2)],
       });
     expect(reason(8_000)).toBe("compaction_command");
+    expect(backgroundCompactionTokenCounts(compaction, usage(60_000, 2))).toEqual({
+      beforeTokenCount: 60_000,
+      afterTokenCount: 23_000,
+    });
     expect(reason(55_000)).toBe("does_not_fit");
     expect(reason(8_000, 1_000)).toBe("does_not_fit");
   });

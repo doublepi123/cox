@@ -7,9 +7,9 @@ Check it with `node scripts/upstream-port.ts verify`.
 
 Cursor SDK 1.4.2 and the November Cursor adapter pass: [docs/upstream-ports-cursor-2026-11.md](docs/upstream-ports-cursor-2026-11.md).
 
-Latest audit: [December 18](docs/upstream-audit-2026-12-18/README.md), reviewing all
-227 commits `f79f8748a361..6c90181c7144`, with four deferred items open (including
-the carried `#56301`).
+Latest audit: [December 19](docs/upstream-audit-2026-12-19/README.md), reviewing all
+425 commits `6c90181c7144..db9d1e794206`, with 7 deferred items open (three range
+blockers and the four carried items `#56301`, `#57906`, `#58912` and `#59065`).
 
 December audits: [12-03](docs/upstream-audit-2026-12-03/README.md),
 [12-04](docs/upstream-audit-2026-12-04/README.md),

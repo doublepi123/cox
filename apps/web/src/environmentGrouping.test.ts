@@ -9,6 +9,8 @@ import {
   buildPhysicalToLogicalProjectKeyMap,
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
+  filterSidebarProjectScopeKeysByEnvironment,
+  resolveSidebarProjectScope,
   resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
 } from "./sidebarProjectGrouping";
@@ -84,6 +86,51 @@ describe("environment grouping", () => {
         projectId: remote.id,
       }),
     ).toBe(settingsGroups[1]?.projectKey);
+  });
+
+  it("keeps the project when switching hosts through an empty selection", () => {
+    const input = {
+      projects: [
+        makeProject({ repositoryIdentity }),
+        makeProject({ environmentId: remoteEnvironmentId, repositoryIdentity }),
+      ],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    };
+    const environmentIds = [primaryEnvironmentId, remoteEnvironmentId];
+    const groups = buildSidebarProjectSnapshots({
+      ...input,
+      excludedEnvironmentIds: new Set([remoteEnvironmentId]),
+    });
+    const keys = [groups[0]!.projectKey];
+    const change = { groups, keys, environmentIds, settings: defaultGroupingSettings };
+    expect(
+      filterSidebarProjectScopeKeysByEnvironment({
+        ...change,
+        excludedEnvironmentIds: new Set([primaryEnvironmentId]),
+      }),
+    ).toEqual([]);
+    const empty = new Set(environmentIds);
+    const saved = filterSidebarProjectScopeKeysByEnvironment({
+      ...change,
+      excludedEnvironmentIds: empty,
+    });
+    expect(saved).toEqual(keys);
+    const hidden = buildSidebarProjectSnapshots({ ...input, excludedEnvironmentIds: empty });
+    const remoteOnly = new Set([primaryEnvironmentId]);
+    const restored = filterSidebarProjectScopeKeysByEnvironment({
+      ...change,
+      groups: hidden,
+      keys: saved,
+      excludedEnvironmentIds: remoteOnly,
+    });
+    const scope = resolveSidebarProjectScope({
+      groups: buildSidebarProjectSnapshots({ ...input, excludedEnvironmentIds: remoteOnly }),
+      keys: restored,
+    });
+    expect(scope.projectScopeKeys).toEqual(keys);
+    expect(scope.scopedProjectKeys).toEqual(new Set(["env-remote:project-1"]));
   });
 
   it.each(["repository", "repository_path"] as const)(

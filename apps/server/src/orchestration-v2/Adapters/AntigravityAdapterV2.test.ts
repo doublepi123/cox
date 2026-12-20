@@ -3864,6 +3864,86 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "drops a finished detached command from pendingBackgroundTasks when its wake ends without starting",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-agy-abandoned-wake-roster-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+        const { command, usage, offers, send, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            { profileDirectory: profile, skipInitialUsage: true },
+          );
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("5 seconds");
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "in_progress",
+          rawOutput: { output: "step 10/100" },
+        });
+        yield* TestClock.adjust("6 seconds");
+        const turn1Events = yield* throughTerminal;
+        const terminal = turn1Events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
+        const threadAtTurn1End = turn1Events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.lengthOf(
+          threadAtTurn1End?.type === "provider_thread.updated"
+            ? (threadAtTurn1End.providerThread.pendingBackgroundTasks ?? [])
+            : [],
+          1,
+        );
+
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            event.turnItem.status === "completed",
+        );
+        assert.lengthOf(offers, 1);
+        yield* offers[0]!.onRunEndedWithoutStarting!();
+        const abandonedUpdate = yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+        const abandoned = abandonedUpdate.at(-1);
+        assert.equal(
+          abandoned?.type === "provider_thread.updated" && abandoned.providerThread.status,
+          "idle",
+        );
+        assert.deepEqual(
+          abandoned?.type === "provider_thread.updated"
+            ? (abandoned.providerThread.pendingBackgroundTasks ?? [])
+            : null,
+          [],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // A detached command blocked on stdin must not hold a finished thread forever.
   it.effect("stops awaiting a detached command that never reports again", () =>
     Effect.gen(function* () {

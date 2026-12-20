@@ -614,6 +614,7 @@ export interface ProviderAdapterV2SteerInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly message: ProviderAdapterV2TurnMessage;
+  readonly requeuedIfUnread?: boolean;
 }
 
 export interface ProviderAdapterV2InterruptInput {
@@ -875,6 +876,7 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly prefersMessageReferences?: boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
+  readonly reportsSteerAcceptance?: boolean;
   readonly steerTurn: (
     input: ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;

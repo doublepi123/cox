@@ -65,6 +65,19 @@ describe("toastManager", () => {
     await expect.element(page.getByText(whole.trim())).not.toHaveClass("line-clamp-4");
   });
 
+  it("expands a long error description in place", async () => {
+    const long = "Long: the peer said no. ".repeat(8);
+    toastManager.add({ type: "error", title: "Long error", description: long });
+
+    await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
+
+    const text = page.getByText(long.trim());
+    await expect.element(text).toHaveClass("line-clamp-4");
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+    await expect.element(text).not.toHaveClass("line-clamp-4");
+  });
+
   it("keeps the empty anchored toast viewport out of the accessibility tree", async () => {
     await using _screen = await render(<AnchoredToastProvider>{null}</AnchoredToastProvider>);
 

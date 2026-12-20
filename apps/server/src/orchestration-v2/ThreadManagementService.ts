@@ -107,7 +107,7 @@ export function withCreationProvenance(
 ): OrchestrationV2Command {
   switch (command.type) {
     case "thread.create": {
-      const { workflowRun: _workflowRun, ...rest } = command;
+      const { workflowRun: _workflowRun, reviewPullRequest: _reviewPullRequest, ...rest } = command;
       return { ...rest, ...provenance };
     }
     case "message.dispatch":

@@ -102,16 +102,12 @@ export function WorktreeBaseBranchPicker({
   const hasNextPage = branches.data?.nextCursor != null;
   const statusText =
     branches.error ??
-    (branches.isLoadingFirstPage
-      ? t("Loading refs...")
-      : branches.isFetchingNextPage
-        ? t("Loading more refs...")
-        : hasNextPage
-          ? t("Showing {count} of {total} refs", {
-              count: branches.refs.length,
-              total: branches.data?.totalCount ?? 0,
-            })
-          : null);
+    (hasNextPage
+      ? t("Showing {count} of {total} refs", {
+          count: branches.refs.length,
+          total: branches.data?.totalCount ?? 0,
+        })
+      : null);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) setQuery("");

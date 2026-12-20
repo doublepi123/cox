@@ -137,7 +137,7 @@ const ProjectCloneTool = Tool.make("cox_project_clone", {
 const ThreadLaunchTool = Tool.make("cox_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model and modes. Outside a thread, pass `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `cox_thread_list`. Follow with `cox_thread_read` or `cox_thread_wait`. Cite its `link`.",
+    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `cox_thread_list`. Follow: `cox_thread_read`/`cox_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -145,6 +145,11 @@ const ThreadLaunchTool = Tool.make("cox_thread_launch", {
       Schema.Boolean.annotate({
         description:
           "No project: a new Scratch folder. Not with `projectId` or `workspaceStrategy`.",
+      }),
+    ),
+    reviewPullRequest: Schema.optional(
+      Schema.String.annotate({
+        description: "Dedicated review thread's PR URL; it settles on merge.",
       }),
     ),
     title: TrimmedNonEmptyString,
@@ -155,7 +160,7 @@ const ThreadLaunchTool = Tool.make("cox_thread_launch", {
     workspaceStrategy: Schema.optional(
       OrchestrationV2ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "'worktree': new checkout from `baseRef`. Honor a requested base. Otherwise, independent work uses the default branch as `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, use the local default branch. Required unpublished commits and dependent or stacked work use their local base with `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`, a project worktree. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied.",
+          "worktree: from baseRef. Honor a requested base; else independent work: default branch as remote/branch (e.g. origin/main), startFromOrigin true; no remote: local default branch. Required unpublished commits and dependent/stacked work: local base, startFromOrigin false. existing_worktree: bind worktreePath, a project worktree. root (default): project checkout, not yours. Uncommitted edits not copied.",
       }),
     ),
     message: Schema.optional(

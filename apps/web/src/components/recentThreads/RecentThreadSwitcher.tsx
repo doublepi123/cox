@@ -4,10 +4,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search";
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -33,6 +30,7 @@ import {
   isThreadRoutePathname,
   resolveThreadRouteRef,
 } from "../../threadRoutes";
+import { textDirection } from "~/textDirection";
 import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -260,7 +258,7 @@ function RecentThreadList(props: {
   const { open } = props.view;
   const { t } = useTranslation();
   const headingId = useId();
-  const { projectByKey } = useProjectLookups();
+  const projectLookups = useProjectLookups();
   const environmentMachineById = useEnvironmentMachines();
   const environmentLabelById = new Map(
     useEnvironmentIdentities().map((environment) => [environment.environmentId, environment.label]),
@@ -293,7 +291,7 @@ function RecentThreadList(props: {
                 threadKey={key}
                 index={index}
                 view={props.view}
-                projectByKey={projectByKey}
+                projectLookups={projectLookups}
                 environmentLabelById={environmentLabelById}
                 environmentMachineById={environmentMachineById}
                 liveRegion={props.liveRegion}
@@ -323,7 +321,7 @@ function RecentThreadRow(props: {
   readonly threadKey: string;
   readonly index: number;
   readonly view: SwitcherView;
-  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
+  readonly projectLookups: ReturnType<typeof useProjectLookups>;
   readonly environmentLabelById: ReadonlyMap<string, string>;
   readonly environmentMachineById: ReadonlyMap<string, EnvironmentMachineKind>;
   readonly liveRegion: HTMLElement | null;
@@ -336,7 +334,8 @@ function RecentThreadRow(props: {
   if (thread === null || thread.archivedAt !== null) return null;
   const current = index === 0 && !view.open.covered;
   const selected = index === view.open.highlight;
-  const project = props.projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
+  const projectKey = `${thread.environmentId}:${thread.projectId}`;
+  const project = props.projectLookups.projectByKey.get(projectKey) ?? null;
   const environmentLabel = props.environmentLabelById.get(thread.environmentId) ?? null;
   const { topStatus } = resolveSidebarThreadStatus(
     thread,
@@ -370,10 +369,18 @@ function RecentThreadRow(props: {
         dispatch({ type: "choose", index });
       }}
     >
-      {project ? <ProjectFavicon project={project} className="size-4 shrink-0" /> : null}
+      {project ? (
+        <ProjectFavicon
+          project={project}
+          fallbackProjects={props.projectLookups.projectIconFallbacksByKey.get(projectKey) ?? []}
+          className="size-4 shrink-0"
+        />
+      ) : null}
       <span aria-hidden="true" className="flex min-w-0 flex-1 flex-col">
         <span className="flex h-5 min-w-0 items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate font-medium">{thread.title}</span>
+          <span className="min-w-0 flex-1 truncate font-medium" dir={textDirection(thread.title)}>
+            {thread.title}
+          </span>
           <span className="flex shrink-0 items-center text-muted-foreground text-xs tabular-nums">
             {topStatus ? (
               topStatus.label
@@ -385,7 +392,11 @@ function RecentThreadRow(props: {
           </span>
         </span>
         <span className="flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
-          {project ? <span className="max-w-[40%] shrink-0 truncate">{project.title}</span> : null}
+          {project ? (
+            <span className="max-w-[40%] shrink-0 truncate" dir={textDirection(project.title)}>
+              {project.title}
+            </span>
+          ) : null}
           {environmentLabel !== null ? (
             <>
               {project ? <span className="shrink-0 text-muted-foreground/70">·</span> : null}
@@ -394,7 +405,9 @@ function RecentThreadRow(props: {
                 kind={props.environmentMachineById.get(thread.environmentId) ?? "server"}
                 className="size-3.5 shrink-0 text-icon-muted"
               />
-              <span className="min-w-0 flex-1 truncate">{environmentLabel}</span>
+              <span className="min-w-0 flex-1 truncate" dir={textDirection(environmentLabel)}>
+                {environmentLabel}
+              </span>
             </>
           ) : (
             <span className="flex-1" />

@@ -4,7 +4,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -30,10 +32,11 @@ import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens"
 import { trimMessageText } from "@t3tools/shared/model";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { Atom } from "effect/reactivity";
-import type { RefObject } from "react";
+import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
-  DraftId,
+  composerDraftHasUserContent,
+  queuedRunEditDraftId,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -67,6 +70,7 @@ import type { ChatComposerHandle } from "./ChatComposer";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import {
   attachmentContextIdsForRecord,
+  isQueuedFileAttachment,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
@@ -105,7 +109,7 @@ interface QueuedRunEditContent {
 }
 
 function queuedEditDraftTarget(routeThreadRef: ScopedThreadRef, runId: RunId) {
-  return DraftId.make(`queued-edit:${scopedThreadKey(routeThreadRef)}:${runId}`);
+  return queuedRunEditDraftId(routeThreadRef, runId);
 }
 
 async function submitQueuedRunEdit(input: {
@@ -293,10 +297,16 @@ export function useQueuedRunEdit(input: {
   const clearEditDraft = (runId: RunId) =>
     useComposerDraftStore.getState().clearDraftThread(queuedEditDraftTarget(routeThreadRef, runId));
 
-  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
+  const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
     if (activeThreadId === null) return;
-    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const target = queuedEditDraftTarget(routeThreadRef, request.runId);
+    const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
+    if (
+      resume &&
+      (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
+    )
+      return;
+    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const text = restoreTrailingTokenSpace(
       stripAttachmentOnlyBootstrapPrompt(request.text),
       collectComposerPromptInlineTokens,
@@ -307,28 +317,43 @@ export function useQueuedRunEdit(input: {
     const context = message?.context;
     const referenced = new Set(collectInlineContextIds(text));
     const records = (context?.records ?? []).filter((record) => referenced.has(record.contextId));
-    const store = useComposerDraftStore.getState();
-    store.clearDraftThread(target);
-    store.setPrompt(target, text);
     const run = serverProjection?.runs.find((candidate) => candidate.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
       ? serverProjection?.thread.modelSelection
       : run?.modelSelection;
-    if (originalModelSelection && !followsThreadSelection) {
-      store.setModelSelection(target, originalModelSelection, {
-        explicit: true,
-        replaceOptions: true,
-      });
+    if (!resume) {
+      const store = useComposerDraftStore.getState();
+      store.clearDraftThread(target);
+      store.setPrompt(target, text);
+      if (originalModelSelection && !followsThreadSelection) {
+        store.setModelSelection(target, originalModelSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      }
+      store.setThreadContexts(
+        target,
+        records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
+      );
+      store.setEnvironmentContexts(
+        target,
+        records.filter(
+          (record): record is EnvironmentContextRecord => record.kind === "environment",
+        ),
+      );
     }
-    store.setThreadContexts(
-      target,
-      records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
-    );
-    store.setEnvironmentContexts(
-      target,
-      records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
-    );
+    const savedChipIds = resume ? new Set(collectInlineContextIds(savedDraft?.prompt ?? "")) : null;
+    const existingAttachments =
+      savedChipIds === null
+        ? request.attachments
+        : request.attachments.filter((attachment) => {
+            if (!isQueuedFileAttachment(attachment)) return true;
+            const chips = attachmentContextIdsForRecord(context, attachment).filter((contextId) =>
+              referenced.has(contextId),
+            );
+            return chips.length === 0 || chips.some((contextId) => savedChipIds.has(contextId));
+          });
     const threadRef = { environmentId, threadId: activeThreadId };
     queuedRunEdits.begin(
       editKey,
@@ -338,7 +363,7 @@ export function useQueuedRunEdit(input: {
         messageId: request.messageId,
         originalText: text,
         originalAttachments: request.attachments,
-        existingAttachments: request.attachments,
+        existingAttachments,
         followsThreadSelection,
         ...(originalModelSelection ? { originalModelSelection } : {}),
         context,
@@ -391,8 +416,41 @@ export function useQueuedRunEdit(input: {
         },
       },
     );
-    focusComposerSoon();
-  });
+    if (!resume) focusComposerSoon();
+  };
+  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, false));
+  const resumeEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, true));
+
+  const findMessage = (run: { readonly userMessageId: MessageId }) =>
+    serverProjection?.messages.find((message) => message.id === run.userMessageId);
+  const savedEditRun = useComposerDraftStore((store) =>
+    storedEdit === null
+      ? serverProjection?.runs.find(
+          (run) =>
+            composerDraftHasUserContent(
+              store.draftsByThreadKey[queuedRunEditDraftId(routeThreadRef, run.id)],
+            ) && findMessage(run) !== undefined,
+        )
+      : undefined,
+  );
+  const savedEditMessage = savedEditRun && findMessage(savedEditRun);
+  const resumeBlocked =
+    savedEditRun !== undefined &&
+    serverProjection !== null &&
+    queuedRunEditBlockedReason({
+      openQuestionCount: derivePendingThreadRequests(serverProjection).userInputs.length,
+    }) !== null;
+  useEffect(() => {
+    if (savedEditRun === undefined || savedEditMessage === undefined) return;
+    if (activeThreadId === null || resumeBlocked) return;
+    resumeEdit({
+      runId: savedEditRun.id,
+      messageId: savedEditMessage.id,
+      text: savedEditMessage.text,
+      attachments: savedEditMessage.attachments,
+    });
+  }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
+
   const cancelEdit = useStableCallback(() => {
     if (editing === null) return;
     clearEditDraft(editing.runId);

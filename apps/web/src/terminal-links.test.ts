@@ -152,6 +152,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
     ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
+    ["app: my app/main.c:3: main: Assertion `1 + 1 == 3' failed.", "my app/main.c:3"],
+    ["app: /tmp/my app/main.c:3: main: Assertion `1 + 1 == 3' failed.", "/tmp/my app/main.c:3"],
   ])("opens the source file of the failed assert %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 5, end: 5 + text.length },
@@ -166,6 +168,8 @@ describe("extractTerminalLinks", () => {
     ["In file included from main.c:1:", "main.c:1", 22],
     ["In file included from b.h:1,", "b.h:1", 22],
     ["                 from main.c:1:", "main.c:1", 22],
+    ["In file included from release src/main.c:1:", "release src/main.c:1", 22],
+    ["                 from ./first dir/path.h:17,", "./first dir/path.h:17", 22],
   ])("opens the including file of the gcc or clang line %j at its line", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
@@ -1042,6 +1046,7 @@ describe("extractTerminalLinks", () => {
     ["./src/a.js:4:1:function outer() {", "./src/a.js:4:1:function", "./src/a.js:4:1"],
     ["/app/top.rb:2:in `f': boom (RuntimeError)", "/app/top.rb:2:in", "/app/top.rb:2"],
     ["./data.csv:5:2024-01-01 ok", "./data.csv:5:2024-01-01", "./data.csv:5"],
+    ["./src/data.csv:12:5:100", "./src/data.csv:12:5:100", "./src/data.csv:12:5"],
     ["./src/a.js:7:process.exit(1)", "./src/a.js:7:process.exit(1)", "./src/a.js:7"],
     [
       "/var/lib/bluetooth/AA:BB:CC:11:22:DD",
@@ -1277,7 +1282,7 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each(["run.sh: line 3", "my run.sh: line 3: foo: command not found"])(
+  it.each(["run.sh: line 3"])(
     "leaves a standalone mention without the Bash diagnostic shape unlinked: %s",
     (line) => expect(extractTerminalLinks(line)).toEqual([]),
   );
@@ -1594,6 +1599,309 @@ describe("extractTerminalLinks", () => {
     [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
+  });
+
+  it("links Bash script errors from script names with spaces", () => {
+    expect(
+      extractTerminalLinks("deploy job.sh: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["deploy job.sh:3"]);
+    expect(
+      extractTerminalLinks(
+        "/tmp/release tools/build.sh: line 9: repo/bin: No such file or directory",
+      ).map((link) => link.text),
+    ).toEqual(["/tmp/release tools/build.sh:9", "repo/bin"]);
+    expect(
+      extractTerminalLinks("./release tools/deploy: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["./release tools/deploy:3"]);
+    expect(
+      extractTerminalLinks("[web] ./scripts/deploy: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["./scripts/deploy:3"]);
+    expect(
+      extractTerminalLinks("my run.sh: line 3: foo: command not found").map((link) => link.text),
+    ).toEqual(["my run.sh:3"]);
+  });
+
+  it.each([
+    ["cat ", "my\\ app/src/main.ts", "my app/src/main.ts"],
+    ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
+    ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
+    ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
+    ["", "C:\\Users\\Jane\\file.ts:12:3", "C:\\Users\\Jane\\file.ts:12:3"],
+  ])("links %s%s across its full terminal range", (prefix, raw, text) => {
+    expect(extractTerminalLinks(prefix + raw)).toEqual([
+      { kind: "path", text, start: prefix.length, end: prefix.length + raw.length },
+    ]);
+  });
+
+  it("ends an escaped-space path at an unescaped shell operator", () => {
+    expect(extractTerminalLinks("cat my\\ app/a.ts|grep x").map((link) => link.text)).toEqual([
+      "my app/a.ts",
+    ]);
+  });
+
+  it("decodes escaped spaces in the fallback and keeps its printed range", () => {
+    expect(extractTerminalLinks("/tmp/hello\\ world.ts:2:function f() {")).toEqual([
+      {
+        kind: "path",
+        text: "/tmp/hello world.ts:2:function",
+        start: 0,
+        end: 31,
+        fallback: { text: "/tmp/hello world.ts:2", end: 22 },
+      },
+    ]);
+  });
+
+  // The gdb frame is offered before the bare paths found earlier on the row, so an overlap check
+  // against only the last accepted link would also keep `/tmp/https://h/p` over the URL.
+  it("drops a path that overlaps a stack frame offered before it", () => {
+    expect(extractTerminalLinks("/tmp/https://h/p #0  main (argc=1) at src/main.c:3")).toEqual([
+      { kind: "url", text: "https://h/p", start: 5, end: 16 },
+      { kind: "path", text: "src/main.c:3", start: 38, end: 50 },
+    ]);
+  });
+
+  it.each([
+    ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
+    ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
+  ])("opens the script of the Raku stack frame %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["==12==    at 0x4018D5: g (w.c:2)", "w.c:2", 26],
+    ["==12==    by 0x4018FA: main (w.c:3)", "w.c:3", 29],
+    ["==12==    at 0x401136: Shape::area() const (shape.cpp:14)", "shape.cpp:14", 44],
+  ])("opens the source of a valgrind frame in %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
+    expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
+  });
+
+  it("keeps the single path link of a valgrind frame", () => {
+    expect(extractTerminalLinks("==12==    at 0x401136: f (src/w.c:3)")).toEqual([
+      { kind: "path", text: "src/w.c:3", start: 26, end: 35 },
+    ]);
+  });
+
+  it.each([
+    ['psql:my app/setup.sql:2: ERROR:  syntax error at or near "selec"', "my app/setup.sql:2"],
+    [
+      'psql:/tmp/my app/setup.sql:2: ERROR:  syntax error at or near "selec"',
+      "/tmp/my app/setup.sql:2",
+    ],
+  ])("opens the spaced script path of the psql error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
+      { kind: "path", text, start: 5, end: 5 + text.length },
+    ]);
+  });
+
+  it.each([
+    ["bad.v:3: syntax error", "bad.v:3"],
+    ["top.sv:2: error: Could not find variable ``x'' in ``top''", "top.sv:2"],
+  ])("opens the Verilog file of the Icarus Verilog error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
+    ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
+  ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
+    ]);
+  });
+
+  it.each([
+    ["a.texi:6: unknown command `foo'", "a.texi:6"],
+    ["manual.texinfo:3: @xref reference to nonexistent node `Nowhere'", "manual.texinfo:3"],
+    ["a.txi:4: unmatched `@end itemize'", "a.txi:4"],
+  ])("opens the Texinfo manual in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a Texinfo manual name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see a.texi:6 for details")).toEqual([]);
+  });
+
+  it("opens the ninja build file at its line", () => {
+    expect(
+      extractTerminalLinks("ninja: error: build.ninja:4: expected '=', got identifier"),
+    ).toEqual([{ kind: "path", text: "build.ninja:4", start: 14, end: 27 }]);
+  });
+
+  it.each([
+    ["    t.exs:4: (file)", "t.exs:4"],
+    ["    foo.ex:3: Foo.run/1", "foo.ex:3"],
+  ])("opens the Elixir script in the stack frame %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start,
+      end: start + text.length,
+    });
+  });
+
+  it("opens the Scala file in a scalac error at its line", () => {
+    expect(extractTerminalLinks("b.scala:2: error: type mismatch;")).toEqual([
+      { kind: "path", text: "b.scala:2", start: 0, end: 9 },
+    ]);
+  });
+
+  it.each([
+    [
+      "[a](https://example.com/a)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a", start: 4, end: 25 },
+        { kind: "url", text: "https://example.com/b", start: 30, end: 51 },
+      ],
+    ],
+    [
+      "[a](https://en.wikipedia.org/wiki/Foo_(bar))[b](src/b.ts)",
+      [
+        { kind: "url", text: "https://en.wikipedia.org/wiki/Foo_(bar)", start: 4, end: 43 },
+        { kind: "path", text: "src/b.ts", start: 48, end: 56 },
+      ],
+    ],
+    [
+      "[a](https://example.com/?q[0]=1)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/?q[0]=1", start: 4, end: 31 },
+        { kind: "url", text: "https://example.com/b", start: 36, end: 57 },
+      ],
+    ],
+    [
+      "[a](<https://example.com/a)b>)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a)b", start: 5, end: 28 },
+        { kind: "url", text: "https://example.com/b", start: 34, end: 55 },
+      ],
+    ],
+    [
+      "[a]( <https://example.com/a)b>)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a)b", start: 6, end: 29 },
+        { kind: "url", text: "https://example.com/b", start: 35, end: 56 },
+      ],
+    ],
+    [
+      "[a](https://example.com/[x](y))[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/[x](y)", start: 4, end: 30 },
+        { kind: "url", text: "https://example.com/b", start: 35, end: 56 },
+      ],
+    ],
+    [
+      "[p](C:\\proj\\app\\(marketing)\\page.tsx)[q](C:\\proj\\app\\(shop)\\layout.tsx)",
+      [
+        { kind: "path", text: "C:\\proj\\app\\(marketing)\\page.tsx", start: 4, end: 36 },
+        { kind: "path", text: "C:\\proj\\app\\(shop)\\layout.tsx", start: 41, end: 70 },
+      ],
+    ],
+  ])("finds adjacent Markdown links separately in %s", (line, expected) => {
+    expect(extractTerminalLinks(line)).toEqual(expected);
+  });
+
+  it.each([
+    [
+      "    at load (/tmp/queue:old/source dir/index.js:14:6)",
+      [
+        [
+          "/tmp/queue:old/source dir/index.js:14:6",
+          13,
+          52,
+          "/tmp/queue:old/source",
+          "dir/index.js:14:6",
+        ],
+      ],
+    ],
+    [
+      "    at /tmp/a.js: see /tmp/b.js:3:4",
+      [
+        ["/tmp/a.js", 7, 16],
+        ["/tmp/b.js:3:4", 22, 35],
+      ],
+    ],
+    [
+      "    at file:///tmp/a.mjs:1:2 /tmp/b.js:3:4",
+      [
+        ["file:///tmp/a.mjs#L1C2", 7, 28],
+        ["/tmp/b.js:3:4", 29, 42],
+      ],
+    ],
+  ])(
+    "reads a colon in the Node stack frame %j as part of its path unless it ends one",
+    (line, links) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          link.end,
+          ...(link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual(links);
+    },
+  );
+
+  it.each([
+    ["Breakpoint 1 at 0x112d: file my app/main.c, line 2.", "my app/main.c"],
+    ["Temporary breakpoint 2 at 0x112d: file /work/my app/main.c, line 2.", "/work/my app/main.c"],
+  ])("opens the spaced source path of the gdb breakpoint %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line, "/work")).toEqual([
+      { kind: "path", text: `${path}:2`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    [
+      "Fatal error: Could not open: file foo.txt not found: file App.swift, line 42",
+      "App.swift",
+      "42",
+    ],
+    ["Assertion failed: (x), function f, file a.c not found, file b.c, line 3.", "b.c", "3"],
+    [
+      "Fatal error: Unexpectedly found nil: file App/My Views/ContentView.swift, line 42",
+      "App/My Views/ContentView.swift",
+      "42",
+    ],
+  ])("links only the source path of the runtime error %j", (line, path, row) => {
+    const start = line.lastIndexOf(path);
+    expect(extractTerminalLinks(line, "/work")).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.ksh[4]: f: line 2: foo: not found", "./deploy.ksh[4]", "./deploy.ksh:4"],
+    ["/opt/app/run.ksh[12]: foo: not found", "/opt/app/run.ksh[12]", "/opt/app/run.ksh:12"],
+  ])("offers the line in ksh's bracketed location %j as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
+      },
+    ]);
   });
 });
 

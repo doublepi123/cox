@@ -2,6 +2,7 @@ import * as NodeZlib from "node:zlib";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
@@ -31,6 +32,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -117,7 +119,7 @@ export function downloadContentDisposition(fileName?: string): string {
   }
   // toWellFormed: encodeURIComponent throws URIError on unpaired surrogates.
   const sanitized = fileName.toWellFormed().replace(/[\p{Cc}"\\]/gu, "_");
-  const asciiFallback = sanitized.replace(/[^\u0020-\u007e]/g, "_");
+  const asciiFallback = sanitized.replace(/[^\u0020-\u007e]|%(?=[0-9a-f]{2})/gi, "_");
   const needsExtended = asciiFallback !== sanitized;
   const extendedName = encodeURIComponent(sanitized).replace(
     /['()*]/g,
@@ -494,6 +496,29 @@ const compressSync = (
   }
 };
 
+const encodedResponse = (
+  response: HttpServerResponse.HttpServerResponse,
+  algorithm: HttpPlatform.CompressionAlgorithm,
+  compressed: Uint8Array,
+  contentType: string | undefined,
+) => {
+  const vary = response.headers.vary;
+  const varyHasEncoding = vary?.toLowerCase().includes("accept-encoding") === true;
+  const etag = response.headers.etag;
+  return HttpServerResponse.setHeaders(
+    HttpServerResponse.setBody(
+      response,
+      HttpBody.uint8Array(compressed, response.headers["content-type"] ?? contentType),
+    ),
+    {
+      "content-length": String(compressed.byteLength),
+      "content-encoding": algorithm,
+      vary: varyHasEncoding ? vary : vary ? `${vary}, Accept-Encoding` : "Accept-Encoding",
+      ...(etag !== undefined && !etag.startsWith("W/") ? { etag: `W/${etag}` } : {}),
+    },
+  );
+};
+
 const withSyncCompression = (compression: HttpPlatform.Compression): HttpPlatform.Compression => ({
   algorithms: compression.algorithms,
   compressResponse(response, algorithm, options) {
@@ -501,23 +526,58 @@ const withSyncCompression = (compression: HttpPlatform.Compression): HttpPlatfor
     if (body._tag !== "Uint8Array" || body.body.byteLength > SYNC_COMPRESSION_MAX_BYTES) {
       return compression.compressResponse(response, algorithm, options);
     }
-    const compressed = compressSync(body.body, algorithm, options?.level);
-    const vary = response.headers.vary;
-    const varyHasEncoding = vary?.toLowerCase().includes("accept-encoding") === true;
-    const etag = response.headers.etag;
     return Effect.succeed(
-      HttpServerResponse.setHeaders(
-        HttpServerResponse.setBody(
-          response,
-          HttpBody.uint8Array(compressed, response.headers["content-type"] ?? body.contentType),
-        ),
-        {
-          "content-length": String(compressed.byteLength),
-          "content-encoding": algorithm,
-          vary: varyHasEncoding ? vary : vary ? `${vary}, Accept-Encoding` : "Accept-Encoding",
-          ...(etag !== undefined && !etag.startsWith("W/") ? { etag: `W/${etag}` } : {}),
-        },
+      encodedResponse(
+        response,
+        algorithm,
+        compressSync(body.body, algorithm, options?.level),
+        body.contentType,
       ),
+    );
+  },
+});
+
+interface ImmutableAsset {
+  readonly encodings: Map<HttpPlatform.CompressionAlgorithm, Uint8Array>;
+  readonly size: number;
+  readonly contentType: string;
+  readonly read: Effect.Effect<Uint8Array, PlatformError.PlatformError>;
+}
+
+const immutableAssetBodies = new WeakMap<HttpBody.HttpBody, ImmutableAsset>();
+
+const withImmutableAssetCache = (
+  compression: HttpPlatform.Compression,
+): HttpPlatform.Compression => ({
+  algorithms: compression.algorithms,
+  compressResponse(response, algorithm, options) {
+    const asset = immutableAssetBodies.get(response.body);
+    if (asset === undefined) return compression.compressResponse(response, algorithm, options);
+    const cached = asset.encodings.get(algorithm);
+    if (cached !== undefined) {
+      return Effect.succeed(encodedResponse(response, algorithm, cached, asset.contentType));
+    }
+    return asset.read.pipe(
+      Effect.flatMap((bytes) =>
+        compression
+          .compressResponse(
+            HttpServerResponse.setBody(
+              response,
+              HttpBody.uint8Array(bytes, response.headers["content-type"] ?? asset.contentType),
+            ),
+            algorithm,
+            options,
+          )
+          .pipe(
+            Effect.map((encoded) => {
+              if (bytes.byteLength === asset.size && encoded.body._tag === "Uint8Array") {
+                asset.encodings.set(algorithm, encoded.body.body);
+              }
+              return encoded;
+            }),
+          ),
+      ),
+      Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
     );
   },
 });
@@ -533,7 +593,7 @@ export const layerHttpCompression = HttpRouter.middleware(
     compressionMiddleware(httpApp).pipe(
       Effect.updateService(HttpPlatform.HttpPlatform, (platform) => ({
         ...platform,
-        compression: withSyncCompression(platform.compression),
+        compression: withImmutableAssetCache(withSyncCompression(platform.compression)),
       })),
     ),
   { global: true },
@@ -969,7 +1029,13 @@ const streamStaticFile = (file: FileSystem.File, size: bigint) =>
   );
 
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
-  function* (immutableBuildAssets: ReadonlySet<string>) {
+  function* (
+    immutableBuildAssets: ReadonlySet<string>,
+    encodedAssets: Map<
+      string,
+      { readonly etag: string; readonly encodings: ImmutableAsset["encodings"] }
+    >,
+  ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
 
@@ -1044,7 +1110,10 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       }
     }
     const fileInfo = opened.info;
-    const mimeType = Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream");
+    const mimeType = Option.getOrElse(
+      Mime.getType(filePath),
+      () => mediaMimeTypeFromExtension(path.extname(filePath)) ?? "application/octet-stream",
+    );
     const isHtml = mimeType === "text/html";
 
     // A hash-like name is not enough: custom static files can use the same naming pattern.
@@ -1087,13 +1156,39 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const contentType = isHtml ? "text/html; charset=utf-8" : mimeType;
+    const cacheEncodings = (
+      response: HttpServerResponse.HttpServerResponse,
+      version: string | undefined,
+      size: number,
+      read: ImmutableAsset["read"],
+    ) => {
+      if (!immutable || version === undefined || request.method === "HEAD") return response;
+      let encoded = encodedAssets.get(relativePath);
+      if (encoded?.etag !== version) {
+        encoded = { etag: version, encodings: new Map() };
+        encodedAssets.set(relativePath, encoded);
+      }
+      immutableAssetBodies.set(response.body, {
+        encodings: encoded.encodings,
+        size,
+        contentType,
+        read,
+      });
+      return response;
+    };
     // The request scope closes the handle for GET, HEAD, 304, errors, and cancellation.
     // HEAD still passes through compression, which selects headers without reading the stream.
-    return HttpServerResponse.stream(streamStaticFile(opened.file, fileInfo.size), {
-      headers,
-      contentType,
-      contentLength: Number(fileInfo.size),
-    });
+    const stream = streamStaticFile(opened.file, fileInfo.size);
+    return cacheEncodings(
+      HttpServerResponse.stream(stream, {
+        headers,
+        contentType,
+        contentLength: Number(fileInfo.size),
+      }),
+      etag,
+      Number(fileInfo.size),
+      Stream.runCollect(stream).pipe(Effect.map((chunks) => Buffer.concat(chunks))),
+    );
   },
   Effect.catchTags({
     PlatformError: () =>
@@ -1103,6 +1198,8 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
 export const layerStaticAndDevRoute = Layer.unwrap(
   loadImmutableBuildAssets.pipe(
-    Effect.map((assets) => HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets))),
+    Effect.map((assets) =>
+      HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets, new Map())),
+    ),
   ),
 );

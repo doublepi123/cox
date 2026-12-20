@@ -1,6 +1,6 @@
 import { useTranslation } from "../../i18n";
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
-import { markdownProseDirection, textDirection } from "~/textDirection";
+import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
 import {
   memo,
   use,
@@ -224,14 +224,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     return null;
   }
 
-  const direction = markdownProseDirection(
-    prompt.questions
-      .flatMap(({ header, question, options }) => [
-        header,
-        question,
-        ...options.flatMap(({ label, description }) => [label, description ?? ""]),
-      ])
-      .join(" "),
+  const direction = markdownFieldsDirection(
+    prompt.questions.flatMap(({ header, question, options }) => [
+      header,
+      question,
+      ...options.flatMap(({ label, description }) => [label, description ?? ""]),
+    ]),
   );
 
   return (

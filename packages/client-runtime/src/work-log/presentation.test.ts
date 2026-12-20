@@ -33,6 +33,11 @@ describe("liveThoughtLine", () => {
     );
   });
 
+  it("stops a live thought at its first sentence", () => {
+    expect(liveThoughtLine("这是第一句。这是第二句。")).toBe("这是第一句。");
+    expect(liveThoughtLine("First sentence. Second sentence.")).toBe("First sentence.");
+  });
+
   it.each([
     [
       "Use **bold**, ***both***, 这是**重点**内容 and **Read**/**Write**.",

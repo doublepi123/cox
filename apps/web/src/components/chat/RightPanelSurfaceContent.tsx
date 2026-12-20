@@ -11,7 +11,7 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import SideChatPane from "./SideChatPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -27,6 +27,7 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
@@ -66,8 +67,9 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
-export function RightPanelSurfaceContent(props: {
+interface RightPanelSurfaceContentProps {
   readonly surface: RightPanelSurface | null;
+  readonly surfaces: ReadonlyArray<RightPanelSurface>;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
   readonly environmentId: EnvironmentId;
@@ -93,7 +95,135 @@ export function RightPanelSurfaceContent(props: {
   readonly pullRequest: RightPanelPullRequestProps;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
-}) {
+}
+
+type FilePanelSurface = Extract<RightPanelSurface, { kind: "files" | "file" }>;
+
+const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
+  surface.kind === "file" && surface.attachment !== undefined;
+
+export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
+  const { surface, files } = props;
+  const surfaces = props.surfaces ?? [];
+  const scope = scopedThreadKey(props.threadRef);
+  const [kept, setKept] = useState<{ scope: string; ids: ReadonlyArray<string> }>({
+    scope,
+    ids: [],
+  });
+  const keptIds = keptDocumentSurfaceIds(
+    kept.scope === scope ? kept.ids : [],
+    surfaces,
+    surface?.id ?? null,
+  );
+  if (kept.scope !== scope || kept.ids !== keptIds) setKept({ scope, ids: keptIds });
+  const keptSurfaces = keptIds.flatMap((id) => {
+    const open = surfaces.find((candidate) => candidate.id === id);
+    return open && isOfficeDocumentSurface(open) ? [open] : [];
+  });
+  const activeFile = surface?.kind === "files" || surface?.kind === "file" ? surface : null;
+  const keptWorkspace = keptSurfaces.filter((candidate) => !isAttachmentSurface(candidate));
+  const workspaceSurface =
+    files.projectName === null || !files.workspaceRoot
+      ? null
+      : activeFile && !isAttachmentSurface(activeFile)
+        ? activeFile
+        : (keptWorkspace[0] ?? null);
+  const keptAttachments = keptSurfaces.filter(isAttachmentSurface);
+  const attachmentSurfaces =
+    activeFile && isAttachmentSurface(activeFile) && !keptIds.includes(activeFile.id)
+      ? [...keptAttachments, activeFile]
+      : keptAttachments;
+  const panels = [...(workspaceSurface ? [workspaceSurface] : []), ...attachmentSurfaces]
+    .map((panel) => {
+      const attachment = panel.kind === "file" ? panel.attachment : undefined;
+      return {
+        panel,
+        attachment,
+        key: `${props.environmentId}:${
+          attachment ? `attachment:${attachment.id}` : files.workspaceRoot
+        }`,
+      };
+    })
+    .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+  return (
+    <>
+      <SelectedSurface key="selected" {...props} />
+      {panels.map(({ panel, attachment, key }) => {
+        const shown = panel.id === surface?.id;
+        return (
+          <div
+            key={key}
+            data-right-panel-kept-surface
+            inert={!shown}
+            className={
+              shown
+                ? "contents"
+                : "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
+            }
+          >
+            <Suspense fallback={null}>
+              <FilePanel
+                {...props}
+                surface={panel}
+                shown={shown}
+                keptDocumentPaths={
+                  attachment
+                    ? undefined
+                    : keptWorkspace.map((candidate) => candidate.relativePath).toSorted()
+                }
+              />
+            </Suspense>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function FilePanel(
+  props: RightPanelSurfaceContentProps & {
+    readonly surface: FilePanelSurface;
+    readonly shown: boolean;
+    readonly keptDocumentPaths: ReadonlyArray<string> | undefined;
+  },
+) {
+  const { surface, files, threadRef, shown } = props;
+  const attachment = surface.kind === "file" ? surface.attachment : undefined;
+  const [workspaceMutationId, setWorkspaceMutationId] = useState(props.workspaceMutationId);
+  if (shown && workspaceMutationId !== props.workspaceMutationId) {
+    setWorkspaceMutationId(props.workspaceMutationId);
+  }
+  return (
+    <FilePreviewPanel
+      environmentId={props.environmentId}
+      cwd={files.workspaceRoot ?? ""}
+      projectName={files.projectName ?? ""}
+      threadRef={threadRef}
+      composerDraftTarget={props.composerDraftTarget}
+      keybindings={props.keybindings}
+      availableEditors={files.availableEditors}
+      openInShortcutEnabled={props.visible && shown}
+      relativePath={surface.kind === "file" ? surface.relativePath : null}
+      {...(attachment ? { attachment } : {})}
+      keptDocumentPaths={props.keptDocumentPaths}
+      revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
+      revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
+      onOpenFile={files.onOpenFile}
+      onAttachFile={files.onAttachFile}
+      onNavigateFolder={(relativePath, folderTrail, keepSource) =>
+        useRightPanelStore
+          .getState()
+          .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
+      }
+      folderTrail={surface.folderTrail}
+      onPendingChange={files.onPendingChange}
+      selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
+      workspaceMutationId={shown ? props.workspaceMutationId : workspaceMutationId}
+    />
+  );
+}
+
+function SelectedSurface(props: RightPanelSurfaceContentProps) {
   const { t } = useTranslation();
   const { surface, threadRef, visible, onCloseSurface } = props;
   if (surface === null) return null;
@@ -206,42 +336,7 @@ export function RightPanelSurfaceContent(props: {
         />
       );
     case "files":
-    case "file": {
-      const files = props.files;
-      const attachment = surface.kind === "file" ? surface.attachment : undefined;
-      if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
-      return (
-        <Suspense fallback={null}>
-          <FilePreviewPanel
-            key={`${props.environmentId}:${
-              attachment ? `attachment:${attachment.id}` : files.workspaceRoot
-            }`}
-            environmentId={props.environmentId}
-            cwd={files.workspaceRoot ?? ""}
-            projectName={files.projectName ?? ""}
-            threadRef={threadRef}
-            composerDraftTarget={props.composerDraftTarget}
-            keybindings={props.keybindings}
-            availableEditors={files.availableEditors}
-            openInShortcutEnabled={visible}
-            relativePath={surface.kind === "file" ? surface.relativePath : null}
-            {...(attachment ? { attachment } : {})}
-            revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
-            revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
-            onOpenFile={files.onOpenFile}
-            onAttachFile={files.onAttachFile}
-            onNavigateFolder={(relativePath, folderTrail, keepSource) =>
-              useRightPanelStore
-                .getState()
-                .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
-            }
-            folderTrail={surface.folderTrail}
-            onPendingChange={files.onPendingChange}
-            selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
-            workspaceMutationId={props.workspaceMutationId}
-          />
-        </Suspense>
-      );
-    }
+    case "file":
+      return null;
   }
 }

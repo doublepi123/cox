@@ -16,6 +16,7 @@ it("shows Saving only on the action that was clicked", async () => {
     requestPending: false,
     snoozedUntil: null,
     recovery: null,
+    isRetry: false,
     timestampFormat: "24-hour",
     onChange: () =>
       new Promise<void>((resolve) => {

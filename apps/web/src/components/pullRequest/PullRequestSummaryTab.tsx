@@ -962,7 +962,7 @@ export function PullRequestSummaryTab({
           <MetaRow icon={<UsersIcon className="size-3.5" />} label={t("Reviewers")}>
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
               {reviewerEntries.length === 0 && !detail.reviewDecision ? (
-                <span className="text-muted-foreground">{t("None")}</span>
+                <span className="text-muted-foreground">{activityPending ? "…" : t("None")}</span>
               ) : reviewerEntries.length > 0 ? (
                 <span className="flex items-center -space-x-1">
                   {reviewerEntries.map((entry) => {
@@ -1186,7 +1186,7 @@ export function PullRequestSummaryTab({
       <PullRequestSection
         key={`comments:${detail.url}`}
         openKey={`${viewKey}:comments`}
-        title={`Comments (${detail.commentCount})`}
+        title={`Comments (${activityPending ? "…" : detail.commentCount})`}
         actions={
           <div className="flex shrink-0 items-center gap-1">
             <Menu>

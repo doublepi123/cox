@@ -193,6 +193,16 @@ export function providerThreadUsageByRun(
     .map(([, usage]) => usage);
 }
 
+export function backgroundCompactionTokenCounts(
+  compaction: PreparedBackgroundCompaction,
+  latest: OrchestrationV2ProviderTurnTokenUsage | undefined,
+) {
+  const { afterTokenCount, tokensAtCut } = compaction.prepared;
+  if (afterTokenCount === undefined || latest === undefined) return undefined;
+  const tailTokens = Math.max(0, latest.usedTokens - (tokensAtCut ?? compaction.usedTokensAtCut));
+  return { beforeTokenCount: latest.usedTokens, afterTokenCount: afterTokenCount + tailTokens };
+}
+
 /**
  * Why the starting run switches to the copy, `does_not_fit` once it never can, or null for later.
  * A bare /compact takes it, other slash commands never do, and other runs only when the last
@@ -211,11 +221,9 @@ export function backgroundCompactionApplyReason(input: {
   const threshold = latest?.autoCompactThreshold ?? input.sessionThreshold;
   const afterTokenCount = input.compaction.prepared.afterTokenCount;
   if (afterTokenCount !== undefined) {
-    if (latest === undefined || threshold === undefined) return null;
-    // Usage when the copy was started can be past a cut placed behind work still in flight.
-    const atCut = input.compaction.prepared.tokensAtCut ?? input.compaction.usedTokensAtCut;
-    const tailTokens = Math.max(0, latest.usedTokens - atCut);
-    if (afterTokenCount + tailTokens >= threshold) return "does_not_fit";
+    const counts = backgroundCompactionTokenCounts(input.compaction, latest);
+    if (counts === undefined || threshold === undefined) return null;
+    if (counts.afterTokenCount >= threshold) return "does_not_fit";
   }
   if (input.message === "compaction") return "compaction_command";
   const previous = input.usageByRun.at(-2);

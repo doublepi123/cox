@@ -5,7 +5,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { useEnvironmentPresentation } from "./presentation";
+import { useEnvironmentConnection } from "./presentation";
 import { useEnvironmentQuery } from "./query";
 import { environmentSession } from "./session";
 
@@ -15,10 +15,10 @@ export function useFilesystemReadAccess(environmentId: EnvironmentId | null) {
   const session = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
-  const environment = useEnvironmentPresentation(environmentId);
+  const environment = useEnvironmentConnection(environmentId);
   return resolveFilesystemReadAccess({
     isCatalogReady: environment.isReady,
-    connection: environment.presentation?.connection ?? null,
+    connection: environment.connection,
     session: session.data,
     sessionError: session.error,
   });

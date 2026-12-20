@@ -35,7 +35,8 @@ export type ComposerSlashCommand =
   | "side"
   | "btw"
   | "computer"
-  | "clear";
+  | "clear"
+  | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export interface ComposerTrigger {
@@ -363,7 +364,7 @@ export function parseSideChatCommand(text: string): { prompt: string; computer?:
 
 export function parseStandaloneComposerSlashCommand(
   text: string,
-): Exclude<ComposerSlashCommand, "model" | "side" | "btw" | "computer" | "clear"> | null {
+): Exclude<ComposerSlashCommand, "model" | "side" | "btw" | "computer" | "clear" | "fork"> | null {
   const match = /^\/(plan|default)\s*$/i.exec(text.trim());
   if (!match) {
     return null;

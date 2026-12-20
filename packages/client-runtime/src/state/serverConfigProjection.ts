@@ -270,6 +270,7 @@ export function applyServerConfigProjection(
       }));
     // Callers expand compact wire events first.
     case "compactSnapshot":
+    case "snapshotUnchanged":
     case "settingsPatched":
       return current;
     case "discoveryUpdated":

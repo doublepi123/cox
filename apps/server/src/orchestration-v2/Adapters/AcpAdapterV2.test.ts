@@ -82,6 +82,8 @@ import {
   registerXAiBackgroundTaskTracking,
 } from "@t3tools/provider-grok/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -10274,6 +10276,333 @@ describe("AcpAdapterV2", () => {
         ["old reply from history"],
       );
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("strips echoed Cox instructions from replayed and live user prompts", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const path = yield* Path.Path;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const state = {
+        interactionMode: "default",
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      } as const;
+      const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
+      const envelope = `${t3AcpPromptWithInstructions({ prompt, state })}\n${buildRuntimeInstructions({ harness: "acp", model: "default" })}`;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      const instanceId = ProviderInstanceId.make("acp-test-echo-strip");
+      const threadId = ThreadId.make("thread-acp-echo-strip");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdateHandler = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: (payload, promptOptions) =>
+                Effect.gen(function* () {
+                  if (sessionUpdateHandler === undefined) {
+                    return yield* Effect.die("session update handler must be wired");
+                  }
+                  yield* sessionUpdateHandler({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "user_message",
+                      messageId: "live-user-1",
+                      content: [{ type: "text", text: envelope }],
+                    },
+                  });
+                  if (promptOptions?.dispatched !== undefined) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  return yield* runtime.prompt(payload, promptOptions);
+                }),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-echo-strip"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.isDefined(sessionUpdateHandler);
+      yield* sessionUpdateHandler!({
+        sessionId: "mock-session-1",
+        _meta: { isReplay: true },
+        update: {
+          sessionUpdate: "user_message",
+          messageId: "replayed-user-1",
+          content: [{ type: "text", text: envelope }],
+        },
+      });
+      yield* sessionUpdateHandler!({
+        sessionId: "mock-session-1",
+        _meta: { isReplay: true },
+        update: {
+          sessionUpdate: "agent_message",
+          messageId: "replayed-assistant-1",
+          content: [{ type: "text", text: "Replayed answer" }],
+        },
+      });
+      const replayed = yield* runtime.readThreadSnapshot({ providerThread });
+      assert.deepEqual(
+        replayed.messages.map((message) => `${message.role}:${message.text}`),
+        [`user:${prompt.slice(0, 65_536)}`, "assistant:Replayed answer"],
+      );
+
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          messageText: "go",
+        }),
+      );
+      let liveUserText: string | undefined;
+      while (true) {
+        const event = yield* Queue.take(events);
+        if (event.type === "message.updated" && event.message.role === "user") {
+          if (event.message.text === prompt.slice(0, 65_536)) liveUserText = event.message.text;
+        }
+        if (event.type === "turn.terminal") break;
+      }
+      assert.equal(liveUserText, prompt.slice(0, 65_536));
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("reports a model the agent kept so a declined change is not replayed", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const path = yield* Path.Path;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const modelOption = {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "default",
+        options: [
+          { value: "default", name: "Auto" },
+          { value: "composer-2", name: "Composer 2" },
+        ],
+      } as const satisfies EffectAcpSchema.SessionConfigOption;
+      const instanceId = ProviderInstanceId.make("acp-test-declined-model");
+      const threadId = ThreadId.make("thread-acp-declined-model");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              getConfigOptions: runtime.getConfigOptions.pipe(
+                Effect.map((options) =>
+                  options.map((option) =>
+                    option.id === "model" ? { ...modelOption, id: "model" } : option,
+                  ),
+                ),
+              ),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-declined-model"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          modelSelection,
+          now: yield* DateTime.now,
+          ordinal: 1,
+          messageText: "first",
+        }),
+      );
+      while ((yield* Queue.take(events)).type !== "turn.terminal") {}
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          modelSelection: { instanceId, model: "composer-2" },
+          now: yield* DateTime.now,
+          ordinal: 2,
+          messageText: "second",
+        }),
+      );
+      const modelChanges: Array<unknown> = [];
+      while (true) {
+        const event = yield* Queue.take(events);
+        if (event.type === "thread_model_selection.updated" && event.modelChange !== undefined) {
+          modelChanges.push(event.modelChange);
+        }
+        if (event.type === "turn.terminal") break;
+      }
+      assert.deepEqual(modelChanges, [{ from: "composer-2", to: "default" }]);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("names the session's effort in runtime notes", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const path = yield* Path.Path;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const instanceId = ProviderInstanceId.make("acp-test-effort");
+      const threadId = ThreadId.make("thread-acp-effort");
+      let effort = "high";
+      const prompts: Array<string> = [];
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              getConfigOptions: runtime.getConfigOptions.pipe(
+                Effect.map((options) => [
+                  ...options,
+                  {
+                    id: "effort",
+                    name: "Effort",
+                    category: "thought_level",
+                    type: "select" as const,
+                    currentValue: effort,
+                    options: [
+                      { value: "auto", name: "Auto" },
+                      { value: "medium", name: "Medium" },
+                      { value: "high", name: "High" },
+                    ],
+                  },
+                ]),
+              ),
+              prompt: (payload, promptOptions) =>
+                Effect.gen(function* () {
+                  prompts.push(
+                    payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n"),
+                  );
+                  return yield* runtime.prompt(payload, promptOptions);
+                }),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-effort"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      for (const [ordinal, value] of ["high", "high", "medium", "auto"].entries()) {
+        effort = value;
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            modelSelection,
+            now: yield* DateTime.now,
+            ordinal: ordinal + 1,
+            messageText: "next",
+          }),
+        );
+        yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        );
+      }
+      assert.deepEqual(
+        prompts.map((text) => {
+          const match = /In case you're asked: .*? with (\S+) reasoning effort/.exec(text);
+          return match?.[1] ?? "unnamed";
+        }),
+        ["high", "high", "medium", "unnamed"],
+      );
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>

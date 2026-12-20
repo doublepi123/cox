@@ -16,6 +16,7 @@ import {
   isSkillReloadCommand,
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
+  providerSkillHasFile,
   resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -60,6 +61,14 @@ describe("providerSkillInstructions", () => {
   it("refuses missing or partial instructions", () => {
     expect(providerSkillInstructions({ contents: "partial", truncated: true })).toBeNull();
     expect(providerSkillInstructions({ contents: "", truncated: false, exists: false })).toBeNull();
+  });
+});
+
+describe("providerSkillHasFile", () => {
+  it("tells files apart from provider URIs", () => {
+    expect(providerSkillHasFile({ path: "/skills/review/SKILL.md" })).toBe(true);
+    expect(providerSkillHasFile({ path: "skill://opencode/review" })).toBe(false);
+    expect(providerSkillHasFile({ path: "acp://review" })).toBe(false);
   });
 });
 

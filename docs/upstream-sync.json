@@ -5,7 +5,7 @@
     "branch": "main"
   },
   "forkPoint": "79f1fadfc6020b820d541ca4691d2feebb15dd1b",
-  "syncedThrough": "6c90181c71445a92277f5c0a53d556786f01c6c0",
+  "syncedThrough": "db9d1e7942061b3f13986d665dc18bec6eecdb73",
   "rounds": [
     {
       "date": "2026-11-20",
@@ -206,31 +206,57 @@
       "ledger": "docs/upstream-audit-2026-12-18/commits.tsv",
       "shaColumn": "upstream_sha",
       "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-19",
+      "base": "6c90181c71445a92277f5c0a53d556786f01c6c0",
+      "head": "db9d1e7942061b3f13986d665dc18bec6eecdb73",
+      "ledger": "docs/upstream-audit-2026-12-19/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
     }
   ],
   "open": [
     {
+      "sha": "327c0df39db87dc1d60e551ee2fde4779201516b",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-19/commits.tsv",
+      "subject": "fix(web): keep right-to-left names in reading order in the file tree (#59329)"
+    },
+    {
+      "sha": "df6bd40c36c50e2fa323c9f585e4873d86a506e3",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-19/commits.tsv",
+      "subject": "perf(client-runtime): threads that finish while you are elsewhere open from a saved copy (#59955)"
+    },
+    {
+      "sha": "e314f7304287997873c4bc094c92b11a8b8924c4",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-19/commits.tsv",
+      "subject": "feat: restore agent feedback in Maintenance with When I ask as the default (#59839)"
+    },
+    {
       "sha": "bb93db04cc068cfab74f0c7ffc07af9bcbddec32",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-18/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-19/commits.tsv",
       "subject": "fix(server): slow delegate launches when a provider reports a limit (#56301)"
     },
     {
       "sha": "b8c023b5be73c1ea83c67f89c782772697407a9b",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-18/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-19/commits.tsv",
       "subject": "feat(web): review pasted API keys inline and secure them together (#57906)"
     },
     {
       "sha": "fca4aa1763cf0508b229961c1745059229b48696",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-18/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-19/commits.tsv",
       "subject": "fix(web): switching projects keeps a draft holding only pasted API keys (#58912)"
     },
     {
       "sha": "802ac612a001da4cacf8736ed52fa6a6e4caf2e8",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-18/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-19/commits.tsv",
       "subject": "perf(web): skip chat composer renders on unrelated server config updates (#59065)"
     }
   ]

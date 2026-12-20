@@ -1624,7 +1624,12 @@ export default function DiffPanel({
               <ArrowRightIcon className="size-3.5 shrink-0 opacity-70" />
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
-              render={<span aria-hidden className="hidden @max-[20rem]/diff-refs:inline" />}
+              render={
+                <span
+                  aria-hidden
+                  className="hidden whitespace-nowrap @max-[20rem]/diff-refs:inline"
+                />
+              }
               side="top"
               label={<>{`${comparisonHeadRef} → ${comparisonBaseRef}`}</>}
             >
@@ -1644,7 +1649,7 @@ export default function DiffPanel({
                 selectBranchBaseRef(value === AUTOMATIC_BASE_REF ? null : value);
               }}
             >
-              <span className="inline-flex min-w-0 min-w-9 max-w-48 shrink-0">
+              <span className="inline-flex min-w-0 min-w-9 max-w-48 shrink-0 @max-[20rem]/diff-refs:shrink">
                 <ComboboxTrigger
                   render={<Button variant="ghost-muted" size="xs" />}
                   aria-label={`Change comparison target. Currently ${comparisonBaseRef}`}
@@ -1760,7 +1765,7 @@ export default function DiffPanel({
             <RefreshIcon size="sm" refreshing={isRefreshingDiff} />
           </SharedTooltipTrigger>
         )}
-        {diffFileKeys.length > 0 && (
+        {shownFileKeys.length > 0 && (
           <SharedTooltipTrigger
             render={
               <Button
@@ -1870,7 +1875,7 @@ export default function DiffPanel({
             <FlaskConicalOffIcon className="size-3.5" />
           </SharedTooltipTrigger>
         )}
-        {diffFileKeys.length > 0 && !mobileDiff && (
+        {shownFileKeys.length > 0 && !mobileDiff && (
           <SharedTooltipTrigger
             render={
               <Toggle

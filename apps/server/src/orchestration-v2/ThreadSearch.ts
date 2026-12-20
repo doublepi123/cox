@@ -39,6 +39,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
   indexedMessageCondition,
+  isCjkWord,
   plainSearchText,
   nonPlaceholderMessageCondition,
   searchableThreadCondition,
@@ -81,8 +82,8 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
 const SearchRequest = Schema.Struct({
-  /** The FTS5 query, or null to scan messages instead. */
   match: Schema.NullOr(Schema.String),
+  cjkMatch: Schema.NullOr(Schema.String),
   /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
   substrings: Schema.fromJsonString(
     Schema.Array(
@@ -132,6 +133,7 @@ const MESSAGE_HIT_LIMIT = 2000;
 // How many of the newest index hits the filters may pass over to fill that
 // limit: a rare short word or hidden threads would otherwise read every hit.
 const MESSAGE_CANDIDATE_LIMIT = 10_000;
+const HIT_THREAD_PROBE_LIMIT = 200;
 // Without the index, how many of the newest messages a search scans.
 const MESSAGE_SCAN_LIMIT = 20_000;
 const NON_ASCII = /[\u0080-\uffff]/;
@@ -202,13 +204,19 @@ function accentInsensitiveGlob(token: string): string {
 function buildMessageSearch(
   query: string,
   hasIndex: boolean,
+  hasCjkIndex: boolean,
 ): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
-  // Two-character CJK words are too short for trigrams.
+  const quoted = (tokens: ReadonlyArray<string>) =>
+    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
+  const cjkWords = !indexed && hasCjkIndex ? long.filter(isCjkWord) : [];
+  const cjkPairs = cjkWords.flatMap((word) =>
+    Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
+  );
   const narrowing = short.filter(isLatinSubstringToken);
-  const phrases = long.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+  const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
@@ -217,10 +225,14 @@ function buildMessageSearch(
       : null;
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
     hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
-    substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
+    substrings: (indexed
+      ? narrowing
+      : [...long.filter((token) => token.length > 2 || !cjkWords.includes(token)), ...narrowing]
+    ).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
       needsGlob: Array.from(token).some(
@@ -288,11 +300,15 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
     if (mark.startsWith("\n")) {
       opener = undefined;
     } else if (mark.startsWith("`")) {
-      hidden.add(index);
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
-        hidden.add(closer);
+        hidden.add(index).add(closer);
         index = closer;
+      } else if (
+        mark.length >= 3 &&
+        /(?:^|\n) {0,3}$/.test(context.slice(Math.max(0, at - 4), at))
+      ) {
+        hidden.add(index);
       }
     } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
       hidden.add(opener).add(index);
@@ -399,30 +415,67 @@ export const olderSettledTitleCandidatesQuery = (
 
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
-// Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
-// Non-Latin case can still miss, for example "ОШИБКА"/"ошибка".
 export const messageHitsQuery = (
   sql: SqlClient.SqlClient,
   {
     match,
+    cjkMatch,
     substrings,
     shortSpellings,
     hitLimit,
     projectIds,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
-) => sql`
-    WITH eligible AS MATERIALIZED (
-      SELECT threads.thread_id, threads.project_id
-      FROM orchestration_v2_projection_threads AS threads
-      INNER JOIN projection_projects AS projects
-        ON projects.project_id = threads.project_id
-      WHERE ${searchableThreadCondition(sql, "threads")}
-        AND projects.deleted_at IS NULL
-        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
-        AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+) => {
+  const index = sql.literal(
+    cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
+  );
+  const indexMatch = cjkMatch ?? match;
+  const visibleThreads = sql`
+    SELECT threads.thread_id, threads.project_id
+    FROM orchestration_v2_projection_threads AS threads
+    INNER JOIN projection_projects AS projects
+      ON projects.project_id = threads.project_id
+    WHERE ${searchableThreadCondition(sql, "threads")}
+      AND projects.deleted_at IS NULL
+      ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+      AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+  `;
+  return sql`
+    WITH ${
+      indexMatch === null
+        ? sql``
+        : sql`few_hits AS MATERIALIZED (
+            -- Unordered: any order finds every hit under the limit, and FTS5 reads
+            -- ascending without first reversing each doclist.
+            SELECT ${index}.rowid AS rowid
+            FROM ${index}
+            WHERE ${index} MATCH ${indexMatch}
+            LIMIT ${HIT_THREAD_PROBE_LIMIT + 1}
+          ),`
+    }
+    eligible AS MATERIALIZED (${
+      indexMatch === null
+        ? visibleThreads
+        : sql`
+          -- With few hits, only their threads are checked: scanning every thread costs a rare
+          -- word its speed. With many, each thread is checked once, as checking each hit would
+          -- cost a common word or a busy thread.
+          ${visibleThreads}
+            AND (SELECT count(*) FROM few_hits) > ${HIT_THREAD_PROBE_LIMIT}
+          UNION ALL
+          ${visibleThreads}
+            AND threads.thread_id IN (
+              SELECT messages.thread_id
+              FROM few_hits
+              CROSS JOIN orchestration_v2_projection_messages AS messages
+                ON messages.rowid = few_hits.rowid
+              WHERE (SELECT count(*) FROM few_hits) <= ${HIT_THREAD_PROBE_LIMIT}
+            )
+        `
+    }
     )${
-      match === null
+      indexMatch === null
         ? sql`
           SELECT
             messages.message_id AS "messageId",
@@ -442,11 +495,15 @@ export const messageHitsQuery = (
         `
         : sql`,
           fts_hits AS (
-            SELECT orchestration_v2_message_search.rowid AS rowid
-            FROM orchestration_v2_message_search
-            WHERE orchestration_v2_message_search MATCH ${match}
-            ORDER BY orchestration_v2_message_search.rowid DESC
-            LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+            SELECT ${index}.rowid AS rowid
+            FROM ${index}
+            WHERE ${index} MATCH ${indexMatch}
+            ORDER BY ${index}.rowid DESC
+            -- A CJK pair is common, and the words beside it are only checked below: a limit
+            -- here would drop an older message holding all of them behind newer ones holding
+            -- only the pair. Pair hits are read until enough pass, at most every message
+            -- holding the pair.
+            ${cjkMatch === null ? sql`LIMIT ${MESSAGE_CANDIDATE_LIMIT}` : sql``}
           )
           SELECT
             messages.message_id AS "messageId",
@@ -522,9 +579,10 @@ export const messageHitsQuery = (
       }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
-    ORDER BY ${match === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
+    ORDER BY ${indexMatch === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
     LIMIT ${hitLimit}
   `;
+};
 
 const TitleCandidateRow = Schema.Struct({
   thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -728,10 +786,16 @@ export const make = Effect.gen(function* () {
     const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
-        const index = yield* sql`
-          SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
+        const indexes = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE name IN ('orchestration_v2_message_search', 'orchestration_v2_message_cjk_search')
         `;
-        const messageSearch = buildMessageSearch(input.query, index.length > 0);
+        const has = (name: string) => indexes.some((index) => index.name === name);
+        const messageSearch = buildMessageSearch(
+          input.query,
+          has("orchestration_v2_message_search"),
+          has("orchestration_v2_message_cjk_search"),
+        );
         if (messageSearch === null) return [];
         return yield* searchRows({
           ...messageSearch,

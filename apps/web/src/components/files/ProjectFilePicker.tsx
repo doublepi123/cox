@@ -3,11 +3,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState, type ReactNode } from "react";
 
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useTheme } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+import { Spinner } from "../ui/spinner";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
@@ -45,11 +47,21 @@ function HighlightedFuzzyText(props: {
   return <span className="text-muted-foreground">{parts}</span>;
 }
 
-function getEmptyStateMessage(query: string, error: string | null, isPending: boolean): string {
+function getPendingMessage(query: string, resolve: (key: string) => string): string {
+  return query.trim().length > 0
+    ? resolve("Searching workspace files…")
+    : resolve("Indexing workspace files…");
+}
+
+function getEmptyStateMessage(
+  query: string,
+  error: string | null,
+  isPending: boolean,
+  resolve: (key: string) => string,
+): string {
   if (error) return error;
-  const isSearching = query.trim().length > 0;
-  if (isPending) return isSearching ? "Searching workspace files…" : "Indexing workspace files…";
-  return isSearching ? "No matching files." : "No files found.";
+  if (isPending) return getPendingMessage(query, resolve);
+  return query.trim().length > 0 ? resolve("No matching files.") : resolve("No files found.");
 }
 
 function EmptyProjectFilePicker() {
@@ -110,18 +122,35 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     },
   }));
 
-  const activeItemValue = items.some((item) => item.value === highlightedItemValue)
-    ? highlightedItemValue
-    : (items[0]?.value ?? null);
+  const hasPendingKeptRows = result.isPending && items.length > 0;
+  const shownPendingKeptRows = useDelayedStatus(
+    "project-file-picker",
+    hasPendingKeptRows ? true : null,
+    150,
+  );
+  const isSearchingKeptRows = hasPendingKeptRows && shownPendingKeptRows !== null;
+  const activeItemValue = isSearchingKeptRows
+    ? null
+    : items.some((item) => item.value === highlightedItemValue)
+      ? highlightedItemValue
+      : (items[0]?.value ?? null);
 
-  const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending);
+  const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending, t);
 
   return (
     <CommandPaletteContent
       aria-label={t("File picker")}
       autoHighlight="always"
       escapeLabel="Back"
-      footerActionLabel="Open file"
+      footerActionLabel={isSearchingKeptRows ? undefined : "Open file"}
+      footerTrailing={
+        isSearchingKeptRows ? (
+          <span className="flex items-center gap-1.5 text-xs">
+            <Spinner size="xs" tone="muted" />
+            {getPendingMessage(query, t)}
+          </span>
+        ) : null
+      }
       inputProps={{ placeholder: "Search files…" }}
       items={items.map((item) => item.value)}
       mode="none"

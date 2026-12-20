@@ -69,8 +69,18 @@ const unitTestProject = {
 // Stay below ephemeral ranges: Windows reserves blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
+function pendingResponsePlugin(): Plugin {
+  return {
+    name: "t3code:test-pending-response",
+    configureServer(server) {
+      server.middlewares.use("/__test-pending/", () => {});
+    },
+  };
+}
+
 const browserTestProject = {
   extends: true,
+  plugins: [pendingResponsePlugin()],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
@@ -167,7 +177,7 @@ const browserTestProject = {
       commands: {
         startAnswerImageResources: async ({ page }, image: string) => {
           const origin = await startAnswerImageResources(image);
-          await page.route("https://www.google.com/s2/favicons?**", async (route) => {
+          await page.route("https://t2.gstatic.com/faviconV2?**", async (route) => {
             await route.fulfill({ status: 302, headers: { location: `${origin}/favicon.png` } });
           });
           return origin;
@@ -177,7 +187,7 @@ const browserTestProject = {
           ...args: Parameters<typeof setAnswerImageResourceState>
         ) => setAnswerImageResourceState(...args),
         stopAnswerImageResources: async ({ page }, origin: string) => {
-          await page.unroute("https://www.google.com/s2/favicons?**");
+          await page.unroute("https://t2.gstatic.com/faviconV2?**");
           await stopAnswerImageResources(origin);
         },
         // Playwright's mouse outlives each test, so whatever mounts under its last

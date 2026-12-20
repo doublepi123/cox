@@ -428,39 +428,83 @@ const migrationEntries = [
     "TimelineHistoryReadIndexes",
     () => import("./Migrations/140_TimelineHistoryReadIndexes.ts"),
   ],
+  [
+    141,
+    "LegacyCommandReceiptsIndex",
+    () => import("./Migrations/141_LegacyCommandReceiptsIndex.ts"),
+  ],
+  [142, "ThreadMessageCjkSearch", () => import("./Migrations/142_ThreadMessageCjkSearch.ts")],
+  [
+    143,
+    "ProviderThreadNativeIdIndex",
+    () => import("./Migrations/143_ProviderThreadNativeIdIndex.ts"),
+  ],
+  [144, "ProviderTurnUsageIndex", () => import("./Migrations/144_ProviderTurnUsageIndex.ts")],
+  [
+    145,
+    "PendingMergeBackTransferIndex",
+    () => import("./Migrations/145_PendingMergeBackTransferIndex.ts"),
+  ],
+  [146, "RemoteDelegatedTaskIndex", () => import("./Migrations/146_RemoteDelegatedTaskIndex.ts")],
+  [147, "TurnPlanningIndexes", () => import("./Migrations/147_TurnPlanningIndexes.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
-  60, 62, 64, 66, 68, 69, 72, 73, 74, 88, 99, 111, 117, 118, 121, 124, 132, 140,
+  60, 62, 64, 66, 68, 69, 72, 73, 74, 88, 99, 111, 117, 118, 121, 124, 132, 140, 142, 144, 147,
 ]);
 
-// On cold APFS files, skipping overflow pages defeats read-ahead during the item and event scans.
-// Read sequentially alongside SQLite. Closing a second descriptor in this process would release
-// SQLite's POSIX locks, so a scoped child does the read and discards the bytes.
-const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(function* () {
-  if ((yield* HostProcess.Platform) !== "darwin") return;
-  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
-  if (Option.isNone(spawner)) return;
-  const sql = yield* SqlClient.SqlClient;
-  const [db] = yield* sql<{ file: string; bytes: number }>`
-    SELECT file, page_count * page_size AS bytes
-    FROM pragma_database_list, pragma_page_count, pragma_page_size
-    WHERE name = 'main'
-  `;
-  const MiB = 1024 * 1024;
-  if (!db?.file || db.bytes < 128 * MiB) return;
-  const totalMemory = yield* HostProcess.TotalMemoryBytes;
-  const blocks = Math.floor(totalMemory() / 2 / MiB);
-  yield* spawner.value.spawn(
-    ChildProcess.make("/bin/dd", [`if=${db.file}`, "of=/dev/null", "bs=1m", `count=${blocks}`], {
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "ignore",
-    }),
-  );
-}, Effect.ignore);
+const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(
+  function* () {
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "darwin" && platform !== "linux") return false;
+    const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+    if (Option.isNone(spawner)) return false;
+    const sql = yield* SqlClient.SqlClient;
+    const [db] = yield* sql<{ file: string; bytes: number }>`
+      SELECT file, page_count * page_size AS bytes
+      FROM pragma_database_list, pragma_page_count, pragma_page_size
+      WHERE name = 'main'
+    `;
+    const MiB = 1024 * 1024;
+    if (!db?.file || db.bytes < 128 * MiB) return false;
+    const readCommand = (skip: number, count: number) =>
+      ChildProcess.make(
+        "/bin/dd",
+        [`if=${db.file}`, "of=/dev/null", `bs=${MiB}`, `skip=${skip}`, `count=${count}`],
+        {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          ...(platform === "linux" ? { forceKillAfter: "2 seconds" } : {}),
+        },
+      );
+
+    if (platform === "darwin") {
+      const totalMemory = yield* HostProcess.TotalMemoryBytes;
+      yield* spawner.value.spawn(readCommand(0, Math.floor(totalMemory() / 2 / MiB)));
+      return false;
+    }
+
+    const available = yield* HostProcess.AvailableMemoryBytes;
+    const count = Math.min(
+      Math.ceil(db.bytes / (4 * MiB)),
+      Math.floor((available() * 0.75) / (4 * MiB)),
+    );
+    if (count < 1) return false;
+    const read = Effect.fn("Migrations.readRange")(function* (skip: number) {
+      const code = yield* spawner.value.exitCode(readCommand(skip, count));
+      if (code !== 0) return yield* Effect.fail(code);
+    });
+    yield* Effect.forEach([0, count, 2 * count, 3 * count], read, {
+      concurrency: "unbounded",
+      discard: true,
+    }).pipe(Effect.ignore);
+    return true;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 const FIRST_V2_MIGRATION_ID = 55;
 
@@ -523,14 +567,15 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     const pending = migrationEntries.filter(
       ([id]) => id > latest && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
     );
-    if (latest > 0 && pending.some(([id]) => id === 124 || id === 132)) {
-      yield* prefetchMigrationPages();
-    }
+    const prefetched =
+      latest > 0 && pending.some(([id]) => id === 124 || id === 132 || id === 140)
+        ? yield* prefetchMigrationPages()
+        : false;
     return pending.map(([id, name, load], index) => {
       const step = {
         current: index + 1,
         total: pending.length,
-        ...(LONG_MIGRATION_IDS.has(id) ? { long: true } : {}),
+        ...(LONG_MIGRATION_IDS.has(id) || (index === 0 && prefetched) ? { long: true } : {}),
       };
       return [
         id,

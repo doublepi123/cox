@@ -32,7 +32,6 @@ import { runOrchestratorV2Scenario } from "../src/orchestration-v2/testkit/Orche
 import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { makeGrokAcpRuntime } from "@t3tools/provider-grok/testing";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 const wallClock = Clock.Clock.defaultValue();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -204,7 +203,7 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
 
 const T3_INSTRUCTIONS_BODY = /<cox_instructions>\n[\s\S]*?\n<\/cox_instructions>/u;
 
-function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructions: string) {
+function normalizeOutboundFrame(frame: Record<string, unknown>) {
   const params = isRecord(frame.params) ? frame.params : undefined;
   if (params === undefined) return frame;
   switch (frame.method) {
@@ -227,7 +226,13 @@ function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructi
     case "session/prompt": {
       if (!Array.isArray(params.prompt)) return frame;
       const prompt = params.prompt.filter(
-        (part) => !(isRecord(part) && part.type === "text" && part.text === runtimeInstructions),
+        (part) =>
+          !(
+            isRecord(part) &&
+            part.type === "text" &&
+            typeof part.text === "string" &&
+            part.text.startsWith("<runtime_info>")
+          ),
       );
       return {
         ...frame,
@@ -333,7 +338,6 @@ function normalizeEntries(input: {
   readonly workspace: string;
   readonly home: string;
   readonly user: string;
-  readonly runtimeInstructions: string;
 }): Array<ProviderReplayEntry> {
   const sessionIds = collectSessionIds(input.entries);
   const replacements: Array<readonly [string, string]> = [
@@ -358,7 +362,7 @@ function normalizeEntries(input: {
     if (entry.type === "runtime_exit" || !isRecord(entry.frame)) return entry;
     const frame =
       entry.type === "expect_outbound"
-        ? normalizeOutboundFrame(entry.frame, input.runtimeInstructions)
+        ? normalizeOutboundFrame(entry.frame)
         : normalizeInboundFrame(entry.frame);
     return {
       ...entry,
@@ -522,10 +526,6 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
         workspace: realWorkspace,
         home: process.env.HOME ?? "",
         user: process.env.USER ?? "",
-        runtimeInstructions: buildRuntimeInstructions({
-          harness: "Grok",
-          model: variant.modelSelection.model,
-        }),
       }),
       { type: "runtime_exit", status: closedCleanly ? "success" : "cancelled" } as const,
     ],

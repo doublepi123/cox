@@ -58,7 +58,7 @@ describe("local response image rendering", () => {
       </>,
     );
     const favicon = screen.container.querySelector<HTMLImageElement>("a img")!;
-    expect(favicon.src).toContain("https://www.google.com/s2/favicons?");
+    expect(favicon.src).toContain("https://t2.gstatic.com/faviconV2?");
     favicon.loading = "eager";
     await vi.waitFor(() => {
       expect(favicon.complete).toBe(true);

@@ -10,6 +10,7 @@ import {
   previewImageSize,
   parseXml,
   rubyText,
+  scriptNumber,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -71,6 +72,7 @@ const commonAttrs = [
   "epub:type",
   "hidden",
 ];
+const commonAttrSet = new Set(commonAttrs);
 const htmlAttrs = [
   "align",
   "alt",
@@ -292,6 +294,9 @@ function navLabelText(node: XmlNode): string {
   if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
+  const only = node.children.length === 1 ? node.children[0] : undefined;
+  if ((tag === "sup" || tag === "sub") && only?.name === "#text")
+    return scriptNumber(tag, only.text) ?? only.text;
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
 }
 
@@ -967,7 +972,7 @@ export async function openEpub(archive: JSZip) {
       let result = commonAttrs.map((key) => attr(key, node.attrs[key])).join("");
       if (!node.attrs.lang) result += attr("lang", node.attrs["xml:lang"]);
       for (const key of attrs) {
-        if (commonAttrs.includes(key)) continue;
+        if (node.attrs[key] === undefined || commonAttrSet.has(key)) continue;
         const value =
           key === "type" && tagName(node) === "source"
             ? node.attrs.type?.replace(/^[^;]+/, (mime) => {

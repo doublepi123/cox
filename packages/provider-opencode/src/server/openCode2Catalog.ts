@@ -7,6 +7,7 @@ import { openCodePrice, type OpenCode2Model } from "./status.ts";
 
 // Cold catalogs take seconds; model reads already retry empty catalogs.
 const PROVIDER_NAME_TIMEOUT = "3 seconds";
+const DEFAULT_MODEL_TIMEOUT = "1 second";
 
 /** Provider names are optional decoration; bound their read so models cannot stall. */
 export const loadOpenCode2Catalog = (
@@ -14,16 +15,22 @@ export const loadOpenCode2Catalog = (
   directory: string,
 ): Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError> => {
   const location = { directory };
+  const readDefaultModel = client.model.default({ location }).pipe(
+    Effect.map((result) => result.data),
+    Effect.timeout(DEFAULT_MODEL_TIMEOUT),
+    Effect.orElseSucceed(() => undefined),
+  );
   return Effect.all(
     {
       models: client.model.list({ location }),
       providers: client.provider
         .list({ location })
         .pipe(Effect.timeout(PROVIDER_NAME_TIMEOUT), Effect.option),
+      defaultModel: readDefaultModel,
     },
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.map(({ models, providers }) => {
+    Effect.map(({ models, providers, defaultModel }) => {
       const providerNames = new Map(
         (Option.getOrUndefined(providers)?.data ?? []).map((provider) => [
           provider.id,
@@ -43,6 +50,9 @@ export const loadOpenCode2Catalog = (
           released: model.time.released,
           deprecated: model.status === "deprecated",
           ...(baseCost ? { price: openCodePrice(baseCost) } : {}),
+          ...(model.providerID === defaultModel?.providerID && model.id === defaultModel.id
+            ? { isDefault: true }
+            : {}),
         };
       });
     }),

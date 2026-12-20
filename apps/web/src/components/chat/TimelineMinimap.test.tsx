@@ -15,14 +15,13 @@ describe("TimelineMinimap pointer visibility", () => {
           { id: "second", rowIndex: 1, userText: "Second", assistantText: null },
         ]}
         stripMap={new Map()}
-        onWheel={() => {}}
         onSelect={() => {}}
       />,
     );
 
   it("leaves the navigation rail visible for all pointers when a gutter is reserved", () => {
     const html = markup(true);
-    const className = html.match(/^<div class="([^"]+)"/)![1]!;
+    const className = html.match(/class="([^"]*group\/minimap[^"]*)"/)![1]!;
     expect(className.split(" ")).not.toContain("hidden");
     expect(className).not.toContain("pointer:fine");
     expect(className).toContain("opacity-100");
@@ -31,7 +30,7 @@ describe("TimelineMinimap pointer visibility", () => {
 
   it("restricts the overlapping hover rail to fine pointers without a gutter", () => {
     const html = markup(false);
-    const className = html.match(/^<div class="([^"]+)"/)![1]!;
+    const className = html.match(/class="([^"]*group\/minimap[^"]*)"/)![1]!;
     expect(className.split(" ")).toContain("hidden");
     expect(className).toContain("[@media(pointer:fine)]:block");
     expect(className).toContain("opacity-0");

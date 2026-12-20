@@ -39,6 +39,20 @@ vi.mock(import("../../mobile/mobileShellBridge"), async (importOriginal) => ({
   triggerMobileHapticSelection: haptics.selection,
 }));
 
+vi.mock(import("../../state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  const config = Atom.make({
+    featureFlags: { secretProviders: true },
+    secretRequestReferences: true,
+    settings: { secretProviders: {} },
+  } as never);
+  return {
+    ...actual,
+    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => config) as never },
+  };
+});
+
 vi.mock(import("@t3tools/client-runtime/state/server"), async (importOriginal) => ({
   ...(await importOriginal()),
   hasFeatureFlag: (_config, flag) => flag === "secretProviders",
@@ -51,7 +65,7 @@ vi.mock(import("@t3tools/client-runtime/secret-request"), async (importOriginal)
   ]);
   return {
     ...actual,
-    secretRequestSources: () =>
+    configuredSecretSources: () =>
       sourceFixture.enabled
         ? [
             {

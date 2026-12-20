@@ -21,7 +21,11 @@ import { act, render } from "../../../test/render";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ToastProvider, toastManager } from "../ui/toast";
 import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
-import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
+import {
+  PullRequestSpeedActions,
+  PullRequestSpeedModeContext,
+  PullRequestSpeedModeProvider,
+} from "./PullRequestSpeedActions";
 import {
   usePullRequestActionRunner,
   usePullRequestCloseBatch,
@@ -106,6 +110,43 @@ function MergeButton({ reference }: { reference: PullRequestRef }) {
     </button>
   );
 }
+
+it("blocks immediate actions when the window missed Shift being released", async () => {
+  setup();
+  const onCloseSweepStart = vi.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <PullRequestSpeedModeProvider>
+        <PullRequestSpeedActions
+          entry={{
+            environmentId: EnvironmentId.make("environment"),
+            projectId: ProjectId.make("project"),
+            host: "github.com",
+            repository: "owner/repo",
+            number: 1,
+            state: "open",
+            isDraft: false,
+          }}
+          hostActions={new Set(["close", "merge"])}
+          terminology={sourceControlClients.get(undefined).changeRequest}
+          onCloseSweepStart={onCloseSweepStart}
+        />
+      </PullRequestSpeedModeProvider>
+    </SharedTooltipProvider>,
+  );
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+  });
+  const close = screen.getByRole("button", { name: "Close #1" }).element();
+  const merge = screen.getByRole("button", { name: "Merge #1" }).element();
+  await act(() => {
+    merge.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+  });
+  expect(state.runAction).not.toHaveBeenCalled();
+  expect(onCloseSweepStart).not.toHaveBeenCalled();
+  await expect.element(close).not.toBeVisible();
+});
 
 it("keeps pending merges with their pull request when navigating between threads", async () => {
   const first: PullRequestRef = {

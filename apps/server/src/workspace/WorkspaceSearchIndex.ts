@@ -78,6 +78,8 @@ const GIT_GREP_STAT_SLICE_MS = 4;
 const CONTENT_LINE_MAX_LENGTH = 512;
 const UTF8_MAX_TRAILING_BYTES = 3;
 const SYMLINK_SCAN_CONCURRENCY = 16;
+const SYMLINK_STAMP_SLICE_MS = 4;
+const SYMLINK_STAMP_SETTLE_MS = 2_000;
 const IGNORE_FILE_PATH = /(^|[\\/])\.(git)?ignore$/;
 // A scan no watcher can invalidate is reused this long, so typing does not rescan every folder.
 const UNWATCHED_SYMLINK_SCAN_TTL_MS = 2_000;
@@ -734,6 +736,19 @@ interface ScannedDirectory {
   /** A nested repository (or the workspace's own), whose ignore rules own what is below it. */
   readonly isRepository: boolean;
   readonly ignoreFile: string | undefined;
+  readonly stamp: string | undefined;
+}
+
+function readDirectoryStamp(absolutePath: string, settledBefore: number): string | undefined {
+  try {
+    const info = NodeFS.statSync(absolutePath, { throwIfNoEntry: false });
+    if (info === undefined || Math.max(info.mtimeMs, info.ctimeMs) >= settledBefore) {
+      return undefined;
+    }
+    return `${info.dev}:${info.ino}:${info.mtimeMs}:${info.ctimeMs}`;
+  } catch {
+    return undefined;
+  }
 }
 
 const joinEntryPath = (directory: string, name: string) =>
@@ -750,21 +765,24 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
   cwd: string,
   root: string,
   directory: string,
+  stamp: string | undefined,
 ) {
   // Effect's readDirectory returns bare names; one lstat per child would cost far more.
   const children = yield* Effect.promise(() =>
-    NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => []),
+    NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => undefined),
   );
+  let readable = children !== undefined;
   const links: ProjectEntry[] = [];
   const linkPaths: string[] = [];
   let isRepository = false;
   let ignoreFile: string | undefined;
-  for (const child of children) {
+  for (const child of children ?? []) {
     if (child.name === ".git") isRepository = true;
     if (child.name === ".ignore" && child.isFile()) {
       ignoreFile = yield* fileSystem
         .readFileString(path.join(cwd, directory, child.name))
         .pipe(Effect.orElseSucceed(() => undefined));
+      if (ignoreFile === undefined) readable = false;
     }
     if (!child.isSymbolicLink()) continue;
     const entryPath = joinEntryPath(directory, child.name);
@@ -787,7 +805,14 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
     }
     links.push({ path: entryPath, kind: target[1].type === "Directory" ? "directory" : "file" });
   }
-  return { directory, links, linkPaths, isRepository, ignoreFile } satisfies ScannedDirectory;
+  return {
+    directory,
+    links,
+    linkPaths,
+    isRepository,
+    ignoreFile,
+    stamp: readable ? stamp : undefined,
+  } satisfies ScannedDirectory;
 });
 
 /** Whether `entryPath` is `directory` itself or below it. */
@@ -2104,17 +2129,54 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       });
   });
 
-  const scanSymlinkEntries = Effect.fn("WorkspaceSearchIndex.scanSymlinkEntries")(function* () {
+  const scanSymlinkEntries = Effect.fn("WorkspaceSearchIndex.scanSymlinkEntries")(function* (
+    previous: ReadonlyMap<string, ScannedDirectory> | undefined,
+  ) {
     const indexComplete = !(yield* isScanning);
-    const directories = yield* listIndexedDirectories();
-    const scanned = yield* Effect.forEach(
-      ["", ...directories],
-      (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
+    const directories = ["", ...(yield* listIndexedDirectories())];
+    const reused = new Map<string, ScannedDirectory>();
+    const stale: Array<{ readonly directory: string; readonly stamp: string | undefined }> = [];
+    if (previous === undefined) {
+      for (const directory of directories) stale.push({ directory, stamp: undefined });
+    } else {
+      const settledBefore = (yield* Clock.currentTimeMillis) - SYMLINK_STAMP_SETTLE_MS;
+      let sliceEnd = performance.now() + SYMLINK_STAMP_SLICE_MS;
+      for (const directory of directories) {
+        if (performance.now() > sliceEnd) {
+          yield* Effect.yieldNow;
+          sliceEnd = performance.now() + SYMLINK_STAMP_SLICE_MS;
+        }
+        const stamp = readDirectoryStamp(path.join(cwd, directory), settledBefore);
+        const cached = previous.get(directory);
+        if (
+          cached !== undefined &&
+          stamp !== undefined &&
+          cached.stamp === stamp &&
+          cached.linkPaths.length === 0 &&
+          cached.ignoreFile === undefined
+        ) {
+          reused.set(directory, cached);
+        } else {
+          stale.push({ directory, stamp });
+        }
+      }
+    }
+    const reread = yield* Effect.forEach(
+      stale,
+      ({ directory, stamp }) => scanDirectory(fileSystem, path, cwd, root, directory, stamp),
       { concurrency: SYMLINK_SCAN_CONCURRENCY },
     );
+    const scannedByDirectory = new Map(reused);
+    for (const entry of reread) scannedByDirectory.set(entry.directory, entry);
+    const scanned = directories.flatMap((directory) => {
+      const entry = scannedByDirectory.get(directory);
+      return entry === undefined ? [] : [entry];
+    });
     const candidates = scanned.flatMap((directory) => directory.links);
     const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
-    if (candidates.length === 0) return { entries: candidates, linkPaths, indexComplete };
+    if (candidates.length === 0) {
+      return { entries: candidates, linkPaths, indexComplete, scannedByDirectory };
+    }
 
     const ignoreFiles = scanned
       .flatMap(({ directory, ignoreFile }) =>
@@ -2152,6 +2214,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       ),
       linkPaths,
       indexComplete,
+      scannedByDirectory,
     };
   });
 
@@ -2163,6 +2226,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   let lastSymlinkScanExpiresAt: number | undefined;
   let pendingSymlinkScan: Deferred.Deferred<SymlinkScan> | undefined;
   let symlinkScanStale = false;
+  let rereadEveryDirectory = false;
   let knownLinkPaths: ReadonlySet<string> = new Set();
   const invalidateSymlinkScan = () => {
     symlinkScanStale = true;
@@ -2220,12 +2284,17 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const indexScope = yield* Effect.scope;
   const startSymlinkScan = Effect.fn("WorkspaceSearchIndex.startSymlinkScan")(function* () {
     symlinkScanStale = false;
+    const previous =
+      rereadEveryDirectory && lastSymlinkScan !== undefined
+        ? new Map<string, ScannedDirectory>()
+        : lastSymlinkScan?.scannedByDirectory;
+    rereadEveryDirectory = false;
     const done = yield* Deferred.make<SymlinkScan>();
     pendingSymlinkScan = done;
     yield* Effect.gen(function* () {
       // Subscribing before the scan starts means no change during it goes unseen.
       const watched = yield* ensureWatching();
-      const result = yield* scanSymlinkEntries();
+      const result = yield* scanSymlinkEntries(previous);
       lastSymlinkScan = result;
       knownLinkPaths = result.linkPaths;
       // Without a watcher, or before fff has seen every folder, the result is kept only briefly.
@@ -2352,6 +2421,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           }),
       ).pipe(Effect.catchTags({ WorkspaceSearchIndexScanTimedOut: () => Effect.void }));
       yield* reloadIgnoredPaths(false);
+      rereadEveryDirectory = true;
       invalidateSymlinkScan();
     },
     (effect, mode) =>

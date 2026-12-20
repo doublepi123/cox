@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
 import { Atom } from "effect/reactivity";
 
@@ -57,7 +58,7 @@ export function useProjectSortRanks(
   );
 }
 
-export function useSidebarProjectGroups() {
+export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<EnvironmentId>) {
   const projects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
@@ -79,6 +80,7 @@ export function useSidebarProjectGroups() {
   );
   const unsortedGroups = buildSidebarProjectSnapshots({
     projects: sortOrder === "manual" ? orderedProjects : projects,
+    excludedEnvironmentIds,
     groupScratchProjects: true,
     settings: groupingSettings,
     primaryEnvironmentId,

@@ -14,10 +14,16 @@ import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-const state = vi.hoisted(() => ({ subagents: [] as ReadonlyArray<OrchestrationV2Subagent> }));
+const state = vi.hoisted(() => ({
+  subagents: [] as ReadonlyArray<OrchestrationV2Subagent>,
+  childShells: [] as ReadonlyArray<unknown>,
+  childShellsComplete: false,
+}));
 
 vi.mock(import("../../state/entities"), () => ({
   useQuietThreadProjection: (() => ({ projection: { subagents: state.subagents } })) as never,
+  useDescendantSubagentShells: (() => state.childShells) as never,
+  useSubagentChildShellsComplete: (() => state.childShellsComplete) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
   useEnvironmentProvidersIgnoringCheckedAt: (() =>
@@ -98,6 +104,8 @@ function languageScope() {
   return {
     [Symbol.dispose]() {
       state.subagents = [];
+      state.childShells = [];
+      state.childShellsComplete = false;
       setLanguagePreference(preference);
     },
   };

@@ -1,7 +1,15 @@
-import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  isForkComposerCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
+
+export const FORK_UNAVAILABLE = "Cannot fork from the last response.";
+
+export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
@@ -39,12 +47,14 @@ export function composerRunsDraftLocally(input: {
   readonly usageLimits: boolean;
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
+  readonly fork: boolean;
 }): boolean {
   if (!input.holdsOnlyText) return false;
   const commandText = input.commandText ?? input.text;
   return (
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
+    (input.fork && isForkComposerCommand(commandText)) ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
 }

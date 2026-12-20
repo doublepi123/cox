@@ -8,8 +8,8 @@ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  atomCommandFailureMessage,
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -503,7 +503,7 @@ function CleanupSection() {
               title: t("Could not run cleanup on {environment}", {
                 environment: environment.label,
               }),
-              description: String(squashAtomCommandFailure(result)),
+              description: atomCommandFailureMessage(result),
             });
           }
         }),

@@ -94,7 +94,7 @@ const makeGuard = Effect.fnUntraced(function* (completed?: Deferred.Deferred<voi
 
 function layerTest(input: {
   readonly dispatched: Queue.Queue<unknown>;
-  readonly getThreadRecords: () => Effect.Effect<OrchestrationV2ThreadProjection>;
+  readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
 }) {
   const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
     getThreadRecords: input.getThreadRecords,
@@ -157,6 +157,58 @@ describe("ProviderContinuationService", () => {
       );
     }),
   );
+
+  it.effect("reads delegated continuations through the mailbox delivery filter", () => {
+    return Effect.gen(function* () {
+      const dispatched = yield* Queue.unbounded<unknown>();
+      const reads: Array<{
+        readonly threadId: ThreadId;
+        readonly fields: ReadonlyArray<string> | undefined;
+        readonly filter: unknown;
+      }> = [];
+      yield* Effect.gen(function* () {
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: null,
+          delivery: "message_text",
+          delegatedCompletion: {
+            parentRunId,
+            generation: 1,
+            messageId: delegatedMessageId,
+          },
+        });
+        yield* Queue.take(dispatched);
+        assert.deepEqual(reads, [
+          {
+            threadId,
+            fields: ["messages", "runs", "providerTurns"],
+            filter: {
+              messageIds: [delegatedMessageId],
+              mailboxDelivery: {
+                parentRunId,
+                generation: 1,
+                messageId: delegatedMessageId,
+              },
+            },
+          },
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            dispatched,
+            getThreadRecords: (threadIdArg, fields, filter) => {
+              reads.push({ threadId: threadIdArg, fields, filter });
+              return Effect.succeed(delegatedProjection());
+            },
+          }),
+        ),
+        Effect.scoped,
+      );
+    });
+  });
 
   it.effect("delivers a message_text wake as a real prompt, not a buffered wake", () => {
     return Effect.gen(function* () {

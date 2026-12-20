@@ -1568,6 +1568,78 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it.each(["projected", "optimistic"] as const)(
+    "keeps a pending %s steer below ongoing work until the provider reads it",
+    (pendingKind) => {
+      const runId = RunId.make("pending-steer-run");
+      const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+      const promptEntry: TimelineEntry = {
+        kind: "message",
+        id: "prompt",
+        createdAt: time(0),
+        message: {
+          id: MessageId.make("prompt"),
+          role: "user",
+          text: "Start",
+          runId,
+          inputIntent: "turn_start",
+          createdAt: time(0),
+          updatedAt: time(0),
+          streaming: false,
+        },
+      };
+      const steerEntry: TimelineEntry = {
+        kind: "message",
+        id: "steer",
+        createdAt: time(2),
+        message: {
+          id: MessageId.make("steer"),
+          role: "user",
+          text: "Steer",
+          runId,
+          inputIntent: "steer",
+          createdAt: time(2),
+          updatedAt: time(2),
+          streaming: false,
+        },
+        ...(pendingKind === "optimistic"
+          ? { optimistic: true as const }
+          : { projectedItem: { item: { status: "pending" } } as never }),
+      };
+      const workEntry: TimelineEntry = {
+        kind: "work",
+        id: "work-live",
+        createdAt: time(3),
+        entry: {
+          id: "work-live",
+          createdAt: time(3),
+          runId,
+          label: "Ran command",
+          tone: "tool",
+          itemType: "command_execution",
+          toolLifecycleStatus: "inProgress",
+        },
+      };
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: [promptEntry, steerEntry, workEntry],
+        latestRun: {
+          runId,
+          status: "running",
+          startedAt: time(0),
+          completedAt: null,
+        },
+        runningRunId: runId,
+        isWorking: true,
+        activeTurnStartedAt: time(0),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      const ids = rows.map((row) => row.id);
+      expect(ids.at(-1)).toBe("steer");
+      expect(ids.indexOf("steer")).toBeGreaterThan(ids.indexOf("work-live"));
+    },
+  );
+
   it("splits a settled turn's work at each steer and keeps the total time on top", () => {
     const runId = RunId.make("steered-run");
     const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
@@ -4569,6 +4641,7 @@ describe("linked timeline resources", () => {
     });
     expect(rows.find((row) => row.kind === "thinking")).toMatchObject({
       label: "Waiting on 2 subagents",
+      waitingOnSubagents: true,
     });
   });
 
@@ -5823,8 +5896,16 @@ describe("parent run waiting on foreground subagents", () => {
   };
 
   it("names the running children while the open run has done nothing since launching them", () => {
-    expect(liveRow([])).toEqual({ ...thinking, label: "Waiting on 2 subagents" });
-    expect(liveRow([], "hideAll")).toEqual({ ...thinking, label: "Waiting on 2 subagents" });
+    expect(liveRow([])).toEqual({
+      ...thinking,
+      label: "Waiting on 2 subagents",
+      waitingOnSubagents: true,
+    });
+    expect(liveRow([], "hideAll")).toEqual({
+      ...thinking,
+      label: "Waiting on 2 subagents",
+      waitingOnSubagents: true,
+    });
   });
 
   // regression: #40551 a finished status after the children is the parent parking, not new work
@@ -5837,7 +5918,11 @@ describe("parent run waiting on foreground subagents", () => {
       text: "Subagents launched; waiting for them to report back.",
       streaming: false,
     };
-    expect(liveRow([status])).toEqual({ ...thinking, label: "Waiting on 2 subagents" });
+    expect(liveRow([status])).toEqual({
+      ...thinking,
+      label: "Waiting on 2 subagents",
+      waitingOnSubagents: true,
+    });
     expect(liveRow([{ ...status, runId: RunId.make("other-run") }])).toEqual(thinking);
   });
 

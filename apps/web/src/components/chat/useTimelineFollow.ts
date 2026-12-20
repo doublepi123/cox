@@ -499,15 +499,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     }
     stopAnchorPositioning(scroll);
     scroll.positionedAnchor = messageId;
-    // The positioning scroll moves up when the anchor sits above the view.
-    const releaseHold = viewportRef.current?.holdProgrammaticScroll() ?? (() => {});
-    scroll.releaseAnchorScrollHold = releaseHold;
     const isPositioning = () =>
       scroll.positionedAnchor === messageId && listShowsMessage(legendListRef.current, messageId);
-    // Releasing is idempotent, so an attempt that is no longer current (the
-    // thread switched, the user navigated) always lets go of its own hold.
     const abandon = () => {
-      releaseHold();
       if (scroll.positionedAnchor === messageId) stopAnchorPositioning(scroll);
     };
     const positionAnchor = (remainingAttempts: number) => {
@@ -525,7 +519,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
           }
           return;
         }
-        // LegendList waits for queued layout and the animation before resolving.
+        const releaseHold = viewportRef.current?.holdProgrammaticScroll() ?? (() => {});
+        scroll.releaseAnchorScrollHold = releaseHold;
         void list
           .scrollToIndex({
             index: anchorIndex,
@@ -534,9 +529,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
             viewOffset: CHAT_LIST_ANCHOR_OFFSET,
           })
           .then(() => {
+            releaseHold();
             if (legendListRef.current === list && isPositioning()) {
               scroll.settledAnchor = messageId;
-              releaseHold();
               scroll.releaseAnchorScrollHold = null;
             } else {
               abandon();

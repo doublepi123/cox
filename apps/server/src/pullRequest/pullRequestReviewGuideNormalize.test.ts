@@ -230,6 +230,30 @@ describe("normalizeReviewGuide", () => {
     });
   });
 
+  it("keeps one row per file, taking the first note a repeat offers", () => {
+    const result = normalizeReviewGuide(
+      guide({
+        stops: [
+          stop({
+            files: [
+              { path: "docs/readme.md", note: " " },
+              { path: "src/gone.ts" },
+              { path: "docs/readme.md", note: "Explains the flag" },
+              { path: "docs/readme.md", note: "Later note" },
+            ],
+          }),
+          stop({ title: "Again", files: [{ path: "docs/readme.md" }] }),
+        ],
+      }),
+      change,
+    );
+    expect(result.stops.map((s) => s.files)).toEqual([
+      [{ path: "docs/readme.md", note: "Explains the flag" }, { path: "src/gone.ts" }],
+      [],
+      [{ path: "src/a.ts" }],
+    ]);
+  });
+
   it("lets stops show different parts of one file and lists an unshown file once", () => {
     const result = normalizeReviewGuide(
       guide({

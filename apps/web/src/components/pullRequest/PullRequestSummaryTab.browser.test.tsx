@@ -119,7 +119,12 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail, revealUrl?: string, onRevealSettled?: (url: string) => void) => (
+const tab = (
+  value = detail,
+  revealUrl?: string,
+  onRevealSettled?: (url: string) => void,
+  activityPending = false,
+) => (
   <PullRequestSummaryTab
     observedAt={value.observedAt}
     scrollerRef={() => {}}
@@ -127,7 +132,7 @@ const tab = (value = detail, revealUrl?: string, onRevealSettled?: (url: string)
     threadRef={null}
     reference={value}
     detail={value}
-    activityPending={false}
+    activityPending={activityPending}
     revealUrl={revealUrl}
     onRevealSettled={onRevealSettled}
     activityError={null}
@@ -924,4 +929,15 @@ it("opens comment timestamps through the link-target setting, not a popup", asyn
   } finally {
     localStorage.removeItem("cox:pull-request-comment-filter:v1");
   }
+});
+
+it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {
+  setup();
+  await using screen = await renderUi(tab(detail, undefined, undefined, true));
+  expect(screen.container.innerText).toContain("Comments (…)");
+  expect(screen.container.innerText).not.toContain("None");
+
+  await screen.rerender(tab(detail));
+  expect(screen.container.innerText).toContain("Comments (0)");
+  expect(screen.container.innerText).toContain("None");
 });

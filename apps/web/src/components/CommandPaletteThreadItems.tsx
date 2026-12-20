@@ -142,7 +142,7 @@ function useThreadActionItems(
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,
   );
-  const { projectByKey } = useProjectLookups();
+  const { projectByKey, projectIconFallbacksByKey } = useProjectLookups();
   const { environments } = useEnvironments();
   return buildThreadActionItems({
     threads,
@@ -163,6 +163,7 @@ function useThreadActionItems(
       </>
     ),
     renderDescription: (thread, { projectTitle }) => {
+      const projectKey = `${thread.environmentId}:${thread.projectId}`;
       const modelInstanceId =
         thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
       const providerEntry =
@@ -170,7 +171,8 @@ function useThreadActionItems(
         null;
       return (
         <ThreadCommandSubtitle
-          project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
+          project={projectByKey.get(projectKey) ?? null}
+          projectIconFallbacks={projectIconFallbacksByKey.get(projectKey) ?? []}
           projectTitle={projectTitle ?? null}
           environmentLabel={
             projectEnvironmentLocationById.get(thread.environmentId)?.label ?? "Remote"

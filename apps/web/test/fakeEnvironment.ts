@@ -682,19 +682,22 @@ const handlers: Record<string, (input: never) => unknown> = {
       "sourceThreadId" in command &&
       typeof command.sourceThreadId === "string" &&
       "targetThreadId" in command &&
-      typeof command.targetThreadId === "string" &&
-      "isolatedSideChat" in command &&
-      command.isolatedSideChat === true
+      typeof command.targetThreadId === "string"
     ) {
+      const sideChat = "sideChat" in command && command.sideChat === true;
       const target = {
         ...threadWithHistory(command.targetThreadId, 0),
-        title: "Computer task",
+        title:
+          ("title" in command && typeof command.title === "string" && command.title) ||
+          (sideChat ? "Side chat" : "Fork"),
         lineage: {
           rootThreadId: ThreadId.make(command.sourceThreadId),
           parentThreadId: ThreadId.make(command.sourceThreadId),
           relationshipToParent: "fork" as const,
-          sideChat: true,
-          isolatedSideChat: true as const,
+          ...(sideChat ? { sideChat: true } : {}),
+          ...("isolatedSideChat" in command && command.isolatedSideChat === true
+            ? { isolatedSideChat: true as const }
+            : {}),
         },
       };
       threads = [...threads, target];

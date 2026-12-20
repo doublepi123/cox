@@ -10292,6 +10292,19 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const threadId = yield* createThread("main", folder);
       const siblingId = yield* createThread("sibling", folder);
       const otherId = yield* createThread("other", `${SCRATCH_ROOT}/2026-01-01-elsewhere`);
+      const sideChatId = ThreadId.make("promotion-moves-side-chat");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("promotion-moves-side-chat-fork"),
+        sourceThreadId: threadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const promotionRefusal = yield* promotion.promote({ threadId: sideChatId }).pipe(Effect.flip);
+      assert.match(promotionRefusal.message, /Side chats cannot change projects/);
       const { task } = yield* tasks.upsert({
         id: ScheduledTaskId.make("promotion-moves-bound"),
         title: "Bound",
@@ -10324,6 +10337,16 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         assert.isNull(shell?.worktreePath);
       }
       assert.equal((yield* shellOf(otherId))?.projectId, SCRATCH_PROJECT_ID);
+      assert.equal((yield* shellOf(sideChatId))?.projectId, SCRATCH_PROJECT_ID);
+      const adopt = yield* orchestrator
+        .dispatch({
+          type: "thread.project.adopt-folder",
+          commandId: CommandId.make("promotion-moves-side-chat-adopt"),
+          threadId: sideChatId,
+          projectId,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(adopt.cause), "is a side chat and cannot change projects.");
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.projectId, projectId);
       assert.deepEqual(yield* promotion.promote({ threadId }), { projectId });
@@ -10435,6 +10458,74 @@ const layerWorkspaceRecoveryTest = ThreadWorkspaceService.layer.pipe(
 );
 
 it.layer(layerWorkspaceRecoveryTest)("thread workspace recovery", (it) => {
+  it.effect("refuses to move a side chat to another project", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sourceProjectId = ProjectId.make("workspace-side-chat-source-project");
+      const targetProjectId = ProjectId.make("workspace-side-chat-target-project");
+      const sourceThreadId = ThreadId.make("workspace-side-chat-source");
+      const sideChatId = ThreadId.make("workspace-side-chat-child");
+      yield* projects.create({
+        commandId: CommandId.make("workspace-side-chat-source-project-create"),
+        projectId: sourceProjectId,
+        title: "Source",
+        workspaceRoot: "/work/workspace-side-chat-source",
+      });
+      yield* projects.create({
+        commandId: CommandId.make("workspace-side-chat-target-project-create"),
+        projectId: targetProjectId,
+        title: "Target",
+        workspaceRoot: "/work/workspace-side-chat-target",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("workspace-side-chat-source-create"),
+        threadId: sourceThreadId,
+        projectId: sourceProjectId,
+        title: "Source thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("workspace-side-chat-fork"),
+        sourceThreadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const refused = yield* workspace
+        .moveWorkspace({
+          threadId: sideChatId,
+          target: { type: "project", projectId: targetProjectId },
+        })
+        .pipe(Effect.flip);
+      assert.match(refused.message, /Side chats cannot change projects/);
+      const direct = yield* orchestrator
+        .dispatch({
+          type: "thread.workspace.move",
+          commandId: CommandId.make("workspace-side-chat-move-direct"),
+          threadId: sideChatId,
+          projectId: targetProjectId,
+          worktreePath: null,
+          expectedProjectId: sourceProjectId,
+          expectedWorktreePath: null,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
+      assert.equal(direct.cause, refused.message);
+    }),
+  );
+
   it.effect("repairs the root of a project after its folder is moved", () =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
@@ -12530,6 +12621,225 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         );
         assert.equal(resumed.runs[2]?.status, "starting");
         assert.isFalse(resumed.runs[2]?.queueHeld);
+      }
+    }),
+  );
+
+  it.effect.each([
+    { name: "no-reset", key: "none", reset: "none", autoResume: true, manualSnooze: false },
+    {
+      name: "expired-reset",
+      key: "expired",
+      reset: "expired",
+      autoResume: true,
+      manualSnooze: false,
+    },
+    {
+      name: "no-reset under a per-thread resume",
+      key: "thread",
+      reset: "none",
+      autoResume: false,
+      manualSnooze: false,
+    },
+    {
+      name: "expired-reset past a later manual snooze",
+      key: "snoozed",
+      reset: "expired",
+      autoResume: true,
+      manualSnooze: true,
+    },
+  ] as const)("retries a usage-limit continuation the provider refuses with $name", (row) =>
+    Effect.gen(function* () {
+      const scenario = row.key;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const events = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make(`refused-resume:${scenario}`);
+      const projectId = ProjectId.make(`refused-resume:project:${scenario}`);
+      yield* seedProject({
+        projectId,
+        title: "Refused resume project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`refused-resume:create:${scenario}`),
+        threadId,
+        projectId,
+        title: "Limited thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`refused-resume:message:${scenario}`),
+        threadId,
+        messageId: MessageId.make(`refused-resume:message:${scenario}`),
+        text: "Work on this.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const failRun = (run: OrchestrationV2Run, resetAt: string | null) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make(`refused-resume:run:${run.id}`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+              },
+              {
+                id: EventId.make(`refused-resume:error:${run.id}`),
+                type: "turn-item.updated",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`refused-resume:error:${run.id}`),
+                  type: "error",
+                  threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 2,
+                  status: "failed",
+                  title: "Usage limit reached",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  failure: {
+                    class: "usage_limit",
+                    message: "Plan limit reached.",
+                    code: "usageLimitExceeded",
+                    retryable: null,
+                    resetAt,
+                  },
+                },
+              },
+            ],
+          });
+        });
+      const candidate = (autoResume: boolean) =>
+        Effect.gen(function* () {
+          return (yield* projections.getLimitRecoveryCandidates({
+            now: yield* DateTime.now,
+            autoResume,
+            snooze: row.manualSnooze,
+          })).find((thread) => thread.id === threadId);
+        });
+      const sweep = (
+        beforeAct: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+      ) =>
+        Effect.gen(function* () {
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const thread = yield* candidate(row.autoResume);
+          const command =
+            thread === undefined
+              ? null
+              : limitRecoveryCommand(thread, row.autoResume, now, row.manualSnooze);
+          yield* beforeAct;
+          if (command?.type === "thread.metadata.update" && command.limitRecovery != null) {
+            yield* orchestrator.autoArmLimitRecovery({
+              commandId: command.commandId,
+              threadId,
+              limitRecovery: command.limitRecovery,
+            });
+          } else if (command !== null) {
+            yield* orchestrator.dispatch(command);
+          }
+        });
+      const continuationOf = (runId: RunId) =>
+        orchestrator
+          .getThreadProjection(threadId)
+          .pipe(
+            Effect.map((projection) =>
+              projection.runs.find((run) => run.usageLimitContinuationOfRunId === runId),
+            ),
+          );
+      const advanceTo = (atMs: number) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(`${atMs - DateTime.toEpochMillis(yield* DateTime.now)} millis`);
+        });
+      const continuesAt = (runId: RunId, atMs: number) =>
+        Effect.gen(function* () {
+          yield* advanceTo(atMs - 1);
+          yield* sweep();
+          assert.isUndefined(yield* continuationOf(runId), "retried before its deadline");
+          yield* advanceTo(atMs);
+          yield* sweep();
+          const continuation = yield* continuationOf(runId);
+          assert.isDefined(continuation, "not retried at its deadline");
+          return continuation!;
+        });
+
+      const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
+      yield* failRun(source, resetAt);
+      if (!row.autoResume) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`refused-resume:resume-at-reset:${scenario}`),
+          threadId,
+          limitRecovery: { runId: source.id, resetAt, autoResume: true },
+        });
+      }
+      yield* sweep();
+      let refused = yield* continuesAt(source.id, Date.parse(resetAt));
+
+      for (const minutes of [2, 5, 15, null]) {
+        yield* TestClock.adjust("6 seconds");
+        yield* failRun(refused, row.reset === "none" ? null : resetAt);
+        let retryAt = DateTime.toEpochMillis(yield* DateTime.now) + (minutes ?? 0) * 60_000;
+        if (row.manualSnooze && minutes === 2) {
+          const snoozedUntil = retryAt + 60 * 60_000;
+          yield* sweep(
+            orchestrator
+              .dispatch({
+                type: "thread.snooze",
+                commandId: CommandId.make(`refused-resume:manual-snooze:${scenario}`),
+                threadId,
+                snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(snoozedUntil)),
+              })
+              .pipe(Effect.asVoid),
+          );
+          const { thread } = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(thread.limitRecovery?.runId, refused.id);
+          assert.equal(DateTime.toEpochMillis(thread.snoozedUntil!), snoozedUntil);
+          yield* advanceTo(retryAt);
+          yield* sweep();
+          assert.isUndefined(yield* continuationOf(refused.id), "retried during a manual snooze");
+          retryAt = snoozedUntil;
+        } else {
+          yield* sweep();
+        }
+        if (minutes === null) {
+          assert.notStrictEqual(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.runId,
+            refused.id,
+          );
+          yield* TestClock.adjust("20 minutes");
+          assert.isUndefined(yield* candidate(true), "a gave-up thread stays a candidate");
+          assert.isUndefined(yield* candidate(false), "a gave-up thread stays a candidate");
+          yield* sweep();
+          assert.isUndefined(yield* continuationOf(refused.id));
+        } else {
+          refused = yield* continuesAt(refused.id, retryAt);
+        }
       }
     }),
   );

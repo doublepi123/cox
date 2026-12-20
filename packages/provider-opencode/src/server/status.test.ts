@@ -28,6 +28,8 @@ import {
   loadOpenCode2Workspace,
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
+  openCode2ProviderModels,
+  openCode2SkillsToServerProviderSkills,
   type OpenCode2Model,
   type OpenCode2Workspace,
 } from "./status.ts";
@@ -1495,6 +1497,14 @@ const builtinSkills = [
   { id: "opencode", name: "OpenCode", path: "/builtin/opencode.md" },
   { id: "report", name: "Report", path: "/builtin/report.md" },
 ];
+it("maps built-in OpenCode 2 skills to skill URIs clients cannot insert", () => {
+  const skills = openCode2SkillsToServerProviderSkills(builtinSkills);
+  NodeAssert.deepEqual(
+    skills.map((skill) => skill.path),
+    ["skill://opencode", "skill://report"],
+  );
+});
+
 const scanned: OpenCode2Workspace = {
   commands: [...builtinCommands, { name: "hello", description: "Say hello to the workspace" }],
   skills: [
@@ -1541,3 +1551,25 @@ it.effect("reads a workspace whose OpenCode 2 scan already ended without waiting
     NodeAssert.deepEqual(calls, ["read"]);
   }),
 );
+
+it("marks a default OpenCode 2 model so clients do not take the alphabetically first one", () => {
+  const catalog: ReadonlyArray<OpenCode2Model> = [
+    { providerID: "openai", id: "gpt-5.5", name: "GPT 5.5", variants: [] },
+    { providerID: "anthropic", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", variants: [] },
+    {
+      providerID: "opencode-go",
+      id: "beam-contributor",
+      name: "Beam Contributor",
+      providerName: "OpenCode Go",
+      variants: [],
+      price: "0/0",
+    },
+  ];
+  const models = openCode2ProviderModels({ customModels: [] }, catalog);
+  const resolved =
+    models.find((model) => model.isDefault && !model.isCustom) ??
+    models.find((model) => !model.isCustom);
+
+  NodeAssert.notEqual(resolved?.slug, "opencode-go/beam-contributor");
+  NodeAssert.ok(models.some((model) => model.isDefault));
+});

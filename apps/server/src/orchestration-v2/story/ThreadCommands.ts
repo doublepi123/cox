@@ -4,6 +4,7 @@ import {
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
@@ -96,11 +97,12 @@ interface SendOptions {
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
-  readonly creationSource?: "web" | "mcp" | "provider";
+  readonly creationSource?: "web" | "mcp" | "provider" | "server";
   readonly senderThreadId?: ThreadId;
   readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly notification?: OrchestrationV2Notification;
 }
 
 const dispatchMessage = (
@@ -125,6 +127,7 @@ const dispatchMessage = (
   ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
+  ...(options.notification === undefined ? {} : { notification: options.notification }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -278,6 +281,18 @@ export const Thread = {
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({ type: "thread.stop", commandId: ctx.nextCommandId("stop"), threadId: tid }),
+  }),
+
+  resumeQueue: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "queue.resume",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "queue.resume",
+        commandId: ctx.nextCommandId("resume-queue"),
+        threadId: tid,
+      }),
   }),
 
   interrupt: (threadId: ThreadId): CommandBuilder => ({
@@ -454,6 +469,19 @@ export const Thread = {
         commandId: ctx.nextCommandId("set-model"),
         threadId: tid,
         modelSelection,
+      }),
+  }),
+
+  setRuntimeMode: (threadId: ThreadId, runtimeMode: RuntimeMode): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setRuntimeMode (${runtimeMode})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.runtime-mode.set",
+        commandId: ctx.nextCommandId("set-runtime-mode"),
+        threadId: tid,
+        runtimeMode,
       }),
   }),
 

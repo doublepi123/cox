@@ -398,7 +398,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
               }),
             ),
           );
-        if (path === "/api/model")
+        if (path === "/api/model" || path === "/api/model/default")
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -526,6 +526,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         case "/api/provider":
         case "/api/model":
           return json({ location: { directory: "/work" }, data: [] });
+        case "/api/model/default":
+          return json({ location: { directory: "/work" } });
         case "/api/command":
           return json(JSON.parse(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body));
         case "/api/skill":

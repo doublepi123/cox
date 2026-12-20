@@ -5,6 +5,7 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { Spinner } from "~/components/ui/spinner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 
 const ComboboxContext = React.createContext<{
@@ -95,8 +96,12 @@ function ComboboxInput({
 
 function ComboboxSearchInput({
   variant = "line",
+  pending = false,
   ...props
-}: React.ComponentProps<typeof ComboboxInput> & { variant?: "line" | "filled" }) {
+}: React.ComponentProps<typeof ComboboxInput> & {
+  variant?: "line" | "filled";
+  pending?: boolean;
+}) {
   if (variant === "filled") {
     return (
       <label className="block min-w-0 shrink-0 cursor-text px-3 pb-2">
@@ -117,7 +122,12 @@ function ComboboxSearchInput({
   }
   return (
     <label className="block min-w-0 shrink-0 cursor-text px-3 pt-2.5">
-      <div className="relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring [&_input]:flex [&_input]:w-full">
+      <div
+        className={cn(
+          "relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring [&_input]:flex [&_input]:w-full",
+          pending && "[&_input]:pe-5",
+        )}
+      >
         <SearchIcon
           aria-hidden="true"
           className="pointer-events-none absolute top-1.5 left-0 size-4 shrink-0 text-muted-foreground/55"
@@ -130,6 +140,11 @@ function ComboboxSearchInput({
           size="sm"
           unstyled
         />
+        {pending ? (
+          <span className="pointer-events-none absolute top-1.75 end-0 inline-flex">
+            <Spinner size="sm" tone="muted" />
+          </span>
+        ) : null}
       </div>
     </label>
   );
@@ -167,6 +182,7 @@ function ComboboxPopup({
   align = "start",
   anchor: anchorProp,
   width,
+  maxHeight = "default",
   column = false,
   collisionAvoidance = { align: "shift", fallbackAxisSide: "none" },
   ...props
@@ -177,6 +193,7 @@ function ComboboxPopup({
   side?: ComboboxPrimitive.Positioner.Props["side"];
   anchor?: ComboboxPrimitive.Positioner.Props["anchor"];
   width?: "sm" | "md" | "lg" | "xl" | "diff" | "sidebar";
+  maxHeight?: "default" | "available";
   column?: boolean;
   collisionAvoidance?: ComboboxPrimitive.Positioner.Props["collisionAvoidance"];
 }) {
@@ -211,7 +228,12 @@ function ComboboxPopup({
         >
           <ComboboxPrimitive.Popup
             // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
-            className="flex min-w-0 max-h-[min(var(--available-height),23rem)] flex-1 flex-col overflow-hidden text-foreground [-webkit-app-region:no-drag]"
+            className={cn(
+              "flex min-w-0 flex-1 flex-col overflow-hidden text-foreground [-webkit-app-region:no-drag]",
+              maxHeight === "available"
+                ? "max-h-(--available-height)"
+                : "max-h-[min(var(--available-height),23rem)]",
+            )}
             data-slot="combobox-popup"
             {...props}
           >

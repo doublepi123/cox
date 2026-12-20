@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        omp-version: ["18.20.2", "19.8.2"]
+        omp-version: ["18.20.2", "19.8.4"]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

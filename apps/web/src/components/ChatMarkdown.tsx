@@ -1057,8 +1057,7 @@ function useChatMarkdownState(
     if (!threadRef) return;
     // Every open supersedes pending lookups, including synchronous opens.
     const isLatestLookup = claimWorkspaceBasenameLookup();
-    // The panel reads relative paths from the thread's folder. PR Markdown can use another checkout.
-    const panelRoot = threadPanelRoot(threadRef);
+    const panelRoot = threadPanelRoot(rightPanelHostRef(threadRef));
     const openAt = (path: string) =>
       useRightPanelStore
         .getState()

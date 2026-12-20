@@ -47,12 +47,12 @@ const HOST_PAGE_ROUTES: Readonly<Record<string, HostPageRoutes>> = {
   gitlab: {
     issue:
       /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/(?:issues(?:\/incident)?|work_items)\/(\d+)(?:\/|$)/u,
-    page: /^\/([^/]+(?:\/[^/]+)+?)\/-\//u,
+    page: /^\/(?!groups\/)([^/]+(?:\/[^/]+)+?)\/-\//u,
     anyHost: true,
   },
   bitbucket: {
     issue: /^$/u,
-    page: /^\/([^/]+\/[^/]+)\/src\/[^/]/u,
+    page: /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u,
     anyHost: false,
   },
   "azure-devops": {
@@ -66,8 +66,8 @@ const HOST_PAGE_ROUTES: Readonly<Record<string, HostPageRoutes>> = {
     anyHost: true,
   },
   gitcafe: {
-    issue: /^$/u,
-    page: /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u,
+    issue: /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u,
+    page: /^\/([^/]+\/[^/]+)\/(?:tree|blob|pulls?|issues)\/[^/]/u,
     anyHost: false,
   },
 };
@@ -98,6 +98,7 @@ function isIssuePage(url: URL): boolean {
 function repositoryUrlFromPage(url: URL): string | null {
   const kind = hostKindOf(url);
   if (kind !== "unknown") {
+    if (kind === "forgejo" && url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
     const routes = HOST_PAGE_ROUTES[kind];
     const repository = routes?.page.exec(url.pathname)?.[1];
     if (repository === undefined) return null;

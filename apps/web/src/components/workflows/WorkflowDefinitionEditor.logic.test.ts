@@ -42,43 +42,22 @@ describe("diskChange", () => {
 });
 
 describe("isSaveChord", () => {
+  const plain = {
+    key: "s",
+    code: "KeyS",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+  };
   it.each([
-    [
-      "Cmd+S on macOS",
-      { key: "s", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false },
-      true,
-      true,
-    ],
-    [
-      "Ctrl+S elsewhere",
-      { key: "s", metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
-      false,
-      true,
-    ],
-    [
-      "Ctrl+S on macOS",
-      { key: "s", metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
-      true,
-      false,
-    ],
-    [
-      "Cmd+Shift+S",
-      { key: "S", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false },
-      true,
-      false,
-    ],
-    [
-      "Ctrl+Alt+S",
-      { key: "s", metaKey: false, ctrlKey: true, shiftKey: false, altKey: true },
-      false,
-      false,
-    ],
-    [
-      "Cmd+Ctrl+S",
-      { key: "s", metaKey: true, ctrlKey: true, shiftKey: false, altKey: false },
-      true,
-      false,
-    ],
+    ["Cmd+S on macOS", { ...plain, metaKey: true }, true, true],
+    ["Ctrl+S elsewhere", { ...plain, ctrlKey: true }, false, true],
+    ["Ctrl+S on a non-Latin layout", { ...plain, key: "ы", ctrlKey: true }, false, true],
+    ["Ctrl+S on macOS", { ...plain, ctrlKey: true }, true, false],
+    ["Cmd+Shift+S", { ...plain, metaKey: true, shiftKey: true, key: "S" }, true, false],
+    ["Ctrl+Alt+S", { ...plain, ctrlKey: true, altKey: true }, false, false],
+    ["Cmd+Ctrl+S", { ...plain, metaKey: true, ctrlKey: true }, true, false],
   ] as const)("%s", (_name, event, mac, expected) => {
     expect(isSaveChord(event, mac)).toBe(expected);
   });

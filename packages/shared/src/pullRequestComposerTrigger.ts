@@ -19,7 +19,7 @@ export type PullRequestComposerTrigger = {
 );
 
 const TOKEN =
-  /^(?:@([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*)?|([#!])([\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)?)$/u;
+  /^(?:(\(*)@([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*)?|([#!])([\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)?)$/u;
 
 export type PullRequestCompletionSupport = Pick<
   PullRequestCapabilities,
@@ -33,19 +33,26 @@ export function detectPullRequestComposerTrigger(
 ): PullRequestComposerTrigger | null {
   const end = Math.max(0, Math.min(text.length, cursor));
   const next = text[end];
-  if (next !== undefined && !/\s/.test(next)) return null;
+  const closesParenthesis = next === ")";
+  if (next !== undefined && !/\s/.test(next) && !closesParenthesis) return null;
   let start = end;
   while (start > 0 && !/\s/.test(text[start - 1] ?? "")) start -= 1;
   const match = TOKEN.exec(text.slice(start, end));
   if (!match) return null;
-  const sigil = match[2];
+  const sigil = match[3];
   if (sigil === "#" || sigil === "!") {
-    return support.referenceSigils?.includes(sigil)
-      ? { kind: "reference", sigil, query: match[3] ?? "", rangeStart: start, rangeEnd: end }
+    return !closesParenthesis && support.referenceSigils?.includes(sigil)
+      ? { kind: "reference", sigil, query: match[4] ?? "", rangeStart: start, rangeEnd: end }
       : null;
   }
   return support.mentions === true
-    ? { kind: "mention", sigil: "@", query: match[1] ?? "", rangeStart: start, rangeEnd: end }
+    ? {
+        kind: "mention",
+        sigil: "@",
+        query: match[2] ?? "",
+        rangeStart: start + (match[1]?.length ?? 0),
+        rangeEnd: end,
+      }
     : null;
 }
 
@@ -53,13 +60,21 @@ export function insertPullRequestCompletion(
   text: string,
   trigger: PullRequestComposerTrigger,
   token: string,
-): { text: string; cursor: number } {
-  const followedBySpace = /[ \t]/.test(text[trigger.rangeEnd] ?? "");
-  if (!followedBySpace) {
-    return replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, `${token} `);
-  }
-  const inserted = replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, token);
-  return { ...inserted, cursor: inserted.cursor + 1 };
+): { text: string; cursor: number; stillTriggers: boolean } {
+  const following = text[trigger.rangeEnd] ?? "";
+  const stillTriggers = following === ")";
+  const followedBySpace = /[ \t]/.test(following);
+  const inserted = replaceTextRange(
+    text,
+    trigger.rangeStart,
+    trigger.rangeEnd,
+    stillTriggers || followedBySpace ? token : `${token} `,
+  );
+  return {
+    text: inserted.text,
+    cursor: followedBySpace ? inserted.cursor + 1 : inserted.cursor,
+    stillTriggers,
+  };
 }
 
 const MAX_COMPLETION_SEARCH_UNITS = 100;

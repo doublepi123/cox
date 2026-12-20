@@ -23,7 +23,7 @@ const GPT = "us/gpt-6.3-astra";
 const COX_BASE = "a".repeat(40);
 const MERGE_COMMIT = "d".repeat(40);
 const RELEASE_COMMIT = "e".repeat(40);
-const UPSTREAMS = ["t3", "omo", "omp", "pi", "opencode", "cliproxyapi"];
+const UPSTREAMS = ["t3", "omo", "omp", "pi", "opencode", "cliproxyapi", "dsh"];
 const REQUIRED_GATES = [
   "node scripts/upstream-port.ts verify",
   "pnpm typecheck",
@@ -181,6 +181,26 @@ const SOURCE_DEFS = {
       newCount: 4,
     },
   ],
+  dsh: [
+    {
+      source: "npm @deepseek-ai/dsh",
+      type: "npm",
+      line: "version",
+      primary: true,
+      base: "0.2.2-rc.5",
+      target: "0.3.0-rc.4",
+      newCount: 9,
+    },
+    {
+      source: "head AndPuQing/dsh-acp-plus",
+      type: "head",
+      line: "commit",
+      primary: true,
+      base: "d595dae88948b14484c09a72eab71fcbf6fcb4e2",
+      target: "6f5e0411c500488f692f64770a6d469fe9d2409a",
+      newCount: 3,
+    },
+  ],
 };
 
 function treeId(value) {
@@ -211,6 +231,25 @@ function buildCheck(name, root, scenario) {
       unavailable: false,
       error: "",
     };
+    if (def.type === "head") {
+      base.comparison =
+        base.base === base.target
+          ? {
+              status: "identical",
+              aheadBy: 0,
+              behindBy: 0,
+              baseVerified: true,
+              targetVerified: true,
+            }
+          : {
+              status: "ahead",
+              aheadBy: base.newCount,
+              behindBy: 0,
+              baseVerified: true,
+              targetVerified: true,
+            };
+      if (scenario.dshComparison) base.comparison = { ...scenario.dshComparison };
+    }
     const override = scenario.sourceOverrides?.[`${name}:${def.source}`];
     const result = override ? { ...base, ...override } : base;
     const alias = scenario.sourceAliases?.[`${name}:${def.source}`];
@@ -244,13 +283,23 @@ function buildCheck(name, root, scenario) {
     upstream: name,
     ok: true,
     sourceResults,
-    recommendation: "follow",
+    recommendation:
+      name === "dsh" && scenario.dshRecommendation ? scenario.dshRecommendation : "follow",
     summary: `${name} 检查摘要`,
     impact: "medium",
     licenseBoundary: name === "omo" ? "SUL：只取行为和数据，不复制实现代码" : "保持许可证与署名",
     recordPlan: name === "t3" ? "逐条台账与同步记录" : "版本、数据、开放项与审计说明",
     evidence: [`${root}/checks/${name}/check.md`],
     problems: [],
+    ...(name === "dsh"
+      ? {
+          compatibility: scenario.dshCompatibility ?? {
+            node: "compatible",
+            peer: "compatible",
+            provider: "compatible",
+          },
+        }
+      : {}),
   };
 }
 
@@ -454,7 +503,7 @@ async function respond(options, prompt, state, scenario) {
         report: "选择未知上游",
         noUpdate: false,
         selected: [
-          { upstream: "dsh", plan: "p", recordPlan: "r", licenseBoundary: "l", checks: ["c"] },
+          { upstream: "cursor", plan: "p", recordPlan: "r", licenseBoundary: "l", checks: ["c"] },
         ],
         skipped: updated.map((name) => ({ upstream: name, reason: "x" })),
         problems: [],
@@ -502,10 +551,16 @@ async function respond(options, prompt, state, scenario) {
   if (id === "setup-worktrees") {
     if (scenario.setupFailure === "null") return null;
     if (scenario.setupFailure === "empty") return {};
+    const selectedNames =
+      /selected upstreams \(validated\): ([^.]+)\./
+        .exec(prompt)?.[1]
+        ?.split(", ")
+        .filter(Boolean) ?? state.selected;
+    state.selected = selectedNames;
     return {
       ok: true,
       integrationWorktree: `${state.root}/integration`,
-      lanes: state.selected.map((name) => ({
+      lanes: selectedNames.map((name) => ({
         upstream: name,
         worktree: `${state.root}/lanes/${name}`,
         head: COX_BASE,
@@ -579,11 +634,11 @@ async function respond(options, prompt, state, scenario) {
     if (scenario.reviewFailure === name && round === 0) return null;
     const plan = scenario.reviewPlan?.[name] ?? [];
     const verdict = plan[round] ?? plan.at(-1) ?? "approve";
-    return {
+    const review = {
       upstream: name,
       worktree: `${state.root}/lanes/${name}`,
       head: COX_BASE,
-      fingerprint: state.laneFp[name],
+      fingerprint: scenario.reviewWrongFingerprint ? treeId(999999) : state.laneFp[name],
       verdict,
       summary: verdict === "approve" ? `审核通过 ${name}` : `审核拒绝 ${name} 第 ${round + 1} 轮`,
       blockingIssues: verdict === "reject" ? [`仍有未修复阻塞项 ${round + 1}`] : [],
@@ -592,6 +647,8 @@ async function respond(options, prompt, state, scenario) {
       evidence: [`${state.root}/evidence/${name}/review-${round}.md`],
       problems: [],
     };
+    const override = scenario.reviewOverrides?.[`${name}:${round}`];
+    return override ? { ...review, ...override } : review;
   }
   if (id.startsWith("repair-")) {
     const match = /^repair-(.+)-r(\d+)$/.exec(id);
@@ -1081,7 +1138,15 @@ test("仅选部分上游：只实现、审核并集成选定上游", async () =>
     run.events
       .filter((event) => event.type === "agent" && event.phase === "Check")
       .map((event) => event.id),
-    ["check-t3", "check-omo", "check-omp", "check-pi", "check-opencode", "check-cliproxyapi"],
+    [
+      "check-t3",
+      "check-omo",
+      "check-omp",
+      "check-pi",
+      "check-opencode",
+      "check-cliproxyapi",
+      "check-dsh",
+    ],
   );
   assert.equal(run.calls.filter((call) => call.id.startsWith("impl-")).length, 1);
   assert.ok(byId(run, "impl-omo"));
@@ -1091,6 +1156,7 @@ test("仅选部分上游：只实现、审核并集成选定上游", async () =>
   );
   assert.equal(byId(run, "check-omo").prompt.includes("Sustainable Use License"), true);
   assert.equal(byId(run, "check-cliproxyapi").prompt.includes("native/protocol-bridge"), true);
+  assert.equal(byId(run, "check-dsh").prompt.includes("peerDependencies"), true);
   assert.match(byId(run, "setup-worktrees").prompt, /selected upstreams \(validated\): omo\./);
   assert.equal(run.asks.length, 2);
   assert.ok(run.asks[0].question.includes("合入主干并推送"));
@@ -1109,7 +1175,7 @@ test("无更新时不询问合入也不发布", async () => {
     run.calls.some((call) => call.id === "audit-final"),
     false,
   );
-  assert.equal(run.calls.filter((call) => call.id.startsWith("check-")).length, 6);
+  assert.equal(run.calls.filter((call) => call.id.startsWith("check-")).length, 7);
   assert.match(run.result.report, /没有发现需要处理的新更新/);
 });
 
@@ -1595,7 +1661,7 @@ test("模型分配、阶段顺序、并发上限与审批前安全提示符合�
   const run = await runWorkflow({ updates: ["omo", "omp"], scopeSelect: ["omo"] });
   const phases = run.calls.map((call) => call.phase);
   assert.equal(phases[0], "Prepare");
-  assert.equal(phases.filter((phase) => phase === "Check").length, 6);
+  assert.equal(phases.filter((phase) => phase === "Check").length, 7);
   assert.ok(phases.indexOf("Scope") > phases.lastIndexOf("Check"));
   assert.ok(phases.indexOf("Setup") > phases.indexOf("Scope"));
   assert.ok(phases.indexOf("Implement") > phases.indexOf("Setup"));
@@ -1972,5 +2038,988 @@ test("来源别名边界：冒名仓库、错误 kind 别名、重复别名和�
     assert.equal(run.result.stage, "check", item.label);
     assert.equal(run.asks.length, 0, item.label);
     assert.ok(run.result.reason.length > 0, item.label);
+  }
+});
+
+test("DSH 版本与提交来源独立变化且绑定目标，保留配对/Node 等待规则", async () => {
+  const dshDefs = SOURCE_DEFS.dsh;
+  const npmOnly = await runWorkflow({
+    updates: ["dsh"],
+    sourceUpdates: { "dsh:head AndPuQing/dsh-acp-plus": false },
+    scopeSelect: ["dsh"],
+    mergeAnswers: [null],
+  });
+  assert.equal(npmOnly.result.status, "merge-not-approved");
+  const npmCheck = npmOnly.result.checks.find((entry) => entry.upstream === "dsh");
+  assert.equal(npmCheck.hasUpdate, true);
+  assert.deepEqual(
+    npmCheck.sourceResults.map((entry) => [entry.source, entry.base, entry.target, entry.newCount]),
+    [
+      ["npm @deepseek-ai/dsh", "0.2.2-rc.5", "0.3.0-rc.4", 9],
+      ["head AndPuQing/dsh-acp-plus", dshDefs[1].base, dshDefs[1].base, 0],
+    ],
+  );
+  const npmImpl = byId(npmOnly, "impl-dsh");
+  assert.ok(npmImpl.prompt.includes('"source": "npm @deepseek-ai/dsh"'));
+  assert.ok(npmImpl.prompt.includes('"target": "0.3.0-rc.4"'));
+  assert.ok(npmImpl.prompt.includes('"source": "head AndPuQing/dsh-acp-plus"'));
+  assert.ok(npmImpl.prompt.includes(`"target": "${dshDefs[1].base}"`));
+  assert.match(npmImpl.prompt, /never raise Cox Node\/engines or bypass peer/);
+  assert.match(npmImpl.prompt, /reviewedThrough null/);
+  assert.equal(byId(npmOnly, "check-dsh").model, FLASH);
+  assert.equal(byId(npmOnly, "impl-dsh").model, FLASH);
+  assert.equal(byId(npmOnly, "review-dsh-r0").model, GPT);
+  const dshCheckPrompt = byId(npmOnly, "check-dsh").prompt;
+  assert.match(dshCheckPrompt, /engines\.node/);
+  assert.match(dshCheckPrompt, /peerDependencies/);
+  assert.match(dshCheckPrompt, /recommend wait/);
+  assert.match(dshCheckPrompt, /never raise Cox Node/);
+  assert.match(dshCheckPrompt, /unverified/);
+
+  const headOnly = await runWorkflow({
+    updates: ["dsh"],
+    sourceUpdates: { "dsh:npm @deepseek-ai/dsh": false },
+    scopeSelect: ["dsh"],
+    mergeAnswers: [null],
+  });
+  assert.equal(headOnly.result.status, "merge-not-approved");
+  const headCheck = headOnly.result.checks.find((entry) => entry.upstream === "dsh");
+  assert.equal(headCheck.hasUpdate, true);
+  assert.deepEqual(
+    headCheck.sourceResults.map((entry) => [
+      entry.source,
+      entry.base,
+      entry.target,
+      entry.newCount,
+    ]),
+    [
+      ["npm @deepseek-ai/dsh", "0.2.2-rc.5", "0.2.2-rc.5", 0],
+      ["head AndPuQing/dsh-acp-plus", dshDefs[1].base, dshDefs[1].target, 3],
+    ],
+  );
+  const headImpl = byId(headOnly, "impl-dsh");
+  assert.ok(headImpl.prompt.includes(`"target": "${dshDefs[1].target}"`));
+  assert.ok(headImpl.prompt.includes('"target": "0.2.2-rc.5"'));
+});
+
+test("DSH 预发布语义、降级目标、完整 SHA 与查源失败均安全停止", async () => {
+  const downgrade = await runWorkflow({
+    updates: ["dsh"],
+    sourceOverrides: {
+      "dsh:npm @deepseek-ai/dsh": { target: "0.2.2-rc.4", newCount: 1 },
+    },
+  });
+  assert.equal(downgrade.result.status, "stopped");
+  assert.equal(downgrade.result.stage, "check");
+  assert.match(downgrade.result.reason, /拒绝降级/);
+
+  const newerPrerelease = await runWorkflow({
+    updates: ["dsh"],
+    sourceUpdates: { "dsh:head AndPuQing/dsh-acp-plus": false },
+    sourceOverrides: {
+      "dsh:npm @deepseek-ai/dsh": { target: "0.3.0-rc.10", newCount: 1 },
+    },
+    scopeSelect: ["dsh"],
+    mergeAnswers: [null],
+  });
+  assert.equal(newerPrerelease.result.status, "merge-not-approved");
+  assert.ok(byId(newerPrerelease, "impl-dsh"));
+
+  const badSha = await runWorkflow({
+    updates: ["dsh"],
+    sourceOverrides: {
+      "dsh:head AndPuQing/dsh-acp-plus": {
+        base: "not-a-full-sha",
+        target: SOURCE_DEFS.dsh[1].target,
+        newCount: 3,
+      },
+    },
+  });
+  assert.equal(badSha.result.status, "stopped");
+  assert.equal(badSha.result.stage, "check");
+  assert.match(badSha.result.reason, /40 位 SHA/);
+
+  for (const custom of [
+    "missing",
+    "duplicate",
+    "unavailable",
+    "exit0Unavailable",
+    "countMismatch",
+  ]) {
+    const run = await runWorkflow({ updates: ["dsh"], checkCustom: { dsh: custom } });
+    assert.equal(run.result.status, "stopped", custom);
+    assert.equal(run.result.stage, "check", custom);
+    assert.ok(run.result.reason.includes("dsh"), custom);
+    assert.equal(run.asks.length, 0, custom);
+    assert.equal(
+      run.calls.some((call) => call.id === "scope"),
+      false,
+      custom,
+    );
+  }
+  const headUnavailable = await runWorkflow({
+    updates: ["dsh"],
+    sourceOverrides: {
+      "dsh:head AndPuQing/dsh-acp-plus": { unavailable: true, error: "ls-remote timeout" },
+    },
+  });
+  assert.equal(headUnavailable.result.status, "stopped");
+  assert.equal(headUnavailable.result.stage, "check");
+  assert.match(headUnavailable.result.reason, /不可用/);
+});
+
+test("来源别名：DSH head 的 git-head 别名规范化且冒名仓库被拒绝", async () => {
+  const canonical = await runWorkflow({
+    updates: [],
+    sourceAliases: { "dsh:head AndPuQing/dsh-acp-plus": "git-head AndPuQing/dsh-acp-plus" },
+  });
+  assert.equal(canonical.result.status, "no-updates");
+  const check = canonical.result.checks.find((entry) => entry.upstream === "dsh");
+  assert.ok(check.sourceResults.some((entry) => entry.source === "head AndPuQing/dsh-acp-plus"));
+  assert.equal(
+    check.sourceResults.some((entry) => entry.source.startsWith("git-head")),
+    false,
+  );
+  const schema = byId(canonical, "check-dsh").options.schema.properties.sourceResults.items
+    .properties.source.enum;
+  assert.ok(schema.includes("head AndPuQing/dsh-acp-plus"));
+  assert.ok(schema.includes("git-head AndPuQing/dsh-acp-plus"));
+  const impersonation = await runWorkflow({
+    updates: [],
+    sourceAliases: { "dsh:head AndPuQing/dsh-acp-plus": "git-head AndPuQing/other" },
+  });
+  assert.equal(impersonation.result.status, "stopped");
+  assert.equal(impersonation.result.stage, "check");
+});
+
+function dshCheckResult(overrides = {}) {
+  const base = {
+    upstream: "dsh",
+    pinned: "minimum 0.2.2-rc.5",
+    reviewBase: "0.2.2-rc.5",
+    latest: "0.3.0-rc.4",
+    newCount: 12,
+    newSinceLastCheck: 0,
+    changes: [],
+    risk: "medium",
+    recommendation: "wait",
+    reason: "原因",
+    sourcesRead: ["source"],
+    problems: "",
+    sourceResults: [
+      {
+        source: "npm @deepseek-ai/dsh",
+        kind: "version",
+        base: "0.2.2-rc.5",
+        target: "0.3.0-rc.4",
+        newCount: 9,
+        newSinceLastCheck: 0,
+      },
+      {
+        source: "head AndPuQing/dsh-acp-plus",
+        kind: "commit",
+        base: "d595dae88948b14484c09a72eab71fcbf6fcb4e2",
+        target: "6f5e0411c500488f692f64770a6d469fe9d2409a",
+        newCount: 3,
+        newSinceLastCheck: 0,
+        comparison: {
+          status: "ahead",
+          aheadBy: 3,
+          behindBy: 0,
+          baseVerified: true,
+          targetVerified: true,
+        },
+      },
+    ],
+    compatibility: { node: "compatible", peer: "compatible", provider: "compatible" },
+  };
+  return { ...base, ...overrides };
+}
+
+async function runWatch({
+  checkResults = {},
+  reviewVerdicts = {},
+  args = { askNext: false },
+} = {}) {
+  const watchPath = new URL("../.openchamber/workflows/upstream-watch.js", import.meta.url);
+  const watchSource = (await readFile(watchPath, "utf8")).replace(
+    /^export const meta =/m,
+    "const meta = globalThis.__upstreamWatchMeta =",
+  );
+  const calls = [];
+  const asks = [];
+  const agent = async (prompt, options) => {
+    calls.push({ prompt, options });
+    if (prompt.includes("Check results (JSON):")) {
+      const result = { report: "中文报告" };
+      for (const name of UPSTREAMS) result[name] = reviewVerdicts[name] ?? "wait";
+      return result;
+    }
+    const name = /Upstream: ([a-z0-9-]+)\./.exec(prompt)?.[1];
+    assert.ok(name, "check prompt carries upstream name");
+    if (Object.hasOwn(checkResults, name)) {
+      const value = checkResults[name];
+      return typeof value === "function" ? value(name) : value;
+    }
+    return {
+      upstream: name,
+      pinned: "pin",
+      reviewBase: "base",
+      latest: "latest",
+      newCount: 1,
+      newSinceLastCheck: 0,
+      changes: [],
+      risk: "low",
+      recommendation: "wait",
+      reason: "原因",
+      sourcesRead: ["source"],
+      problems: "",
+    };
+  };
+  const fn = new AsyncFunction("agent", "ask", "step", "parallel", "log", "args", watchSource);
+  const result = await fn(
+    agent,
+    async (question, options) => {
+      asks.push({ question, choices: [...options.choices] });
+      return { choice: null, note: "" };
+    },
+    (_name, run) => run(),
+    (items) => Promise.all(items.map((run) => Promise.resolve().then(run))),
+    () => {},
+    args,
+  );
+  const meta = globalThis.__upstreamWatchMeta;
+  delete globalThis.__upstreamWatchMeta;
+  return { result, meta, calls, asks };
+}
+
+test("upstream-watch 离线模拟：检查全部七个上游并带 DSH 双来源与配对/Node 规则", async () => {
+  const run = await runWatch();
+  assert.equal(run.meta.name, "upstream-watch");
+  const checkCalls = run.calls.filter((call) => call.options.schema?.required?.includes("pinned"));
+  assert.equal(checkCalls.length, 7);
+  const dsh = checkCalls.find((call) => call.prompt.includes("Upstream: dsh."));
+  assert.ok(dsh);
+  assert.equal(dsh.options.model, FLASH);
+  assert.match(
+    dsh.prompt,
+    /git ls-remote --symref https:\/\/github\.com\/AndPuQing\/dsh-acp-plus\.git HEAD/,
+  );
+  assert.match(dsh.prompt, /engines\.node/);
+  assert.match(dsh.prompt, /peerDependencies/);
+  assert.match(dsh.prompt, /do not raise Cox Node/i);
+  assert.match(dsh.prompt, /recommend wait/);
+  assert.match(dsh.prompt, /HEAD cannot be retrieved/);
+  assert.match(dsh.prompt, /temporarily fail/);
+  const review = run.calls.find((call) => call.prompt.includes("Check results (JSON):"));
+  assert.equal(review.options.model, GPT);
+  assert.equal(run.result.recommendations.length, 7);
+  assert.ok(run.result.recommendations.some((entry) => entry.upstream === "dsh"));
+});
+
+test("upstream-watch 强制不兼容/未证实 DSH 不可建议跟进，分源计数不混加", async () => {
+  const run = await runWatch({
+    checkResults: {
+      dsh: dshCheckResult({
+        recommendation: "follow",
+        compatibility: { node: "incompatible", peer: "compatible", provider: "unverified" },
+      }),
+    },
+    reviewVerdicts: { dsh: "follow", omo: "follow" },
+    args: { askNext: true },
+  });
+  const dsh = run.result.recommendations.find((entry) => entry.upstream === "dsh");
+  assert.equal(dsh.recommendation, "wait");
+  assert.equal(dsh.compatibility.node, "incompatible");
+  assert.equal(dsh.sources.length, 2);
+  assert.equal(dsh.sources[0].newCount, 9);
+  assert.equal(dsh.sources[1].newCount, 3);
+  assert.equal(
+    run.result.recommendations.find((entry) => entry.upstream === "omo").recommendation,
+    "follow",
+  );
+  assert.equal(run.asks.length, 1);
+  assert.equal(
+    run.asks[0].choices.some((choice) => choice.includes("DSH")),
+    false,
+  );
+  assert.ok(run.asks[0].choices.some((choice) => choice.includes("OMO")));
+  assert.match(run.asks[0].question, /npm 版本 9 个新版本/);
+  assert.match(run.asks[0].question, /acp-plus 提交 3 个新提交/);
+  assert.equal(run.asks[0].question.includes("12 个"), false);
+  assert.match(run.result.report, /自动校验/);
+  assert.match(run.result.report, /DSH/);
+});
+
+test("upstream-watch DSH 分源 SemVer/SHA/comparison 校验与回退/分叉/不可查均等待", async () => {
+  const cases = [
+    {
+      label: "missingSources",
+      check: dshCheckResult({ sourceResults: [] }),
+      expected: "check failed",
+    },
+    {
+      label: "headUnavailableProblems",
+      check: dshCheckResult({ problems: "default branch HEAD unavailable" }),
+      expected: "check failed",
+    },
+    {
+      label: "shaAsVersion",
+      check: dshCheckResult({
+        sourceResults: [
+          {
+            source: "npm @deepseek-ai/dsh",
+            kind: "version",
+            base: "a".repeat(40),
+            target: "0.3.0-rc.4",
+            newCount: 1,
+            newSinceLastCheck: 0,
+          },
+          dshCheckResult().sourceResults[1],
+        ],
+      }),
+      expected: "check failed",
+    },
+    {
+      label: "leadingZero",
+      check: dshCheckResult({
+        sourceResults: [
+          {
+            source: "npm @deepseek-ai/dsh",
+            kind: "version",
+            base: "0.2.2-rc.5",
+            target: "0.3.0-rc.01",
+            newCount: 1,
+            newSinceLastCheck: 0,
+          },
+          dshCheckResult().sourceResults[1],
+        ],
+      }),
+      expected: "check failed",
+    },
+    {
+      label: "behind",
+      check: dshCheckResult({
+        recommendation: "follow",
+        sourceResults: [
+          dshCheckResult().sourceResults[0],
+          {
+            ...dshCheckResult().sourceResults[1],
+            newCount: 0,
+            comparison: {
+              status: "behind",
+              aheadBy: 0,
+              behindBy: 2,
+              baseVerified: true,
+              targetVerified: true,
+            },
+          },
+        ],
+      }),
+      expected: "wait",
+    },
+    {
+      label: "diverged",
+      check: dshCheckResult({
+        recommendation: "follow",
+        sourceResults: [
+          dshCheckResult().sourceResults[0],
+          {
+            ...dshCheckResult().sourceResults[1],
+            newCount: 2,
+            comparison: {
+              status: "diverged",
+              aheadBy: 2,
+              behindBy: 1,
+              baseVerified: true,
+              targetVerified: true,
+            },
+          },
+        ],
+      }),
+      expected: "wait",
+    },
+    {
+      label: "unavailable",
+      check: dshCheckResult({
+        recommendation: "follow",
+        sourceResults: [
+          dshCheckResult().sourceResults[0],
+          {
+            ...dshCheckResult().sourceResults[1],
+            newCount: 0,
+            comparison: {
+              status: "unavailable",
+              aheadBy: 0,
+              behindBy: 0,
+              baseVerified: false,
+              targetVerified: false,
+            },
+          },
+        ],
+      }),
+      expected: "wait",
+    },
+    {
+      label: "prereleaseNumerical",
+      check: dshCheckResult({
+        recommendation: "follow",
+        sourceResults: [
+          {
+            ...dshCheckResult().sourceResults[0],
+            base: "0.3.0-rc.2",
+            target: "0.3.0-rc.10",
+            newCount: 1,
+          },
+          dshCheckResult().sourceResults[1],
+        ],
+      }),
+      expected: "follow",
+    },
+    {
+      label: "prereleaseAlphaLexical",
+      check: dshCheckResult({
+        recommendation: "follow",
+        sourceResults: [
+          {
+            ...dshCheckResult().sourceResults[0],
+            base: "0.3.0-rc.a10",
+            target: "0.3.0-rc.a2",
+            newCount: 1,
+          },
+          dshCheckResult().sourceResults[1],
+        ],
+      }),
+      expected: "follow",
+    },
+  ];
+  for (const item of cases) {
+    const run = await runWatch({
+      checkResults: { dsh: item.check },
+      reviewVerdicts: { dsh: "follow" },
+    });
+    const dsh = run.result.recommendations.find((entry) => entry.upstream === "dsh");
+    assert.equal(dsh.recommendation, item.expected, item.label);
+    if (item.expected === "check failed") {
+      assert.equal(run.asks.length, 0, item.label);
+    }
+  }
+});
+
+test("upstream-watch DSH HEAD 不可查失败；有效 HEAD 仅 compare 暂不可用仅 DSH 等待不挡其他上游", async () => {
+  const hard = await runWatch({
+    checkResults: {
+      dsh: dshCheckResult({
+        recommendation: "follow",
+        problems: "default branch HEAD unavailable",
+      }),
+    },
+    reviewVerdicts: { dsh: "follow", omo: "follow" },
+    args: { askNext: true },
+  });
+  const hardDsh = hard.result.recommendations.find((entry) => entry.upstream === "dsh");
+  assert.equal(hardDsh.recommendation, "check failed");
+  assert.equal(
+    hard.asks[0].choices.some((choice) => choice.includes("DSH")),
+    false,
+  );
+  assert.ok(hard.asks[0].choices.some((choice) => choice.includes("OMO")));
+  assert.match(hard.result.report, /DSH 分源结构不完整或无效/);
+
+  const soft = await runWatch({
+    checkResults: {
+      dsh: dshCheckResult({
+        recommendation: "follow",
+        sourceResults: [
+          dshCheckResult().sourceResults[0],
+          {
+            ...dshCheckResult().sourceResults[1],
+            newCount: 0,
+            comparison: {
+              status: "unavailable",
+              aheadBy: 0,
+              behindBy: 0,
+              baseVerified: false,
+              targetVerified: false,
+            },
+          },
+        ],
+      }),
+    },
+    reviewVerdicts: { dsh: "follow", omo: "follow" },
+    args: { askNext: true },
+  });
+  const softDsh = soft.result.recommendations.find((entry) => entry.upstream === "dsh");
+  assert.equal(softDsh.recommendation, "wait");
+  assert.equal(
+    soft.result.recommendations.find((entry) => entry.upstream === "omo").recommendation,
+    "follow",
+  );
+  assert.equal(
+    soft.asks[0].choices.some((choice) => choice.includes("DSH")),
+    false,
+  );
+  assert.ok(soft.asks[0].choices.some((choice) => choice.includes("OMO")));
+});
+
+test("DSH 未证实/不兼容/wait/skip/回退/分叉/不可查禁止进入写代码阶段且不阻挡其他上游", async () => {
+  const blockedCases = [
+    {
+      label: "compatUnverified",
+      scenario: {
+        dshCompatibility: { node: "compatible", peer: "unverified", provider: "compatible" },
+      },
+    },
+    {
+      label: "compatIncompatible",
+      scenario: {
+        dshCompatibility: { node: "incompatible", peer: "compatible", provider: "compatible" },
+      },
+    },
+    { label: "recommendationWait", scenario: { dshRecommendation: "wait" } },
+    { label: "recommendationSkip", scenario: { dshRecommendation: "skip" } },
+    {
+      label: "headBehind",
+      scenario: {
+        sourceOverrides: {
+          "dsh:head AndPuQing/dsh-acp-plus": {
+            newCount: 0,
+            comparison: {
+              status: "behind",
+              aheadBy: 0,
+              behindBy: 2,
+              baseVerified: true,
+              targetVerified: true,
+            },
+          },
+        },
+      },
+    },
+    {
+      label: "headDiverged",
+      scenario: {
+        sourceOverrides: {
+          "dsh:head AndPuQing/dsh-acp-plus": {
+            newCount: 2,
+            comparison: {
+              status: "diverged",
+              aheadBy: 2,
+              behindBy: 1,
+              baseVerified: true,
+              targetVerified: true,
+            },
+          },
+        },
+      },
+    },
+    {
+      label: "headUnavailable",
+      scenario: {
+        sourceOverrides: {
+          "dsh:head AndPuQing/dsh-acp-plus": {
+            newCount: 0,
+            comparison: {
+              status: "unavailable",
+              aheadBy: 0,
+              behindBy: 0,
+              baseVerified: false,
+              targetVerified: false,
+            },
+          },
+        },
+      },
+    },
+  ];
+  for (const item of blockedCases) {
+    const only = await runWorkflow({
+      updates: ["dsh"],
+      scopeSelect: ["dsh"],
+      ...item.scenario,
+    });
+    assert.equal(only.result.status, "no-port", item.label);
+    assert.equal(
+      only.result.tracking.some((entry) => entry.upstream === "dsh"),
+      true,
+      item.label,
+    );
+    assert.equal(
+      only.calls.some((call) => call.id === "impl-dsh"),
+      false,
+      item.label,
+    );
+    assert.equal(
+      only.calls.some((call) => call.id === "setup-worktrees"),
+      false,
+      item.label,
+    );
+    assert.equal(only.result.report.includes("没有发现需要处理的新更新"), false, item.label);
+    assert.match(only.result.report, /仅跟踪/, item.label);
+    const dshCheck = only.result.checks.find((entry) => entry.upstream === "dsh");
+    assert.notEqual(dshCheck.recommendation, "follow", item.label);
+    assert.equal(dshCheck.dshEligible, false, item.label);
+
+    const mixed = await runWorkflow({
+      updates: ["omo", "dsh"],
+      scopeSelect: ["omo", "dsh"],
+      ...item.scenario,
+      mergeAnswers: [null],
+    });
+    assert.equal(mixed.result.status, "merge-not-approved", item.label);
+    assert.ok(byId(mixed, "impl-omo"), item.label);
+    assert.equal(
+      mixed.calls.some((call) => call.id === "impl-dsh"),
+      false,
+      item.label,
+    );
+    assert.match(
+      byId(mixed, "setup-worktrees").prompt,
+      /selected upstreams \(validated\): omo\./,
+      item.label,
+    );
+    assert.equal(
+      mixed.result.tracking.some((entry) => entry.upstream === "dsh"),
+      true,
+      item.label,
+    );
+    assert.match(mixed.result.report, /仅跟踪/, item.label);
+  }
+});
+
+test("版本来源严格校验 SemVer、预发布排序与降级拒绝", async () => {
+  const invalid = [
+    { base: "a".repeat(40), target: "b".repeat(40), newCount: 1 },
+    { base: "0.2.2-rc.5", target: "not-a-version", newCount: 1 },
+    { base: "0.2.2-rc.5", target: "0.3.0-rc.01", newCount: 1 },
+    { base: "0.2.2-rc.5", target: "01.0.0", newCount: 1 },
+  ];
+  for (const override of invalid) {
+    const run = await runWorkflow({
+      updates: ["dsh"],
+      sourceOverrides: { "dsh:npm @deepseek-ai/dsh": override },
+    });
+    assert.equal(run.result.status, "stopped");
+    assert.equal(run.result.stage, "check");
+    assert.match(run.result.reason, /严格 SemVer/);
+  }
+  for (const [base, target] of [
+    ["0.3.0-rc.2", "0.3.0-rc.10"],
+    ["0.3.0-rc.a10", "0.3.0-rc.a2"],
+    ["0.3.0-1", "0.3.0-alpha"],
+  ]) {
+    const run = await runWorkflow({
+      updates: ["dsh"],
+      sourceUpdates: { "dsh:head AndPuQing/dsh-acp-plus": false },
+      sourceOverrides: {
+        "dsh:npm @deepseek-ai/dsh": { base, target, newCount: 1 },
+      },
+      scopeSelect: ["dsh"],
+      mergeAnswers: [null],
+    });
+    assert.equal(run.result.status, "merge-not-approved", `${base}->${target}`);
+    assert.ok(byId(run, "impl-dsh"));
+  }
+  for (const [base, target] of [
+    ["0.3.0-rc.10", "0.3.0-rc.2"],
+    ["0.3.0-rc.a2", "0.3.0-rc.a10"],
+    ["0.3.0-alpha", "0.3.0-1"],
+  ]) {
+    const run = await runWorkflow({
+      updates: ["dsh"],
+      sourceOverrides: {
+        "dsh:npm @deepseek-ai/dsh": { base, target, newCount: 1 },
+      },
+    });
+    assert.equal(run.result.status, "stopped", `${base}->${target}`);
+    assert.equal(run.result.stage, "check");
+    assert.match(run.result.reason, /拒绝降级/);
+  }
+});
+
+test("DSH 提交比较结构硬校验与计数一致", async () => {
+  const cases = [
+    {
+      label: "missingComparison",
+      override: { comparison: null },
+      reason: /缺少有效 comparison/,
+    },
+    {
+      label: "unverifiedBase",
+      override: {
+        comparison: {
+          status: "ahead",
+          aheadBy: 3,
+          behindBy: 0,
+          baseVerified: false,
+          targetVerified: true,
+        },
+      },
+      reason: /验证 base 和 target/,
+    },
+    {
+      label: "countMismatch",
+      override: {
+        comparison: {
+          status: "ahead",
+          aheadBy: 2,
+          behindBy: 0,
+          baseVerified: true,
+          targetVerified: true,
+        },
+      },
+      reason: /aheadBy/,
+    },
+    {
+      label: "changedIdentical",
+      override: {
+        newCount: 0,
+        comparison: {
+          status: "identical",
+          aheadBy: 0,
+          behindBy: 0,
+          baseVerified: true,
+          targetVerified: true,
+        },
+      },
+      reason: /不同提交不能比较为 identical/,
+    },
+  ];
+  for (const item of cases) {
+    const run = await runWorkflow({
+      updates: ["dsh"],
+      sourceOverrides: { "dsh:head AndPuQing/dsh-acp-plus": item.override },
+    });
+    assert.equal(run.result.status, "stopped", item.label);
+    assert.equal(run.result.stage, "check", item.label);
+    assert.match(run.result.reason, item.reason, item.label);
+  }
+  const sameCommitBad = await runWorkflow({
+    updates: ["dsh"],
+    sourceUpdates: { "dsh:head AndPuQing/dsh-acp-plus": false },
+    sourceOverrides: {
+      "dsh:head AndPuQing/dsh-acp-plus": {
+        newCount: 1,
+        comparison: {
+          status: "ahead",
+          aheadBy: 1,
+          behindBy: 0,
+          baseVerified: true,
+          targetVerified: true,
+        },
+      },
+    },
+  });
+  assert.equal(sameCommitBad.result.status, "stopped");
+  assert.match(sameCommitBad.result.reason, /相同提交必须为 verified identical/);
+});
+
+test("审核拒绝带 requiredFixes 与 problems 时返修收到全部反馈；approve 仅接受 Nonblocking: 备注", async () => {
+  const rejected = await runWorkflow({
+    updates: ["omo"],
+    reviewOverrides: {
+      "omo:0": {
+        verdict: "reject",
+        summary: "需要修复",
+        blockingIssues: ["阻塞A"],
+        requiredFixes: ["必修B"],
+        problems: ["Nonblocking: 文档备注", "额外反馈C"],
+        checksVerified: [],
+      },
+    },
+    mergeAnswers: [null],
+  });
+  assert.equal(rejected.result.status, "merge-not-approved");
+  const repair = byId(rejected, "repair-omo-r1");
+  for (const feedback of ["阻塞A", "必修B", "Nonblocking: 文档备注", "额外反馈C"]) {
+    assert.ok(repair.prompt.includes(feedback), feedback);
+  }
+  assert.ok(byId(rejected, "review-omo-r1"));
+  const lanes = rejected.result.lanes ?? rejected.result.details?.lanes;
+  assert.ok(lanes);
+  assert.equal(lanes[0].reviews[0].problems.includes("额外反馈C"), true);
+  assert.equal(lanes[0].reviews[0].repairFeedback.includes("必修B"), true);
+
+  const approved = await runWorkflow({
+    updates: ["omo"],
+    reviewOverrides: {
+      "omo:0": { verdict: "approve", problems: ["Nonblocking: 文档备注"] },
+    },
+    mergeAnswers: [null],
+  });
+  assert.equal(approved.result.status, "merge-not-approved");
+  assert.ok(byId(approved, "impl-omo"));
+  const approvedLanes = approved.result.lanes ?? approved.result.details?.lanes;
+  assert.equal(approvedLanes[0].reviews[0].nonblockingNotes[0], "Nonblocking: 文档备注");
+
+  for (const checksVerified of [[], ["   "], [""]]) {
+    const missingChecks = await runWorkflow({
+      updates: ["omo"],
+      reviewOverrides: {
+        "omo:0": { verdict: "approve", checksVerified, problems: [] },
+      },
+    });
+    assert.equal(missingChecks.result.status, "stopped");
+    assert.match(missingChecks.result.reason, /checksVerified/);
+  }
+
+  const hardError = await runWorkflow({
+    updates: ["omo"],
+    reviewOverrides: {
+      "omo:0": { verdict: "approve", problems: ["Error: cannot read evidence"] },
+    },
+  });
+  assert.equal(hardError.result.status, "stopped");
+  assert.match(hardError.result.reason, /未标明 Nonblocking/);
+
+  const emptyReject = await runWorkflow({
+    updates: ["omo"],
+    reviewOverrides: {
+      "omo:0": {
+        verdict: "reject",
+        blockingIssues: [],
+        requiredFixes: [],
+        problems: ["unknown failure"],
+      },
+    },
+  });
+  assert.equal(emptyReject.result.status, "stopped");
+  assert.match(emptyReject.result.reason, /审核拒绝却没有阻塞项或必修项/);
+
+  const contradictory = await runWorkflow({
+    updates: ["omo"],
+    reviewOverrides: {
+      "omo:0": {
+        verdict: "approve",
+        blockingIssues: ["block"],
+        problems: ["Nonblocking: note"],
+      },
+    },
+  });
+  assert.equal(contradictory.result.status, "stopped");
+  assert.match(contradictory.result.reason, /审核通过却仍列出/);
+
+  const wrongFprint = await runWorkflow({ updates: ["omo"], reviewWrongFingerprint: true });
+  assert.equal(wrongFprint.result.status, "stopped");
+  assert.match(wrongFprint.result.reason, /指纹/);
+});
+
+test("工作流脚本长度低于宿主 96000 UTF-16 单元上限", async () => {
+  const port = await readFile(workflowPath, "utf8");
+  const watch = await readFile(
+    new URL("../.openchamber/workflows/upstream-watch.js", import.meta.url),
+    "utf8",
+  );
+  assert.ok(port.length < 96000, `upstream-port.js length ${port.length}`);
+  assert.ok(watch.length < 96000, `upstream-watch.js length ${watch.length}`);
+});
+
+test("DSH 不混加版本与提交计数，hasUpdate 分源计算，scope 报告保留分源", async () => {
+  const run = await runWorkflow({
+    updates: ["dsh"],
+    scopeSelect: ["dsh"],
+    mergeAnswers: [null],
+  });
+  assert.equal(run.result.status, "merge-not-approved");
+  const dshCheck = run.result.checks.find((entry) => entry.upstream === "dsh");
+  assert.equal(dshCheck.newCount, null);
+  assert.equal(dshCheck.hasUpdate, true);
+  assert.equal(JSON.stringify(dshCheck).includes('"newCount":12'), false);
+  const scopePrompt = byId(run, "scope").prompt;
+  assert.equal(scopePrompt.includes('"newCount": 12'), false);
+  assert.ok(scopePrompt.includes('"newCount": null'));
+  assert.ok(scopePrompt.includes('"newCount": 9'));
+  assert.ok(scopePrompt.includes('"newCount": 3'));
+
+  const npmOnly = await runWorkflow({
+    updates: ["dsh"],
+    sourceUpdates: { "dsh:head AndPuQing/dsh-acp-plus": false },
+    scopeSelect: ["dsh"],
+    mergeAnswers: [null],
+  });
+  assert.equal(npmOnly.result.checks.find((entry) => entry.upstream === "dsh").newCount, null);
+  assert.equal(npmOnly.result.checks.find((entry) => entry.upstream === "dsh").hasUpdate, true);
+  const headOnly = await runWorkflow({
+    updates: ["dsh"],
+    sourceUpdates: { "dsh:npm @deepseek-ai/dsh": false },
+    scopeSelect: ["dsh"],
+    mergeAnswers: [null],
+  });
+  assert.equal(headOnly.result.checks.find((entry) => entry.upstream === "dsh").newCount, null);
+  assert.equal(headOnly.result.checks.find((entry) => entry.upstream === "dsh").hasUpdate, true);
+  const none = await runWorkflow({ updates: [] });
+  assert.equal(none.result.checks.find((entry) => entry.upstream === "dsh").hasUpdate, false);
+});
+
+test("DSH HEAD 不可查硬停；有效 HEAD 但 compare 不可用仅 DSH 等待且不挡其他上游", async () => {
+  const hard = await runWorkflow({
+    updates: ["omo", "dsh"],
+    scopeSelect: ["omo", "dsh"],
+    sourceOverrides: {
+      "dsh:head AndPuQing/dsh-acp-plus": {
+        unavailable: true,
+        error: "git ls-remote timeout",
+      },
+    },
+  });
+  assert.equal(hard.result.status, "stopped");
+  assert.equal(hard.result.stage, "check");
+  assert.match(hard.result.reason, /dsh.*不可用/);
+  assert.equal(
+    hard.calls.some((call) => call.id === "impl-omo"),
+    false,
+  );
+
+  const soft = await runWorkflow({
+    updates: ["omo", "dsh"],
+    scopeSelect: ["omo", "dsh"],
+    sourceOverrides: {
+      "dsh:head AndPuQing/dsh-acp-plus": {
+        newCount: 0,
+        comparison: {
+          status: "unavailable",
+          aheadBy: 0,
+          behindBy: 0,
+          baseVerified: false,
+          targetVerified: false,
+        },
+      },
+    },
+    mergeAnswers: [null],
+  });
+  assert.equal(soft.result.status, "merge-not-approved");
+  assert.ok(byId(soft, "impl-omo"));
+  assert.equal(
+    soft.calls.some((call) => call.id === "impl-dsh"),
+    false,
+  );
+  assert.equal(
+    soft.result.tracking.some((entry) => entry.upstream === "dsh"),
+    true,
+  );
+  assert.match(soft.result.report, /仅跟踪/);
+  const checkPrompt = byId(soft, "check-dsh").prompt;
+  assert.match(checkPrompt, /HEAD.*不可查|HEAD lookup|HEAD git lookup/i);
+  assert.match(checkPrompt, /compare.*暂时不可用|temporary compare unavailable/i);
+  assert.match(checkPrompt, /other upstreams continue/i);
+});
+
+test("发版恢复提示要求具体证据、逐步状态与完整已发布零公开操作", async () => {
+  const run = await runWorkflow({ updates: ["omo"] });
+  assert.equal(run.result.status, "released");
+  const prompt = byId(run, "release-cox").prompt;
+  for (const phrase of [
+    "State lifecycle (distinguish first release vs recovery)",
+    "Existing state (recovery)",
+    "record state before/after every public step",
+    "non-draft and non-prerelease GitHub Release",
+    "correct tag commit",
+    "downloaded archive cox-v0.2.95.tar.gz + SHA256SUMS checksum",
+    "exact npm @doublepi123/cox@0.2.95",
+    "Existing release needs complete evidence and ZERO public actions",
+    "alreadyReleased",
+    "inferring alreadyReleased",
+    "partial bound state only add safe missing asset no overwrite/repeat",
+    "record state before/after each public step, publicActions",
+  ]) {
+    assert.ok(prompt.includes(phrase), phrase);
   }
 });

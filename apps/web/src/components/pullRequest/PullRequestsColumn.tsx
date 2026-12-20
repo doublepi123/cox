@@ -16,6 +16,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
+import { isPullRequestSearchShortcut } from "./pullRequestList.logic";
 import { INVOLVEMENT_TABS, STATE_TABS } from "./pullRequestListOptions";
 function ExpandableSearch({
   searchInput,
@@ -139,8 +140,7 @@ export function PullRequestsColumn({
     if (maximizedAway) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return;
-      if (event.altKey || event.shiftKey) return;
+      if (!isPullRequestSearchShortcut(event)) return;
       if (
         event.target instanceof Element &&
         event.target.closest(

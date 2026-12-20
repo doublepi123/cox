@@ -3,6 +3,7 @@ import {
   MessageId,
   type OrchestrationV2Notification,
   type PullRequestComment,
+  type PullRequestDetail,
   type PullRequestRef,
   type PullRequestThreadCommentsResult,
   type ThreadPullRequestLink,
@@ -98,6 +99,7 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
+  readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
   readonly status: string | null;
@@ -150,6 +152,12 @@ const snapshotFingerprint = ({ link }: WatchTarget) => {
         snapshot.isDraft,
       ].join(" ");
 };
+
+const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
+  checks
+    .map(({ name, status, required }) => JSON.stringify([name, status, required]))
+    .sort()
+    .join("\n");
 
 function planRead(
   group: WatchGroup,
@@ -524,6 +532,7 @@ export const make = Effect.gen(function* () {
     }
     readFailures.delete(group.key);
     const detail = detailRead.value;
+    const running = detail.checks.some((check) => check.status === "pending");
     for (const target of group.targets) {
       const life = lifeOf(target);
       const headSha = detail.headSha ?? life.headSha;
@@ -631,9 +640,8 @@ export const make = Effect.gen(function* () {
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
           : last.at,
       fingerprint: group.fingerprint,
-      inFlight:
-        detail.mergeability === "unknown" ||
-        detail.checks.some((check) => check.status === "pending"),
+      inFlight: detail.mergeability === "unknown" || running,
+      ...(running && { pendingChecks: checksFingerprint(detail.checks) }),
       remarksComplete: plan.activity
         ? remarks !== null && !reread
         : (last?.remarksComplete ?? false),
@@ -670,6 +678,62 @@ export const make = Effect.gen(function* () {
       }
       return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
     });
+  });
+
+  const pollChecks = Effect.fn("PullRequestWatchReactor.pollChecks")(function* (group: WatchGroup) {
+    const last = lastReads.get(group.key);
+    if (last?.pendingChecks === undefined || last.watches.size === 0) return;
+    if (last.status !== null) {
+      const fingerprint = yield* fingerprintOf(group);
+      if (
+        fingerprint === "paused" ||
+        (fingerprint !== null && fingerprint.status === last.status)
+      ) {
+        return;
+      }
+      if (fingerprint !== null) return yield* readGroup(group, fingerprint);
+    }
+    const reference = referenceOf(group);
+    const result = yield* pullRequests.checks(reference);
+    if (
+      !result ||
+      (result.state === "open" && checksFingerprint(result.checks) === last.pendingChecks)
+    ) {
+      return;
+    }
+    yield* pullRequests.invalidate({ reference });
+    yield* readGroup(group, null);
+  });
+
+  const checksPass = Effect.gen(function* () {
+    if (![...lastReads.values()].some((read) => read.pendingChecks !== undefined)) return;
+    const threads = yield* projections.getThreadsWithPullRequests();
+    const byPullRequest = new Map<string, Array<WatchTarget>>();
+    for (const thread of threads) {
+      for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
+        const watch = link.watch;
+        if (watch === undefined) continue;
+        const key = `${thread.projectId} ${threadPullRequestKeyOf(link)}`;
+        if (lastReads.get(key)?.pendingChecks === undefined) continue;
+        const target = { thread, link, watch };
+        byPullRequest.set(key, [...(byPullRequest.get(key) ?? []), target]);
+      }
+    }
+    const groups = [...byPullRequest].map(([key, members]): WatchGroup => ({
+      key,
+      targets: members,
+      fingerprint: [...new Set(members.map(snapshotFingerprint))].toSorted().join("\n"),
+    }));
+    yield* Effect.forEach(
+      groups,
+      (group) =>
+        pollChecks(group).pipe(
+          Effect.catchCause(
+            logFailure("pull request watch checks failed", { pullRequest: group.key }),
+          ),
+        ),
+      { concurrency: GROUP_READS, discard: true },
+    );
   });
 
   const sweep = Effect.gen(function* () {
@@ -746,8 +810,23 @@ export const make = Effect.gen(function* () {
   );
 
   const start: PullRequestWatchReactor["Service"]["start"] = () =>
-    forkParked(
-      sweep.pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)), Effect.asVoid),
+    Effect.all(
+      [
+        forkParked(
+          sweep.pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)), Effect.asVoid),
+        ),
+        forkParked(
+          pullRequests
+            .withSharedProjectReads(checksPass)
+            .pipe(
+              Effect.catchCause(logFailure("pull request watch checks pass failed", {})),
+              Effect.withSpan("PullRequestWatchReactor.checks"),
+              Effect.delay("30 seconds"),
+              Effect.forever,
+            ),
+        ),
+      ],
+      { discard: true },
     );
 
   return { start, sweep } satisfies PullRequestWatchReactor["Service"];

@@ -586,11 +586,21 @@ async function collectProductionDependencyPackages(
     byIdentity: new Map(),
   };
   const visited = new Set<string>();
+  const resolutions = new Map<string, ReturnType<typeof resolveDependencyPackage>>();
 
-  const visitManifest = async (packageJsonPath: string, bundle: string): Promise<void> => {
-    const packageJson = await readPackageJson(packageJsonPath);
+  const visitManifest = async (
+    packageJsonPath: string,
+    bundle: string,
+    packageJson: PackageJson,
+  ): Promise<void> => {
     for (const dependencyName of dependencyNames(packageJson)) {
-      const resolved = await resolveDependencyPackage(dependencyName, packageJsonPath);
+      const edge = `${packageJsonPath}\0${dependencyName}`;
+      let resolution = resolutions.get(edge);
+      if (!resolution) {
+        resolution = resolveDependencyPackage(dependencyName, packageJsonPath);
+        resolutions.set(edge, resolution);
+      }
+      const resolved = await resolution;
       if (!resolved) continue;
       const visitKey = `${bundle}:${resolved.packageRoot}`;
       if (visited.has(visitKey)) continue;
@@ -617,12 +627,13 @@ async function collectProductionDependencyPackages(
         }
       }
 
-      await visitManifest(dependencyPackageJsonPath, bundle);
+      await visitManifest(dependencyPackageJsonPath, bundle, resolved.packageJson);
     }
   };
 
   for (const manifest of packageManifests) {
-    await visitManifest(asPath(manifest.path), manifest.bundle);
+    const path = asPath(manifest.path);
+    await visitManifest(path, manifest.bundle, await readPackageJson(path));
   }
   return collection;
 }

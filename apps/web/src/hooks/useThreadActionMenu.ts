@@ -155,6 +155,8 @@ export function useThreadActionMenu(input: {
         snoozePresets,
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         canMoveToProject:
+          thread.lineage?.sideChat !== true &&
+          thread.lineage?.relationshipToParent !== "subagent" &&
           readEnvironmentSupportsProjectMove(threadRef.environmentId) &&
           readProjects().some(
             (project) =>

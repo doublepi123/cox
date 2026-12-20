@@ -70,6 +70,25 @@ describe("loadOpenCode2Catalog", () => {
     }),
   );
 
+  it.effect("marks the model OpenCode names as its default", () =>
+    Effect.gen(function* () {
+      const defaultModel = JSON.parse(MODELS_BODY).data[0];
+      const models = yield* readCatalog({
+        "/api/model": MODELS_BODY,
+        "/api/provider": PROVIDERS_BODY,
+        "/api/model/default": JSON.stringify({
+          location: { directory: "/project" },
+          data: defaultModel,
+        }),
+      });
+
+      assert.deepStrictEqual(
+        models.filter((model) => model.isDefault).map((model) => `${model.providerID}/${model.id}`),
+        ["opencode-go/step-5-preview-free"],
+      );
+    }),
+  );
+
   it.effect("leaves a model unnamed when the provider list fails", () =>
     Effect.gen(function* () {
       const models = yield* readCatalog({ "/api/model": MODELS_BODY });

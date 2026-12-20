@@ -37,7 +37,7 @@ import {
   makeCursorAdapterV2,
   nestedToolCallFromEnvelope,
 } from "./adapter.ts";
-import { cursorSdkModelSelection } from "./sdkModel.ts";
+import { cursorSdkModelSelection, cursorSdkReasoningEffort } from "./sdkModel.ts";
 import { buildCursorDiscoveredModelsFromSdk } from "./status.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { loadCursorSdk } from "./sdk.ts";
@@ -3120,6 +3120,30 @@ describe("CursorAdapterV2", () => {
           { id: "fast", value: "true" },
         ],
       },
+    );
+  });
+
+  it("names the effort a run sends, including the catalog default", () => {
+    const effort = (model: string, options?: ReadonlyArray<{ id: string; value: string }>) =>
+      cursorSdkReasoningEffort(
+        cursorSdkModelSelection(
+          {
+            instanceId: ProviderInstanceId.make("cursor"),
+            model,
+            ...(options === undefined ? {} : { options }),
+          },
+          grokCatalog,
+        ),
+      );
+    assert.equal(effort("grok-4.5"), "high");
+    assert.equal(effort("grok-4.5", [{ id: "effort", value: "low" }]), "low");
+    assert.isUndefined(effort("composer-2.5"));
+    assert.equal(
+      cursorSdkReasoningEffort({
+        id: "grok-4.7",
+        params: [{ id: "reasoning_effort", value: "xhigh" }],
+      }),
+      "xhigh",
     );
   });
 

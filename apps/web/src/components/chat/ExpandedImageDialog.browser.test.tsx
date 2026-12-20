@@ -413,10 +413,12 @@ describe("ExpandedImageDialog", () => {
       });
       return { promise, resolve };
     }
-    const pausedRequests = [deferred<string | undefined>(), deferred<string | undefined>()];
-    let pausedCount = 0;
-    const paused = (event: { networkId?: string }) => {
-      pausedRequests[pausedCount++]?.resolve(event.networkId);
+    const requests = [deferred<string>(), deferred<string>()];
+    let requestCount = 0;
+    const sent = (event: { requestId: string; request: { url: string } }) => {
+      if (event.request.url.includes("/__test-pending/")) {
+        requests[requestCount++]?.resolve(event.requestId);
+      }
     };
     const cancellations = new Map<string, ReturnType<typeof deferred<void>>>();
     const cancellation = (requestId: string) => {
@@ -427,13 +429,12 @@ describe("ExpandedImageDialog", () => {
     const failed = (event: { requestId: string; canceled?: boolean }) => {
       if (event.canceled) cancellation(event.requestId).resolve();
     };
-    session.on("Fetch.requestPaused", paused);
+    session.on("Network.requestWillBeSent", sent);
     session.on("Network.loadingFailed", failed);
     await session.send("Network.enable");
     try {
-      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/gallery-pending-*.png" }] });
-      const first = { src: "/gallery-pending-one.png", name: "one.png" };
-      const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
+      const first = { src: "/__test-pending/gallery-one.png", name: "one.png" };
+      const images = [first, { src: "/__test-pending/gallery-two.png", name: "two.png" }];
       const Pending = lazy(() => deferred<never>().promise);
       await using screen = await render(
         <Suspense fallback={null}>
@@ -445,20 +446,17 @@ describe("ExpandedImageDialog", () => {
       await screen.rerender(
         <ExpandedImageDialog preview={{ images, index: 0 }} onClose={vi.fn()} />,
       );
-      const firstRequest = await pausedRequests[0]!.promise;
-      expect(firstRequest).toBeDefined();
-      expect(pausedCount).toBe(1);
+      const firstRequest = await requests[0]!.promise;
+      expect(requestCount).toBe(1);
       await userEvent.click(page.getByRole("button", { name: "Next media" }));
-      await cancellation(firstRequest!).promise;
-      const secondRequest = await pausedRequests[1]!.promise;
-      expect(secondRequest).toBeDefined();
+      await cancellation(firstRequest).promise;
+      const secondRequest = await requests[1]!.promise;
       await screen.unmount();
-      await cancellation(secondRequest!).promise;
-      expect(pausedCount).toBe(2);
+      await cancellation(secondRequest).promise;
+      expect(requestCount).toBe(2);
     } finally {
-      session.off("Fetch.requestPaused", paused);
+      session.off("Network.requestWillBeSent", sent);
       session.off("Network.loadingFailed", failed);
-      await session.send("Fetch.disable");
       await session.send("Network.disable");
     }
   });

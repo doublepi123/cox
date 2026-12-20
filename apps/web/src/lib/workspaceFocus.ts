@@ -195,9 +195,18 @@ export function createWorkspaceFocusController(doc: Document) {
         : areas.find((element) => element.dataset.workspaceArea === name);
     if (!area) return false;
     const surface = area.querySelector("[data-right-panel-surface-content]");
+    const content = surface
+      ? Array.from(surface.childNodes).flatMap((node) =>
+          node instanceof Element && node.hasAttribute("data-right-panel-kept-surface")
+            ? node.hasAttribute("inert")
+              ? []
+              : Array.from(node.childNodes)
+            : [node],
+        )
+      : null;
     // A lazy surface's Suspense fallback is empty. Wait for its content instead
     // of claiming focus on the tab strip before the useful controls mount.
-    if (surface && !surface.hasChildNodes()) return false;
+    if (content?.length === 0) return false;
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);
       if (!target || !isWorkspaceElementVisible(target)) return false;

@@ -592,6 +592,348 @@ it.effect("command prompt reads reject tool output on the fold index", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("bounds run-history reads for dispatch, delivery and turn starts", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("turn-planning");
+    const created = yield* DateTime.now;
+    const at = (minutes: number) => DateTime.add(created, { minutes });
+    const providerThreadId = ProviderThreadId.make("provider-thread:turn-planning");
+    const runId = (ordinal: number) => RunId.make(`run:turn-planning:${ordinal}`);
+    const nodeId = (ordinal: number) => NodeId.make(`node:turn-planning:${ordinal}`);
+    const attemptId = (ordinal: number) => RunAttemptId.make(`attempt:turn-planning:${ordinal}`);
+    const messageId = (ordinal: number) => MessageId.make(`message:turn-planning:${ordinal}`);
+    const turnId = (ordinal: number) => ProviderTurnId.make(`turn:turn-planning:${ordinal}`);
+    const delegatedMessageId = MessageId.make("message:turn-planning:delegated");
+
+    yield* store.apply({
+      id: EventId.make("event:turn-planning:provider-thread"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: created,
+      payload: {
+        id: providerThreadId,
+        appThreadId: threadId,
+        driver,
+        providerInstanceId,
+        providerSessionId: null,
+        ownerNodeId: null,
+        nativeThreadRef: { driver, nativeId: "session", strength: "strong" },
+        nativeConversationHeadRef: null,
+        lastRunOrdinal: 10,
+        handoffIds: [],
+        forkedFrom: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        createdAt: created,
+        updatedAt: created,
+      },
+    });
+
+    const specs = [
+      {
+        ordinal: 2,
+        status: "completed" as const,
+        startedAt: at(2),
+        completedAt: at(2.5),
+        fresh: true,
+      },
+      { ordinal: 3, status: "completed" as const, startedAt: at(3), completedAt: at(3.5) },
+      { ordinal: 4, status: "completed" as const, startedAt: at(4), completedAt: at(4.5) },
+      { ordinal: 5, status: "completed" as const, startedAt: at(5), completedAt: at(5.5) },
+      { ordinal: 6, status: "completed" as const, startedAt: at(6), completedAt: at(6.5) },
+      { ordinal: 7, status: "rolled_back" as const, startedAt: at(7), completedAt: at(7.5) },
+      { ordinal: 8, status: "completed" as const, startedAt: at(10), completedAt: at(8.5) },
+      { ordinal: 9, status: "running" as const, startedAt: at(9), completedAt: null },
+      { ordinal: 10, status: "queued" as const, startedAt: null, completedAt: null },
+    ];
+
+    for (const spec of specs) {
+      const { ordinal, status, startedAt, completedAt } = spec;
+      const nodeStatus =
+        completedAt === null ? "running" : status === "rolled_back" ? "rolled_back" : "completed";
+      yield* store.apply({
+        id: EventId.make(`event:turn-planning:run-${ordinal}`),
+        type: "run.created",
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        driver,
+        providerInstanceId,
+        occurredAt: at(ordinal),
+        payload: {
+          id: runId(ordinal),
+          threadId,
+          ordinal,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId,
+          userMessageId: messageId(ordinal),
+          rootNodeId: nodeId(ordinal),
+          activeAttemptId: attemptId(ordinal),
+          status,
+          requestedAt: at(ordinal),
+          startedAt,
+          completedAt,
+          checkpointId: null,
+          contextHandoffId: null,
+          ...(spec.fresh === true ? { freshContext: true as const } : {}),
+          ...(ordinal === 7
+            ? {
+                delegatedCompletion: {
+                  disposition: "open" as const,
+                  nextGeneration: 2,
+                  delivery: {
+                    generation: 1,
+                    messageId: delegatedMessageId,
+                    taskIds: [NodeId.make("node:turn-planning:task")],
+                  },
+                },
+              }
+            : {}),
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:turn-planning:attempt-${ordinal}`),
+        type: "run-attempt.created",
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        driver,
+        providerInstanceId,
+        occurredAt: at(ordinal),
+        payload: {
+          id: attemptId(ordinal),
+          nativeThreadId: "session",
+          runId: runId(ordinal),
+          attemptOrdinal: 1,
+          rootNodeId: nodeId(ordinal),
+          providerInstanceId,
+          providerThreadId,
+          providerTurnId: null,
+          reason: "initial",
+          status: completedAt === null ? "running" : "completed",
+          startedAt,
+          completedAt,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:turn-planning:node-${ordinal}`),
+        type: "node.updated",
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        driver,
+        occurredAt: at(ordinal),
+        payload: {
+          id: nodeId(ordinal),
+          threadId,
+          runId: runId(ordinal),
+          rootNodeId: nodeId(ordinal),
+          parentNodeId: null,
+          kind: "root_turn",
+          status: nodeStatus,
+          countsForRun: true,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt,
+          completedAt,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:turn-planning:turn-${ordinal}`),
+        type: "provider-turn.updated",
+        threadId,
+        nodeId: nodeId(ordinal),
+        driver,
+        occurredAt: at(ordinal),
+        payload: {
+          id: turnId(ordinal),
+          providerThreadId,
+          nodeId: nodeId(ordinal),
+          runAttemptId: attemptId(ordinal),
+          nativeTurnRef: null,
+          ordinal,
+          status: completedAt === null ? "running" : "completed",
+          startedAt,
+          completedAt,
+          ...(ordinal === 8
+            ? { tokenUsage: { usedTokens: 1, updatedAt: "2025-01-01T00:00:00.000Z" } }
+            : {}),
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:turn-planning:message-${ordinal}`),
+        type: "message.updated",
+        threadId,
+        runId: runId(ordinal),
+        occurredAt: at(ordinal),
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: messageId(ordinal),
+          threadId,
+          runId: runId(ordinal),
+          nodeId: nodeId(ordinal),
+          role: "user",
+          text: `Prompt ${ordinal}`,
+          attachments: [],
+          streaming: false,
+          createdAt: at(ordinal),
+          updatedAt: at(ordinal),
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:turn-planning:prompt-${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        driver,
+        occurredAt: at(ordinal),
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: TurnItemId.make(`item:turn-planning:${ordinal}`),
+          threadId,
+          runId: runId(ordinal),
+          nodeId: nodeId(ordinal),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: ordinal * 10,
+          status: status === "queued" ? "pending" : "completed",
+          title: null,
+          startedAt: at(ordinal),
+          completedAt: status === "queued" ? null : at(ordinal),
+          updatedAt: at(ordinal),
+          type: "user_message",
+          messageId: messageId(ordinal),
+          inputIntent: status === "queued" ? "queued_turn" : "turn_start",
+          text: `Prompt ${ordinal}`,
+          attachments: [],
+        },
+      });
+    }
+
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const tracePlanning = Effect.provideService(Statement.CurrentTransformer, (statement) => {
+      statements.push(statement.compile());
+      return Effect.succeed(statement);
+    });
+    const dispatch = yield* store
+      .getThreadRecords(threadId, ["runs", "attempts", "providerTurns", "turnItems"], {
+        recentCommandRuns: {
+          keepRunIds: [runId(5)],
+          keepMessageId: messageId(6),
+          omitOlderCompletedRuns: "dispatch",
+        },
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      dispatch.runs.map((run) => run.ordinal),
+      [1, 2, 5, 6, 7, 8, 9, 10],
+    );
+    assert.lengthOf(dispatch.attempts, 4);
+    assert.include(
+      dispatch.turnItems.map((prompt) => prompt.runId),
+      runId(10),
+    );
+    const delivery = yield* store
+      .getThreadRecords(threadId, ["runs", "providerTurns", "messages"], {
+        mailboxDelivery: { parentRunId: runId(6), messageId: messageId(5) },
+        messageIds: [messageId(5)],
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      delivery.runs.map((run) => run.ordinal),
+      [5, 6],
+    );
+    assert.deepEqual(
+      delivery.providerTurns.map((turn) => turn.ordinal),
+      [5],
+    );
+    const outstanding = yield* store
+      .getThreadRecords(threadId, ["runs"], { delegatedDeliveriesOnly: true })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      outstanding.runs.map((run) => run.ordinal),
+      [7],
+    );
+    const latest = yield* store
+      .getThreadRecords(threadId, ["providerTurns"], {
+        latestProviderTurnOnly: true,
+        providerTurnThreadIds: [providerThreadId],
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      latest.providerTurns.map((turn) => turn.ordinal),
+      [10],
+    );
+    const start = yield* store.getTurnStartContext(threadId, runId(9)).pipe(tracePlanning);
+    assert.deepEqual(
+      start.runs.map((run) => run.ordinal),
+      [1, 2, 7, 8, 9, 10],
+    );
+    assert.lengthOf(start.attempts, 5);
+    assert.lengthOf(start.providerTurns, 5);
+    assert.isTrue(start.omittedCompletedRuns);
+
+    const path = "file:/turn-planning-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    copy.exec(`
+      UPDATE orchestration_v2_projection_runs SET ordinal = ordinal + 14000 WHERE ordinal > 1;
+      UPDATE orchestration_v2_projection_provider_turns
+        SET payload_json = json_set(payload_json, '$.tokenUsage', json_object('updatedAt', '2025-01-01T00:00:00.000Z', 'usedTokens', 1))
+        WHERE ordinal = 8;
+      UPDATE orchestration_v2_projection_provider_turns SET ordinal = ordinal + 14000;
+    `);
+    const reads = statements.filter(([query]) =>
+      /FROM orchestration_v2_projection_(runs|run_attempts|provider_turns)\b/.test(query),
+    );
+    const measure = () =>
+      reads.map(([query, params]) => {
+        const statement = copy.prepare(query);
+        const rows = statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        return { rows: rows.length, steps: statement.stat("vmStep") };
+      });
+    const before = measure();
+    copy.exec(`
+      CREATE TEMP TABLE history AS WITH RECURSIVE n(i) AS (
+        SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 14000
+      ) SELECT 'old:' || i AS id, i + 1 AS ordinal FROM n;
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
+      SELECT id, '${threadId}', ordinal, 'codex', '${providerThreadId}', 'completed', '0', '0',
+        json_object('startedAt', '0', 'userMessageId', id, 'contextHandoffId', id) FROM history;
+      INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+      SELECT id, '${threadId}', id, 1, id, 'codex', '${providerThreadId}', 'completed',
+        json_object('nativeThreadId', 'session') FROM history;
+      INSERT INTO orchestration_v2_projection_provider_turns
+        (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
+      SELECT id, '${threadId}', '${providerThreadId}', id, id, ordinal, 'completed',
+        json_object('tokenUsage', json_object('updatedAt', '2020-01-01T00:00:00.000Z', 'usedTokens', 1)) FROM history;
+      ANALYZE;
+    `);
+    const after = measure();
+    for (const [i, [query, params]] of reads.entries()) {
+      const plan = copy
+        .prepare(`EXPLAIN QUERY PLAN ${query}`)
+        .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
+        .map((row) => row.detail);
+      assert.equal(after[i]!.rows, before[i]!.rows, query);
+      assert.isBelow(after[i]!.steps, before[i]!.steps + 500, plan.join("\n"));
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("idle compaction filters keep the latest run, live work and the newest usage", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -9597,7 +9939,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (detail) =>
             /^SEARCH (?:item|error) /.test(detail) && !detail.includes("(turn_item_id=?)"),
         );
-        assert.lengthOf(errorLookups, marker.includes("blocking") ? 2 : 1, marker);
+        assert.lengthOf(errorLookups, marker.includes("blocking") ? 2 : 4, marker);
         for (const errorLookup of errorLookups) {
           assert.include(errorLookup, "turn_items_failed_error_idx");
           assert.include(errorLookup, "(thread_id=? AND run_id=? AND node_id=?)");

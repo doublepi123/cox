@@ -172,5 +172,5 @@ export function planCodeFenceOpenAfterLine(markdown: string, line: number): stri
     }
     return null;
   };
-  return find(planParser.parse(markdown));
+  return find(planParser.parse(lines.slice(0, line + 2).join("\n")));
 }

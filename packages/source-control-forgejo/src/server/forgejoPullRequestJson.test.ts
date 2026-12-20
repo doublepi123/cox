@@ -1,9 +1,35 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { ForgejoComment, forgejoComment } from "./forgejoPullRequestJson.ts";
+import {
+  ForgejoComment,
+  ForgejoCommit,
+  forgejoCommit,
+  forgejoComment,
+} from "./forgejoPullRequestJson.ts";
 
 const decodeForgejoComment = Schema.decodeSync(ForgejoComment);
+const decodeCommit = Schema.decodeUnknownEffect(ForgejoCommit);
+
+it.effect("keeps the Git author of a commit with no linked Forgejo account", () =>
+  Effect.gen(function* () {
+    const commit = yield* decodeCommit({
+      sha: "abc123",
+      author: null,
+      commit: {
+        message: "Greeting\n\nBody",
+        author: { name: "  Ada Lovelace  " },
+        committer: { date: "2026-01-02T03:04:05Z" },
+      },
+      parents: [],
+    });
+
+    expect(forgejoCommit(commit).authors).toEqual([
+      { login: "Ada Lovelace", name: "Ada Lovelace", avatarUrl: null },
+    ]);
+  }),
+);
 
 describe("forgejoComment", () => {
   const createdAt = "2026-10-10T19:52:40Z";

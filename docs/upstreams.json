@@ -7,7 +7,7 @@
       "repo": "pingdotgg/t3code",
       "license": "MIT",
       "commitPrefix": "port(t3)",
-      "lastChecked": "2026-12-18",
+      "lastChecked": "2026-12-19",
       "record": "docs/upstream-sync.json"
     },
     {
@@ -17,7 +17,7 @@
       "repo": "code-yeongyu/oh-my-openagent",
       "license": "LicenseRef-SUL-1.0",
       "commitPrefix": "sync(omo)",
-      "lastChecked": "2026-12-18",
+      "lastChecked": "2026-12-19",
       "sources": [
         {
           "type": "npm",
@@ -66,10 +66,10 @@
           "value": "5.1.69"
         }
       ],
-      "reviewedThrough": "5.1.141",
+      "reviewedThrough": "5.1.160",
       "latestSeen": {
-        "npm omo-ai": "5.1.141",
-        "tags code-yeongyu/oh-my-openagent": "v5.1.148"
+        "npm omo-ai": "5.1.160",
+        "tags code-yeongyu/oh-my-openagent": "v5.1.161"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omo test",
@@ -138,7 +138,7 @@
       "repo": "can1357/oh-my-pi",
       "license": "MIT",
       "commitPrefix": "sync(omp)",
-      "lastChecked": "2026-12-18",
+      "lastChecked": "2026-12-19",
       "sources": [
         {
           "type": "npm",
@@ -178,7 +178,7 @@
           "name": "ci-tested",
           "file": ".github/workflows/ci.yml",
           "pattern": "omp-version: \\[\"[^\"]+\", \"([^\"]+)\"\\]",
-          "value": "19.8.2"
+          "value": "19.8.4"
         },
         {
           "name": "ci-bun",
@@ -187,10 +187,10 @@
           "value": "1.4.4"
         }
       ],
-      "reviewedThrough": "19.8.2",
+      "reviewedThrough": "19.8.4",
       "latestSeen": {
-        "npm @oh-my-pi/pi-coding-agent": "19.8.2",
-        "tags can1357/oh-my-pi": "v19.8.2"
+        "npm @oh-my-pi/pi-coding-agent": "19.8.4",
+        "tags can1357/oh-my-pi": "v19.8.4"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omp test",
@@ -200,6 +200,10 @@
         {
           "id": "omp-ask-form-fidelity",
           "summary": "Since 19.1.0 the ask tool sends one HTML form. Cox turns it into questions through the shared Pi question contract. The Pi adapter drops initialAnswer for question requests and lets every question take typed text, so a text field left empty submits its default instead of showing it prefilled, pictures show as their alt text, per-option notes are not offered, and typed text on a select or booldeck card is dropped in form.ts because omp would reject it. Closing it needs the Pi adapter (shared with OMO) to carry initialAnswer and a per-question allowCustomAnswer for question requests."
+        },
+        {
+          "id": "omp-native-platforms",
+          "summary": "The native-omp matrix and this round native suites ran on Linux x64 only. macOS, Windows, Linux arm64, the musl standalone binary and authenticated model turns were not run in this round."
         }
       ]
     },
@@ -428,6 +432,77 @@
         "pnpm --filter cox exec vp test run src/modelServices"
       ],
       "open": []
+    },
+    {
+      "name": "dsh",
+      "title": "DeepSeek Harness (DSH)",
+      "kind": "version",
+      "repo": "deepseek-ai/deepseek-harness",
+      "license": "MIT",
+      "commitPrefix": "sync(dsh)",
+      "lastChecked": "2026-12-19",
+      "sources": [
+        {
+          "type": "npm",
+          "package": "@deepseek-ai/dsh",
+          "basePin": "version",
+          "includePrerelease": true
+        },
+        {
+          "type": "git-head",
+          "repo": "AndPuQing/dsh-acp-plus",
+          "basePin": "acp-plus-commit"
+        }
+      ],
+      "pins": [
+        {
+          "name": "version",
+          "file": "packages/provider-dsh/src/server/acpSupport.ts",
+          "constant": "DSH_VERSION",
+          "value": "0.2.2-rc.5"
+        },
+        {
+          "name": "package",
+          "file": "packages/provider-dsh/src/server/acpSupport.ts",
+          "constant": "DSH_PACKAGE_NAME",
+          "value": "@deepseek-ai/dsh"
+        },
+        {
+          "name": "acp-plus-package",
+          "file": "packages/provider-dsh/src/server/acpSupport.ts",
+          "constant": "DSH_ACP_PLUS_PACKAGE_NAME",
+          "value": "dsh-acp-plus"
+        },
+        {
+          "name": "acp-plus-commit",
+          "file": "packages/provider-dsh/src/server/acpSupport.ts",
+          "constant": "DSH_ACP_PLUS_COMMIT",
+          "value": "d595dae88948b14484c09a72eab71fcbf6fcb4e2"
+        },
+        {
+          "name": "acp-plus-tarball",
+          "file": "packages/provider-dsh/src/server/acpSupport.ts",
+          "pattern": "DSH_ACP_PLUS_TARBALL = `https://codeload\\.github\\.com/AndPuQing/dsh-acp-plus/tar\\.gz/([^`]+)`",
+          "value": "${DSH_ACP_PLUS_COMMIT}"
+        }
+      ],
+      "reviewedThrough": null,
+      "latestSeen": {
+        "npm @deepseek-ai/dsh": "0.3.0-rc.4",
+        "head AndPuQing/dsh-acp-plus": "6f5e0411c500488f692f64770a6d469fe9d2409a"
+      },
+      "checks": [
+        "node scripts/upstream-port.ts verify --upstream dsh",
+        "node scripts/upstream-port.ts status --upstream dsh",
+        "pnpm --filter @t3tools/provider-dsh test",
+        "pnpm --filter @t3tools/provider-dsh typecheck"
+      ],
+      "open": [
+        {
+          "id": "dsh-compatibility-baseline",
+          "summary": "Tracked only, not upgraded. Checked on 2026-12-19: @deepseek-ai/dsh dist-tags latest=next=0.3.0-rc.4 with no stable release and package engines.node ^24.22.3 || >=26.13.1, which excludes Cox's Node 26.12.1; AndPuQing/dsh-acp-plus default branch main is 3 commits ahead of pinned d595dae88948b14484c09a72eab71fcbf6fcb4e2 at 6f5e0411c500488f692f64770a6d469fe9d2409a (GitHub compare verified base/target verified, ahead 3, behind 0) and its package peerDependencies require ^0.3.0-rc.4. Both are MIT; dsh-acp-plus carries DeepSeek Harness attribution and must stay pinned to the fixed-commit tarball. The pinned pair (DSH_VERSION 0.2.2-rc.5 with acp-plus peer ^0.2.2-rc.4) remains unchanged. Unverified: compatibility of the 0.3.0-rc.4 + 6f5e0411 pair with provider-dsh ACP handshake, overlay, sessions, skills, usage, subagents, elicitation and model services; no native or authenticated model turns ran. Upgrade pins only after both the pair and Node engine compatibility are confirmed in a later round; never raise Cox's Node engine or bypass peer requirements automatically. Default-branch SHA changes, rollbacks, divergences or unavailable compare are wait-only and never upgrade targets."
+        }
+      ]
     }
   ]
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   alternateComposerDispatchAction,
+  composerRunsDraftLocally,
   resolveComposerDispatchMode,
 } from "./composerDispatch.js";
 
@@ -40,5 +41,18 @@ describe("composer dispatch", () => {
   it("starts an idle turn normally", () => {
     expect(resolveComposerDispatchMode({ running: false, alternateModifier: false })).toBe("auto");
     expect(resolveComposerDispatchMode({ running: false, alternateModifier: true })).toBe("auto");
+  });
+
+  it("runs /fork locally only when the composer offers it", () => {
+    const base = {
+      text: "/fork",
+      holdsOnlyText: true,
+      usageLimits: false,
+      codexFeedback: false,
+      freshSession: false,
+      fork: false,
+    };
+    expect(composerRunsDraftLocally({ ...base, fork: true })).toBe(true);
+    expect(composerRunsDraftLocally(base)).toBe(false);
   });
 });

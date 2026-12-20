@@ -96,6 +96,8 @@ export class ProviderRegistry extends Context.Service<
       readonly fresh?: boolean;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
+    readonly rescanWorkspace: (cwd: string) => Effect.Effect<void>;
+
     /**
      * Modes the instance offers that cannot run in `scanCwd`. Empty for an unknown instance and
      * for a provider that reports none.
@@ -378,7 +380,10 @@ export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
 ): ServerProvider => {
-  if (!previousProvider) {
+  if (
+    !previousProvider ||
+    previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing
+  ) {
     return nextProvider.driver === "codex"
       ? {
           ...nextProvider,
@@ -1397,6 +1402,25 @@ export const layer = Layer.effect(
         Effect.asVoid,
       );
 
+    const rescanWorkspaceAcrossInstances = Effect.fn("ProviderRegistry.rescanWorkspace")(function* (
+      cwd: string,
+    ) {
+      const instances = yield* instanceRegistry.listInstances;
+      const scannedProviders = yield* Ref.get(providersRef);
+      const scannedInstanceIds = new Set(
+        scannedProviders
+          .filter((provider) =>
+            provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd),
+          )
+          .map((provider) => provider.instanceId),
+      );
+      yield* Effect.forEach(
+        instances.filter((instance) => scannedInstanceIds.has(instance.instanceId)),
+        (instance) => rescanWorkspace(instance.instanceId, cwd),
+        { discard: true },
+      );
+    });
+
     const invalidateModelCaches = Effect.fn("ProviderRegistry.invalidateModelCaches")(function* (
       input: Parameters<ProviderRegistry["Service"]["invalidateModelCaches"]>[0],
     ) {
@@ -1562,6 +1586,7 @@ export const layer = Layer.effect(
         reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
+      rescanWorkspace: rescanWorkspaceAcrossInstances,
       prepareUpdate,
       refreshAfterUpdate,
       preloadAdapter: (instanceId) => preloadAdapter(instanceId).pipe(Effect.asVoid),

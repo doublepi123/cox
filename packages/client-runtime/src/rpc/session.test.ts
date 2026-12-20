@@ -15,6 +15,8 @@ import {
   compactProviderModelCapabilities,
   diffServerSettingsWire,
   encodeSparseServerSettings,
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -238,6 +240,7 @@ const SOURCE_EVENT: ServerConfigStreamEventType = {
 
 const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* (
   options: RpcSession.RpcSessionOptions = {},
+  cache?: Persistence.EnvironmentCacheStore["Service"],
 ) {
   const sentChanges = yield* Queue.unbounded<void>();
   const sockets = Object.assign([] as TestWebSocket[], { changes: yield* Queue.unbounded<void>() });
@@ -247,7 +250,11 @@ const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* (
     Queue.offerUnsafe(sockets.changes, undefined);
     return socket as unknown as globalThis.WebSocket;
   });
-  const layer = RpcSession.layer(options).pipe(Layer.provide(layerConstructor));
+  const baseLayer = RpcSession.layer(options).pipe(Layer.provide(layerConstructor));
+  const layer =
+    cache === undefined
+      ? baseLayer
+      : baseLayer.pipe(Layer.provide(Layer.succeed(Persistence.EnvironmentCacheStore, cache)));
   const factory = yield* RpcSession.RpcSessionFactory.pipe(Effect.provide(layer));
   return { factory, sockets };
 });
@@ -1340,6 +1347,89 @@ describe("RpcSessionFactory", () => {
   );
 
   it.effect(
+    "coalesces idle pings across staggered environments without pinging a recently active socket early",
+    () =>
+      Effect.gen(function* () {
+        const preparedFor = (id: string, label: string): PreparedConnection => {
+          const target = new PrimaryConnectionTarget({
+            environmentId: EnvironmentId.make(id),
+            label,
+            httpBaseUrl: "https://environment.example.test",
+            wsBaseUrl: "wss://environment.example.test",
+          });
+          return {
+            ...PREPARED,
+            environmentId: target.environmentId,
+            label,
+            target,
+          };
+        };
+        const encodedFor = (id: string) =>
+          encodeServerConfig({
+            ...SERVER_CONFIG,
+            environment: {
+              ...SERVER_CONFIG.environment,
+              environmentId: EnvironmentId.make(id),
+              label: id,
+            },
+          });
+        const { factory, sockets } = yield* makeFactory({ pingInterval: "10 seconds" });
+        const sessionA = yield* factory.connect(preparedFor("environment-1", "Test environment"));
+        const readyA = yield* Effect.forkChild(sessionA.ready);
+        const socketA = yield* awaitSocket(sockets, 0);
+        socketA.open();
+        yield* completeInitialConfig(socketA);
+        yield* Fiber.join(readyA);
+        yield* TestClock.adjust(0);
+
+        yield* TestClock.adjust("4 seconds");
+        const sessionB = yield* factory.connect(preparedFor("environment-2", "Second environment"));
+        const readyB = yield* Effect.forkChild(sessionB.ready);
+        const socketB = yield* awaitSocket(sockets, 1);
+        socketB.open();
+        yield* completeInitialConfig(socketB, encodedFor("environment-2"));
+        yield* Fiber.join(readyB);
+
+        yield* TestClock.adjust("5500 millis");
+        const sessionC = yield* factory.connect(preparedFor("environment-3", "Third environment"));
+        const readyC = yield* Effect.forkChild(sessionC.ready);
+        const socketC = yield* awaitSocket(sockets, 2);
+        socketC.open();
+        yield* completeInitialConfig(socketC, encodedFor("environment-3"));
+        yield* Fiber.join(readyC);
+        yield* TestClock.adjust(0);
+
+        const pings = (socket: TestWebSocket) =>
+          socket.sent.filter((frame) => frame === '{"_tag":"Ping"}');
+        expect(pings(socketA)).toHaveLength(0);
+        expect(pings(socketB)).toHaveLength(0);
+        expect(pings(socketC)).toHaveLength(0);
+
+        yield* TestClock.adjust("500 millis");
+        expect(pings(socketA)).toHaveLength(1);
+        expect(pings(socketB)).toHaveLength(1);
+        expect(pings(socketC)).toHaveLength(0);
+        socketA.serverMessage(encodeJson({ _tag: "Pong" }));
+        socketB.serverMessage(encodeJson({ _tag: "Pong" }));
+        yield* TestClock.adjust(0);
+
+        yield* TestClock.adjust("9500 millis");
+        expect(pings(socketA)).toHaveLength(2);
+        expect(pings(socketB)).toHaveLength(2);
+        expect(pings(socketC)).toHaveLength(1);
+        socketA.serverMessage(encodeJson({ _tag: "Pong" }));
+        socketB.serverMessage(encodeJson({ _tag: "Pong" }));
+        socketC.serverMessage(encodeJson({ _tag: "Pong" }));
+        yield* TestClock.adjust(0);
+
+        yield* TestClock.adjust("10 seconds");
+        expect(pings(socketA)).toHaveLength(3);
+        expect(pings(socketB)).toHaveLength(3);
+        expect(pings(socketC)).toHaveLength(2);
+      }),
+  );
+
+  it.effect(
     "coalesces count-windowed stream Acks when wsAckWindow is advertised while keeping byte-windowed terminal streams 1-for-1",
     () =>
       Effect.gen(function* () {
@@ -2400,6 +2490,90 @@ describe("RpcSessionFactory", () => {
           PROVIDER.instanceId,
         ]);
         expect(received.map((event) => event.type)).toEqual(["snapshot", "snapshot"]);
+      }),
+  );
+
+  it.effect(
+    "reuses cached ServerConfig via knownConfigDigest and expands snapshotUnchanged on connect",
+    () =>
+      Effect.gen(function* () {
+        const cachedConfig: ServerConfigType = {
+          ...SERVER_CONFIG,
+          providers: [PROVIDER],
+          settings: { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+        };
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: () => Effect.succeedNone,
+          saveShell: () => Effect.void,
+          loadThread: () => Effect.succeedNone,
+          saveThread: () => Effect.void,
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedSome(cachedConfig),
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
+        const { factory, sockets } = yield* makeFactory({}, cache);
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        const request = yield* awaitRequest(socket);
+        expect(request).toMatchObject({
+          _tag: "Request",
+          tag: WS_METHODS.subscribeServerConfig,
+          payload: { knownConfigDigest: serverConfigSnapshotDigest(cachedConfig) },
+        });
+
+        const freshProvider = { ...PROVIDER, checkedAt: "2026-04-10T00:05:00.000Z" };
+        const serverConfig: ServerConfigType = { ...cachedConfig, providers: [freshProvider] };
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: request.id,
+            values: [
+              encodeServerConfigStreamEvent(serverConfigSnapshotUnchangedEvent(serverConfig)),
+            ],
+          }),
+        );
+        yield* Fiber.join(readyFiber);
+        const initial = yield* session.initialConfig;
+        expect(initial.settings.defaultAutoPull).toBe(true);
+        expect(initial.providers[0]).toMatchObject({
+          instanceId: PROVIDER.instanceId,
+          checkedAt: freshProvider.checkedAt,
+        });
+
+        const events = yield* Queue.unbounded<ServerConfigStreamEventType>();
+        const subscriber = yield* session.subscribeServerConfig({}).pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkChild,
+        );
+        expect((yield* Queue.take(events)).type).toBe("snapshot");
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: request.id,
+            values: [
+              encodeServerConfigStreamEvent({
+                version: 1,
+                type: "settingsPatched",
+                payload: diffServerSettingsWire(initial.settings, {
+                  ...initial.settings,
+                  sidebarAutoSettleOnMerge: false,
+                }),
+              }),
+            ],
+          }),
+        );
+        expect(yield* Queue.take(events)).toMatchObject({
+          type: "settingsUpdated",
+          payload: { settings: { sidebarAutoSettleOnMerge: false } },
+        });
+        yield* Fiber.interrupt(subscriber);
       }),
   );
 });

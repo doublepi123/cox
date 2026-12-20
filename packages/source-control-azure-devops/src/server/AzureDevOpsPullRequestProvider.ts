@@ -72,8 +72,18 @@ function recall<V>(cache: Map<string, V>, key: string): V | undefined {
   return held;
 }
 
+function isIdenticalRename(change: AzureDevOpsChangeEntry): boolean {
+  return (
+    change.changeKind === "rename-pure" &&
+    change.originalObjectId !== null &&
+    change.originalObjectId.length > 0 &&
+    change.originalObjectId === change.objectId
+  );
+}
+
 /** The blobs a file's two sides need, as the change list names them. */
 function blobIdsOf(change: AzureDevOpsChangeEntry): ReadonlyArray<string> {
+  if (isIdenticalRename(change)) return [];
   const ids: string[] = [];
   if (change.changeKind !== "new" && change.originalObjectId !== null) {
     ids.push(change.originalObjectId);
@@ -564,6 +574,7 @@ export const make = Effect.gen(function* () {
         let blobs: ReadonlyMap<string, AzureDevOpsItemContent> = new Map();
         let blobsUntil = index;
         const fromBlobs = (change: AzureDevOpsChangeEntry): AzureDevOpsFileTexts | null => {
+          if (isIdenticalRename(change)) return { oldContents: "", newContents: "", binary: false };
           const side = (id: string | null) =>
             id === null ? undefined : blobs.get(id.toLowerCase());
           const oldItem = change.changeKind === "new" ? EMPTY_ITEM : side(change.originalObjectId);

@@ -4720,6 +4720,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const nativeThreadId = "compact-thread";
         const nativeTurnId = "compact-turn";
         const item = { type: "contextCompaction", id: "compact-item" };
+        const compactUsageBreakdown = (totalTokens: number, inputTokens = totalTokens) => ({
+          totalTokens,
+          inputTokens,
+          cachedInputTokens: 0,
+          outputTokens: 0,
+          reasoningOutputTokens: 0,
+        });
         const transcript = makeCodexReplayTranscript({
           scenario: "native-compaction",
           entries: [
@@ -4745,11 +4752,54 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
-            ...(["item/started", "item/completed"] as const).map((method) => ({
-              type: "emit_inbound" as const,
-              label: method,
-              frame: { method, params: { threadId: nativeThreadId, turnId: nativeTurnId, item } },
-            })),
+            {
+              type: "emit_inbound",
+              label: "usage-before",
+              frame: {
+                method: "thread/tokenUsage/updated",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  tokenUsage: {
+                    total: compactUsageBreakdown(2_000_000),
+                    last: compactUsageBreakdown(175_000),
+                    modelContextWindow: 200_000,
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "item/started",
+              frame: {
+                method: "item/started",
+                params: { threadId: nativeThreadId, turnId: nativeTurnId, item },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "usage-after",
+              frame: {
+                method: "thread/tokenUsage/updated",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  tokenUsage: {
+                    total: compactUsageBreakdown(2_000_000),
+                    last: compactUsageBreakdown(19_000, 0),
+                    modelContextWindow: 200_000,
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "item/completed",
+              frame: {
+                method: "item/completed",
+                params: { threadId: nativeThreadId, turnId: nativeTurnId, item },
+              },
+            },
             {
               type: "emit_inbound",
               label: "complete",
@@ -4784,6 +4834,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           items.map((entry) => entry.status),
           ["running", "completed"],
         );
+        assert.equal(items[1]?.beforeTokenCount, 175_000);
+        assert.equal(items[1]?.afterTokenCount, 19_000);
         assert.equal(items[0]?.id, items[1]?.id);
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
       }).pipe(
@@ -5196,7 +5248,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
         const header = Buffer.from(
-          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "524946460000000057415645666d74201000000001000100c05d000080bb0000020010006461746100000000",
           "hex",
         );
         for (const [target, size] of [
@@ -5259,6 +5311,208 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("keeps a batch over Codex's decoded audio budget out of native audio", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const dataBytes = 288 * 16_000 * 2;
+        const clips = Array.from({ length: 5 }, (_, index) => ({
+          type: "file" as const,
+          id: `voice-${index}`,
+          name: `voice-${index}.wav`,
+          mimeType: "audio/wav",
+          sizeBytes: dataBytes + 44,
+        }));
+        const header = Buffer.from(
+          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "hex",
+        );
+        header.writeUInt32LE(dataBytes + 36, 4);
+        header.writeUInt32LE(dataBytes, 40);
+        for (const clip of clips) {
+          const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+          yield* fs.writeFile(path, header);
+          yield* fs.truncate(path, dataBytes + 44);
+        }
+        const paths = clips.map((clip) =>
+          resolveAttachmentPath({ attachmentsDir, attachment: clip })!,
+        );
+        const prompt = clips
+          .map((clip, index) => `[Attached file "${clip.name}" is saved at: ${paths[index]}]`)
+          .join("\n\n");
+        let turnStart: { readonly input?: ReadonlyArray<{ readonly type?: string }> } | undefined;
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "codex-wav-decoded-budget",
+            entries: codexReplayPreamble({
+              nativeThreadId: "wav-decoded-budget-thread",
+              nativeTurnId: "wav-decoded-budget-turn",
+              prompt,
+              attachments: [],
+            }),
+          }),
+          undefined,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "turn/start")
+                turnStart = params as {
+                  readonly input?: ReadonlyArray<{ readonly type?: string }>;
+                };
+            }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Test model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput: true,
+            },
+          ]),
+          attachmentsDir,
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("wav-decoded-budget-attempt"),
+          text: "",
+        });
+        yield* harness.runtime.startTurn({
+          ...turn,
+          message: { ...turn.message, attachments: clips },
+        });
+        assert.deepEqual(
+          (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+          [],
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("sends a batch just under Codex's decoded audio budget as native audio", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const dataBytes = 4_473_920 * 2;
+        const junkBytes = 512 * 1024;
+        const fmt = Buffer.from("666d74201000000001000100803e0000007d000002001000", "hex");
+        const junk = Buffer.alloc(8);
+        junk.write("JUNK", 0, "latin1");
+        junk.writeUInt32LE(junkBytes, 4);
+        const data = Buffer.from("6461746100000000", "hex");
+        data.writeUInt32LE(dataBytes, 4);
+        const riff = Buffer.from("524946460000000057415645", "hex");
+        const sizeBytes =
+          riff.length + fmt.length + junk.length + junkBytes + data.length + dataBytes;
+        riff.writeUInt32LE(sizeBytes - 8, 4);
+        const clips = Array.from({ length: 5 }, (_, index) => ({
+          type: "file" as const,
+          id: `voice-${index}`,
+          name: `voice-${index}.wav`,
+          mimeType: "audio/wav",
+          sizeBytes,
+        }));
+        const paths = clips.map((clip) =>
+          resolveAttachmentPath({ attachmentsDir, attachment: clip })!,
+        );
+        for (const path of paths) {
+          yield* fs.writeFile(
+            path,
+            Buffer.concat([riff, fmt, junk, Buffer.alloc(junkBytes), data]),
+          );
+          yield* fs.truncate(path, sizeBytes);
+        }
+        const prompt = clips
+          .map((clip, index) => `[Attached file "${clip.name}" is saved at: ${paths[index]}]`)
+          .join("\n\n");
+        let turnStart:
+          | {
+              readonly input?: ReadonlyArray<{ readonly type?: string; readonly path?: string }>;
+            }
+          | undefined;
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "codex-wav-under-decoded-budget",
+            entries: codexReplayPreamble({
+              nativeThreadId: "wav-under-decoded-budget-thread",
+              nativeTurnId: "wav-under-decoded-budget-turn",
+              prompt,
+              attachments: paths.map((path) => ({ type: "localAudio", path })),
+            }),
+          }),
+          undefined,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "turn/start")
+                turnStart = params as {
+                  readonly input?: ReadonlyArray<{
+                    readonly type?: string;
+                    readonly path?: string;
+                  }>;
+                };
+            }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Test model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput: true,
+            },
+          ]),
+          attachmentsDir,
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("wav-under-decoded-budget-attempt"),
+          text: "",
+        });
+        yield* harness.runtime.startTurn({
+          ...turn,
+          message: { ...turn.message, attachments: clips },
+        });
+        assert.deepEqual(
+          (turnStart?.input ?? [])
+            .filter((item) => item.type === "localAudio")
+            .map((item) => item.path),
+          paths,
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
   );
 
   // regression: #45895 with no effort selected, Codex fell back to config.toml's effort (`none`)
@@ -5629,10 +5883,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" },
+    {
+      codex: "rejects a requeued notice",
+      recorded: false,
+      rejected: true,
+      requeuedIfUnread: true,
+      end: "completed",
+    },
   ] as const)("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
-      const nativeThreadId = `steer-delivery-thread-${scenario.end}-${scenario.recorded}`;
-      const nativeTurnId = `steer-delivery-turn-${scenario.end}-${scenario.recorded}`;
+      const suffix = "requeuedIfUnread" in scenario ? "-requeued" : "";
+      const nativeThreadId = `steer-delivery-thread-${scenario.end}-${scenario.recorded}${suffix}`;
+      const nativeTurnId = `steer-delivery-turn-${scenario.end}-${scenario.recorded}${suffix}`;
       const steerMessageId = MessageId.make("message-steer-delivery");
       const steerItem = {
         type: "userMessage",
@@ -5642,7 +5904,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       };
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
-          scenario: `steer-delivery-${scenario.end}-${scenario.recorded}`,
+          scenario: `steer-delivery-${scenario.end}-${scenario.recorded}${suffix}`,
           entries: [
             ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." }),
             {
@@ -5693,7 +5955,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         threadId: harness.threadId,
         providerThread: harness.providerThread,
         now: yield* DateTime.now,
-        attemptId: RunAttemptId.make(`steer-delivery-${scenario.end}-${scenario.recorded}`),
+        attemptId: RunAttemptId.make(
+          `steer-delivery-${scenario.end}-${scenario.recorded}${suffix}`,
+        ),
         text: "Work.",
       });
       yield* harness.runtime.startTurn(turnInput);
@@ -5713,6 +5977,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         .steerTurn({
           ...turnInput,
           providerTurnId,
+          ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
           message: {
             ...turnInput.message,
             messageId: steerMessageId,
@@ -5733,7 +5998,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           { messageId: steerMessageId, status: "pending", runId: turnInput.runId },
           // Still pending at the end means unread: the orchestrator cancels or resends it.
           ...(scenario.rejected || scenario.recorded
-            ? [{ messageId: steerMessageId, status: "completed", runId: turnInput.runId }]
+            ? [
+                {
+                  messageId: steerMessageId,
+                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  runId: turnInput.runId,
+                },
+              ]
             : []),
         ],
       );

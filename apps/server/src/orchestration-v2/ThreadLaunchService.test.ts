@@ -2380,14 +2380,21 @@ it.effect("bounds concurrent first launches to one thread per command", () =>
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       const threads = yield* ThreadManagement.ThreadManagementService;
+      const reviewPullRequest = {
+        host: "github.com",
+        repository: "acme/app",
+        number: 42,
+        url: "https://github.com/acme/app/pull/42",
+      };
       const { threadId: _unusedThreadId, ...rest } = launchInput({
         command: "command:launch:concurrent-allocated",
         thread: "unused",
         message: "Race me",
         workspace: { type: "worktree", baseRef: "main" },
       });
+      const request = { reviewPullRequest, ...rest };
       const results = yield* Effect.all(
-        [launches.launch(rest).pipe(Effect.exit), launches.launch(rest).pipe(Effect.exit)],
+        [launches.launch(request).pipe(Effect.exit), launches.launch(request).pipe(Effect.exit)],
         { concurrency: "unbounded" },
       );
       const winner = results.find(Exit.isSuccess);
@@ -2404,7 +2411,7 @@ it.effect("bounds concurrent first launches to one thread per command", () =>
         }
         assert.equal(error.operation, "create-thread");
         assert.include(String(error.cause), "cannot be replayed");
-        const retried = yield* launches.launch(rest);
+        const retried = yield* launches.launch(request);
         assert.equal(retried.threadId, threadId);
       }
       const projectThreads = yield* threads.listProjectThreads({
@@ -2413,6 +2420,16 @@ it.effect("bounds concurrent first launches to one thread per command", () =>
       });
       assert.equal(projectThreads.length, 1);
       const projection = yield* threads.getThreadProjection(threadId);
+      assert.deepEqual(projection.thread.pullRequests, [
+        {
+          ...reviewPullRequest,
+          source: "agent",
+          reviewTarget: true,
+          linkedAt: DateTime.formatIso(projection.thread.createdAt),
+          snapshot: null,
+          stack: null,
+        },
+      ]);
       assert.equal(projection.messages.length, 1);
       assert.equal(projection.runs.length, 1);
       yield* Deferred.await(setupEntered);

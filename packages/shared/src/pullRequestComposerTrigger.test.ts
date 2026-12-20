@@ -25,6 +25,8 @@ describe("detectPullRequestComposerTrigger", () => {
     ["see #12", 4, "#", "12"],
     ["after !5", 6, "!", "5"],
     ["#crash", 0, "#", "crash"],
+    ["Thanks (@ju)", 8, "@", "ju"],
+    ["(cc @ju)", 4, "@", "ju"],
     ["#किताब", 0, "#", "किताब"],
     ["#cafe\u0301", 0, "#", "cafe\u0301"],
   ])("finds the trigger in %j", (text, rangeStart, sigil, query) => {
@@ -47,6 +49,8 @@ describe("detectPullRequestComposerTrigger", () => {
     ["C#", 2],
     ["![image", "![image".length],
     ["## Heading", 2],
+    ["(jane@example.com)", 17],
+    ["(see #12)", 8],
     ["#\u0301", "#\u0301".length],
   ])("ignores %j", (text, cursor) => {
     expect(detectPullRequestComposerTrigger(text, cursor, GITLAB)).toBeNull();
@@ -71,15 +75,34 @@ describe("insertPullRequestCompletion", () => {
       expect(insertPullRequestCompletion(text, trigger, "@julius")).toEqual({
         text: `thanks @julius ${suffix}`,
         cursor: "thanks @julius ".length,
+        stillTriggers: false,
       });
     },
   );
+
+  it.each([
+    ["", "thanks @julius ", "thanks @julius ".length, false],
+    [" )", "thanks @julius )", "thanks @julius ".length, false],
+    [")", "thanks @julius)", "thanks @julius".length, true],
+  ])("replaces the partial token before %j", (suffix, inserted, cursor, stillTriggers) => {
+    const text = `thanks @ju${suffix}`;
+    const trigger = detectPullRequestComposerTrigger(text, "thanks @ju".length, GITLAB)!;
+    expect(insertPullRequestCompletion(text, trigger, "@julius")).toEqual({
+      text: inserted,
+      cursor,
+      stillTriggers,
+    });
+  });
 
   it("reuses the space that already follows and moves past it", () => {
     const text = "#1 please look";
     const trigger = detectPullRequestComposerTrigger(text, 2, GITLAB)!;
     const inserted = insertPullRequestCompletion(text, trigger, "#123");
-    expect(inserted).toEqual({ text: "#123 please look", cursor: "#123 ".length });
+    expect(inserted).toEqual({
+      text: "#123 please look",
+      cursor: "#123 ".length,
+      stillTriggers: false,
+    });
     expect(detectPullRequestComposerTrigger(inserted.text, inserted.cursor, GITLAB)).toBeNull();
   });
 });

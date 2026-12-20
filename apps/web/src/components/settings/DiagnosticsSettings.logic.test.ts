@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { formatDiagnosticsDuration, formatShortProcessName } from "./DiagnosticsSettings.logic";
+import {
+  formatDiagnosticsDuration,
+  formatProcessName,
+  formatShortProcessName,
+} from "./DiagnosticsSettings.logic";
 
 const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
 vi.mock("../../i18n/runtime", async (importOriginal) => ({
@@ -26,12 +30,38 @@ describe("formatDiagnosticsDuration", () => {
   });
 });
 
+describe("formatProcessName", () => {
+  it("prefers the server display name with spaces", () => {
+    expect(
+      formatProcessName({
+        command: "/usr/bin/python3 /tmp/my app.py",
+        name: "python3 /tmp/my app.py",
+      }),
+    ).toBe("python3 /tmp/my app.py");
+  });
+
+  it("falls back to the command basename for older servers", () => {
+    expect(formatProcessName({ command: "/usr/local/bin/node server.js" })).toBe("node");
+  });
+});
+
 describe("formatShortProcessName", () => {
   it("keeps a character whole when a long process name is cut", () => {
-    const name = formatShortProcessName(`/fake/${"n".repeat(38)}😀tail-of-a-long-name`);
+    const name = formatShortProcessName({
+      command: `/fake/${"n".repeat(38)}😀tail-of-a-long-name`,
+    });
     expect(name).toBe(`${"n".repeat(38)}...`);
 
     const prefix = "n".repeat(37);
-    expect(formatShortProcessName(`/tmp/${prefix}🇨🇦-longer`)).toBe(`${prefix}...`);
+    expect(formatShortProcessName({ command: `/tmp/${prefix}🇨🇦-longer` })).toBe(`${prefix}...`);
+  });
+
+  it("keeps a server display name with spaces whole", () => {
+    expect(
+      formatShortProcessName({
+        command: "/Applications/My App.app/Contents/MacOS/My App Helper --flag",
+        name: "My App Helper --flag",
+      }),
+    ).toBe("My App Helper --flag");
   });
 });

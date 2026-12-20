@@ -384,6 +384,7 @@ function subscribe(listener: () => void): () => void {
       mq?.removeEventListener("change", handleSystemAppearanceChange);
       window.removeEventListener("storage", handleStorageChange);
     };
+    applyTheme(readSnapshot(), { suppressTransitions: true });
   }
   return () => {
     listeners = listeners.filter((l) => l !== listener);

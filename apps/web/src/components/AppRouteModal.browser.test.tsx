@@ -238,4 +238,31 @@ describe("AppRouteModal", () => {
 
     await expect.element(settings).toHaveAttribute("data-open");
   });
+
+  it("clears a 52px native titlebar at lg width", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1200, 900);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    Object.defineProperty(navigator, "windowControlsOverlay", {
+      configurable: true,
+      value: {
+        visible: true,
+        getTitlebarAreaRect: () => new DOMRect(0, 0, 1087, 52),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    });
+    using _overlay = {
+      [Symbol.dispose]: () => Reflect.deleteProperty(navigator, "windowControlsOverlay"),
+    };
+    await using _screen = await render(<AppRouteModal label="Settings">Settings</AppRouteModal>, {
+      router: "/settings/general",
+    });
+
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(52);
+  });
 });

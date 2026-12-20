@@ -246,7 +246,7 @@ export function BrowserDeviceToolbar({
             min={PREVIEW_VIEWPORT_MIN_DIMENSION}
             max={PREVIEW_VIEWPORT_MAX_DIMENSION}
             value={presentedSize.width}
-            disabled={pending}
+            readOnly={pending}
             onChange={(event) => updateCustomDimension("width", event.target.value)}
             aria-label={t("Viewport width")}
             aria-invalid={!customValid}
@@ -263,12 +263,13 @@ export function BrowserDeviceToolbar({
             min={PREVIEW_VIEWPORT_MIN_DIMENSION}
             max={PREVIEW_VIEWPORT_MAX_DIMENSION}
             value={presentedSize.height}
-            disabled={pending}
+            readOnly={pending}
             onChange={(event) => updateCustomDimension("height", event.target.value)}
             aria-label={t("Viewport height")}
             aria-invalid={!customValid}
           />
         </div>
+        <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
       </form>
 
       <SharedTooltipTrigger

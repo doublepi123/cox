@@ -3,7 +3,7 @@ import { readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { translateCurrent } from "../../i18n";
 import { useTranslation } from "../../i18n";
-import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
+import { isClearComposerCommand, isForkComposerCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -15,8 +15,11 @@ import {
   deriveComposerSendState,
   boundAttachmentIds,
   formatOutgoingPrompt,
+  needsDefaultWorktreeBaseBeforeSend,
   optimisticMessageAttachments,
   planComposerTurn,
+  resolveDefaultWorktreeBaseBranch,
+  resolveWorktreeBaseBeforeSend,
   deriveComposerSendTitle,
   snapshotComposerSend,
   withMessageContext,
@@ -52,6 +55,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -109,6 +113,8 @@ import {
 } from "@t3tools/shared/composerContextClipboard";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { readProject } from "../../state/entities";
+import { readInitialBranchRefs } from "../../state/queries";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
@@ -122,7 +128,11 @@ import {
 } from "./composerSend.logic";
 import { usePlanFollowUpSend } from "./useProposedPlanSend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
-import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  FORK_UNAVAILABLE,
+  type ComposerDispatchMode,
+  type ForkLatest,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -237,6 +247,7 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
 
   readonly freshSessionAvailable: boolean;
+  readonly onForkLatest: ForkLatest | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly showPlanFollowUpPrompt: boolean;
   readonly usageLimitsKey: string | null;
@@ -334,6 +345,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    onForkLatest,
     resumeCompactionTokens,
     showPlanFollowUpPrompt,
     usageLimitsKey,
@@ -460,19 +472,43 @@ export function useComposerSend(input: ComposerSendInput) {
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = promptRef.current;
+    const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
+    const fork =
+      !queuedRunEdit.isEditing &&
+      !activePendingProgress &&
+      pendingApprovals.length === 0 &&
+      isForkComposerCommand(promptAtSend);
     if (
-      usageLimitsOffered &&
-      usageLimitsKey !== null &&
+      (fork ||
+        (usageLimitsOffered && usageLimitsKey !== null && isUsageLimitsCommand(promptAtSend))) &&
       !directAnnotation &&
       !draftHasNonPromptContent(composerDraftTarget) &&
-      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0 &&
-      isUsageLimitsCommand(promptRef.current)
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0
     ) {
-      if (openUsageLimits()) {
-        promptRef.current = "";
+      const clearCommand = () => {
+        if (
+          fork &&
+          (promptRef.current !== promptAtSend ||
+            draftHasNonPromptContent(composerDraftTarget) ||
+            countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0)
+        )
+          return false;
         setComposerDraftPrompt(composerDraftTarget, "");
-        composerRef.current?.resetCursorState();
+        if (isCurrentRouteThread()) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
+        return true;
+      };
+      if (!fork) {
+        if (openUsageLimits()) clearCommand();
+        return;
       }
+      if (!isCurrentRouteThread() || !onForkLatest) {
+        toastManager.add({ type: "info", title: t(FORK_UNAVAILABLE) });
+        return;
+      }
+      await onForkLatest(clearCommand);
       return;
     }
 
@@ -1819,23 +1855,98 @@ export function useComposerSend(input: ComposerSendInput) {
         draftId && !args[3] && !sendInFlightRef.current
           ? readPendingWorkspaceDefault(draftId)
           : null;
-      if (workspaceDefault === null) return onSend(...args);
+      const draftAtSend =
+        draftId && !args[3] && !sendInFlightRef.current
+          ? useComposerDraftStore.getState().getDraftSession(draftId)
+          : null;
+      const needsBaseBranch =
+        draftId !== null &&
+        !args[3] &&
+        !sendInFlightRef.current &&
+        needsDefaultWorktreeBaseBeforeSend({
+          draft: draftAtSend,
+          isGitRepo,
+          isScratchProject: activeProjectIsScratch,
+        });
+      if (workspaceDefault === null && !needsBaseBranch) return onSend(...args);
       args[0]?.preventDefault();
       const finishWatching = watchComposerSendEdits(composerDraftTarget);
       sendInFlightRef.current = true;
-      const result = await settlePromise(() => workspaceDefault).finally(() => {
+      let failed = false;
+      let moved = false;
+      let changed = false;
+      try {
+        if (workspaceDefault !== null) {
+          const result = await settlePromise(() => workspaceDefault);
+          if (result._tag === "Failure" || result.value === false) failed = true;
+          else if (result.value === "moved") moved = true;
+        }
+        if (!failed && !moved && draftId !== null) {
+          const waitingDraft = useComposerDraftStore.getState().getDraftSession(draftId);
+          if (waitingDraft === null || waitingDraft.promotedTo != null) {
+            moved = true;
+          } else if (
+            needsDefaultWorktreeBaseBeforeSend({
+              draft: waitingDraft,
+              isGitRepo,
+              isScratchProject: activeProjectIsScratch,
+            })
+          ) {
+            const project = readProject(
+              scopeProjectRef(waitingDraft.environmentId, waitingDraft.projectId),
+            );
+            const cwd = project?.workspaceRoot;
+            if (cwd) {
+              const refs = await readInitialBranchRefs(waitingDraft.environmentId, cwd);
+              if (currentRouteThreadKeyRef.current !== routeThreadKey) {
+                moved = true;
+              } else {
+                const latestDraft = useComposerDraftStore.getState().getDraftSession(draftId);
+                if (latestDraft === null || latestDraft.promotedTo != null) {
+                  moved = true;
+                } else if (
+                  latestDraft.environmentId !== waitingDraft.environmentId ||
+                  latestDraft.projectId !== waitingDraft.projectId
+                ) {
+                  moved = true;
+                } else if (
+                  latestDraft.envMode !== "worktree" ||
+                  latestDraft.worktreePath !== null
+                ) {
+                  changed = true;
+                } else {
+                  const base = resolveWorktreeBaseBeforeSend({
+                    currentBranch: latestDraft.branch,
+                    defaultBranch: resolveDefaultWorktreeBaseBranch(refs),
+                  });
+                  if (base.outcome === "changed") changed = true;
+                  else if (base.branch !== null && latestDraft.branch === null) {
+                    flushSync(() =>
+                      useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+                        branch: base.branch,
+                      }),
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (error) {
         sendInFlightRef.current = false;
-      });
+        throw error;
+      }
+      sendInFlightRef.current = false;
       const draftStatus = finishWatching();
-      if (result._tag === "Failure" || result.value === false) return;
+      if (failed) return;
       if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
-      if ((draftStatus === "edited" || result.value === "moved") && activeThread) {
+      if ((draftStatus === "edited" || moved || changed) && activeThread) {
         setThreadError(
           activeThread.id,
           t("Draft changed while preparing this message. Review it and send again."),
         );
       }
-      if (draftStatus !== "ready" || result.value === "moved") return;
+      if (draftStatus !== "ready" || moved || changed) return;
       return sendLatest(...args);
     },
   };

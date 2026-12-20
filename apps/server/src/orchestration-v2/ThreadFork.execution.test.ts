@@ -430,6 +430,7 @@ it.effect.each(forkCases)(
       assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
       assert.lengthOf(target.contextHandoffs, 1);
       const handoff = target.contextHandoffs[0]!;
+      assert.include(handoff.summaryText, `Thread: ${targetThreadId}.`);
       const history = handoff.history?.messages.map((message) => message.text).join("\n") ?? "";
       assert.include(`${handoff.summaryText}\n${history}`, "GRANDPARENT_MARKER");
       assert.notInclude(`${handoff.summaryText}\n${history}`, "SOURCE_ROLLED_BACK_MARKER");
@@ -438,6 +439,71 @@ it.effect.each(forkCases)(
       assert.notInclude(`${handoff.summaryText}\n${history}`, "EXCLUDED_LATER_MARKER");
       assert.isNull(target.providerThreads[0]?.forkedFrom);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a live fork keeps its deleted source's inherited response forkable", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("deleted-fork-parent");
+    const firstId = ThreadId.make("deleted-fork-first");
+    const inheritedId = ThreadId.make("deleted-fork-inherited");
+    const unshownId = ThreadId.make("deleted-fork-unshown");
+    const inheritedRunId = RunId.make("deleted-fork-parent-run-1");
+    const laterRunId = RunId.make("deleted-fork-parent-run-2");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: inheritedRunId,
+      ordinal: 1,
+      status: "completed",
+      text: "Inherited response",
+      stable: true,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("deleted-fork-first"),
+      sourceThreadId: parentId,
+      targetThreadId: firstId,
+      sourcePoint: { type: "run", runId: inheritedRunId },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: laterRunId,
+      ordinal: 2,
+      status: "completed",
+      text: "Later response",
+      stable: true,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("deleted-fork-delete-source"),
+      threadId: parentId,
+    });
+
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("deleted-fork-inherited"),
+      sourceThreadId: parentId,
+      targetThreadId: inheritedId,
+      sourcePoint: { type: "run", runId: inheritedRunId },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const unshown = yield* orchestrator
+      .dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("deleted-fork-unshown"),
+        sourceThreadId: parentId,
+        targetThreadId: unshownId,
+        sourcePoint: { type: "run", runId: laterRunId },
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(Effect.flip);
+    assert.include(String(unshown.cause), "was deleted");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
 it.effect.each([

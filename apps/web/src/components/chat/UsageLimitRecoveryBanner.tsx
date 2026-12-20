@@ -25,6 +25,7 @@ type RecoveryProps = {
   runId: RunId;
   errorCode: string | null;
   resetAt: string | null;
+  isRetry: boolean;
   stoppedAt: string;
   settled: boolean;
   requestPending: boolean;
@@ -68,9 +69,12 @@ export function usageLimitRecoveryBannerItem(
   const resumesUpcoming = resumes && !deadlinePassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const verb = resumesUpcoming ? "Resumes" : deadlinePassed ? "Reset" : "Resets";
-  const resetDescription = shownAt
-    ? `${verb} ${formatUpcomingTimestamp(shownAt, timestampFormat)}`
-    : "Reset time unavailable; retry manually";
+  const resetDescription =
+    props.isRetry && deadlinePassed
+      ? "Waiting to retry"
+      : shownAt
+        ? `${verb} ${formatUpcomingTimestamp(shownAt, timestampFormat)}`
+        : "Reset time unavailable; retry manually";
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
@@ -93,6 +97,9 @@ export function usageLimitRecoveryBannerItem(
       : resetDescription,
     actions: (
       <>
+        {workspaceLimit && props.isRetry && resumes ? (
+          <span className="text-muted-foreground">{resetDescription}</span>
+        ) : null}
         {recoveryActions}
         {workspaceLimit ? (
           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>

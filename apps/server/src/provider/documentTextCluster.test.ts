@@ -341,8 +341,8 @@ it("keeps EPUB MathML tables, phantoms, scripts, operator limits and SVG labels 
     expect(await extractDocumentText(path, ".epub")).toBe(
       "## Chapter 1\nPrice: $5\n56\n78\n90\n\n## Chapter 2\n12\n34\n56\n78",
     );
-    expect(extractedTextPath(path)).toBe(`${path.slice(0, -5)}.epub-v12.txt`);
-    expect(attachmentStoragePaths(path)).toContain(`${path.slice(0, -5)}.epub-v10.txt`);
+    expect(extractedTextPath(path)).toBe(`${path.slice(0, -5)}.epub-v22.txt`);
+    expect(attachmentStoragePaths(path)).toContain(`${path.slice(0, -5)}.epub-v21.txt`);
   });
 });
 
@@ -365,8 +365,8 @@ it("keeps RTF raised and lowered digits and uses the current sidecar", async () 
       const path = NodePath.join(folder, `${name}.rtf`);
       await NodeFSP.writeFile(path, source);
       expect(await extractDocumentText(path, ".rtf")).toBe(expected);
-      expect(extractedTextPath(path)).toBe(`${path}-v8.txt`);
-      expect(attachmentStoragePaths(path)).toContain(`${path}-v7.txt`);
+      expect(extractedTextPath(path)).toBe(`${path}-v10.txt`);
+      expect(attachmentStoragePaths(path)).toContain(`${path}-v9.txt`);
     }
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
@@ -398,15 +398,15 @@ it("extracts a Word caption with a text box table without dropping the document"
 it("selects the current sidecar for every versioned attachment format", () => {
   const base = "/attachments/sample";
   const cases = [
-    [".odt", "-v6.txt"],
-    [".odp", "-v4.txt"],
+    [".odt", "-v11.txt"],
+    [".odp", "-v7.txt"],
     [".ods", "-v4.txt"],
     [".xlsx", "-v4.txt"],
-    [".ipynb", "-v3.txt"],
-    [".epub", "-v12.txt"],
-    [".rtf", "-v8.txt"],
-    [".docx", "-v20.txt"],
-    [".pptx", "-v19.txt"],
+    [".ipynb", "-v6.txt"],
+    [".epub", "-v22.txt"],
+    [".rtf", "-v10.txt"],
+    [".docx", "-v28.txt"],
+    [".pptx", "-v24.txt"],
   ] as const;
   for (const [extension, suffix] of cases) {
     const path = `${base}${extension}`;

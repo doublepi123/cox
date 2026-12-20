@@ -4,6 +4,7 @@ import { modelServiceQualifiedId } from "@t3tools/shared/modelServices";
 import * as Schema from "effect/Schema";
 
 import {
+  makeUsageDayFormatter,
   preAggregateFileRecords,
   resolveModelAliases,
   UsageAggregator,
@@ -368,5 +369,37 @@ describe("resolveModelAliases", () => {
         ["preview", "example-model"],
       ]),
     );
+  });
+});
+
+describe("makeUsageDayFormatter", () => {
+  it("labels a whole non-UTC day with as few Intl calls as a UTC day", () => {
+    const dayStart = Date.UTC(2026, 9, 14);
+    const timestamps = Array.from({ length: 96 }, (_, i) => dayStart + i * 15 * 60 * 1000 + 1000);
+    const toDay = makeUsageDayFormatter("America/New_York");
+    const proto = Intl.DateTimeFormat.prototype;
+    const format = Object.getOwnPropertyDescriptor(proto, "format");
+    let calls = 0;
+    Object.defineProperty(proto, "format", {
+      configurable: true,
+      get(this: Intl.DateTimeFormat) {
+        calls++;
+        return format?.get?.call(this);
+      },
+    });
+    try {
+      const labels = timestamps.map(toDay);
+      expect(new Set(labels)).toEqual(new Set(["2026-10-13", "2026-10-14"]));
+      expect(calls).toBeLessThanOrEqual(8);
+    } finally {
+      if (format) Object.defineProperty(proto, "format", format);
+    }
+  });
+
+  it("keeps exact labels when a clock rollback crosses back over midnight", () => {
+    const toDay = makeUsageDayFormatter("America/St_Johns");
+    expect(toDay(Date.parse("2010-11-07T02:35:00Z"))).toBe("2010-11-06");
+    expect(toDay(Date.parse("2010-11-07T02:00:00Z"))).toBe("2010-11-06");
+    expect(toDay(Date.parse("2010-11-07T02:30:30Z"))).toBe("2010-11-07");
   });
 });

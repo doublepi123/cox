@@ -20,13 +20,7 @@ export function slashCommandItemsForPromptPosition(
     return [...items];
   }
   return items.filter(
-    (item) =>
-      item.type === "skill" ||
-      (item.type === "slash-command" &&
-        item.command !== "side" &&
-        item.command !== "btw" &&
-        item.command !== "computer" &&
-        item.command !== "clear"),
+    (item) => item.type === "skill" || (item.type === "slash-command" && item.command === "model"),
   );
 }
 

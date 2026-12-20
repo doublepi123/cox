@@ -19,7 +19,12 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
-import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
+import {
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
 import { deriveComposerSendState } from "../ChatView.logic";
 import {
   environmentContextRecord,
@@ -38,6 +43,7 @@ interface RunStatus {
   readonly id: RunId;
   readonly status: string;
   readonly activeAttemptId?: string;
+  readonly userMessageId?: MessageId;
 }
 
 const mocks = await vi.hoisted(async () => {
@@ -118,6 +124,8 @@ vi.mock("../../state/threads", async () => {
 const ENV = EnvironmentId.make("env-1");
 const THREAD_A: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-a") };
 const THREAD_B: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-b") };
+const THREAD_C: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-c") };
+const THREAD_D: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-d") };
 const RUN = RunId.make("run-1");
 const MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "original-model" };
 
@@ -140,11 +148,15 @@ function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<Fixt
   return {
     runs: runs.map((run) => ({ ...run, modelSelection: MODEL })),
     messages,
+    runtimeRequests: [],
+    turnItems: [],
   } as unknown as ThreadStructure;
 }
 
 function setRuns(ref: ScopedThreadRef, status: string) {
-  appAtomRegistry.set(mocks.threadRuns(runsKey(ref)), [{ id: RUN, status }]);
+  appAtomRegistry.set(mocks.threadRuns(runsKey(ref)), [
+    { id: RUN, status, userMessageId: MessageId.make("message-1") },
+  ]);
 }
 
 interface ComposerRefs {
@@ -174,7 +186,10 @@ function Harness(props: {
     currentRouteThreadKeyRef,
     threadDraftTarget: props.threadRef,
     activeThreadId: props.threadRef.threadId,
-    serverProjection: projection([{ id: RUN, status: props.runStatus }], props.messages ?? []),
+    serverProjection: projection(
+      [{ id: RUN, status: props.runStatus, userMessageId: MessageId.make("message-1") }],
+      props.messages ?? [],
+    ),
     promptRef: props.composer?.promptRef ?? { current: "" },
     composerRef: props.composer?.composerRef ?? { current: null },
   });
@@ -236,6 +251,8 @@ function setup() {
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
   setRuns(THREAD_B, "queued");
+  setRuns(THREAD_C, "queued");
+  setRuns(THREAD_D, "running");
   return { hook: { current: null as HookResult | null } };
 }
 
@@ -299,10 +316,40 @@ const savedContent = (prompt: string) => ({
   environmentContexts: [],
 });
 
-const promptOf = (ref: ScopedThreadRef) =>
+const promptOf = (ref: ComposerThreadTarget) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
 
 describe("useQueuedRunEdit", () => {
+  it.each([
+    {
+      thread: THREAD_C,
+      runStatus: "queued",
+      editingRunId: RUN,
+      editPrompt: "changed",
+      threadPrompt: "",
+    },
+    {
+      thread: THREAD_D,
+      runStatus: "running",
+      editingRunId: null,
+      editPrompt: "",
+      threadPrompt: "changed",
+    },
+  ])(
+    "after a reload, an edit draft whose run is $runStatus is not lost",
+    async ({ thread, runStatus, ...expected }) => {
+      const { hook } = setup();
+      const editTarget = queuedRunEditDraftId(thread, RUN);
+      useComposerDraftStore.getState().setPrompt(editTarget, "changed");
+      const message = { id: MessageId.make("message-1"), text: "original", attachments: [] };
+      await using _screen = await render(view(thread, runStatus, hook, [message]));
+
+      expect(requireHook(hook).editingRunId).toBe(expected.editingRunId);
+      expect(promptOf(editTarget)).toBe(expected.editPrompt);
+      expect(promptOf(thread)).toBe(expected.threadPrompt);
+    },
+  );
+
   it("reopens a message ending in a skill with the space that keeps it a chip", async () => {
     const { hook } = setup();
     await using _screen = await render(view(THREAD_A, "queued", hook));

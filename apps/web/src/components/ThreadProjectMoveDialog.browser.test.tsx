@@ -133,3 +133,20 @@ it("lets a missing workspace be replaced without moving the project", async () =
   );
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
+
+it("does not offer to leave the project while recovering a side chat", async () => {
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadProjectMoveDialogHost />
+    </RegistryContext.Provider>,
+  );
+  await act(() =>
+    openThreadProjectMoveDialog(threadRef, {
+      missingPath: "/work/source",
+      canReplaceProjectFolder: false,
+      canLeaveProject: false,
+    }),
+  );
+  await expect.element(page.getByRole("textbox", { name: "Workspace folder" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "No project" })).not.toBeInTheDocument();
+});

@@ -58,6 +58,7 @@ import {
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import {
+  atomCommandFailureMessage,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -956,7 +957,7 @@ function ScheduledTaskRow({
         stackedThreadToast({
           type: "error",
           title: t("Could not update scheduled task"),
-          description: String(squashAtomCommandFailure(result)),
+          description: atomCommandFailureMessage(result),
         }),
       );
     }
@@ -1288,7 +1289,7 @@ function WebhookEndpointField({
         stackedThreadToast({
           type: "error",
           title: t("Could not rotate webhook URL"),
-          description: String(squashAtomCommandFailure(result)),
+          description: atomCommandFailureMessage(result),
         }),
       );
     }

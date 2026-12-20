@@ -35,6 +35,7 @@ import { toastManager } from "./ui/toast";
 interface WorkspaceRecovery {
   readonly missingPath: string;
   readonly canReplaceProjectFolder: boolean;
+  readonly canLeaveProject?: boolean | undefined;
 }
 
 interface MoveRequest {
@@ -283,14 +284,16 @@ function ThreadProjectMoveDialog(props: {
                       {t("Replace project folder")}
                     </Button>
                   ) : null}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={pending}
-                    onClick={() => void recoveryTarget({ type: "scratch" })}
-                  >
-                    {t("No project")}
-                  </Button>
+                  {recovery.canLeaveProject !== false ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() => void recoveryTarget({ type: "scratch" })}
+                    >
+                      {t("No project")}
+                    </Button>
+                  ) : null}
                 </div>
                 {browseFolders ? (
                   <WorkspaceFolderBrowser

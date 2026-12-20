@@ -17,7 +17,10 @@ import {
   boundAttachmentIds,
   buildExpiredTerminalContextToastCopy,
   mergeDirectPreviewAnnotation,
+  needsDefaultWorktreeBaseBeforeSend,
   planComposerTurn,
+  resolveDefaultWorktreeBaseBranch,
+  resolveWorktreeBaseBeforeSend,
   deriveTimelineWorking,
   restorePlanFollowUpComposer,
   deriveComposerSendTitle,
@@ -1524,6 +1527,86 @@ describe("planComposerTurn", () => {
       shouldQueueBehindActiveRun: true,
     });
   });
+});
+
+describe("resolveWorktreeBaseBeforeSend", () => {
+  it("resolves the default branch from refs, preferring the default over the current branch", () => {
+    expect(
+      resolveDefaultWorktreeBaseBranch([
+        { name: "feature", current: true, isDefault: false },
+        { name: "main", current: false, isDefault: true },
+      ]),
+    ).toBe("main");
+    expect(
+      resolveDefaultWorktreeBaseBranch([{ name: "trunk", current: true, isDefault: false }]),
+    ).toBe("trunk");
+    expect(resolveDefaultWorktreeBaseBranch([])).toBeNull();
+  });
+
+  it("waits only for a new worktree draft with no base branch", () => {
+    const draft = {
+      envMode: "worktree" as const,
+      branch: null,
+      worktreePath: null,
+      promotedTo: null,
+    };
+    expect(
+      needsDefaultWorktreeBaseBeforeSend({
+        draft,
+        isGitRepo: true,
+        isScratchProject: false,
+      }),
+    ).toBe(true);
+    expect(
+      needsDefaultWorktreeBaseBeforeSend({ draft, isGitRepo: false, isScratchProject: false }),
+    ).toBe(false);
+    expect(
+      needsDefaultWorktreeBaseBeforeSend({ draft, isGitRepo: true, isScratchProject: true }),
+    ).toBe(false);
+    expect(
+      needsDefaultWorktreeBaseBeforeSend({
+        draft: { ...draft, branch: "chosen" },
+        isGitRepo: true,
+        isScratchProject: false,
+      }),
+    ).toBe(false);
+    expect(
+      needsDefaultWorktreeBaseBeforeSend({
+        draft: { ...draft, envMode: "local" },
+        isGitRepo: true,
+        isScratchProject: false,
+      }),
+    ).toBe(false);
+    expect(
+      needsDefaultWorktreeBaseBeforeSend({
+        draft: { ...draft, worktreePath: "/repo-wt" },
+        isGitRepo: true,
+        isScratchProject: false,
+      }),
+    ).toBe(false);
+    expect(
+      needsDefaultWorktreeBaseBeforeSend({
+        draft: { ...draft, promotedTo: { environmentId: "env", threadId: "thread" } },
+        isGitRepo: true,
+        isScratchProject: false,
+      }),
+    ).toBe(false);
+  });
+
+  it.each([
+    { current: null, base: "trunk", outcome: "ready", branch: "trunk" },
+    { current: "trunk", base: "trunk", outcome: "ready", branch: "trunk" },
+    { current: "chosen", base: "trunk", outcome: "changed", branch: "chosen" },
+    { current: "chosen", base: null, outcome: "ready", branch: "chosen" },
+    { current: null, base: null, outcome: "ready", branch: null },
+  ])(
+    "checks a concurrent pick of $current against base $base",
+    ({ current, base, outcome, branch }) => {
+      expect(
+        resolveWorktreeBaseBeforeSend({ currentBranch: current, defaultBranch: base }),
+      ).toEqual({ outcome, branch });
+    },
+  );
 });
 
 describe("restorePlanFollowUpComposer", () => {

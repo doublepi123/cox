@@ -106,6 +106,22 @@ const sendGate = vi.hoisted(() => ({
   promptRef: null as { current: string } | null,
 }));
 
+const worktreeBranchRefs = vi.hoisted(() => ({
+  hold: false,
+  resolver: null as
+    | ((
+        refs: ReadonlyArray<{
+          name: string;
+          current: boolean;
+          isDefault: boolean;
+          worktreePath: null;
+        }>,
+      ) => void)
+    | null,
+  requests: [] as string[],
+  launches: [] as object[],
+}));
+
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer, Effect, Stream, contracts] = await Promise.all([
@@ -123,16 +139,35 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
         const method = Reflect.get(target, property, receiver) as unknown;
         if (typeof method !== "function") return method;
         if (property === contracts.WS_METHODS.vcsListRefs) {
-          return (input: { readonly cwd: string }) =>
-            input.cwd === "/workspace/render-43905"
-              ? Effect.succeed({
-                  refs: [{ name: "feature", current: true, isDefault: false, worktreePath: null }],
-                  isRepo: true,
-                  hasPrimaryRemote: false,
-                  nextCursor: null,
-                  totalCount: 1,
-                })
-              : method(input);
+          return (input: { readonly cwd: string }) => {
+            if (input.cwd === "/workspace/render-43905") {
+              return Effect.succeed({
+                refs: [{ name: "feature", current: true, isDefault: false, worktreePath: null }],
+                isRepo: true,
+                hasPrimaryRemote: false,
+                nextCursor: null,
+                totalCount: 1,
+              });
+            }
+            if (worktreeBranchRefs.hold) {
+              worktreeBranchRefs.requests.push(input.cwd);
+              return Effect.callback((resume) => {
+                worktreeBranchRefs.resolver = (refs) => {
+                  worktreeBranchRefs.resolver = null;
+                  resume(
+                    Effect.succeed({
+                      refs,
+                      isRepo: true,
+                      hasPrimaryRemote: false,
+                      nextCursor: null,
+                      totalCount: refs.length,
+                    }),
+                  );
+                };
+              });
+            }
+            return method(input);
+          };
         }
         if (property === contracts.WS_METHODS.subscribeVcsStatus) {
           return (input: { readonly cwd: string }) =>
@@ -177,6 +212,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
         }
         if (property === contracts.ORCHESTRATION_V2_WS_METHODS.launchThread) {
           return (input: { readonly threadId: ThreadId }) => {
+            worktreeBranchRefs.launches.push(input);
             const projection = makeThreadProjectionFixture();
             return Effect.succeed({
               threadId: input.threadId,
@@ -957,6 +993,109 @@ it("does not offer /clear while editing a queued message", async () => {
     .not.toBeInTheDocument();
 });
 
+it("offers /fork and forks from the last completed response", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const name = "fork-menu";
+  const history = threadWithHistory(name, 2);
+  using _environment = installFakeEnvironment([history]);
+  await using _app = await mountThread(history.id);
+  await expect.element(page.getByText(`Answer 1 for ${history.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.type(editor, "/fork");
+  await expect.element(page.getByRole("option", { name: /^\/fork/ })).toBeVisible();
+  expect(page.getByRole("option", { name: /^\/fork/ }).element().textContent).toContain(
+    "Fork from the last response",
+  );
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().find(
+        (command) =>
+          typeof command === "object" &&
+          command !== null &&
+          "type" in command &&
+          command.type === "thread.fork",
+      ),
+      "/fork dispatches thread.fork",
+    ).toEqual(
+      expect.objectContaining({
+        sourceThreadId: history.id,
+        sourcePoint: { type: "run", runId: history.runs[1]!.id },
+      }),
+    );
+  });
+  await expect
+    .element(page.getByRole("textbox", { name: `Message Thread ${name} fork`, exact: true }))
+    .toBeVisible();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, history.id))
+      ?.prompt ?? "",
+  ).toBe("");
+});
+
+it("/fork in an embedded side chat forks from its last completed response", async () => {
+  await page.viewport(1400, 900);
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const parent = threadWithHistory("parent-fork", 1);
+  const sideChat = {
+    ...threadWithHistory("side-fork", 1),
+    lineage: {
+      rootThreadId: parent.id,
+      parentThreadId: parent.id,
+      relationshipToParent: "fork" as const,
+      sideChat: true,
+    },
+  };
+  using _environment = installFakeEnvironment([parent, sideChat]);
+  await using _app = await mountThread(parent.id);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  await act(() =>
+    useRightPanelStore
+      .getState()
+      .openSideChat(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+  const sideEditorElement = await vi.waitFor(() => {
+    const editor = document.querySelector<HTMLElement>(
+      `[data-side-chat-pane="${sideChat.id}"] [data-testid="composer-editor"]`,
+    );
+    expect(editor).not.toBeNull();
+    return editor!;
+  });
+  const sideEditor = page.elementLocator(sideEditorElement);
+  await userEvent.click(sideEditor);
+  await userEvent.type(sideEditor, "/fork");
+  await expect.element(page.getByRole("option", { name: /^\/fork/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().find(
+        (command) =>
+          typeof command === "object" &&
+          command !== null &&
+          "type" in command &&
+          command.type === "thread.fork",
+      ),
+      "side chat /fork dispatches thread.fork",
+    ).toEqual(
+      expect.objectContaining({
+        sourceThreadId: sideChat.id,
+        sourcePoint: { type: "run", runId: sideChat.runs[0]!.id },
+      }),
+    );
+  });
+  await expect
+    .element(page.getByRole("textbox", { name: `Message Thread side-fork fork`, exact: true }))
+    .toBeVisible();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, sideChat.id))
+      ?.prompt ?? "",
+  ).toBe("");
+});
+
 it("sends /computer only to a new isolated side chat", async () => {
   using _drafts = isolateComposerDrafts();
   returningUserSettings();
@@ -1411,4 +1550,181 @@ it("keeps a control tabbed to from outside the page focused when the window rega
   window.dispatchEvent(new Event("blur"));
   window.dispatchEvent(new Event("focus"));
   await expect.element(editor).toHaveFocus();
+});
+
+function worktreeSendScope(cwd: string, draftId: string) {
+  const projectId = ProjectId.make(`project-${draftId}`);
+  const projectRef = scopeProjectRef(ENVIRONMENT_ID, projectId);
+  const resolvedDraftId = DraftId.make(draftId);
+  worktreeBranchRefs.hold = true;
+  worktreeBranchRefs.resolver = null;
+  worktreeBranchRefs.requests = [];
+  worktreeBranchRefs.launches = [];
+  useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, resolvedDraftId, {
+    threadId: ThreadId.make(`thread-${draftId}`),
+    branch: null,
+    worktreePath: null,
+    envMode: "worktree",
+  });
+  return {
+    projectId,
+    draftId: resolvedDraftId,
+    async open() {
+      const environment = installFakeEnvironment([], {
+        projects: [{ id: projectId, title: "Worktree send", workspaceRoot: cwd }],
+      });
+      const layout = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+        Effect.succeed({ commands: [] }),
+      );
+      const router = getRouter(
+        createMemoryHistory({ initialEntries: [`/draft/${resolvedDraftId}`] }),
+      );
+      await router.load();
+      const app = await render(<AppRoot router={router} />, { router: false });
+      return {
+        async [Symbol.asyncDispose]() {
+          await app[Symbol.asyncDispose]();
+          layout[Symbol.dispose]();
+          environment[Symbol.dispose]();
+          worktreeBranchRefs.hold = false;
+          worktreeBranchRefs.resolver = null;
+          worktreeBranchRefs.requests = [];
+          worktreeBranchRefs.launches = [];
+        },
+      };
+    },
+  };
+}
+
+it("waits for the default base branch before the first worktree send", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const scope = worktreeSendScope("/workspace/worktree-send-wait", "worktree-send-wait");
+  await using _app = await scope.open();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.type(editor, "Start the worktree");
+  await userEvent.click(page.getByRole("button", { name: "Submit message", exact: true }));
+  await vi.waitFor(() => expect(worktreeBranchRefs.resolver).not.toBeNull());
+  expect(worktreeBranchRefs.launches).toHaveLength(0);
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: "message.dispatch" }),
+  );
+  await act(() => {
+    worktreeBranchRefs.resolver?.([
+      { name: "main", current: true, isDefault: true, worktreePath: null },
+    ]);
+  });
+  await vi.waitFor(() => expect(worktreeBranchRefs.launches).toHaveLength(1));
+  expect(worktreeBranchRefs.launches[0]).toMatchObject({
+    workspaceStrategy: { type: "worktree", baseRef: "main" },
+  });
+  expect(useComposerDraftStore.getState().getDraftSession(scope.draftId)?.branch).toBe("main");
+});
+
+it("does not send when a base branch is picked while the default branch is loading", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const scope = worktreeSendScope("/workspace/worktree-send-picked", "worktree-send-picked");
+  await using _app = await scope.open();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.type(editor, "Keep this prompt");
+  await userEvent.click(page.getByRole("button", { name: "Submit message", exact: true }));
+  await vi.waitFor(() => expect(worktreeBranchRefs.resolver).not.toBeNull());
+  await act(() => {
+    useComposerDraftStore.getState().setDraftThreadContext(scope.draftId, { branch: "chosen" });
+  });
+  await act(() => {
+    worktreeBranchRefs.resolver?.([
+      { name: "main", current: true, isDefault: true, worktreePath: null },
+    ]);
+  });
+  await expect
+    .element(
+      page.getByText("Draft changed while preparing this message. Review it and send again."),
+    )
+    .toBeVisible();
+  expect(worktreeBranchRefs.launches).toHaveLength(0);
+  expect(useComposerDraftStore.getState().getDraftSession(scope.draftId)?.branch).toBe("chosen");
+  expect(useComposerDraftStore.getState().getComposerDraft(scope.draftId)?.prompt).toBe(
+    "Keep this prompt",
+  );
+});
+
+it("does not send when the draft changes while the default branch is loading", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const scope = worktreeSendScope("/workspace/worktree-send-edited", "worktree-send-edited");
+  await using _app = await scope.open();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.type(editor, "First prompt");
+  await userEvent.click(page.getByRole("button", { name: "Submit message", exact: true }));
+  await vi.waitFor(() => expect(worktreeBranchRefs.resolver).not.toBeNull());
+  await userEvent.type(editor, " edited");
+  await act(() => {
+    worktreeBranchRefs.resolver?.([
+      { name: "main", current: true, isDefault: true, worktreePath: null },
+    ]);
+  });
+  await expect
+    .element(
+      page.getByText("Draft changed while preparing this message. Review it and send again."),
+    )
+    .toBeVisible();
+  expect(worktreeBranchRefs.launches).toHaveLength(0);
+  expect(useComposerDraftStore.getState().getComposerDraft(scope.draftId)?.prompt).toContain(
+    "First prompt",
+  );
+});
+
+it("sends a picked base branch without waiting for the default branch", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const projectId = ProjectId.make("project-worktree-send-chosen");
+  const draftId = DraftId.make("worktree-send-chosen");
+  worktreeBranchRefs.hold = true;
+  worktreeBranchRefs.resolver = null;
+  worktreeBranchRefs.requests = [];
+  worktreeBranchRefs.launches = [];
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, projectId), draftId, {
+      threadId: ThreadId.make("thread-worktree-send-chosen"),
+      branch: "chosen",
+      worktreePath: null,
+      envMode: "worktree",
+    });
+  using _environment = installFakeEnvironment([], {
+    projects: [
+      { id: projectId, title: "Worktree send", workspaceRoot: "/workspace/worktree-send-chosen" },
+    ],
+  });
+  using _layout = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+    Effect.succeed({ commands: [] }),
+  );
+  using _control = {
+    [Symbol.dispose]() {
+      worktreeBranchRefs.hold = false;
+      worktreeBranchRefs.resolver = null;
+      worktreeBranchRefs.requests = [];
+      worktreeBranchRefs.launches = [];
+    },
+  };
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.type(editor, "Use my branch");
+  await userEvent.click(page.getByRole("button", { name: "Submit message", exact: true }));
+  await vi.waitFor(() => expect(worktreeBranchRefs.launches).toHaveLength(1));
+  expect(worktreeBranchRefs.launches[0]).toMatchObject({
+    workspaceStrategy: { type: "worktree", baseRef: "chosen" },
+  });
 });

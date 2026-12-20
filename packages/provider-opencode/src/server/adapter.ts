@@ -4459,11 +4459,13 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
                 return;
               }
+              const variant = OpenCodeRuntime.openCodeVariant(turnInput.modelSelection);
               const systemPrompt = [
                 orchestrationSystemPrompt,
                 buildRuntimeInstructions({
                   harness: "OpenCode",
                   model: turnInput.modelSelection.model,
+                  reasoningEffort: variant,
                   runtimePolicy: turnInput.runtimePolicy,
                 }),
               ]
@@ -4472,7 +4474,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               const agent =
                 getModelSelectionStringOptionValue(turnInput.modelSelection, "agent") ??
                 (turnInput.runtimePolicy.interactionMode === "plan" ? "plan" : undefined);
-              const variant = OpenCodeRuntime.openCodeVariant(turnInput.modelSelection);
               yield* submitPrompt(
                 state,
                 turn,

@@ -45,6 +45,7 @@ import {
   type ServerProvider,
   type ScopedProjectRef,
   type ScopedThreadRef,
+  type VcsRef,
   type ThreadContextRecord,
   type EnvironmentContextRecord,
   type ThreadId,
@@ -499,6 +500,50 @@ export function buildLocalDraftThread(
     settledAt: null,
     deletedAt: null,
   });
+}
+
+export function resolveDefaultWorktreeBaseBranch(
+  refs: ReadonlyArray<Pick<VcsRef, "name" | "isDefault" | "current">>,
+): string | null {
+  return (refs.find((ref) => ref.isDefault) ?? refs.find((ref) => ref.current))?.name ?? null;
+}
+
+export function needsDefaultWorktreeBaseBeforeSend(input: {
+  readonly draft: {
+    readonly envMode: DraftThreadEnvMode;
+    readonly branch: string | null;
+    readonly worktreePath: string | null;
+    readonly promotedTo?: unknown;
+  } | null;
+  readonly isGitRepo: boolean;
+  readonly isScratchProject: boolean;
+}): boolean {
+  const { draft } = input;
+  return (
+    draft !== null &&
+    draft.promotedTo == null &&
+    input.isGitRepo &&
+    !input.isScratchProject &&
+    draft.envMode === "worktree" &&
+    draft.worktreePath === null &&
+    draft.branch === null
+  );
+}
+
+export function resolveWorktreeBaseBeforeSend(input: {
+  readonly currentBranch: string | null;
+  readonly defaultBranch: string | null;
+}): { readonly branch: string | null; readonly outcome: "ready" | "changed" } {
+  if (input.currentBranch !== null) {
+    return {
+      branch: input.currentBranch,
+      outcome:
+        input.defaultBranch === null || input.currentBranch === input.defaultBranch
+          ? "ready"
+          : "changed",
+    };
+  }
+  return { branch: input.defaultBranch, outcome: "ready" };
 }
 
 export function resolveComposerProviderSelection(input: {

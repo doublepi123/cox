@@ -241,6 +241,44 @@ function terminalCellText(cell: GhosttyCell): string {
   return cell.text || " ";
 }
 
+let accessibleLineIds = 0;
+
+const accessibleRows = new WeakMap<GhosttySnapshot["rowData"][number], string>();
+
+function accessibleRowText(row: GhosttySnapshot["rowData"][number]): string {
+  const cached = accessibleRows.get(row);
+  if (cached !== undefined) return cached;
+  const text = row.cells.map((cell) => (cell.invisible ? " " : terminalCellText(cell))).join("");
+  const line = row.wrapsToNext ? text : text.trimEnd() + "\n";
+  accessibleRows.set(row, line);
+  return line;
+}
+
+function terminalCursorLine(
+  rows: GhosttySnapshot["rowData"],
+  cursorX: number,
+  cursorY: number,
+): { readonly text: string; readonly caret: number } {
+  const cursorRow = rows[cursorY];
+  if (!cursorRow || cursorX < 0) return { text: "", caret: 0 };
+  let start = cursorY;
+  while (start > 0 && rows[start - 1]!.wrapsToNext) start -= 1;
+  let end = cursorY;
+  while (end < rows.length - 1 && rows[end]!.wrapsToNext) end += 1;
+  let text = "";
+  let caret = 0;
+  for (let y = start; y <= end; y += 1) {
+    if (y === cursorY) {
+      caret = text.length;
+      for (const cell of cursorRow.cells.slice(0, cursorX)) {
+        caret += cell.invisible ? 1 : terminalCellText(cell).length;
+      }
+    }
+    text += accessibleRowText(rows[y]!);
+  }
+  return { text: text.trimEnd().padEnd(caret), caret };
+}
+
 function terminalRowText(row: GhosttySnapshot["rowData"][number], trimRight: boolean): string {
   const text = row.cells.map(terminalCellText).join("");
   return trimRight ? text.trimEnd() : text;
@@ -294,6 +332,7 @@ export function terminalLinkAtPositionWithRange(
   column: number,
   folder?: string,
 ): TerminalLinkWithRange | null {
+  if (rows[rowIndex]?.cells[column]?.wide === GHOSTTY_CELL_WIDE.spacerHead) return null;
   const wrappedLine = collectWrappedTerminalLinkLine(rowIndex + 1, (index) => {
     const row = rows[index];
     if (!row) return null;
@@ -437,6 +476,17 @@ export function isTerminalCompositionKey(
   composing: boolean,
 ): boolean {
   return event.isComposing || composing || event.key === "Process" || event.keyCode === 229;
+}
+
+function isTerminalHardwareKey(
+  event: Pick<KeyboardEvent, "code" | "isComposing" | "key" | "keyCode">,
+  composing: boolean,
+): boolean {
+  return (
+    event.code !== "" &&
+    event.code !== "Unidentified" &&
+    !isTerminalCompositionKey(event, composing)
+  );
 }
 
 function isTerminalAltGraphText(event: Pick<KeyboardEvent, "getModifierState" | "key">): boolean {
@@ -704,8 +754,12 @@ export class GhosttyTerminalSurface {
   private copyShortcutToken = 0;
   private clearSelectionAfterCopy = false;
   private primedCopySelection = "";
+  private hardwareKeys = false;
+  private lineBeforeHistoryKey: string | null = null;
+  private inputMirrored = false;
   private middleClickHandled = false;
   private wheelRemainder = 0;
+  private wheelTarget: "viewport" | "mouse" | "alternate" | null = null;
   private touchScroll: {
     pointerId: number;
     startX: number;
@@ -726,6 +780,9 @@ export class GhosttyTerminalSurface {
     mount: HTMLElement,
     canvas: HTMLCanvasElement,
     input: HTMLTextAreaElement,
+    private readonly accessibleOutput: HTMLPreElement,
+    private readonly accessibleLine: HTMLDivElement,
+    private readonly lineAnnouncement: HTMLDivElement,
     scrollbar: HTMLDivElement,
     scrollbarThumb: HTMLDivElement,
     context: CanvasRenderingContext2D,
@@ -793,7 +850,24 @@ export class GhosttyTerminalSurface {
       scrollbar.setAttribute("aria-label", translateCurrent("Terminal scrollback"));
     };
     updateAccessibleNames();
-    mount.replaceChildren(canvas, input, scrollbar);
+    const accessibleOutput = document.createElement("pre");
+    accessibleOutput.className = "sr-only";
+    const accessibleLine = document.createElement("div");
+    accessibleLine.id = `t3-ghostty-line-${++accessibleLineIds}`;
+    accessibleLine.hidden = true;
+    input.setAttribute("aria-describedby", accessibleLine.id);
+    const lineAnnouncement = document.createElement("div");
+    lineAnnouncement.className = "sr-only";
+    lineAnnouncement.setAttribute("aria-live", "polite");
+    lineAnnouncement.setAttribute("aria-atomic", "true");
+    mount.replaceChildren(
+      canvas,
+      accessibleOutput,
+      accessibleLine,
+      lineAnnouncement,
+      input,
+      scrollbar,
+    );
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
@@ -826,6 +900,9 @@ export class GhosttyTerminalSurface {
         mount,
         canvas,
         input,
+        accessibleOutput,
+        accessibleLine,
+        lineAnnouncement,
         scrollbar,
         scrollbarThumb,
         context,
@@ -881,6 +958,8 @@ export class GhosttyTerminalSurface {
     if (this.disposed) return;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = "";
+    this.wheelRemainder = 0;
+    this.wheelTarget = null;
     this.findCache = null;
     this.core.resetAndWrite(data);
     this.synchronizeMouseTrackingState();
@@ -1312,6 +1391,9 @@ export class GhosttyTerminalSurface {
       this.scrollbar.parentElement === this.mount
     ) {
       this.canvas.remove();
+      this.accessibleOutput.remove();
+      this.accessibleLine.remove();
+      this.lineAnnouncement.remove();
       this.input.remove();
       this.scrollbar.remove();
     }
@@ -1320,6 +1402,8 @@ export class GhosttyTerminalSurface {
   private readonly onKeyDown = (event: KeyboardEvent) => {
     // A consumed repeat still owes the original encoded press a release.
     if (!event.repeat) this.encodedKeyCodes.delete(event.code);
+    this.setHardwareKeys(isTerminalHardwareKey(event, this.composing));
+    this.clearLineAnnouncement();
     if (isTerminalAltGraphText(event) || !this.options.beforeKey(event)) return;
     // IME candidates belong to the textarea, even if the key also resembles
     // a local shortcut. Safari signals the initial composition with code 229.
@@ -1451,10 +1535,35 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     const data = this.core.encodeKey(event);
     if (data.length === 0) return;
-    if (data === "\x03") this.cancelPendingPaste();
+    if (
+      data === "\x03" ||
+      data === "\x04" ||
+      (event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        /^[cd]$/i.test(event.key))
+    )
+      this.cancelPendingPaste();
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
+    const snapshot = this.snapshot;
+    if (
+      snapshot &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !this.core.isAlternateScreen()
+    ) {
+      this.lineBeforeHistoryKey = terminalCursorLine(
+        snapshot.rowData,
+        snapshot.cursorX,
+        snapshot.cursorY,
+      ).text.trimEnd();
+    }
     this.options.onData(data);
   };
 
@@ -1489,7 +1598,15 @@ export class GhosttyTerminalSurface {
   // A fresh press proves a release was missed; repeats can span a focus round trip.
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
     if (!event.repeat) this.encodedKeyCodes.delete(event.code);
+    if (isTerminalHardwareKey(event, this.composing)) this.setHardwareKeys(true);
   };
+
+  private setHardwareKeys(hardwareKeys: boolean): void {
+    if (this.hardwareKeys === hardwareKeys) return;
+    this.hardwareKeys = hardwareKeys;
+    if (hardwareKeys) this.requestRender();
+    else this.clearInputMirror();
+  }
 
   private readonly onFocus = () => {
     this.setFocused(true);
@@ -1527,6 +1644,7 @@ export class GhosttyTerminalSurface {
 
   private primeCopy(selection: string): void {
     this.primedCopySelection = selection;
+    this.inputMirrored = false;
     primeTerminalCopyInput(this.input, selection);
   }
 
@@ -1536,7 +1654,7 @@ export class GhosttyTerminalSurface {
   }
 
   private readonly onCopyEvent = (event: ClipboardEvent) => {
-    const selection = this.getSelection() || this.input.value;
+    const selection = this.getSelection() || (this.inputMirrored ? "" : this.input.value);
     // Menu Copy skips keydown; prime the textarea even without clipboardData for the native action.
     this.primeCopy(selection);
     const result = applyTerminalCopyEvent(selection, event.clipboardData);
@@ -1572,7 +1690,56 @@ export class GhosttyTerminalSurface {
     this.options.onData(this.core.encodePaste(data));
   };
 
+  private readonly onBeforeInput = () => {
+    this.clearInputMirror();
+  };
+
+  private clearLineAnnouncement(): void {
+    this.lineBeforeHistoryKey = null;
+    if (this.lineAnnouncement.textContent !== "") this.lineAnnouncement.textContent = "";
+  }
+
+  private clearInputMirror(): void {
+    if (!this.inputMirrored) return;
+    this.inputMirrored = false;
+    this.input.value = "";
+  }
+
+  private syncInputMirror(snapshot: GhosttySnapshot): void {
+    if (this.composing || this.primedCopySelection.length > 0) return;
+    const { text, caret } = this.focused
+      ? terminalCursorLine(snapshot.rowData, snapshot.cursorX, snapshot.cursorY)
+      : { text: "", caret: 0 };
+    if (!this.focused) this.clearLineAnnouncement();
+    if (this.lineBeforeHistoryKey !== null) {
+      if (this.core.isAlternateScreen()) {
+        this.clearLineAnnouncement();
+      } else {
+        const line = text.trimEnd();
+        if (line.length > 0 && line !== this.lineBeforeHistoryKey) {
+          this.lineBeforeHistoryKey = null;
+          this.lineAnnouncement.textContent = text;
+        }
+      }
+    }
+    const description = this.hardwareKeys ? "" : text;
+    if (this.accessibleLine.textContent !== description) {
+      this.accessibleLine.textContent = description;
+    }
+    if (!this.focused || !this.hardwareKeys) {
+      this.clearInputMirror();
+      return;
+    }
+    if (!this.inputMirrored && this.input.value.length > 0) return;
+    if (this.input.value !== text) this.input.value = text;
+    this.inputMirrored = text.length > 0;
+    if (this.input.selectionStart !== caret || this.input.selectionEnd !== caret) {
+      this.input.setSelectionRange(caret, caret);
+    }
+  }
+
   private readonly onCompositionStart = () => {
+    this.clearInputMirror();
     this.clearPrimedCopy();
     this.clearCompositionInputSuppression();
     this.composing = true;
@@ -2066,25 +2233,33 @@ export class GhosttyTerminalSurface {
   private readonly onWheel = (event: WheelEvent) => {
     if (event.deltaY === 0) return;
     event.preventDefault();
-    const delta = terminalWheelDeltaRows(
-      event,
-      this.metrics.height,
-      this.rows,
-      this.wheelRemainder,
-    );
+    const target = this.wheelScrollTarget(event);
+    const remainder = target === this.wheelTarget ? this.wheelRemainder : 0;
+    const delta = terminalWheelDeltaRows(event, this.metrics.height, this.rows, remainder);
+    this.wheelTarget = target;
     this.wheelRemainder = delta.remainder;
-    this.scrollRows(delta.rows, event);
+    this.scrollRows(delta.rows, event, target);
   };
 
-  private scrollRows(rows: number, event: MouseEvent): void {
+  private wheelScrollTarget(event: MouseEvent): "viewport" | "mouse" | "alternate" {
+    if (event.currentTarget === this.scrollbar && !this.scrollbar.hidden) return "viewport";
+    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) return "mouse";
+    if (this.core.isAlternateScreen()) return "alternate";
+    return "viewport";
+  }
+
+  private scrollRows(
+    rows: number,
+    event: MouseEvent,
+    target = this.wheelScrollTarget(event),
+  ): void {
     if (rows === 0) return;
-    const magnitude = Math.abs(rows);
-    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
+    if (target === "mouse") {
       const button = rows < 0 ? 4 : 5;
-      this.sendMouse("press", button, event, magnitude);
+      this.sendMouse("press", button, event, Math.abs(rows));
       return;
     }
-    if (this.core.isAlternateScreen()) {
+    if (target === "alternate") {
       // Alternate screens have no scrollback; send arrow keys like xterm.
       this.options.onData(terminalWheelArrowData(rows, this.core.isApplicationCursorKeys()));
       return;
@@ -2190,6 +2365,7 @@ export class GhosttyTerminalSurface {
     window.addEventListener("keydown", this.onWindowKeyDown, { capture: true });
     this.input.addEventListener("focus", this.onFocus);
     this.input.addEventListener("blur", this.onBlur);
+    this.input.addEventListener("beforeinput", this.onBeforeInput);
     this.input.addEventListener("input", this.onInput);
     this.input.addEventListener("paste", this.onPaste);
     this.input.addEventListener("copy", this.onCopyEvent);
@@ -2222,6 +2398,7 @@ export class GhosttyTerminalSurface {
     window.removeEventListener("keydown", this.onWindowKeyDown, { capture: true });
     this.input.removeEventListener("focus", this.onFocus);
     this.input.removeEventListener("blur", this.onBlur);
+    this.input.removeEventListener("beforeinput", this.onBeforeInput);
     this.input.removeEventListener("input", this.onInput);
     this.input.removeEventListener("paste", this.onPaste);
     this.input.removeEventListener("copy", this.onCopyEvent);
@@ -2377,6 +2554,8 @@ export class GhosttyTerminalSurface {
     }
     const previousBackground = this.snapshot?.background;
     this.snapshot = this.core.snapshot();
+    const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
+    if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
       this.forceFullRender = true;
     }
@@ -2416,6 +2595,7 @@ export class GhosttyTerminalSurface {
         : {}),
     });
     this.positionInput();
+    this.syncInputMirror(this.snapshot);
     this.renderedCursorY =
       this.cursorOn && this.snapshot.cursorVisible && this.snapshot.cursorY >= 0
         ? this.snapshot.cursorY
@@ -2572,6 +2752,8 @@ export class GhosttyTerminalSurface {
       originY: this.originY,
     });
     if (!cell) return null;
+    if (this.snapshot.rowData[cell.y]?.cells[cell.x]?.wide === GHOSTTY_CELL_WIDE.spacerHead)
+      return null;
     const explicitHyperlink = this.core.hyperlinkAt(cell.x, cell.y);
     if (explicitHyperlink) {
       const cacheable = hover && !this.scrollbarDirty;

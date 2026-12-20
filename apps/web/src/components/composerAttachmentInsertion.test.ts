@@ -56,6 +56,7 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toContain(
       formatInlineContextReference(image),
     );
+    expect(editor.state.selection.empty).toBe(true);
     insertion.dispose();
     editor.view.dispatch(editor.state.tr.insertText("maya"));
 
