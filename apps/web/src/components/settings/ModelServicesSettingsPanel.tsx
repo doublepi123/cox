@@ -68,10 +68,10 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { ModelServiceRecoverySettings } from "./ModelServiceRecoverySettings";
 import { ModelImportDialog } from "./ModelImportDialog";
 import {
-  modelRemovalBlockingAgents,
+  modelRemovalChanges,
   modelRemovalPlan,
-  modelsRemovalBlockingAgents,
   unlistedModelRemovalPlan,
+  type ModelRemovalChanges,
 } from "./ModelServicesSettingsPanel.logic";
 
 export const MODEL_SERVICE_PROTOCOL_LABELS: Record<ModelServiceProtocol, string> = {
@@ -421,30 +421,32 @@ function ModelServiceEditor({
     ? unlistedModelRemovalPlan(id, service, settings.providerInstances, settings.modelServices)
     : { removable: [], protected: [] };
   const unlistedCount = cleanup.removable.length + cleanup.protected.length;
-  const removalBlockers =
+  const removal =
     service && removingModel
-      ? modelRemovalBlockingAgents(
+      ? modelRemovalChanges(
           id,
           service,
-          removingModel.id,
+          new Set([removingModel.id]),
           settings.providerInstances,
           settings.modelServices,
         )
-      : [];
+      : null;
   const canRemoveModel =
-    !readOnly &&
-    removingModel !== null &&
-    models.some((model) => model.id === removingModel.id) &&
-    removalBlockers.length === 0;
-  const clearBlockers = service
-    ? modelsRemovalBlockingAgents(
-        id,
-        service,
-        new Set(models.map((model) => model.id)),
-        settings.providerInstances,
-        settings.modelServices,
-      )
-    : [];
+    !readOnly && removingModel !== null && models.some((model) => model.id === removingModel.id);
+  const clearing =
+    service && clearingModels
+      ? modelRemovalChanges(
+          id,
+          service,
+          new Set(models.map((model) => model.id)),
+          settings.providerInstances,
+          settings.modelServices,
+        )
+      : null;
+  const removalPatch = (changes: ModelRemovalChanges) => ({
+    modelServices: { [id]: changes.service },
+    ...(changes.providerInstances ? { providerInstances: changes.providerInstances } : {}),
+  });
   const clearChanged =
     clearingModels !== null &&
     (service?.revision !== clearingModels.revision ||
@@ -1366,14 +1368,7 @@ function ModelServiceEditor({
                 "Remove all models from this service's local catalog, including manual models. You can import advertised models again.",
               )}
             </AlertDialogDescription>
-            {clearBlockers.length > 0 ? (
-              <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">
-                {t(
-                  "These agents use this service: {agents}. Unbind them before clearing its models.",
-                  { agents: clearBlockers.join(", ") },
-                )}
-              </p>
-            ) : null}
+            {clearing ? <ModelRemovalNotice changes={clearing} /> : null}
             {clearChanged || changed ? (
               <p role="alert" className="text-sm text-destructive">
                 {t(
@@ -1395,29 +1390,22 @@ function ModelServiceEditor({
             </AlertDialogClose>
             <Button
               variant="destructive"
-              disabled={
-                busy ||
-                readOnly ||
-                changed ||
-                clearChanged ||
-                models.length === 0 ||
-                clearBlockers.length > 0
-              }
+              disabled={busy || readOnly || changed || clearChanged || models.length === 0}
               onClick={() => {
                 if (
                   !service ||
+                  !clearing ||
                   readOnly ||
                   changed ||
                   clearChanged ||
-                  models.length === 0 ||
-                  clearBlockers.length > 0
+                  models.length === 0
                 )
                   return;
                 void run(async () => {
                   const problem = commandError(
                     await update({
                       environmentId,
-                      input: { patch: { modelServices: { [id]: { ...service, models: [] } } } },
+                      input: { patch: removalPatch(clearing) },
                     }),
                   );
                   if (!problem) {
@@ -1452,14 +1440,7 @@ function ModelServiceEditor({
                 "This removes the model from the local catalog. You can import it again if the service still lists it.",
               )}
             </AlertDialogDescription>
-            {removalBlockers.length > 0 ? (
-              <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">
-                {t(
-                  "This model is selected or required by these agents: {agents}. Change their model bindings before deleting it.",
-                  { agents: removalBlockers.join(", ") },
-                )}
-              </p>
-            ) : null}
+            {removal ? <ModelRemovalNotice changes={removal} /> : null}
             {error ? (
               <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">
                 {error}
@@ -1476,21 +1457,12 @@ function ModelServiceEditor({
               variant="destructive"
               disabled={busy || !canRemoveModel}
               onClick={() => {
-                if (!service || !removingModel || !canRemoveModel) return;
+                if (!removal || !removingModel || !canRemoveModel) return;
                 void run(async () => {
                   const problem = commandError(
                     await update({
                       environmentId,
-                      input: {
-                        patch: {
-                          modelServices: {
-                            [id]: {
-                              ...service,
-                              models: models.filter((model) => model.id !== removingModel.id),
-                            },
-                          },
-                        },
-                      },
+                      input: { patch: removalPatch(removal) },
                     }),
                   );
                   if (!problem) {
@@ -1668,6 +1640,29 @@ function ModelServiceEditor({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function ModelRemovalNotice({ changes }: { readonly changes: ModelRemovalChanges }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {changes.updatedAgents.length > 0 ? (
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {t("This also updates the model bindings of these agents: {agents}.", {
+            agents: changes.updatedAgents.join(", "),
+          })}
+        </p>
+      ) : null}
+      {changes.unboundAgents.length > 0 ? (
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {t(
+            "These agents have no other models from this service and will be unbound from it: {agents}.",
+            { agents: changes.unboundAgents.join(", ") },
+          )}
+        </p>
+      ) : null}
+    </>
   );
 }
 

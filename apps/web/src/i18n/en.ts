@@ -1315,8 +1315,10 @@ export const en = {
   'Delete model "{model}"?': 'Delete model "{model}"?',
   "This removes the model from the local catalog. You can import it again if the service still lists it.":
     "This removes the model from the local catalog. You can import it again if the service still lists it.",
-  "This model is selected or required by these agents: {agents}. Change their model bindings before deleting it.":
-    "This model is selected or required by these agents: {agents}. Change their model bindings before deleting it.",
+  "This also updates the model bindings of these agents: {agents}.":
+    "This also updates the model bindings of these agents: {agents}.",
+  "These agents have no other models from this service and will be unbound from it: {agents}.":
+    "These agents have no other models from this service and will be unbound from it: {agents}.",
   "Fetching models does not send a generation request. Unknown capabilities remain unknown.":
     "Fetching models does not send a generation request. Unknown capabilities remain unknown.",
   "Fetch models or add them manually before binding an agent.":
@@ -1335,8 +1337,6 @@ export const en = {
   "Clear all {count} models?": "Clear all {count} models?",
   "Remove all models from this service's local catalog, including manual models. You can import advertised models again.":
     "Remove all models from this service's local catalog, including manual models. You can import advertised models again.",
-  "These agents use this service: {agents}. Unbind them before clearing its models.":
-    "These agents use this service: {agents}. Unbind them before clearing its models.",
   "Image input": "Image input",
   "Tool calling": "Tool calling",
   "No longer advertised by the service": "No longer advertised by the service",

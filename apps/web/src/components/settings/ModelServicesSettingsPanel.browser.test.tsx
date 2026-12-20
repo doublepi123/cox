@@ -170,6 +170,9 @@ function setup(services: UnifiedSettings["modelServices"] = {}) {
         ...(input.patch.modelServiceOrder === undefined
           ? {}
           : { modelServiceOrder: [...input.patch.modelServiceOrder] }),
+        ...(input.patch.providerInstances === undefined
+          ? {}
+          : { providerInstances: input.patch.providerInstances }),
       };
       notify();
       return { _tag: "Success", value: undefined };
@@ -893,7 +896,7 @@ describe("model services settings", () => {
     },
   );
 
-  it("protects agent bindings, stale confirmations and read-only scopes from clear-all", async () => {
+  it("unbinds agents on clear-all and protects stale confirmations and read-only scopes", async () => {
     setup({ [id]: configured });
     state.settings = {
       ...state.settings,
@@ -908,21 +911,27 @@ describe("model services settings", () => {
     await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
     await screen.getByRole("button", { name: "Clear models", exact: true }).click();
     await expect
-      .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "These agents use this service: Bound OMO. Unbind them before clearing its models.",
-      );
-    await expect
       .element(
-        page.getByRole("alertdialog").getByRole("button", { name: "Clear models", exact: true }),
+        page.getByText(
+          "These agents have no other models from this service and will be unbound from it: Bound OMO.",
+          { exact: true },
+        ),
       )
-      .toBeDisabled();
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      .toBeVisible();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Clear models", exact: true })
+      .click();
     await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
-    await act(() => {
-      state.settings = { ...state.settings, providerInstances: {} };
-      notify();
+    expect(state.save).toHaveBeenCalledOnce();
+    expect(state.save.mock.calls[0]![0].input.patch.providerInstances).toEqual({
+      [ProviderInstanceId.make("bound")]: {
+        driver: ProviderDriverKind.make("omo"),
+        displayName: "Bound OMO",
+      },
     });
+    setup({ [id]: configured });
+    await screen.rerender(<EnvironmentModelServices environmentId={environmentId} />);
     await screen.getByRole("button", { name: "Clear models", exact: true }).click();
     await act(() => {
       state.settings = {
@@ -1000,7 +1009,7 @@ describe("model services settings", () => {
   it.each([
     { modelIds: ["Vendor/Exact", "Vendor/Keep"] },
     { modelIds: [], defaultModel: "Vendor/Exact" },
-  ])("blocks removal while a model is explicitly bound: %j", async (binding) => {
+  ])("updates an explicitly bound agent when its model is deleted: %j", async (binding) => {
     setup({
       [id]: {
         ...configured,
@@ -1020,16 +1029,27 @@ describe("model services settings", () => {
     await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
     await requestModelDeletion(screen);
     await expect
-      .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "This model is selected or required by these agents: Work Claude. Change their model bindings before deleting it.",
-      );
-    await expect.element(page.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
-    expect(state.save).not.toHaveBeenCalled();
+      .element(
+        page.getByText("This also updates the model bindings of these agents: Work Claude.", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+    const patch = state.save.mock.calls[0]![0].input.patch;
+    expect(patch.modelServices[id].models.map((model: { id: string }) => model.id)).toEqual([
+      "Vendor/Keep",
+    ]);
+    expect(patch.providerInstances[ProviderInstanceId.make("work")].modelService).toEqual({
+      serviceId: id,
+      modelIds: binding.modelIds.length ? ["Vendor/Keep"] : [],
+      ...("defaultModel" in binding ? { defaultModel: "Vendor/Keep" } : {}),
+    });
   });
 
   it.each(["agentModels", "categoryModels"])(
-    "blocks deletion for OMO %s references",
+    "clears OMO %s references when their model is deleted",
     async (field) => {
       setup({
         [id]: {
@@ -1051,14 +1071,19 @@ describe("model services settings", () => {
       await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
       await requestModelDeletion(screen);
       await expect
-        .element(page.getByRole("alert"))
-        .toHaveTextContent(
-          "This model is selected or required by these agents: Work OMO. Change their model bindings before deleting it.",
-        );
-      await expect
-        .element(page.getByRole("button", { name: "Delete", exact: true }))
-        .toBeDisabled();
-      expect(state.save).not.toHaveBeenCalled();
+        .element(
+          page.getByText("This also updates the model bindings of these agents: Work OMO.", {
+            exact: true,
+          }),
+        )
+        .toBeVisible();
+      await page.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+      expect(
+        state.save.mock.calls[0]![0].input.patch.providerInstances[
+          ProviderInstanceId.make("omo-work")
+        ].config[field],
+      ).toEqual({});
     },
   );
 
@@ -1078,11 +1103,15 @@ describe("model services settings", () => {
       };
       notify();
     });
-    await expect.element(page.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+    const unbindNotice =
+      "These agents have no other models from this service and will be unbound from it: work.";
+    await expect.element(page.getByText(unbindNotice, { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
     await act(() => {
       state.settings = { ...state.settings, providerInstances: {} };
       notify();
     });
+    await expect.element(page.getByText(unbindNotice, { exact: true })).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
     state.manage = false;
     await screen.rerender(<EnvironmentModelServices environmentId={environmentId} />);

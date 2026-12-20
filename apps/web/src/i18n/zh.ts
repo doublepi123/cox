@@ -1158,8 +1158,10 @@ export const zh = {
   'Delete model "{model}"?': "删除模型“{model}”？",
   "This removes the model from the local catalog. You can import it again if the service still lists it.":
     "将从本地模型目录移除此模型。若服务仍提供该模型，可以重新导入。",
-  "This model is selected or required by these agents: {agents}. Change their model bindings before deleting it.":
-    "以下 Agent 已选择或仍依赖此模型：{agents}。请先调整它们的模型绑定，再删除。",
+  "This also updates the model bindings of these agents: {agents}.":
+    "将同步调整以下 Agent 的模型绑定：{agents}。",
+  "These agents have no other models from this service and will be unbound from it: {agents}.":
+    "以下 Agent 在此服务中已没有其他模型，将解除与此服务的绑定：{agents}。",
   "Fetching models does not send a generation request. Unknown capabilities remain unknown.":
     "获取模型不会发起生成请求；未提供的模型能力会保留为未知。",
   "Fetch models or add them manually before binding an agent.":
@@ -1178,8 +1180,6 @@ export const zh = {
   "Clear all {count} models?": "清空全部 {count} 个模型？",
   "Remove all models from this service's local catalog, including manual models. You can import advertised models again.":
     "清空此服务本地目录中的全部模型，包括手动添加的模型。仍可重新导入服务列出的模型。",
-  "These agents use this service: {agents}. Unbind them before clearing its models.":
-    "这些助手正在使用此服务：{agents}。清空模型前，请先解除它们的绑定。",
   "Image input": "图片输入",
   "Tool calling": "工具调用",
   "No longer advertised by the service": "服务已不再列出此模型",
