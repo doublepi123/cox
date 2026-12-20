@@ -138,7 +138,7 @@
       "repo": "can1357/oh-my-pi",
       "license": "MIT",
       "commitPrefix": "sync(omp)",
-      "lastChecked": "2026-12-19",
+      "lastChecked": "2026-12-20",
       "sources": [
         {
           "type": "npm",
@@ -178,7 +178,7 @@
           "name": "ci-tested",
           "file": ".github/workflows/ci.yml",
           "pattern": "omp-version: \\[\"[^\"]+\", \"([^\"]+)\"\\]",
-          "value": "19.8.4"
+          "value": "19.8.6"
         },
         {
           "name": "ci-bun",
@@ -187,10 +187,10 @@
           "value": "1.4.4"
         }
       ],
-      "reviewedThrough": "19.8.4",
+      "reviewedThrough": "19.8.6",
       "latestSeen": {
-        "npm @oh-my-pi/pi-coding-agent": "19.8.4",
-        "tags can1357/oh-my-pi": "v19.8.4"
+        "npm @oh-my-pi/pi-coding-agent": "19.8.6",
+        "tags can1357/oh-my-pi": "v19.8.6"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omp test",
@@ -198,8 +198,8 @@
       ],
       "open": [
         {
-          "id": "omp-ask-form-fidelity",
-          "summary": "Since 19.1.0 the ask tool sends one HTML form. Cox turns it into questions through the shared Pi question contract. The Pi adapter drops initialAnswer for question requests and lets every question take typed text, so a text field left empty submits its default instead of showing it prefilled, pictures show as their alt text, per-option notes are not offered, and typed text on a select or booldeck card is dropped in form.ts because omp would reject it. Closing it needs the Pi adapter (shared with OMO) to carry initialAnswer and a per-question allowCustomAnswer for question requests."
+          "id": "omp-ask-form-notes-images",
+          "summary": "Ask forms now keep defaults, preselections, custom text and skippable cards, but omp's RPC form response carries only field data, so per-card notes and answer images from the native form dialog cannot reach omp from Cox."
         },
         {
           "id": "omp-native-platforms",
