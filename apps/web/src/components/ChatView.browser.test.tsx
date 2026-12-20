@@ -22,6 +22,7 @@ import { AppRoot } from "~/AppRoot";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { usePromptStashStore } from "~/promptStashStore";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { cancelPreparingComposerImages } from "~/components/chat/preparingComposerImages";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
 import { getRouter } from "~/router";
@@ -43,7 +44,7 @@ import { toastManager } from "./ui/toast";
 import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { threadContextReference } from "~/lib/composerContextRecords";
-import { useAttachmentUploadStore } from "~/lib/attachmentUploadQueue";
+import { releaseDraftAttachments, useAttachmentUploadStore } from "~/lib/attachmentUploadQueue";
 import {
   encodeComposerContextFragment,
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -294,10 +295,41 @@ installFakeEnvironment([
   threadWithHistory("thread-held-image-send", 1),
 ]);
 
+function withAppStyles(): Disposable {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
+async function withTestViewport(width: number, height: number): Promise<AsyncDisposable> {
+  const previous = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(width, height);
+  return {
+    async [Symbol.asyncDispose]() {
+      await page.viewport(previous.width, previous.height);
+    },
+  };
+}
+
 function isolateComposerDrafts(): Disposable {
   const reset = () => {
+    const state = useComposerDraftStore.getState();
+    const drafts = [
+      ...Object.values(state.draftsByThreadKey),
+      ...Object.values(state.sendingDraftsByThreadKey),
+    ];
+    for (const key of new Set([
+      ...Object.keys(state.draftsByThreadKey),
+      ...Object.keys(state.sendingDraftsByThreadKey),
+      ...Object.keys(state.draftThreadsByThreadKey),
+    ])) {
+      cancelPreparingComposerImages(key);
+    }
+    releaseDraftAttachments(drafts.flatMap((draft) => [...draft.images, ...draft.files]));
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
     useComposerDraftStore.persist.clearStorage();
+    useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   };
   reset();
   return { [Symbol.dispose]: reset };
@@ -399,6 +431,8 @@ const recoverThreadStream = async () => {
 };
 
 it("keeps a saved prompt when leaving its chat during attachment verification", async () => {
+  await using _viewport = await withTestViewport(1400, 900);
+  using _styles = withAppStyles();
   using _drafts = isolateComposerDrafts();
   const thread = stashLeaveThread;
   returningUserSettings();
@@ -783,7 +817,7 @@ it.each([1, 2])(
 );
 
 it("Cmd+W closes the selected right-panel tabs together", async () => {
-  await page.viewport(1280, 800);
+  await using _viewport = await withTestViewport(1280, 800);
   const thread = threadWithHistory("thread-close-selected-tabs", 1);
   using _environment = installFakeEnvironment([thread]);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
@@ -1037,7 +1071,7 @@ it("offers /fork and forks from the last completed response", async () => {
 });
 
 it("/fork in an embedded side chat forks from its last completed response", async () => {
-  await page.viewport(1400, 900);
+  await using _viewport = await withTestViewport(1400, 900);
   using _drafts = isolateComposerDrafts();
   returningUserSettings();
   const parent = threadWithHistory("parent-fork", 1);
@@ -1285,10 +1319,8 @@ it("a folder dropped with the caret inside the prompt keeps its path", async () 
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
-  const style = document.createElement("style");
-  style.textContent = stylesheet;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
+  await using _viewport = await withTestViewport(1400, 900);
+  using _styles = withAppStyles();
   const thread = threadWithHistory("thread-touch-suggestion", 1);
   const runId = thread.runs[0]!.id;
   using _environment = installFakeEnvironment([thread], {
@@ -1327,7 +1359,7 @@ it("leaves a deleted thread's link when the environment has no other threads", a
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await page.viewport(1400, 900);
+  await using _viewport = await withTestViewport(1400, 900);
   const deletedPath = `/${ENVIRONMENT_ID}/${deleted.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [deletedPath] }));
   await router.load();
@@ -1390,6 +1422,8 @@ it("a draft opened with a pull request chip starts with the caret after the chip
 });
 
 it("a sent message keeps its prompt in the saved draft until its file finishes uploading", async () => {
+  await using _viewport = await withTestViewport(1400, 900);
+  using _styles = withAppStyles();
   using _drafts = isolateComposerDrafts();
   const thread = threadWithHistory("thread-56383", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -1408,7 +1442,12 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   using _mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
-  using _send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => {});
+  const pendingUploads: XMLHttpRequest[] = [];
+  using _send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+    this: XMLHttpRequest,
+  ) {
+    pendingUploads.push(this);
+  });
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await userEvent.click(editor);
@@ -1426,6 +1465,9 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
       new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }),
     );
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Preview shot.png", exact: true }))
+    .toBeEnabled();
 
   await userEvent.click(editor);
   await userEvent.keyboard("Summarise the slowest steps");
@@ -1441,11 +1483,17 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toContain(
     "Summarise the slowest steps",
   );
+  for (const xhr of pendingUploads) {
+    xhr.dispatchEvent(new ProgressEvent("error"));
+  }
+  await vi.waitFor(() =>
+    expect(draftSendState(scopedThreadKey(threadRef)).sendInFlight.current).toBe(false),
+  );
 });
 
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row
 it("clicking the open thread's sidebar row again keeps the composer ready to type", async () => {
-  await page.viewport(1400, 900);
+  await using _viewport = await withTestViewport(1400, 900);
   const alpha = threadWithHistory("refocus-alpha", 1);
   const beta = threadWithHistory("refocus-beta", 1);
   using _environment = installFakeEnvironment([alpha, beta]);
@@ -1483,7 +1531,7 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
 });
 
 it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
-  await page.viewport(1400, 900);
+  await using _viewport = await withTestViewport(1400, 900);
   const alpha = threadWithHistory("rename-alpha", 1);
   const beta = threadWithHistory("rename-beta", 1);
   using _environment = installFakeEnvironment([alpha, beta]);
@@ -1529,7 +1577,7 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
 });
 
 it("keeps a control tabbed to from outside the page focused when the window regains focus", async () => {
-  await page.viewport(1400, 900);
+  await using _viewport = await withTestViewport(1400, 900);
   const thread = threadWithHistory("window-focus-tab-in", 1);
   using _environment = installFakeEnvironment([thread]);
   returningUserSettings();
