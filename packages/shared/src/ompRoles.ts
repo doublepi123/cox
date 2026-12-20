@@ -274,6 +274,23 @@ function isAliasId(id: string): boolean {
   return !/-\d{8}$/.test(id);
 }
 
+function matchProviderModelIds(
+  models: ReadonlyArray<OmpNormalizedModel>,
+  ids: ReadonlyArray<string>,
+): OmpNormalizedModel | null | undefined {
+  for (const id of ids) {
+    const exactCase = models.filter((model) => model.modelId === id);
+    if (exactCase.length > 0) return exactCase.length === 1 ? exactCase[0] : undefined;
+    const lower = id.toLowerCase();
+    const exactLower = models.filter((model) => model.modelIdLower === lower);
+    if (exactLower.length > 0) return exactLower.length === 1 ? exactLower[0] : undefined;
+    const spelling = revisionSpellingKey(id);
+    const spelled = models.filter((model) => model.spellingKey === spelling);
+    if (spelled.length > 0) return spelled.length === 1 ? spelled[0] : undefined;
+  }
+  return null;
+}
+
 function matchExactProviderPattern(
   pattern: string,
   models: ReadonlyArray<OmpNormalizedModel>,
@@ -285,16 +302,13 @@ function matchExactProviderPattern(
   const providerModels = models.filter(
     (model) => model.bound || model.provider === undefined || model.provider === patternProvider,
   );
-  if (providerModels.length === 0) return undefined;
-  const exactCase = providerModels.filter((model) => model.modelId === patternModelId);
-  if (exactCase.length > 0) return exactCase.length === 1 ? exactCase[0] : undefined;
-  const lower = patternModelId.toLowerCase();
-  const exactLower = providerModels.filter((model) => model.modelIdLower === lower);
-  if (exactLower.length > 0) return exactLower.length === 1 ? exactLower[0] : undefined;
-  const spelling = revisionSpellingKey(patternModelId);
-  const spelled = providerModels.filter((model) => model.spellingKey === spelling);
-  if (spelled.length > 0) return spelled.length === 1 ? spelled[0] : undefined;
-  return undefined;
+  const fullMatch = matchProviderModelIds(providerModels, [patternModelId]);
+  if (fullMatch !== null) return fullMatch;
+  const boundModels = models.filter((model) => model.bound);
+  const finalSegment = patternModelId.slice(patternModelId.lastIndexOf("/") + 1);
+  if (finalSegment === patternModelId) return undefined;
+  const segmentMatch = matchProviderModelIds(boundModels, [finalSegment]);
+  return segmentMatch ?? undefined;
 }
 
 function matchExactBarePattern(

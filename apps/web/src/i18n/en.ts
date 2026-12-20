@@ -5863,4 +5863,50 @@ export const en = {
     "Without Cox's picks, these roles use Oh My Pi's own inheritance, which usually ends at the main model on bound instances.",
   "No suitable model found; inherit Oh My Pi instead.":
     "No suitable model found; inherit Oh My Pi instead.",
+  "Current: automatic · {model}": "Current: automatic · {model}",
+  "Already using the recommended model automatically":
+    "Already using the recommended model automatically",
+  "{count} roles will change": "{count} roles will change",
+  "Recommendations are already in use, so no changes are needed. You can also choose a model manually for any role above.":
+    "Recommendations are already in use, so no changes are needed. You can also choose a model manually for any role above.",
+  Customized: "Customized",
+  Following: "Following",
+  "Oh My Pi decides": "Oh My Pi decides",
+  Unsaved: "Unsaved",
+  "Automatic recommendations off": "Automatic recommendations off",
+  "Automatic recommendations on": "Automatic recommendations on",
+  "Oh My Pi decides unset roles": "Oh My Pi decides unset roles",
+  "Configure with OMP recommendations": "Configure with OMP recommendations",
+  "Recommend models automatically": "Recommend models automatically",
+  "Only unset roles receive Cox recommendations. Project .omp/config.yml inheritance still takes precedence.":
+    "Only unset roles receive Cox recommendations. Project .omp/config.yml inheritance still takes precedence.",
+  "Fast and stronger recommended models may change charges.":
+    "Fast and stronger recommended models may change charges.",
+  "No bound models are available. Bind a model service above to choose models or use recommendations.":
+    "No bound models are available. Bind a model service above to choose models or use recommendations.",
+  "Show secondary and specialised roles": "Show secondary and specialised roles",
+  "Hide secondary and specialised roles": "Hide secondary and specialised roles",
+  "Not saved · {count} roles changed": "Not saved · {count} roles changed",
+  "Not saved · {count} settings changed": "Not saved · {count} settings changed",
+  "Settings changed · not saved": "Settings changed · not saved",
+  "No official recommendations match this catalog. You can still choose models manually.":
+    "No official recommendations match this catalog. You can still choose models manually.",
+  "All recommended models are already set explicitly. You can choose a different model for any role.":
+    "All recommended models are already set explicitly. You can choose a different model for any role.",
+  "1 role will change": "1 role will change",
+  "Not saved · 1 role changed": "Not saved · 1 role changed",
+  "Let Oh My Pi decide": "Let Oh My Pi decide",
+  "Reset to let Oh My Pi decide": "Reset to let Oh My Pi decide",
+  "Recommended: {model}": "Recommended: {model}",
+  "No current models match the OMP recommendations. Choose a model below manually.":
+    "No current models match the OMP recommendations. Choose a model below manually.",
+  "Choose models for these roles from OMP's official recommendations, or pick each one manually.":
+    "Choose models for these roles from OMP's official recommendations, or pick each one manually.",
+  "These settings only affect Oh My Pi started by Cox. Unset options use your Oh My Pi configuration.":
+    "These settings only affect Oh My Pi started by Cox. Unset options use your Oh My Pi configuration.",
+  "Unset roles automatically use OMP-recommended models. Project .omp/config.yml still takes precedence. Charges may change.":
+    "Unset roles automatically use OMP-recommended models. Project .omp/config.yml still takes precedence. Charges may change.",
+  "Let Oh My Pi decide for unset roles": "Let Oh My Pi decide for unset roles",
+  Collapse: "Collapse",
+  Expand: "Expand",
 } as const;

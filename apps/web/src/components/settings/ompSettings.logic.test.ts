@@ -245,6 +245,54 @@ describe("OMP official role recommendations", () => {
     });
   });
 
+  it("pins automatic picks and applies manual selectors independently of the mode", () => {
+    const recommendations = { slow: { selector: "cox/kimi" } };
+    expect(
+      applyOmpRoleRecommendations(emptyOmpSettings(), recommendations, {
+        mode: "fill-unset",
+        roles: ["slow"],
+      }).roleModels,
+    ).toEqual({ slow: "cox/kimi" });
+    expect(
+      applyOmpRoleRecommendations(emptyOmpSettings(), recommendations, {
+        mode: "fill-unset",
+        roles: ["smol", "slow"],
+        manualSelections: { smol: "cox/luna", slow: "cox/kimi" },
+      }).roleModels,
+    ).toEqual({ smol: "cox/luna", slow: "cox/kimi" });
+    const customized = {
+      ...emptyOmpSettings(),
+      roleModels: { slow: "cox/terra", smol: "cox/old" },
+    };
+    expect(
+      applyOmpRoleRecommendations(customized, recommendations, {
+        mode: "fill-unset",
+        roles: ["slow"],
+      }).roleModels,
+    ).toEqual({ slow: "cox/terra", smol: "cox/old" });
+    expect(
+      applyOmpRoleRecommendations(customized, recommendations, {
+        mode: "fill-unset",
+        roles: ["slow"],
+        manualSelections: { slow: "cox/astra" },
+      }).roleModels,
+    ).toEqual({ slow: "cox/astra", smol: "cox/old" });
+    expect(
+      applyOmpRoleRecommendations(customized, recommendations, {
+        mode: "fill-unset",
+        roles: ["slow"],
+        manualSelections: { slow: "" },
+      }).roleModels,
+    ).toEqual({ smol: "cox/old" });
+    expect(
+      applyOmpRoleRecommendations(emptyOmpSettings(), recommendations, {
+        mode: "fill-unset",
+        roles: ["image", "advisor"],
+        manualSelections: { image: "openai/gpt-image-2", advisor: "cox/forbidden" },
+      }).roleModels,
+    ).toEqual({ image: "openai/gpt-image-2" });
+  });
+
   it("uses the deterministic service preference shared with the server", () => {
     const catalog = ompRecommendationCatalog(
       [

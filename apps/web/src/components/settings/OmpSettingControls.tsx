@@ -38,14 +38,14 @@ export function OmpGroup({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {action}
           <Button
-            size="sm"
+            size="sm-touch"
             variant="outline"
             aria-label={t("Toggle {group}", { group: title })}
             aria-expanded={show}
             disabled={attention}
             onClick={() => setOpen(!show)}
           >
-            {show ? t("Hide") : t("Customize")}
+            {show ? t("Collapse") : t("Expand")}
             <ChevronDownIcon className={show ? "rotate-180" : undefined} aria-hidden />
           </Button>
         </div>

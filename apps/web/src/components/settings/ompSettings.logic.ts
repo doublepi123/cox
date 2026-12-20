@@ -35,6 +35,11 @@ export type OmpTriState = "inherit" | "on" | "off";
 export type OmpRecommendationMode = "fill-unset" | "overwrite";
 
 export const OMP_CONFIGURABLE_RECOMMENDATION_ROLES = ["smol", "slow", "judge"] as const;
+const OMP_MANUAL_RECOMMENDATION_ROLES: ReadonlySet<string> = new Set([
+  ...OMP_CONFIGURABLE_RECOMMENDATION_ROLES,
+  "image",
+  "web",
+]);
 
 export interface OmpRecommendationSource {
   readonly slug: string;
@@ -400,12 +405,26 @@ export function applyOmpRoleRecommendations(
   options: {
     readonly mode: OmpRecommendationMode;
     readonly roles: readonly string[];
+    readonly manualSelections?: Readonly<Record<string, string | undefined>> | undefined;
   },
 ): OmpSettingsDraft {
   const selected = new Set(options.roles);
+  const manualSelections = options.manualSelections ?? {};
   const roleModels = { ...draft.roleModels };
-  for (const role of OMP_CONFIGURABLE_RECOMMENDATION_ROLES) {
+  const roles = new Set([
+    ...OMP_CONFIGURABLE_RECOMMENDATION_ROLES,
+    ...Object.keys(manualSelections),
+  ]);
+  for (const role of roles) {
     if (!selected.has(role)) continue;
+    if (Object.hasOwn(manualSelections, role)) {
+      if (!OMP_MANUAL_RECOMMENDATION_ROLES.has(role)) continue;
+      const selector = manualSelections[role]?.trim();
+      if (selector) roleModels[role] = selector;
+      else Reflect.deleteProperty(roleModels, role);
+      continue;
+    }
+    if (!(OMP_CONFIGURABLE_RECOMMENDATION_ROLES as readonly string[]).includes(role)) continue;
     const recommendation = concreteOmpRoleRecommendation(recommendations[role]);
     if (!recommendation) continue;
     if (options.mode === "fill-unset" && roleModels[role]?.trim()) continue;

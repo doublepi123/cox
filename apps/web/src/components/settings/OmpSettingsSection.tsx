@@ -11,7 +11,7 @@ import {
   modelServiceTargetName,
   type ModelServiceTarget,
 } from "@t3tools/shared/modelServices";
-import { WandSparklesIcon } from "lucide-react";
+import { ChevronDownIcon, WandSparklesIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
@@ -160,6 +160,7 @@ export function OmpSettingsSection({
   const [roleName, setRoleName] = useState("");
   const [agentName, setAgentName] = useState("");
   const [recommendationPreviewOpen, setRecommendationPreviewOpen] = useState(false);
+  const [showMoreRoles, setShowMoreRoles] = useState(false);
   const savedDraft = readOmpSettings(savedInstance.config);
   const sourceKey = ompConfigurationKey(savedInstance.modelService, savedDraft);
   const [baseline, setBaseline] = useState(sourceKey);
@@ -212,9 +213,18 @@ export function OmpSettingsSection({
   const hasCustomization = changedOmpSettingsCount(emptyOmpSettings(), draft) > 0;
   const summary = (count: number) =>
     count > 0 ? t("{count} customized", { count }) : t("Using Oh My Pi defaults");
-  const roleCount =
-    Object.values(draft.roleModels).filter(Boolean).length +
-    configuredCount(draft, ["autoRoleModels"]);
+  const explicitRoleCount = Object.values(draft.roleModels).filter(Boolean).length;
+  const changedRoleCount = [
+    ...new Set([...Object.keys(snapshotDraft.roleModels), ...Object.keys(draft.roleModels)]),
+  ].filter((role) => snapshotDraft.roleModels[role] !== draft.roleModels[role]).length;
+  const roleGroupSummary =
+    explicitRoleCount > 0
+      ? summary(explicitRoleCount)
+      : managed
+        ? draft.autoRoleModels === false
+          ? t("Automatic recommendations off")
+          : t("Automatic recommendations on")
+        : t("Let Oh My Pi decide for unset roles");
   const subagentCount =
     Object.values(draft.agentModels).filter(Boolean).length +
     configuredCount(draft, ["taskMaxConcurrency", "taskMaxRecursionDepth", "taskIsolation"]);
@@ -267,7 +277,7 @@ export function OmpSettingsSection({
       recommendations,
       managed && draft.autoRoleModels !== false,
     );
-    if (!resolved) return t("Inherit Oh My Pi");
+    if (!resolved) return t("Let Oh My Pi decide");
     const model =
       resolved.selector === "@default"
         ? mainModelLabel
@@ -275,7 +285,7 @@ export function OmpSettingsSection({
             models.find((model) => model.slug === resolved.selector),
             resolved.selector,
           );
-    if (!model) return t("Inherit Oh My Pi");
+    if (!model) return t("Let Oh My Pi decide");
     const followPath = ompRoleInheritancePath(role);
     if (followPath.length > 0) {
       return t("Follow {path} → {model}", {
@@ -286,6 +296,18 @@ export function OmpSettingsSection({
     return resolved.recommended
       ? t("Automatic: {model} (OMP recommended)", { model })
       : t("Inherit ({model})", { model });
+  };
+  const roleStatus = (role: string) => {
+    const configured = parseOmpSelector(draft.roleModels[role] ?? "")?.target;
+    if (configured) return configured.startsWith("@") ? "follow" : "custom";
+    const resolved = resolveOmpInheritedRoleModel(
+      role,
+      draft.roleModels,
+      recommendations,
+      managed && draft.autoRoleModels !== false,
+    );
+    if (!resolved) return "inherit";
+    return ompRoleInheritancePath(role).length > 0 ? "follow" : "automatic";
   };
   const renderRole = (role: string) => {
     const info = ROLE_INFO[role];
@@ -304,6 +326,13 @@ export function OmpSettingsSection({
         roleNames={roleNames}
         inheritedModel={inheritedModel}
         automaticLabel={automaticRoleLabel(role)}
+        status={roleStatus(role)}
+        unsaved={
+          snapshotDraft.roleModels[role] !== draft.roleModels[role] ||
+          JSON.stringify(snapshotDraft.roleFallbacks[role]) !==
+            JSON.stringify(draft.roleFallbacks[role])
+        }
+        roleLabel={roleTitle}
         managed={managed}
         readOnly={disabled}
         onSelectorChange={(selector) => setRoleSelector(role, selector)}
@@ -324,12 +353,23 @@ export function OmpSettingsSection({
   const availableFallbackRoles = roleNames.filter(
     (role) => !Object.hasOwn(draft.roleFallbacks, role),
   );
+  const specialisedAttention = [...SECONDARY_ROLES, ...SPECIALISED_ROLES].some((role) => {
+    if (cycleRoles.has(role)) return true;
+    const target = parseOmpSelector(draft.roleModels[role] ?? "", modelSlugs)?.target;
+    return Boolean(
+      target &&
+      !target.startsWith("@") &&
+      (managed || models.length > 0) &&
+      !models.some((model) => model.slug === target),
+    );
+  });
+  const moreRolesOpen = showMoreRoles || specialisedAttention;
   return (
     <>
       <SettingsRow
         title={t("Oh My Pi behavior")}
         description={t(
-          "These settings are written to a Cox-managed overlay. Only fields set here override the project's and your own Oh My Pi configuration; everything else stays inherited.",
+          "These settings only affect Oh My Pi started by Cox. Unset options use your Oh My Pi configuration.",
         )}
         control={
           <Button
@@ -347,50 +387,55 @@ export function OmpSettingsSection({
         description={t(
           "Choose models for common, secondary and specialised work, or add your own roles.",
         )}
-        summary={summary(roleCount)}
+        summary={roleGroupSummary}
         attention={cycleRoles.size > 0}
         action={
           !readOnly ? (
             <Button
-              size="sm"
+              size="sm-touch"
               variant="outline"
-              disabled={disabled}
+              disabled={disabled || (managed && models.length === 0)}
               onClick={() => setRecommendationPreviewOpen(true)}
             >
               <WandSparklesIcon aria-hidden />
-              {t("Use OMP recommended models")}
+              {t("Configure with OMP recommendations")}
             </Button>
           ) : undefined
         }
       >
+        {managed && models.length === 0 ? (
+          <p
+            role="status"
+            className="rounded-lg bg-muted/35 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+          >
+            {t(
+              "No bound models are available. Bind a model service above to choose models or use recommendations.",
+            )}
+          </p>
+        ) : null}
         {managed ? (
-          <SettingsRow
-            title={t("Use OMP recommended models for unset roles")}
-            description={
-              <span className="grid gap-1">
-                <span>
-                  {t(
-                    "Roles such as code exploration switch to a recommended fast model, while roles such as code review switch to a recommended stronger model. Charges may change.",
-                  )}
-                </span>
-                <span>
-                  {t(
-                    "This adds or removes Cox's automatic recommendations for unset roles; it does not force the main model. Project .omp/config.yml settings still take precedence for inherited roles.",
-                  )}
-                </span>
-              </span>
-            }
-            control={
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-1 py-1">
+            <div className="grid min-w-0 gap-1">
+              <h4 className="text-sm font-medium text-foreground">
+                {t("Recommend models automatically")}
+              </h4>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {t(
+                  "Unset roles automatically use OMP-recommended models. Project .omp/config.yml still takes precedence. Charges may change.",
+                )}
+              </p>
+            </div>
+            <label className="flex size-11 items-start justify-end">
               <Switch
-                aria-label={t("Use OMP recommended models for unset roles")}
+                aria-label={t("Recommend models automatically")}
                 checked={draft.autoRoleModels !== false}
-                disabled={disabled}
+                disabled={disabled || models.length === 0}
                 onCheckedChange={(checked) =>
                   patchDraft({ autoRoleModels: checked ? undefined : false })
                 }
               />
-            }
-          />
+            </label>
+          </div>
         ) : (
           <p className="rounded-lg bg-muted/35 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
             {t("On independent instances, Oh My Pi picks these recommendations itself.")}
@@ -398,10 +443,29 @@ export function OmpSettingsSection({
         )}
         <OmpSubheading title={t("Common roles")} />
         <div className="@container">{COMMON_ROLES.map(renderRole)}</div>
-        <OmpSubheading title={t("Secondary roles")} />
-        <div className="@container">{SECONDARY_ROLES.map(renderRole)}</div>
-        <OmpSubheading title={t("Specialised roles")} />
-        <div className="@container">{SPECIALISED_ROLES.map(renderRole)}</div>
+        <Button
+          size="sm-touch"
+          variant="ghost-muted"
+          fill
+          align="between"
+          data-omp-more-roles={moreRolesOpen ? undefined : ""}
+          aria-expanded={moreRolesOpen}
+          disabled={specialisedAttention}
+          onClick={() => setShowMoreRoles(!moreRolesOpen)}
+        >
+          {moreRolesOpen
+            ? t("Hide secondary and specialised roles")
+            : t("Show secondary and specialised roles")}
+          <ChevronDownIcon className={moreRolesOpen ? "rotate-180" : undefined} aria-hidden />
+        </Button>
+        {moreRolesOpen ? (
+          <div className="space-y-4">
+            <OmpSubheading title={t("Secondary roles")} />
+            <div className="@container">{SECONDARY_ROLES.map(renderRole)}</div>
+            <OmpSubheading title={t("Specialised roles")} />
+            <div className="@container">{SPECIALISED_ROLES.map(renderRole)}</div>
+          </div>
+        ) : null}
         {customRoles.length > 0 ? (
           <>
             <OmpSubheading title={t("Custom roles")} />
@@ -451,8 +515,14 @@ export function OmpSettingsSection({
           recommendations={recommendations}
           roleTitle={roleTitle}
           onClose={() => setRecommendationPreviewOpen(false)}
-          onConfirm={(mode, roles) =>
-            updateDraft(applyOmpRoleRecommendations(draft, recommendations, { mode, roles }))
+          onConfirm={(mode, roles, manualSelections) =>
+            updateDraft(
+              applyOmpRoleRecommendations(draft, recommendations, {
+                mode,
+                roles,
+                manualSelections,
+              }),
+            )
           }
         />
       ) : null}
@@ -839,8 +909,12 @@ export function OmpSettingsSection({
           }
         />
       </OmpGroup>
+      <div aria-hidden className="h-36 sm:h-28" />
       {!readOnly || invalid ? (
-        <div className="sticky bottom-0 z-10 space-y-3 border-t border-border/60 bg-background px-3 py-3 sm:px-4">
+        <div
+          data-omp-save-bar
+          className="sticky bottom-0 z-10 space-y-3 border-t border-border/60 bg-background px-3 py-3 sm:px-4"
+        >
           {invalid ? (
             <p role="alert" className="text-xs text-destructive">
               {cycleRoles.size > 0
@@ -859,16 +933,15 @@ export function OmpSettingsSection({
                   ? t("Saving configuration…")
                   : saveStatus === "saved" && !dirty
                     ? t("Configuration saved")
-                    : dirty && changeCount > 0
-                      ? t(
-                          "Unapplied changes: {count} · service binding and Oh My Pi settings save together.",
-                          { count: changeCount },
-                        )
-                      : dirty
-                        ? t(
-                            "Unapplied changes · service binding and Oh My Pi settings save together.",
-                          )
-                        : t("Service binding and Oh My Pi settings save together.")}
+                    : dirty && changedRoleCount > 0
+                      ? changedRoleCount === 1
+                        ? t("Not saved · 1 role changed")
+                        : t("Not saved · {count} roles changed", { count: changedRoleCount })
+                      : dirty && changeCount > 0
+                        ? t("Not saved · {count} settings changed", { count: changeCount })
+                        : dirty
+                          ? t("Settings changed · not saved")
+                          : t("Service binding and Oh My Pi settings save together.")}
               </p>
               {saveStatus === "failed" ? (
                 <p role="alert" className="text-xs text-destructive">

@@ -5648,4 +5648,49 @@ export const zh = {
   "Without Cox's picks, these roles use Oh My Pi's own inheritance, which usually ends at the main model on bound instances.":
     "没有 Cox 推荐时，这些角色会沿用 Oh My Pi 自己的继承规则；绑定实例通常最终会使用主模型。",
   "No suitable model found; inherit Oh My Pi instead.": "没有找到合适的模型，由 Oh My Pi 决定",
+  "Current: automatic · {model}": "当前：自动 · {model}",
+  "Already using the recommended model automatically": "已在自动使用推荐模型",
+  "{count} roles will change": "将更改 {count} 个角色",
+  "Recommendations are already in use, so no changes are needed. You can also choose a model manually for any role above.":
+    "推荐模型已在使用，无需更改；也可以在上面为每个角色手动选择模型",
+  Customized: "自定义",
+  Following: "跟随",
+  "Oh My Pi decides": "由 OMP 决定",
+  Unsaved: "未保存",
+  "Automatic recommendations off": "自动推荐已关闭",
+  "Automatic recommendations on": "自动推荐已开启",
+  "Oh My Pi decides unset roles": "未设置的角色由 OMP 决定",
+  "Configure with OMP recommendations": "按 OMP 推荐一键配置",
+  "Recommend models automatically": "自动推荐模型",
+  "Only unset roles receive Cox recommendations. Project .omp/config.yml inheritance still takes precedence.":
+    "只为未设置的角色添加 Cox 推荐；项目 .omp/config.yml 的继承设置仍然优先。",
+  "Fast and stronger recommended models may change charges.":
+    "快速模型和更强的推荐模型可能改变费用。",
+  "No bound models are available. Bind a model service above to choose models or use recommendations.":
+    "暂无可用绑定模型。请先在上方绑定模型服务，再选择模型或使用推荐。",
+  "Show secondary and specialised roles": "显示次要和专项角色",
+  "Hide secondary and specialised roles": "收起次要和专项角色",
+  "Not saved · {count} roles changed": "未保存 · {count} 个角色已修改",
+  "Not saved · {count} settings changed": "未保存 · {count} 项设置已修改",
+  "Settings changed · not saved": "设置已修改 · 未保存",
+  "No official recommendations match this catalog. You can still choose models manually.":
+    "没有匹配的官方推荐，仍可手动选择模型。",
+  "All recommended models are already set explicitly. You can choose a different model for any role.":
+    "推荐模型均已明确设置，可在上方为任意角色更换模型。",
+  "1 role will change": "将更改 1 个角色",
+  "Not saved · 1 role changed": "未保存 · 1 个角色已修改",
+  "Let Oh My Pi decide": "由 Oh My Pi 决定",
+  "Reset to let Oh My Pi decide": "恢复为由 Oh My Pi 决定",
+  "Recommended: {model}": "推荐：{model}",
+  "No current models match the OMP recommendations. Choose a model below manually.":
+    "OMP 推荐里没有你现有的模型，可以在下面手动选择",
+  "Choose models for these roles from OMP's official recommendations, or pick each one manually.":
+    "按 Oh My Pi 官方推荐为这些角色挑选模型，也可以逐个手动选择。",
+  "These settings only affect Oh My Pi started by Cox. Unset options use your Oh My Pi configuration.":
+    "这里的设置只影响 Cox 启动的 Oh My Pi；没设置的项沿用 Oh My Pi 自己的配置。",
+  "Unset roles automatically use OMP-recommended models. Project .omp/config.yml still takes precedence. Charges may change.":
+    "没设置的角色自动使用 OMP 推荐的模型；项目里的 .omp/config.yml 仍然优先。可能改变费用。",
+  "Let Oh My Pi decide for unset roles": "未设置的角色由 Oh My Pi 决定",
+  Collapse: "收起",
+  Expand: "展开",
 } as const;

@@ -1,5 +1,5 @@
 import type { OmpCatalogModel } from "@t3tools/shared/ompRoles";
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, Undo2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
@@ -26,6 +26,15 @@ export interface OmpRoleModel {
   readonly serviceName?: string | undefined;
   readonly kind?: OmpCatalogModel["kind"] | undefined;
 }
+
+export type OmpRoleStatus = "custom" | "automatic" | "follow" | "inherit";
+
+const STATUS_CLASS_NAMES: Readonly<Record<OmpRoleStatus, string>> = {
+  custom: "border-border/70 bg-muted/40 text-muted-foreground",
+  automatic: "border-primary/20 bg-primary/6 text-primary",
+  follow: "border-info/20 bg-info/6 text-info",
+  inherit: "border-border/60 bg-muted/25 text-muted-foreground",
+};
 
 export const OMP_SELECT_CLASS_NAME =
   "min-h-11 w-full min-w-0 max-w-full truncate rounded-md border border-input bg-background px-2 text-sm text-foreground shadow-xs/5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 dark:bg-input/32 sm:min-h-9";
@@ -309,6 +318,9 @@ export function OmpRoleRow({
   roleNames,
   inheritedModel,
   automaticLabel,
+  status,
+  unsaved = false,
+  roleLabel,
   managed,
   readOnly,
   onSelectorChange,
@@ -327,6 +339,9 @@ export function OmpRoleRow({
   readonly roleNames: readonly string[];
   readonly inheritedModel?: string | undefined;
   readonly automaticLabel?: string | undefined;
+  readonly status?: OmpRoleStatus | undefined;
+  readonly unsaved?: boolean | undefined;
+  readonly roleLabel?: ((role: string) => string) | undefined;
   readonly managed: boolean;
   readonly readOnly: boolean;
   readonly onSelectorChange: (next: string) => void;
@@ -362,12 +377,30 @@ export function OmpRoleRow({
       !createsOmpRoleCycle(roleSelectors, tracksRoleCycles ? role : "", candidate),
   );
   const customized = Boolean(configured || selector || fallbacks !== undefined);
+  const modelName = (model: OmpRoleModel) => {
+    const name = model.recommendationName ?? model.name;
+    return model.serviceName
+      ? t("{model} ({service})", { model: name, service: model.serviceName })
+      : name;
+  };
+  const statusLabel = status
+    ? {
+        custom: t("Customized"),
+        automatic: t("Automatic"),
+        follow: t("Following"),
+        inherit: t("Let Oh My Pi decide"),
+      }[status]
+    : undefined;
   const triggerLabel = !parsed
     ? (automaticLabel ??
-      (inheritedModel ? t("Inherit ({model})", { model: inheritedModel }) : t("Inherit Oh My Pi")))
+      (inheritedModel
+        ? t("Inherit ({model})", { model: inheritedModel })
+        : t("Let Oh My Pi decide")))
     : reference
-      ? t("Follow @{role}", { role: reference })
-      : (selectedModel?.name ?? selectedTarget);
+      ? t("Follow {role}", { role: roleLabel?.(reference) ?? reference })
+      : selectedModel
+        ? modelName(selectedModel)
+        : selectedTarget;
   const chooseModel = (slug: string) => {
     const nextLevels = levelsForModel(modelForTarget(models, slug));
     onSelectorChange(formatOmpSelector(slug, nextLevels.includes(level) ? level : "", modelSlugs));
@@ -380,15 +413,47 @@ export function OmpRoleRow({
       className="grid min-w-0 gap-2 border-b border-border/50 py-3 last:border-b-0 @min-[36rem]:grid-cols-[minmax(0,1fr)_auto] @min-[36rem]:items-center @min-[36rem]:gap-4"
     >
       <div className="grid min-w-0 gap-0.5">
-        <span id={titleId} className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
-          {title}
-        </span>
+        <div className="flex min-w-0 items-start gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <span
+              id={titleId}
+              className="text-sm font-medium text-foreground [overflow-wrap:anywhere]"
+            >
+              {title}
+            </span>
+            {status && statusLabel ? (
+              <span
+                data-omp-status={status}
+                className={`rounded-full border px-1.5 py-0.5 text-[11px] leading-4 font-medium ${STATUS_CLASS_NAMES[status]}`}
+              >
+                {statusLabel}
+              </span>
+            ) : null}
+            {unsaved ? (
+              <span
+                data-omp-unsaved
+                className="rounded-full border border-warning/25 bg-warning-surface/60 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-warning-foreground"
+              >
+                {t("Unsaved")}
+              </span>
+            ) : null}
+          </div>
+          {customized && !readOnly ? (
+            <Button
+              size="sm-touch"
+              variant="ghost-muted"
+              aria-label={t("Reset to let Oh My Pi decide")}
+              onClick={onReset}
+            >
+              <Undo2Icon aria-hidden />
+              <span>{t("Reset")}</span>
+            </Button>
+          ) : null}
+        </div>
         {description ? <span className="text-xs text-muted-foreground">{description}</span> : null}
-        {parsed || !automaticLabel ? (
-          <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            {role} · {selector || t("inherit")}
-          </span>
-        ) : null}
+        <span className="font-mono text-[11px] text-muted-foreground/80 [overflow-wrap:anywhere]">
+          {role}
+        </span>
         {fallbacks !== undefined ? (
           <span className="text-xs text-muted-foreground">
             {fallbacks.length === 0
@@ -420,22 +485,12 @@ export function OmpRoleRow({
         ) : null}
       </div>
       <div className="flex min-w-0 items-center gap-1 @min-[36rem]:justify-end">
-        {customized && !readOnly ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-label={t("Reset {role}", { role })}
-            onClick={onReset}
-          >
-            {t("Reset")}
-          </Button>
-        ) : null}
         <Popover>
           <span className="flex min-w-0 flex-1 @min-[36rem]:w-72 @min-[36rem]:flex-none">
             <PopoverTrigger
               render={
                 <Button
-                  size={!parsed && automaticLabel ? "sm-multiline" : "sm"}
+                  size={!parsed && automaticLabel ? "touch" : "sm-touch"}
                   variant="ghost"
                   fill
                   align="between"
@@ -445,7 +500,7 @@ export function OmpRoleRow({
                   <span
                     className={
                       !parsed && automaticLabel
-                        ? "min-w-0 flex-1 text-left [overflow-wrap:anywhere]"
+                        ? "min-w-0 flex-1 whitespace-normal text-left [overflow-wrap:anywhere]"
                         : "min-w-0 truncate"
                     }
                   >
@@ -507,7 +562,7 @@ export function OmpRoleRow({
                   >
                     {models.map((model) => (
                       <option key={model.slug} value={model.slug}>
-                        {model.name}
+                        {modelName(model)}
                       </option>
                     ))}
                   </select>

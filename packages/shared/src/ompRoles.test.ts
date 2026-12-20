@@ -200,6 +200,47 @@ describe("recommendOmpRoleModel", () => {
     });
   });
 
+  it("matches a bound cox model by the final segment of a nested provider-qualified pattern", () => {
+    const catalog: ReadonlyArray<OmpCatalogModel> = [
+      { slug: "cox/gpt-6.1-terra", provider: "cox", modelId: "gpt-6.1-terra" },
+      { slug: "cox/gpt-6.2-sol", provider: "cox", modelId: "gpt-6.2-sol" },
+      { slug: "cox/kimi-k3.1-pro", provider: "cox", modelId: "kimi-k3.1-pro" },
+      { slug: "cox/gpt-6-luna", provider: "cox", modelId: "gpt-6-luna" },
+      { slug: "cox/gpt-6.3-astra", provider: "cox", modelId: "gpt-6.3-astra" },
+    ];
+    expect(recommendOmpRoleModel("slow", catalog)).toEqual({
+      role: "slow",
+      selector: "cox/gpt-6.3-astra",
+      matchedPattern: "stencil/openai/gpt-6.3-astra",
+    });
+    expect(recommendOmpRoleModel("smol", catalog)).toBeUndefined();
+  });
+
+  it("prefers a full-remainder match over a final-segment match on bound models", () => {
+    expect(
+      recommendOmpRoleModel("slow", [
+        { slug: "cox/cox-ms-tail", provider: "cox", modelId: "gpt-6.3-astra" },
+        { slug: "cox/cox-ms-full", provider: "cox", modelId: "openai/gpt-6.3-astra" },
+      ]),
+    ).toEqual({
+      role: "slow",
+      selector: "cox/cox-ms-full",
+      matchedPattern: "stencil/openai/gpt-6.3-astra",
+    });
+  });
+
+  it("does not apply the final-segment fallback to standalone models", () => {
+    expect(
+      recommendOmpRoleModel("slow", [
+        {
+          slug: "stencil/gpt-6.3-astra",
+          provider: "stencil",
+          modelId: "gpt-6.3-astra",
+        },
+      ]),
+    ).toBeUndefined();
+  });
+
   it("requires the provider to match on standalone models", () => {
     expect(
       recommendOmpRoleModel("image", [
