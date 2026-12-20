@@ -297,6 +297,7 @@ export const OrchestrationV2ThreadCapabilities = Schema.Struct({
   canReadThreadSnapshot: Schema.Boolean,
   canRollbackThread: Schema.Boolean,
   canUseOmoHistory: Schema.optional(Schema.Boolean),
+  supportsNativeSideQuestions: Schema.optional(Schema.Boolean),
   canForkThread: Schema.Boolean,
   canForkFromTurn: Schema.Boolean,
   canForkFromSubagentThread: Schema.Boolean,
@@ -368,6 +369,7 @@ export const OrchestrationV2SubagentCapabilities = Schema.Struct({
   canWaitForSubagents: Schema.Boolean,
   canCloseSubagents: Schema.Boolean,
   canForkSubagentThread: Schema.Boolean,
+  supportsNativeSubagentConsole: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2SubagentCapabilities = typeof OrchestrationV2SubagentCapabilities.Type;
 
@@ -379,6 +381,7 @@ export const OrchestrationV2ContextCapabilities = Schema.Struct({
   canConsumeHandoffSummaries: Schema.Boolean,
   supportsDeltaHandoff: Schema.Boolean,
   supportsFullThreadHandoff: Schema.Boolean,
+  supportsNativeHandoff: Schema.optional(Schema.Boolean),
   maxRecommendedHandoffChars: Schema.NullOr(PositiveInt),
 });
 export type OrchestrationV2ContextCapabilities = typeof OrchestrationV2ContextCapabilities.Type;
@@ -1809,6 +1812,9 @@ export const OrchestrationV2PlanStep = Schema.Struct({
 });
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
 
+export const PLAN_APPROVAL_QUESTION_KIND = "plan_approval" as const;
+export const PLAN_APPROVAL_APPROVE_VALUE = "plan-approval-approve";
+
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
   id: TrimmedNonEmptyString,
   header: TrimmedNonEmptyString,
@@ -1821,11 +1827,13 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
       preview: Schema.optional(Schema.String),
     }),
   ),
+  kind: Schema.optionalKey(Schema.Literal("plan_approval")),
   multiSelect: Schema.optional(Schema.Boolean),
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
+  initialSelections: Schema.optional(Schema.Array(Schema.String)),
   required: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;
@@ -4126,6 +4134,10 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   omoSubagentConsole: "orchestration.omoSubagentConsole",
+  nativeHandoff: "orchestration.nativeHandoff",
+  nativeSideQuestionAsk: "orchestration.nativeSideQuestionAsk",
+  nativeSideQuestionCancel: "orchestration.nativeSideQuestionCancel",
+  nativeSideQuestionHistory: "orchestration.nativeSideQuestionHistory",
   omoHistory: "orchestration.omoHistory",
   stopOmoBrowser: "orchestration.stopOmoBrowser",
   getTurnItem: "orchestration.getTurnItem",
@@ -4668,7 +4680,11 @@ export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<Orchest
 
 const OmoSubagentConsoleTarget = { threadId: ThreadId, subagentId: NodeId };
 export const OrchestrationV2OmoSubagentConsoleInput = Schema.Union([
-  Schema.Struct({ ...OmoSubagentConsoleTarget, action: Schema.Literal("inspect") }),
+  Schema.Struct({
+    ...OmoSubagentConsoleTarget,
+    action: Schema.Literal("inspect"),
+    transcriptFromByte: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
   Schema.Struct({
     ...OmoSubagentConsoleTarget,
     action: Schema.Literal("send"),
@@ -4699,12 +4715,106 @@ export const OrchestrationV2OmoSubagentConsoleResult = Schema.Struct({
   ),
   totalTokens: Schema.optional(Schema.Int),
   outputTokens: Schema.optional(Schema.Int),
+  transcriptNextByte: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type OrchestrationV2OmoSubagentConsoleResult =
   typeof OrchestrationV2OmoSubagentConsoleResult.Type;
 
 export class OrchestrationV2OmoSubagentConsoleError extends Schema.TaggedError<OrchestrationV2OmoSubagentConsoleError>()(
   "OrchestrationV2OmoSubagentConsoleError",
+  { message: Schema.String },
+) {}
+
+export const OrchestrationV2NativeHandoffInput = Schema.Struct({
+  threadId: ThreadId,
+  local: Schema.optional(Schema.Boolean),
+  customInstructions: Schema.optional(Schema.String.check(Schema.isMaxLength(32_000))),
+});
+export type OrchestrationV2NativeHandoffInput = typeof OrchestrationV2NativeHandoffInput.Type;
+
+export const OrchestrationV2NativeHandoffResult = Schema.Struct({
+  savedPath: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096))),
+});
+export type OrchestrationV2NativeHandoffResult = typeof OrchestrationV2NativeHandoffResult.Type;
+
+export class OrchestrationV2NativeHandoffError extends Schema.TaggedError<OrchestrationV2NativeHandoffError>()(
+  "OrchestrationV2NativeHandoffError",
+  { message: Schema.String },
+) {}
+
+export const OrchestrationV2NativeSideQuestionImage = Schema.Struct({
+  type: Schema.Literal("image"),
+  data: Schema.String,
+  mimeType: Schema.String,
+});
+export type OrchestrationV2NativeSideQuestionImage =
+  typeof OrchestrationV2NativeSideQuestionImage.Type;
+
+const NativeSideQuestionTurnFields = {
+  question: Schema.String,
+  images: Schema.optional(Schema.Array(OrchestrationV2NativeSideQuestionImage)),
+  answer: Schema.String,
+  status: Schema.Literals(["running", "complete", "cancelled", "error", "interrupted"]),
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+  error: Schema.optional(Schema.String),
+};
+export const OrchestrationV2NativeSideQuestionTurn = Schema.Struct(NativeSideQuestionTurnFields);
+export type OrchestrationV2NativeSideQuestionTurn =
+  typeof OrchestrationV2NativeSideQuestionTurn.Type;
+
+export const OrchestrationV2NativeSideQuestionRecord = Schema.Struct({
+  ...NativeSideQuestionTurnFields,
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  leafId: Schema.NullOr(Schema.String),
+  followUps: Schema.optional(Schema.Array(OrchestrationV2NativeSideQuestionTurn)),
+  inject: Schema.optional(Schema.String),
+});
+export type OrchestrationV2NativeSideQuestionRecord =
+  typeof OrchestrationV2NativeSideQuestionRecord.Type;
+
+export const OrchestrationV2NativeSideQuestionAskInput = Schema.Struct({
+  threadId: ThreadId,
+  question: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32_000)),
+  recordId: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
+  inject: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationV2NativeSideQuestionAskInput =
+  typeof OrchestrationV2NativeSideQuestionAskInput.Type;
+
+export const OrchestrationV2NativeSideQuestionAskResult = Schema.Struct({
+  record: OrchestrationV2NativeSideQuestionRecord,
+});
+export type OrchestrationV2NativeSideQuestionAskResult =
+  typeof OrchestrationV2NativeSideQuestionAskResult.Type;
+
+export const OrchestrationV2NativeSideQuestionCancelInput = Schema.Struct({
+  threadId: ThreadId,
+  recordId: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
+});
+export type OrchestrationV2NativeSideQuestionCancelInput =
+  typeof OrchestrationV2NativeSideQuestionCancelInput.Type;
+
+export const OrchestrationV2NativeSideQuestionCancelResult = Schema.Struct({
+  cancelled: Schema.Boolean,
+});
+export type OrchestrationV2NativeSideQuestionCancelResult =
+  typeof OrchestrationV2NativeSideQuestionCancelResult.Type;
+
+export const OrchestrationV2NativeSideQuestionHistoryInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2NativeSideQuestionHistoryInput =
+  typeof OrchestrationV2NativeSideQuestionHistoryInput.Type;
+
+export const OrchestrationV2NativeSideQuestionHistoryResult = Schema.Struct({
+  records: Schema.Array(OrchestrationV2NativeSideQuestionRecord),
+});
+export type OrchestrationV2NativeSideQuestionHistoryResult =
+  typeof OrchestrationV2NativeSideQuestionHistoryResult.Type;
+
+export class OrchestrationV2NativeSideQuestionError extends Schema.TaggedError<OrchestrationV2NativeSideQuestionError>()(
+  "OrchestrationV2NativeSideQuestionError",
   { message: Schema.String },
 ) {}
 
@@ -4972,6 +5082,22 @@ export const OrchestrationV2RpcSchemas = {
   omoSubagentConsole: {
     input: OrchestrationV2OmoSubagentConsoleInput,
     output: OrchestrationV2OmoSubagentConsoleResult,
+  },
+  nativeHandoff: {
+    input: OrchestrationV2NativeHandoffInput,
+    output: OrchestrationV2NativeHandoffResult,
+  },
+  nativeSideQuestionAsk: {
+    input: OrchestrationV2NativeSideQuestionAskInput,
+    output: OrchestrationV2NativeSideQuestionAskResult,
+  },
+  nativeSideQuestionCancel: {
+    input: OrchestrationV2NativeSideQuestionCancelInput,
+    output: OrchestrationV2NativeSideQuestionCancelResult,
+  },
+  nativeSideQuestionHistory: {
+    input: OrchestrationV2NativeSideQuestionHistoryInput,
+    output: OrchestrationV2NativeSideQuestionHistoryResult,
   },
   stopOmoBrowser: {
     input: OrchestrationV2StopOmoBrowserInput,

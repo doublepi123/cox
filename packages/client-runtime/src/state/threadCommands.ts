@@ -382,6 +382,22 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:omo-subagent-console",
       tag: ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole,
     }),
+    nativeHandoff: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:native-handoff",
+      tag: ORCHESTRATION_V2_WS_METHODS.nativeHandoff,
+    }),
+    nativeSideQuestionAsk: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:native-side-question-ask",
+      tag: ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionAsk,
+    }),
+    nativeSideQuestionCancel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:native-side-question-cancel",
+      tag: ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionCancel,
+    }),
+    nativeSideQuestionHistory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:native-side-question-history",
+      tag: ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionHistory,
+    }),
     stopOmoBrowser: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:stop-omo-browser",
       tag: ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser,

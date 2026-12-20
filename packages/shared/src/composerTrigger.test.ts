@@ -233,9 +233,11 @@ describe("serializeComposerFileLink", () => {
   it("keeps the first line's indentation of a fragment on the lines after /side", () => {
     expect(parseSideChatCommand('/side\n    if ready:\n        print("go")\n')).toEqual({
       prompt: '    if ready:\n        print("go")',
+      command: "side",
     });
     expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
       prompt: "  retries: 3\n  timeout: 30",
+      command: "btw",
     });
   });
 });

@@ -209,6 +209,35 @@ describe("buildThreadActionMenuItems", () => {
       readOnly.filter((item) => item.id.startsWith("omo-history")).map((item) => item.disabled),
     ).toEqual([true, true]);
   });
+
+  it("offers native handoff export only when the provider capability allows it", () => {
+    expect(buildThreadActionMenuItems(baseState).some((item) => item.id === "native-handoff")).toBe(
+      false,
+    );
+    const english = buildThreadActionMenuItems({ ...baseState, canNativeHandoff: true });
+    expect(
+      english.find((item) => item.id === "native-handoff")?.children?.map((item) => item.label),
+    ).toEqual([
+      "Save a brief file only (requires Oh My Pi 19.8.6 or newer)",
+      "Generate handoff with the model (compacts this conversation)",
+    ]);
+    const items = buildThreadActionMenuItems({ ...baseState, canNativeHandoff: true }, "zh");
+    expect(items.find((item) => item.id === "native-handoff")).toMatchObject({
+      label: "导出 Oh My Pi 交接",
+      children: [
+        { id: "native-handoff:local", label: "仅保存交接文件（需要 Oh My Pi 19.8.6 或更高版本）" },
+        { id: "native-handoff:model", label: "用模型生成交接（会压缩当前对话上下文）" },
+      ],
+    });
+    const readOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canNativeHandoff: true,
+    });
+    const item = readOnly.find((candidate) => candidate.id === "native-handoff");
+    expect(item?.disabled).toBe(true);
+    expect(item?.children?.map((child) => child.disabled)).toEqual([true, true]);
+  });
 });
 
 describe("draft menu localization", () => {

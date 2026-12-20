@@ -3,6 +3,10 @@ import * as NodeCrypto from "node:crypto";
 
 import type {
   OrchestrationV2HistoricalMessage,
+  OrchestrationV2NativeHandoffResult,
+  OrchestrationV2NativeSideQuestionAskResult,
+  OrchestrationV2NativeSideQuestionCancelResult,
+  OrchestrationV2NativeSideQuestionHistoryResult,
   OrchestrationV2OmoHistoryAction,
   OrchestrationV2OmoHistoryResult,
   OrchestrationV2OmoSubagentConsoleResult,
@@ -917,7 +921,26 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly requestedAt: NonNullable<OrchestrationV2Subagent["startedAt"]>;
     readonly action: "inspect" | "send" | "redispatch";
     readonly message?: string;
+    readonly transcriptFromByte?: number;
   }) => Effect.Effect<OrchestrationV2OmoSubagentConsoleResult, ProviderAdapterV2Error>;
+  readonly nativeHandoff?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly local?: boolean;
+    readonly customInstructions?: string;
+  }) => Effect.Effect<OrchestrationV2NativeHandoffResult, ProviderAdapterV2Error>;
+  readonly nativeSideQuestionAsk?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly question: string;
+    readonly recordId?: string;
+    readonly inject?: boolean;
+  }) => Effect.Effect<OrchestrationV2NativeSideQuestionAskResult, ProviderAdapterV2Error>;
+  readonly nativeSideQuestionCancel?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly recordId?: string;
+  }) => Effect.Effect<OrchestrationV2NativeSideQuestionCancelResult, ProviderAdapterV2Error>;
+  readonly nativeSideQuestionHistory?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+  }) => Effect.Effect<OrchestrationV2NativeSideQuestionHistoryResult, ProviderAdapterV2Error>;
   readonly omoHistory?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly action: OrchestrationV2OmoHistoryAction;

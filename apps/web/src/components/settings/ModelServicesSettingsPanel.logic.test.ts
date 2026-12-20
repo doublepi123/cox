@@ -20,6 +20,12 @@ const service = Schema.decodeSync(ModelServiceConfig)({
   protocols: ["openai-chat"],
   models: [{ id: "remove" }, { id: "keep" }],
 });
+const collisionService = Schema.decodeSync(ModelServiceConfig)({
+  name: "Collision",
+  baseUrl: "https://models.test/v1",
+  protocols: ["openai-chat"],
+  models: [{ id: "x" }, { id: "x:max" }],
+});
 const instance = (binding: Partial<ModelServiceBinding> = {}): ProviderInstanceConfig => ({
   driver: ProviderDriverKind.make("codex"),
   displayName: "Work Agent",
@@ -249,6 +255,131 @@ describe("model removal binding updates", () => {
         categoryFallbacks: {},
         automaticMemory: true,
       },
+    });
+  });
+
+  it("clears OMP role models, fallbacks, agent models and preset roles that pointed at removed models", () => {
+    const config = {
+      roleModels: { default: "cox/remove:high", smol: "cox/keep", custom: "@smol" },
+      roleFallbacks: {
+        default: ["cox/remove", "cox/keep:high"],
+        smol: ["cox/remove"],
+        other: [],
+      },
+      agentModels: { oracle: "cox/remove", scout: "cox/keep" },
+      modelPresets: {
+        fast: {
+          modelRoles: { default: "cox/remove", smol: "cox/keep" },
+          defaultThinkingLevel: "high",
+        },
+        cleared: { modelRoles: { default: "cox/remove" } },
+      },
+      compactionEnabled: false,
+    };
+    const omp = {
+      [instanceId]: { ...instance(), driver: ProviderDriverKind.make("omp"), config },
+    };
+    expect(
+      modelRemovalChanges(serviceId, service, remove, omp).providerInstances?.[instanceId]?.config,
+    ).toEqual({
+      roleModels: { smol: "cox/keep", custom: "@smol" },
+      roleFallbacks: { default: ["cox/keep:high"], other: [] },
+      agentModels: { scout: "cox/keep" },
+      modelPresets: {
+        fast: {
+          modelRoles: { smol: "cox/keep" },
+          defaultThinkingLevel: "high",
+        },
+        cleared: { modelRoles: {} },
+      },
+      compactionEnabled: false,
+    });
+  });
+
+  it("removes deleted fallback-chain keys and dangling custom role references", () => {
+    const config = {
+      roleModels: {
+        default: "@removedRole",
+        custom: "cox/remove",
+        keep: "@custom",
+        smol: "cox/keep",
+      },
+      roleFallbacks: {
+        "cox/remove:high": ["cox/keep"],
+        "cox/remove": ["cox/keep"],
+        default: ["@custom", "cox/keep"],
+        keep: ["@custom"],
+        other: [],
+      },
+      agentModels: { oracle: "@custom", scout: "cox/keep" },
+      modelPresets: {
+        fast: { modelRoles: { default: "@custom", plan: "cox/keep" } },
+        clear: { modelRoles: { default: "cox/remove" } },
+      },
+      compactionEnabled: false,
+    };
+    const omp = {
+      [instanceId]: { ...instance(), driver: ProviderDriverKind.make("omp"), config },
+    };
+    expect(
+      modelRemovalChanges(serviceId, service, remove, omp).providerInstances?.[instanceId]?.config,
+    ).toEqual({
+      roleModels: { smol: "cox/keep" },
+      roleFallbacks: { default: ["cox/keep"], other: [] },
+      agentModels: { scout: "cox/keep" },
+      modelPresets: {
+        fast: { modelRoles: { plan: "cox/keep" } },
+        clear: { modelRoles: {} },
+      },
+      compactionEnabled: false,
+    });
+  });
+
+  it("prefers the complete pre-deletion catalog when model slugs collide with thinking suffixes", () => {
+    const collisionServiceId = ModelServiceId.make("collision");
+    const collisionInstanceId = ProviderInstanceId.make("collision-work");
+    const config = {
+      roleModels: { default: "cox/x:max", smol: "cox/x:high", plan: "cox/x" },
+      roleFallbacks: {
+        default: ["cox/x:max", "cox/x:high", "cox/x"],
+        "cox/x:max": ["cox/x:max"],
+      },
+      agentModels: { scout: "cox/x:max", oracle: "cox/x:high" },
+      modelPresets: {
+        fast: { modelRoles: { default: "cox/x:max", smol: "cox/x:high" } },
+      },
+    };
+    const instances = {
+      [collisionInstanceId]: {
+        driver: ProviderDriverKind.make("omp"),
+        displayName: "Collision Agent",
+        modelService: { serviceId: collisionServiceId, modelIds: [] },
+        config,
+      },
+    };
+    const services = { [collisionServiceId]: collisionService };
+    expect(
+      modelRemovalChanges(collisionServiceId, collisionService, new Set(["x"]), instances, services)
+        .providerInstances?.[collisionInstanceId]?.config,
+    ).toEqual({
+      roleModels: { default: "cox/x:max" },
+      roleFallbacks: { default: ["cox/x:max"], "cox/x:max": ["cox/x:max"] },
+      agentModels: { scout: "cox/x:max" },
+      modelPresets: { fast: { modelRoles: { default: "cox/x:max" } } },
+    });
+    expect(
+      modelRemovalChanges(
+        collisionServiceId,
+        collisionService,
+        new Set(["x:max"]),
+        instances,
+        services,
+      ).providerInstances?.[collisionInstanceId]?.config,
+    ).toEqual({
+      roleModels: { smol: "cox/x:high", plan: "cox/x" },
+      roleFallbacks: { default: ["cox/x:high", "cox/x"] },
+      agentModels: { oracle: "cox/x:high" },
+      modelPresets: { fast: { modelRoles: { smol: "cox/x:high" } } },
     });
   });
 

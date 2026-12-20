@@ -72,6 +72,12 @@ import { omoTodoSnapshot } from "../../../provider-omo/src/server/todo.ts";
 import { OmoLifecycle, omoTaskEvent } from "../../../provider-omo/src/server/runtime.ts";
 import { omoDagEvent } from "../../../provider-omo/src/server/dag.ts";
 import { applyOmoRuntimePolicy } from "../../../provider-omo/src/server/permissions.ts";
+import { applyOmpSelectionOptions } from "../../../provider-omp/src/server/fastMode.ts";
+import {
+  OMP_NATIVE_STATUS_PREFIX,
+  readOmpNativeStatus,
+} from "../../../provider-omp/src/server/nativeStatus.ts";
+import { applyOmpRuntimePolicy, ompPlanRuntime } from "../../../provider-omp/src/server/plan.ts";
 import { OmpSubagents } from "../../../provider-omp/src/server/subagents.ts";
 
 const layerTest = Layer.mergeAll(
@@ -165,6 +171,22 @@ const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
   cwd: null,
 });
 
+const ompRuntime: NonNullable<PiAdapterV2Options["runtime"]> = {
+  driver: ProviderDriverKind.make("omp"),
+  label: "Oh My Pi",
+  connect: makePiRpcConnection,
+  materializeExtension: materializePiT3McpExtension,
+  buildLaunch: buildPiRpcLaunch,
+  applyRuntimePolicy: applyOmpRuntimePolicy,
+  plan: ompPlanRuntime,
+  applySelectionOptions: applyOmpSelectionOptions,
+  syntheticSessionApprovalCache: false,
+  nativeStatus: {
+    keyPrefix: OMP_NATIVE_STATUS_PREFIX,
+    read: readOmpNativeStatus,
+  },
+};
+
 const modelSelection = (model: string): ModelSelection => ({
   instanceId: PI_INSTANCE_ID,
   model,
@@ -189,7 +211,7 @@ interface FakePi {
   readonly failNextState: () => void;
   readonly failNextThinking: () => void;
   readonly deferNextLifecycle: (
-    type: "switch_session" | "new_session" | "fork" | "prompt" | "abort",
+    type: "switch_session" | "new_session" | "fork" | "prompt" | "abort" | "extension_request",
   ) => void;
   readonly deferNextModelSelection: () => void;
   readonly queueModels: (models: ReadonlyArray<unknown>) => void;
@@ -214,6 +236,17 @@ interface FakePi {
       | "unknown_command",
   ) => void;
   readonly closeStdout: Effect.Effect<void>;
+  readonly setPlanMode: (enabled: boolean) => void;
+  readonly setFastModeState: (state: {
+    readonly enabled?: boolean;
+    readonly supported?: boolean;
+  }) => void;
+  readonly setFastModeRefusal: (message: string | undefined) => void;
+  readonly setNativeStatus: (state: {
+    readonly extendedContextEnabled?: boolean;
+    readonly advisorEnabled?: boolean;
+    readonly advisors?: ReadonlyArray<unknown>;
+  }) => void;
   readonly lastSpawn: () => {
     readonly args: ReadonlyArray<string>;
     readonly env: NonNullable<ChildProcess.CommandOptions["env"]>;
@@ -281,6 +314,14 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   let todoSnapshot: unknown;
   let nativeSubagents: unknown;
   let permissionPreset = "ask";
+  let planModeEnabled = false;
+  let fastModeEnabled = false;
+  let fastModeActive = false;
+  let fastModeSupported = true;
+  let fastModeRefusal: string | undefined;
+  let extendedContextEnabled = false;
+  let advisorEnabled = false;
+  let advisors: ReadonlyArray<unknown> = [];
 
   const emit = (record: PiRpcRecord, chunkBytes?: number) =>
     Effect.gen(function* () {
@@ -327,9 +368,28 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
             permissionPresetSource: "client",
             permissionPresetStatus: "applied",
             effectivePermissionPreset: permissionPreset,
+            planModeEnabled,
+            fastModeEnabled,
+            fastModeActive,
+            fastModeSupported,
+            extendedContextEnabled,
+            advisorEnabled,
+            advisors,
             ...stateQueue.shift(),
           },
         };
+      case "set_fast_mode": {
+        if (fastModeRefusal !== undefined || (record["enabled"] === true && !fastModeSupported)) {
+          return {
+            ...base,
+            success: false,
+            error: fastModeRefusal ?? "Fast mode is unavailable for the current model.",
+          };
+        }
+        fastModeEnabled = record["enabled"] === true;
+        fastModeActive = fastModeEnabled;
+        return { ...base, data: { enabled: fastModeEnabled, active: fastModeActive } };
+      }
       case "set_model":
         thinkingLevel = "low";
         currentModel = `${String(record["provider"])}/${String(record["modelId"])}`;
@@ -352,6 +412,10 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         thinkingLevel = String(record["level"]);
         return base;
       case "prompt":
+        if (record["message"] === "/plan on" || record["message"] === "/plan off") {
+          planModeEnabled = record["message"] === "/plan on";
+          return { ...base, data: { agentInvoked: false } };
+        }
         if (String(record["message"]).startsWith(serviceTierCommand)) {
           serviceTier = String(record["message"]).slice(serviceTierCommand.length).trim() || null;
           return promptDisposition ? { ...base, data: { disposition: "handled" } } : base;
@@ -570,6 +634,25 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
       clearQueue = result;
     },
     closeStdout: Queue.end(stdout),
+    setPlanMode: (enabled) => {
+      planModeEnabled = enabled;
+    },
+    setFastModeState: (state) => {
+      if (state.enabled !== undefined) {
+        fastModeEnabled = state.enabled;
+        fastModeActive = state.enabled;
+      }
+      if (state.supported !== undefined) fastModeSupported = state.supported;
+    },
+    setFastModeRefusal: (message) => {
+      fastModeRefusal = message;
+    },
+    setNativeStatus: (state) => {
+      if (state.extendedContextEnabled !== undefined)
+        extendedContextEnabled = state.extendedContextEnabled;
+      if (state.advisorEnabled !== undefined) advisorEnabled = state.advisorEnabled;
+      if (state.advisors !== undefined) advisors = state.advisors;
+    },
     lastSpawn: () => lastSpawn,
   } satisfies FakePi;
 });
@@ -878,6 +961,814 @@ describe("PiAdapterV2", () => {
       ).pipe(Effect.flip);
       assert.include(turnError.cause, { detail: "Pi does not support dedicated Plan mode" });
       assert.isFalse(fake.allRequests().some((request) => request["type"] === "prompt"));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects Plan mode for OMO and unsupported OMP runtimes", () =>
+    Effect.gen(function* () {
+      const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...runtimePolicy,
+        interactionMode: "plan",
+      });
+      const omoFake = yield* makeFakePi;
+      const omoAdapter = yield* makeAdapter(omoFake, "", undefined, undefined, {
+        driver: ProviderDriverKind.make("omo"),
+        label: "OMO",
+        connect: makePiRpcConnection,
+        materializeExtension: materializePiT3McpExtension,
+        buildLaunch: buildPiRpcLaunch,
+        applyRuntimePolicy: applyOmoRuntimePolicy,
+      });
+      const omoError = yield* omoAdapter
+        .openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: planPolicy,
+        })
+        .pipe(Effect.flip);
+      assert.match(omoError.message, /does not support dedicated Plan mode/);
+      assert.isEmpty(omoFake.allRequests());
+
+      const ompFake = yield* makeFakePi;
+      const ompAdapter = yield* makeAdapter(ompFake, "", undefined, undefined, {
+        ...ompRuntime,
+        plan: { ...ompPlanRuntime, supported: () => Effect.succeed(false) },
+      });
+      const ompError = yield* ompAdapter
+        .openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: planPolicy,
+        })
+        .pipe(Effect.flip);
+      assert.match(ompError.message, /does not support dedicated Plan mode/);
+      assert.isFalse(ompFake.allRequests().some((request) => request["type"] === "prompt"));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("toggles OMP plan mode, emits draft plans, and completes approved plans", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const sessionFile = path.join(dir, "session.jsonl");
+      yield* fs.writeFileString(sessionFile, "{}\n");
+      fake.reloadExtensions(sessionFile);
+      const planDir = path.join(dir, "session", "local");
+      yield* fs.makeDirectory(planDir, { recursive: true });
+      const planFile = path.join(planDir, "PLAN.md");
+      yield* fs.writeFileString(planFile, "# Ship it\n\nDo the thing");
+      const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...runtimePolicy,
+        interactionMode: "plan",
+      });
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: planPolicy,
+      });
+      const planOnRequests = () =>
+        fake.allRequests().filter((request) => request["message"] === "/plan on").length;
+      assert.equal(planOnRequests(), 1);
+      const takePromptMessage = (message: string) =>
+        Effect.gen(function* () {
+          while (true) {
+            const request = yield* fake.takeRequest("prompt");
+            if (request["message"] === message) return request;
+          }
+        });
+      yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Plan it",
+        undefined,
+        1,
+        THREAD_ID,
+        false,
+        planPolicy,
+      );
+      yield* takePromptMessage("Plan it");
+      assert.equal(planOnRequests(), 1);
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "plan-1",
+        method: "select",
+        approval: true,
+        title: 'Approve plan "Ship it" and start implementation?\n\n# Ship it',
+        options: ["Approve and execute", "Refine plan"],
+        planFilePath: planFile,
+      });
+      const plan = yield* takeEvent(
+        (event) => event.type === "plan.updated" && event.plan.kind === "proposed_plan",
+      );
+      assert.isTrue(plan.type === "plan.updated" && plan.plan.kind === "proposed_plan");
+      if (plan.type !== "plan.updated" || plan.plan.kind !== "proposed_plan") return;
+      assert.equal(plan.plan.status, "draft");
+      assert.equal(plan.plan.markdown, "# Ship it\n\nDo the thing");
+      const planItem = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "proposed_plan" &&
+          event.turnItem.planId === plan.plan.id,
+      );
+      assert.isTrue(
+        planItem.type === "turn_item.updated" && planItem.turnItem.type === "proposed_plan",
+      );
+      const pending = yield* takeEvent(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+      if (pending.type !== "runtime_request.updated") return;
+      const approvalQuestion = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+      );
+      assert.isTrue(
+        approvalQuestion.type === "turn_item.updated" &&
+          approvalQuestion.turnItem.type === "user_input_request",
+      );
+      if (
+        approvalQuestion.type !== "turn_item.updated" ||
+        approvalQuestion.turnItem.type !== "user_input_request"
+      )
+        return;
+      assert.equal(approvalQuestion.turnItem.questions[0]?.kind, "plan_approval");
+      assert.deepEqual(
+        approvalQuestion.turnItem.questions[0]?.options.map((option) => [
+          option.label,
+          option.value,
+        ]),
+        [
+          ["Approve and execute", "plan-approval-approve"],
+          ["Refine plan", "Refine plan"],
+        ],
+      );
+      yield* runtime.respondToRuntimeRequest({
+        requestId: pending.runtimeRequest.id,
+        answers: { "plan-1": "plan-approval-approve" },
+      });
+      const uiResponse = yield* fake.takeRequest("extension_ui_response");
+      assert.equal(uiResponse["value"], "Approve and execute");
+      const completed = yield* takeEvent(
+        (event) =>
+          event.type === "plan.updated" &&
+          event.plan.kind === "proposed_plan" &&
+          event.plan.status === "completed",
+      );
+      assert.isTrue(completed.type === "plan.updated");
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+
+      fake.setPlanMode(false);
+      yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "After approval",
+        undefined,
+        2,
+        THREAD_ID,
+        false,
+        planPolicy,
+      );
+      yield* takePromptMessage("After approval");
+      assert.equal(planOnRequests(), 2);
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+
+      yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Back to build",
+        undefined,
+        3,
+        THREAD_ID,
+        false,
+        runtimePolicy,
+      );
+      yield* takePromptMessage("Back to build");
+      const planOffRequests = () =>
+        fake.allRequests().filter((request) => request["message"] === "/plan off").length;
+      assert.equal(planOffRequests(), 1);
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+
+      yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Plan again",
+        undefined,
+        4,
+        THREAD_ID,
+        false,
+        planPolicy,
+      );
+      yield* takePromptMessage("Plan again");
+      assert.equal(planOnRequests(), 3);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("fails a Plan turn when OMP is busy with plan mode off", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      fake.setStreaming(true);
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...runtimePolicy,
+        interactionMode: "plan",
+      });
+      const turnError = yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Plan while busy",
+        undefined,
+        1,
+        THREAD_ID,
+        false,
+        planPolicy,
+      ).pipe(Effect.flip);
+      assert.include(turnError.cause, {
+        detail:
+          "Oh My Pi is busy, so Cox could not verify or switch its plan mode. Wait for the current work to finish and try again.",
+      });
+      assert.isFalse(fake.allRequests().some((request) => request["type"] === "prompt"));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "falls back for escaped plans, refines, supersedes, and ignores cancelled responses",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(
+          fake,
+          "default",
+          THREAD_ID,
+          SESSION_ID,
+          undefined,
+          undefined,
+          ompRuntime,
+        );
+        const thread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, thread, "default", [], "Plan it");
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "plan-a",
+          method: "select",
+          approval: true,
+          title: 'Approve plan "First" and start implementation?\n\n# First preview',
+          options: ["Approve and execute", "Refine plan"],
+          planFilePath: "/outside/PLAN.md",
+        });
+        const first = yield* takeEvent(
+          (event) => event.type === "plan.updated" && event.plan.kind === "proposed_plan",
+        );
+        assert.isTrue(first.type === "plan.updated" && first.plan.kind === "proposed_plan");
+        if (first.type !== "plan.updated" || first.plan.kind !== "proposed_plan") return;
+        assert.equal(first.plan.markdown, "# First preview");
+        assert.equal(first.plan.status, "draft");
+        const firstPending = yield* takeEvent(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        );
+        if (firstPending.type !== "runtime_request.updated") return;
+        yield* runtime.respondToRuntimeRequest({
+          requestId: firstPending.runtimeRequest.id,
+          answers: { "plan-a": "Refine plan" },
+        });
+        const firstResponse = yield* fake.takeRequest("extension_ui_response");
+        assert.equal(firstResponse["value"], "Refine plan");
+
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "plan-b",
+          method: "select",
+          approval: true,
+          title: 'Approve plan "Second" and start implementation?\n\n# Second preview',
+          options: ["Approve and execute", "Refine plan"],
+          planFilePath: "/outside/PLAN.md",
+        });
+        const superseded = yield* takeEvent(
+          (event) =>
+            event.type === "plan.updated" &&
+            event.plan.kind === "proposed_plan" &&
+            event.plan.status === "superseded",
+        );
+        assert.isTrue(
+          superseded.type === "plan.updated" && superseded.plan.kind === "proposed_plan",
+        );
+        if (superseded.type !== "plan.updated" || superseded.plan.kind !== "proposed_plan") return;
+        assert.equal(superseded.plan.id, first.plan.id);
+        const second = yield* takeEvent(
+          (event) =>
+            event.type === "plan.updated" &&
+            event.plan.kind === "proposed_plan" &&
+            event.plan.status === "draft",
+        );
+        assert.isTrue(second.type === "plan.updated" && second.plan.kind === "proposed_plan");
+        if (second.type !== "plan.updated" || second.plan.kind !== "proposed_plan") return;
+        assert.equal(second.plan.markdown, "# Second preview");
+        const secondPending = yield* takeEvent(
+          (event) =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "pending" &&
+            event.runtimeRequest.nativeRequestRef?.nativeId === "plan-b",
+        );
+        if (secondPending.type !== "runtime_request.updated") return;
+        const responseCount = () =>
+          fake.allRequests().filter((request) => request["type"] === "extension_ui_response")
+            .length;
+        const before = responseCount();
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "cancel",
+          targetId: "plan-b",
+        });
+        yield* takeEvent(
+          (event) =>
+            event.type === "plan.updated" &&
+            event.plan.kind === "proposed_plan" &&
+            event.plan.status === "superseded" &&
+            event.plan.id === second.plan.id,
+        );
+        const cancelled = yield* takeEvent(
+          (event) =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.id === secondPending.runtimeRequest.id &&
+            event.runtimeRequest.status === "cancelled",
+        );
+        assert.isTrue(cancelled.type === "runtime_request.updated");
+        yield* runtime.respondToRuntimeRequest({
+          requestId: secondPending.runtimeRequest.id,
+          answers: { "plan-b": "Refine plan" },
+        });
+        assert.equal(responseCount(), before);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("forwards custom plan refine text as a follow-up after Refine plan", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, thread, "default", [], "Plan it");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "plan-custom",
+        method: "select",
+        approval: true,
+        title: 'Approve plan "Custom" and start implementation?\n\n# Custom',
+        options: ["Approve and execute", "Refine plan"],
+        planFilePath: "/outside/PLAN.md",
+      });
+      const pending = yield* takeEvent(
+        (event) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.status === "pending" &&
+          event.runtimeRequest.nativeRequestRef?.nativeId === "plan-custom",
+      );
+      if (pending.type !== "runtime_request.updated") return;
+      yield* runtime.respondToRuntimeRequest({
+        requestId: pending.runtimeRequest.id,
+        answers: { "plan-custom": "Make it shorter" },
+      });
+      const response = yield* fake.takeRequest("extension_ui_response");
+      assert.equal(response["value"], "Refine plan");
+      const followUp = yield* fake.takeRequest("follow_up");
+      assert.equal(followUp["message"], "Make it shorter");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("surfaces OMP native session status and clears it when all off", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...runtimePolicy,
+        interactionMode: "plan",
+      });
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: planPolicy,
+      });
+      assert.deepEqual(
+        runtime.providerSession.extensionStatuses?.map((status) => [status.key, status.text]),
+        [["omp-native:plan", "Plan mode"]],
+      );
+      const fastSelection: ModelSelection = {
+        ...modelSelection("default"),
+        options: [{ id: "fastMode", value: true }],
+      };
+      yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Status turn",
+        fastSelection,
+        1,
+        THREAD_ID,
+        false,
+        planPolicy,
+      );
+      assert.deepEqual(
+        runtime.providerSession.extensionStatuses?.map((status) => [status.key, status.text]),
+        [
+          ["omp-native:plan", "Plan mode"],
+          ["omp-native:fast", "Fast active"],
+        ],
+      );
+      fake.setNativeStatus({
+        extendedContextEnabled: true,
+        advisorEnabled: true,
+        advisors: [
+          { name: "reviewer", status: "error", model: { provider: "openai", id: "gpt-5" } },
+        ],
+      });
+      yield* fake.emit({ type: "agent_settled" });
+      const enriched = yield* takeEvent(
+        (event) =>
+          event.type === "provider_session.updated" &&
+          (event.providerSession.extensionStatuses?.length ?? 0) >= 4,
+      );
+      assert.isTrue(enriched.type === "provider_session.updated");
+      assert.deepEqual(
+        runtime.providerSession.extensionStatuses?.map((status) => [status.key, status.text]),
+        [
+          ["omp-native:plan", "Plan mode"],
+          ["omp-native:fast", "Fast active"],
+          ["omp-native:long-context", "Long context"],
+          ["omp-native:advisor:openai%2Fgpt-5:error", "Advisor: openai/gpt-5 (error)"],
+        ],
+      );
+      yield* takeEvent((event) => event.type === "turn.terminal");
+      fake.setPlanMode(false);
+      fake.setFastModeState({ enabled: false });
+      fake.setNativeStatus({
+        extendedContextEnabled: false,
+        advisorEnabled: false,
+        advisors: [],
+      });
+      yield* fake.emit({ type: "agent_settled" });
+      const cleared = yield* takeEvent(
+        (event) =>
+          event.type === "provider_session.updated" &&
+          (event.providerSession.extensionStatuses?.length ?? 0) === 0,
+      );
+      assert.isTrue(cleared.type === "provider_session.updated");
+      assert.deepEqual(runtime.providerSession.extensionStatuses, []);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("applies OMP Fast mode once per turn and keeps refusals non-fatal", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const noticed = yield* Deferred.make<void>();
+      const runtimeWithPromptGate: NonNullable<PiAdapterV2Options["runtime"]> = {
+        ...ompRuntime,
+        connect: (options) =>
+          Effect.gen(function* () {
+            const connection = yield* makePiRpcConnection(options);
+            return {
+              ...connection,
+              send: (record) =>
+                record.type === "prompt" && record.message === "Refused fast"
+                  ? Deferred.await(noticed).pipe(Effect.andThen(connection.send(record)))
+                  : connection.send(record),
+            };
+          }),
+      };
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        runtimeWithPromptGate,
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const fastSelection: ModelSelection = {
+        ...modelSelection("default"),
+        options: [{ id: "fastMode", value: true }],
+      };
+      const fastRequests = () =>
+        fake.allRequests().filter((request) => request["type"] === "set_fast_mode");
+      const takePromptMessage = (message: string) =>
+        Effect.gen(function* () {
+          while (true) {
+            const request = yield* fake.takeRequest("prompt");
+            if (request["message"] === message) return request;
+          }
+        });
+      yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Fast turn",
+        fastSelection,
+        1,
+        THREAD_ID,
+        false,
+        runtimePolicy,
+      );
+      yield* takePromptMessage("Fast turn");
+      assert.lengthOf(fastRequests(), 1);
+      assert.equal(fastRequests()[0]?.enabled, true);
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+
+      yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Already fast",
+        fastSelection,
+        2,
+        THREAD_ID,
+        false,
+        runtimePolicy,
+      );
+      yield* takePromptMessage("Already fast");
+      assert.lengthOf(fastRequests(), 1);
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+
+      fake.setFastModeState({ enabled: false, supported: true });
+      fake.setFastModeRefusal("Fast mode is unavailable for the current model.");
+      const refusedTurn = yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Refused fast",
+        fastSelection,
+        3,
+        THREAD_ID,
+        false,
+        runtimePolicy,
+      ).pipe(Effect.forkScoped);
+      const notice = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "system_notice" &&
+          event.turnItem.message.includes("Fast mode"),
+      );
+      assert.isTrue(
+        notice.type === "turn_item.updated" &&
+          notice.turnItem.type === "system_notice" &&
+          notice.turnItem.level === "warning",
+      );
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some((request) => request["type"] === "prompt" && request["message"] === "Refused fast"),
+      );
+      yield* Deferred.succeed(noticed, undefined);
+      yield* Fiber.join(refusedTurn);
+      yield* takePromptMessage("Refused fast");
+      assert.lengthOf(fastRequests(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("fails an explicit Fast mode OFF before sending the prompt", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      fake.setFastModeState({ enabled: true, supported: true });
+      fake.setFastModeRefusal("Fast mode cannot be disabled.");
+      const fastOffSelection: ModelSelection = {
+        ...modelSelection("default"),
+        options: [{ id: "fastMode", value: false }],
+      };
+      const turnError = yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Fast off",
+        fastOffSelection,
+        1,
+        THREAD_ID,
+        false,
+        runtimePolicy,
+      ).pipe(Effect.flip);
+      assert.include(turnError.cause, { detail: "Fast mode cannot be disabled." });
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some((request) => request["type"] === "prompt" && request["message"] === "Fast off"),
+      );
+      assert.lengthOf(
+        fake.allRequests().filter((request) => request["type"] === "set_fast_mode"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("links approval requests only to projected tool calls", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, thread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "tool-parent",
+        toolName: "bash",
+        args: { command: "ls" },
+      });
+      const toolItem = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "command_execution" &&
+          event.turnItem.nativeItemRef?.nativeId === "tool-parent",
+      );
+      assert.isTrue(toolItem.type === "turn_item.updated");
+      if (toolItem.type !== "turn_item.updated") return;
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "approval-linked",
+        method: "confirm",
+        title: "Allow bash?",
+        approval: true,
+        toolCallId: "tool-parent",
+      });
+      const linked = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "approval_request" &&
+          event.turnItem.requestId !== undefined &&
+          event.turnItem.nativeItemRef?.nativeId === "approval-linked",
+      );
+      assert.isTrue(linked.type === "turn_item.updated");
+      if (linked.type !== "turn_item.updated") return;
+      assert.equal(linked.turnItem.parentItemId, toolItem.turnItem.id);
+
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "approval-nested",
+        method: "confirm",
+        title: "Allow bash?",
+        approval: true,
+        toolCallId: "tool-not-projected",
+        parentToolCallId: "tool-parent",
+      });
+      const nested = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "approval_request" &&
+          event.turnItem.nativeItemRef?.nativeId === "approval-nested",
+      );
+      assert.isTrue(nested.type === "turn_item.updated");
+      if (nested.type !== "turn_item.updated") return;
+      assert.equal(nested.turnItem.parentItemId, toolItem.turnItem.id);
+
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "approval-unlinked",
+        method: "confirm",
+        title: "Allow bash?",
+        approval: true,
+        toolCallId: "tool-not-started",
+      });
+      const unlinked = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "approval_request" &&
+          event.turnItem.nativeItemRef?.nativeId === "approval-unlinked",
+      );
+      assert.isTrue(unlinked.type === "turn_item.updated");
+      if (unlinked.type !== "turn_item.updated") return;
+      assert.isNull(unlinked.turnItem.parentItemId);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("does not cache synthetic session approvals for OMP", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      for (const id of ["omp-approval-1", "omp-approval-2"]) {
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id,
+          method: "confirm",
+          title: "Allow bash?",
+          approval: true,
+        });
+        const pending = yield* takeEvent(
+          (event) =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "pending" &&
+            event.runtimeRequest.nativeRequestRef?.nativeId === id,
+        );
+        if (pending.type !== "runtime_request.updated") return;
+        yield* runtime.respondToRuntimeRequest({
+          requestId: pending.runtimeRequest.id,
+          decision: "acceptForSession",
+        });
+        const response = yield* fake.takeRequest("extension_ui_response");
+        assert.equal(response["id"], id);
+        assert.equal(response["confirmed"], true);
+      }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -7322,6 +8213,113 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("carries OMP question defaults and custom-answer rules through answers", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "omp-form-1",
+        method: "question",
+        waitForAnswer: true,
+        questions: [
+          {
+            id: "choice",
+            header: "Choice",
+            question: "Pick one",
+            multiSelect: false,
+            allowCustomAnswer: false,
+            initialSelections: ["B"],
+            required: false,
+            options: [{ label: "A" }, { label: "B" }],
+          },
+          {
+            id: "notes",
+            header: "Notes",
+            question: "Notes",
+            multiSelect: false,
+            allowCustomAnswer: true,
+            initialAnswer: "keep",
+            options: [],
+          },
+          {
+            id: "multi",
+            header: "Many",
+            question: "Pick many",
+            multiSelect: true,
+            allowCustomAnswer: true,
+            initialSelections: ["A"],
+            options: [{ label: "A" }, { label: "B" }],
+          },
+        ],
+      });
+      const event = yield* takeEvent(
+        (value) =>
+          value.type === "turn_item.updated" && value.turnItem.type === "user_input_request",
+      );
+      if (event.type !== "turn_item.updated" || event.turnItem.type !== "user_input_request")
+        return assert.fail("expected question input");
+      const questions = decodeUserInputQuestions(event.turnItem.questions);
+      assert.deepEqual(
+        questions.map((question) => ({
+          id: question.id,
+          allowCustomAnswer: question.allowCustomAnswer,
+          initialAnswer: question.initialAnswer,
+          initialSelections: question.initialSelections,
+          required: question.required,
+          multiSelect: question.multiSelect,
+        })),
+        [
+          {
+            id: "choice",
+            allowCustomAnswer: false,
+            initialAnswer: undefined,
+            initialSelections: ["B"],
+            required: false,
+            multiSelect: undefined,
+          },
+          {
+            id: "notes",
+            allowCustomAnswer: true,
+            initialAnswer: "keep",
+            initialSelections: undefined,
+            required: undefined,
+            multiSelect: undefined,
+          },
+          {
+            id: "multi",
+            allowCustomAnswer: true,
+            initialAnswer: undefined,
+            initialSelections: ["A"],
+            required: undefined,
+            multiSelect: true,
+          },
+        ],
+      );
+      yield* runtime.respondToRuntimeRequest({
+        requestId: event.turnItem.requestId,
+        answers: { choice: "B", notes: "", multi: ["A", "custom"] },
+      });
+      const response = yield* fake.takeRequest("extension_ui_response");
+      assert.deepEqual(response, {
+        type: "extension_ui_response",
+        id: "omp-form-1",
+        answers: {
+          choice: { selected: ["B"] },
+          notes: { selected: [], text: "" },
+          multi: { selected: ["A"], text: "custom" },
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("keeps nonblocking OMO questions answerable after turn settlement", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -9114,6 +10112,130 @@ describe("PiAdapterV2", () => {
       yield* fake.takeRequest("get_state");
       const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
       assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects a turn start during a model handoff and allows it after", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        {
+          ...ompRuntime,
+          nativeHandoff: { requestName: "cox.omp.handoff" },
+        },
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      fake.deferNextLifecycle("extension_request");
+      const nativeHandoff = runtime.nativeHandoff;
+      assert.isDefined(nativeHandoff);
+      const pending = yield* nativeHandoff({ providerThread }).pipe(Effect.forkScoped);
+      const handoffRequest = yield* fake.takeRequest("extension_request");
+      const rejected = yield* startTurn(
+        runtime,
+        providerThread,
+        "default",
+        [],
+        "During handoff",
+      ).pipe(Effect.flip);
+      assert.include(rejected.cause, {
+        detail: "Oh My Pi is generating a handoff; try again when it finishes.",
+      });
+      yield* fake.emit({
+        type: "response",
+        id: handoffRequest["id"],
+        command: "extension_request",
+        success: true,
+        data: { savedPath: "/tmp/handoff.json" },
+      });
+      assert.deepEqual(yield* Fiber.join(pending), { savedPath: "/tmp/handoff.json" });
+      yield* startTurn(runtime, providerThread, "default", [], "After handoff");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.equal(prompt["message"], "After handoff");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects a model handoff while a turn is active", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        {
+          ...ompRuntime,
+          nativeHandoff: { requestName: "cox.omp.handoff" },
+        },
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread, "default", [], "Run a turn");
+      const nativeHandoff = runtime.nativeHandoff;
+      assert.isDefined(nativeHandoff);
+      const error = yield* nativeHandoff({ providerThread }).pipe(Effect.flip);
+      assert.match(error.message, /Cannot generate a handoff while a turn is active/);
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some(
+            (request) =>
+              request["type"] === "extension_request" && request["name"] === "cox.omp.handoff",
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("allows a turn start while a local handoff is in flight", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        {
+          ...ompRuntime,
+          nativeHandoff: { requestName: "cox.omp.handoff" },
+        },
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      fake.deferNextLifecycle("extension_request");
+      const nativeHandoff = runtime.nativeHandoff;
+      assert.isDefined(nativeHandoff);
+      const pending = yield* nativeHandoff({ providerThread, local: true }).pipe(Effect.forkScoped);
+      const handoffRequest = yield* fake.takeRequest("extension_request");
+      yield* startTurn(runtime, providerThread, "default", [], "Turn during local handoff");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.equal(prompt["message"], "Turn during local handoff");
+      yield* fake.emit({
+        type: "response",
+        id: handoffRequest["id"],
+        command: "extension_request",
+        success: true,
+        data: { savedPath: "/tmp/local-handoff.json" },
+      });
+      assert.deepEqual(yield* Fiber.join(pending), { savedPath: "/tmp/local-handoff.json" });
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });

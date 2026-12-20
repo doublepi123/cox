@@ -24,6 +24,7 @@ import { create } from "zustand";
 import { useRef, useState, type RefObject, type SetStateAction } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { switchComposerToDefaultAfterPlanApproval } from "../../planApprovalComposerMode";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { previewAnnotationContextRecord } from "../../lib/composerContextRecords";
 import { getUploadedAttachments, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
@@ -392,6 +393,14 @@ export function usePendingThreadRequests(input: {
         error instanceof Error ? error.message : "Failed to submit user input.",
       );
     }
+    if (result._tag === "Success") {
+      switchComposerToDefaultAfterPlanApproval({
+        environmentId,
+        threadId: activeThreadId,
+        questions: pendingInput.questions,
+        answers: providerAnswers,
+      });
+    }
     userInputResponsesInFlight.current.delete(responseKey);
     setRespondingUserInputRequestIds((existing) => existing.filter((id) => id !== requestId));
     return result;
@@ -433,7 +442,17 @@ export function usePendingThreadRequests(input: {
     if (!activePendingUserInput) {
       return false;
     }
-    const displacedAnswer = activePendingAnswerDrafts[questionId]?.customAnswer;
+    const question =
+      (activePendingProgress?.activeQuestion?.id === questionId
+        ? activePendingProgress.activeQuestion
+        : undefined) ?? activePendingUserInput.questions.find((entry) => entry.id === questionId);
+    if (!question) {
+      return false;
+    }
+    const keepsCustomAnswer = question.multiSelect === true;
+    const displacedAnswer = keepsCustomAnswer
+      ? undefined
+      : activePendingAnswerDrafts[questionId]?.customAnswer;
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
@@ -447,7 +466,7 @@ export function usePendingThreadRequests(input: {
       : null;
     // The answer can be attachments alone, so they leave the question with or without text.
     const attachmentIds =
-      activeThreadId && questionTarget
+      activeThreadId && questionTarget && !keepsCustomAnswer
         ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
             environmentId,
             threadId: activeThreadId,
@@ -487,29 +506,21 @@ export function usePendingThreadRequests(input: {
         );
       }
     }
-    setPendingUserInputAnswersByRequestId((existing) => {
-      const question =
-        (activePendingProgress?.activeQuestion?.id === questionId
-          ? activePendingProgress.activeQuestion
-          : undefined) ?? activePendingUserInput.questions.find((entry) => entry.id === questionId);
-      if (!question) {
-        return existing;
-      }
-
-      return {
-        ...existing,
-        [activePendingRequestKey]: {
-          ...existing[activePendingRequestKey],
-          [questionId]: togglePendingUserInputOptionSelection(
-            question,
-            existing[activePendingRequestKey]?.[questionId],
-            optionValue,
-          ),
-        },
-      };
-    });
-    promptRef.current = "";
-    composerRef.current?.resetCursorState({ cursor: 0 });
+    setPendingUserInputAnswersByRequestId((existing) => ({
+      ...existing,
+      [activePendingRequestKey]: {
+        ...existing[activePendingRequestKey],
+        [questionId]: togglePendingUserInputOptionSelection(
+          question,
+          existing[activePendingRequestKey]?.[questionId],
+          optionValue,
+        ),
+      },
+    }));
+    if (!keepsCustomAnswer) {
+      promptRef.current = "";
+      composerRef.current?.resetCursorState({ cursor: 0 });
+    }
     return true;
   };
   const onSelectActivePendingUserInputOptionStable = useStableCallback(

@@ -2209,6 +2209,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       if (applied) {
         setComposerHighlightedItemId(null);
+        if ((item.command.subcommands?.length ?? 0) === 0) setComposerTrigger(null);
       }
       return;
     }

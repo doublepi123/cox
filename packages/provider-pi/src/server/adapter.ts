@@ -14,7 +14,12 @@ import {
   ProviderDriverKind,
   type ChatAttachment,
   type ModelSelection,
+  PLAN_APPROVAL_APPROVE_VALUE,
+  PLAN_APPROVAL_QUESTION_KIND,
   type OrchestrationV2ExecutionNode,
+  OrchestrationV2NativeSideQuestionAskResult,
+  OrchestrationV2NativeSideQuestionCancelResult,
+  OrchestrationV2NativeSideQuestionHistoryResult,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2OmoHistoryResult,
@@ -35,6 +40,7 @@ import {
   OrchestrationV2OmoBrowserState,
   type OrchestrationV2Subagent,
   OrchestrationV2OmoSubagentConsoleResult,
+  OrchestrationV2NativeHandoffResult,
   OrchestrationV2SubagentWorkflow,
   PlanId,
   type TurnTokenUsage,
@@ -161,6 +167,16 @@ const decodeOmoBrowserState = Schema.decodeUnknownOption(OrchestrationV2OmoBrows
 const decodeOmoSubagentConsoleResult = Schema.decodeUnknownEffect(
   OrchestrationV2OmoSubagentConsoleResult,
 );
+const decodeNativeHandoffResult = Schema.decodeUnknownEffect(OrchestrationV2NativeHandoffResult);
+const decodeNativeSideQuestionAskResult = Schema.decodeUnknownEffect(
+  OrchestrationV2NativeSideQuestionAskResult,
+);
+const decodeNativeSideQuestionCancelResult = Schema.decodeUnknownEffect(
+  OrchestrationV2NativeSideQuestionCancelResult,
+);
+const decodeNativeSideQuestionHistoryResult = Schema.decodeUnknownEffect(
+  OrchestrationV2NativeSideQuestionHistoryResult,
+);
 
 export const PiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },
@@ -264,6 +280,40 @@ export interface PiTodoSnapshot {
   readonly steps: ReadonlyArray<OrchestrationV2PlanStep>;
 }
 
+export interface PiSelectionNotice {
+  readonly message: string;
+  readonly level?: "info" | "warning" | "error";
+}
+
+export interface PiPlanApproval {
+  readonly title: string;
+  readonly markdown: string;
+}
+
+export interface PiRuntimeStatusEntry {
+  readonly key: string;
+  readonly text: string;
+}
+
+export interface PiAdapterV2RuntimePlan {
+  readonly supported: (
+    connection: PiRpcConnection,
+  ) => Effect.Effect<boolean, PiRpcError | PiRpcTimeoutError>;
+  readonly approval: (
+    event: PiRpcRecord,
+    input: {
+      readonly cwd: string | null;
+      readonly sessionFile: string | undefined;
+    },
+  ) => Effect.Effect<PiPlanApproval | undefined, PiRpcError | PiRpcTimeoutError>;
+  readonly approveLabel: string;
+  readonly refineLabel: string;
+  readonly followUp?: (
+    connection: PiRpcConnection,
+    message: string,
+  ) => Effect.Effect<void, PiRpcError | PiRpcTimeoutError>;
+}
+
 export interface PiAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly settings: PiSettings;
@@ -288,13 +338,36 @@ export interface PiAdapterV2Options {
       readonly requestName: string;
       readonly consoleRequestName?: string;
     };
+    readonly nativeHandoff?: {
+      readonly requestName: string;
+    };
+    readonly nativeSideQuestions?: {
+      readonly requestName: string;
+      readonly eventName?: string;
+    };
     readonly modelTimingEventName?: string;
     readonly browserStateEventName?: string;
     readonly stopBrowserRequestName?: string;
     readonly applyRuntimePolicy?: (
       connection: PiRpcConnection,
       policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      context?: { readonly continuation?: boolean },
     ) => Effect.Effect<void, PiRpcError | PiRpcTimeoutError>;
+    readonly plan?: PiAdapterV2RuntimePlan;
+    readonly syntheticSessionApprovalCache?: boolean;
+    readonly nativeStatus?: {
+      readonly keyPrefix: string;
+      readonly read: (
+        connection: PiRpcConnection,
+      ) => Effect.Effect<ReadonlyArray<PiRuntimeStatusEntry>, PiRpcError | PiRpcTimeoutError>;
+    };
+    readonly applySelectionOptions?: (
+      connection: PiRpcConnection,
+      input: { readonly modelSelection: ModelSelection; readonly cwd: string | null },
+    ) => Effect.Effect<
+      ReadonlyArray<PiSelectionNotice> | undefined,
+      PiRpcError | PiRpcTimeoutError
+    >;
     readonly todo?: {
       readonly requestName: string;
       readonly eventName: string;
@@ -570,6 +643,17 @@ interface PiTurnTreeRefs {
   readonly retainedNativeTurnIds: ReadonlyArray<string> | undefined;
 }
 
+interface PiPlanState {
+  readonly planId: PlanId;
+  readonly nativeItemId: string;
+  readonly threadId: OrchestrationV2ExecutionNode["threadId"];
+  readonly runId: OrchestrationV2ExecutionNode["runId"];
+  readonly markdown: string;
+  readonly title: string;
+  readonly startedAt: DateTime.Utc;
+  status: "draft" | "completed" | "superseded";
+}
+
 interface PendingPiPrompt {
   readonly nativeRequestId: string;
   readonly method: "select" | "confirm" | "input" | "editor" | "question";
@@ -578,6 +662,7 @@ interface PendingPiPrompt {
   readonly questionId: string;
   readonly approvalKey: string;
   readonly nativeSessionApproval: boolean;
+  readonly plan?: PiPlanState;
   expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -614,6 +699,7 @@ interface PiThreadState {
   todoPublishedSignature?: string;
   todoGenerations?: Set<string>;
   restoredTodoSignature?: string;
+  plan?: PiPlanState;
   nativeSubagents?: Map<
     string,
     {
@@ -648,7 +734,22 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { continuationRequests } = options;
+  const providerLabel = options.runtime?.label ?? "Pi";
   const historyEnabled = options.runtime?.capabilities?.threads.canUseOmoHistory === true;
+  const baseCapabilities = options.runtime?.capabilities ?? PiProviderCapabilitiesV2;
+  const capabilities: OrchestrationV2ProviderCapabilities = {
+    ...baseCapabilities,
+    subagents: {
+      ...baseCapabilities.subagents,
+      ...(options.runtime?.nativeSubagents?.consoleRequestName === undefined
+        ? {}
+        : { supportsNativeSubagentConsole: true }),
+    },
+    context: {
+      ...baseCapabilities.context,
+      ...(options.runtime?.nativeHandoff === undefined ? {} : { supportsNativeHandoff: true }),
+    },
+  };
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -661,7 +762,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     instanceId: options.instanceId,
     driver: PI_PROVIDER,
     getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
-      return Effect.succeed(options.runtime?.capabilities ?? PiProviderCapabilitiesV2);
+      return Effect.succeed(capabilities);
     }),
     planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -669,7 +770,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     openSession: Effect.fn("PiAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
     ) {
-      if (input.runtimePolicy.interactionMode === "plan")
+      if (input.runtimePolicy.interactionMode === "plan" && options.runtime?.plan === undefined)
         return yield* protocolError("Pi does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
@@ -781,6 +882,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
       let started = yield* startConnection();
       let connection = started.connection;
+      if (input.runtimePolicy.interactionMode === "plan" && options.runtime?.plan !== undefined) {
+        const supported = yield* options.runtime.plan
+          .supported(connection)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (!supported) {
+          yield* Scope.close(started.scope, Exit.void);
+          return yield* protocolError(`${providerLabel} does not support dedicated Plan mode`);
+        }
+      }
       const now = yield* DateTime.now;
       let sessionEntity: OrchestrationV2ProviderSession = {
         id: input.providerSessionId,
@@ -789,7 +899,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         status: "ready",
         cwd,
         model: input.modelSelection.model,
-        capabilities: options.runtime?.capabilities ?? PiProviderCapabilitiesV2,
+        capabilities,
         extensionStatuses: [],
         extensionWidgets: [],
         createdAt: now,
@@ -802,6 +912,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       >();
       const pendingPrompts = new Map<string, PendingPiPrompt>();
       const sessionApprovals = new Set<string>();
+      const syntheticSessionApprovalCache =
+        options.runtime?.syntheticSessionApprovalCache !== false;
+      const finishedPromptRequests = new Set<string>();
+      const rememberFinishedPrompt = (requestId: string) => {
+        finishedPromptRequests.add(requestId);
+        if (finishedPromptRequests.size > 512) {
+          const first = finishedPromptRequests.values().next().value;
+          if (first !== undefined) finishedPromptRequests.delete(first);
+        }
+      };
       // Settled async runs' coordinator turns, by provider turn, until Pi's completion wake is
       // dispatched; releasing them earlier lets a finished delegate's process close first.
       const piAsyncRuns = new Map<string, ActivePiTurn>();
@@ -833,6 +953,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       let threadState: PiThreadState | null = null;
       let registrationAttempted = false;
       let registrationInProgress = false;
+      let turnStarting = false;
+      let modelHandoffInFlight = false;
       let historyInProgress: symbol | null = null;
       let lastNativeThreadId: string | null = null;
       let stopRequested = false;
@@ -854,6 +976,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
           closed = true;
+          turnStarting = false;
+          modelHandoffInFlight = false;
           sessionEntity = { ...sessionEntity, extensionStatuses: [] };
           pendingWake = null;
           if (extensionStatusReset !== null)
@@ -1049,6 +1173,42 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         yield* updateProviderSession(sessionEntity.status);
       });
 
+      const refreshNativeStatus = Effect.fnUntraced(function* () {
+        const nativeStatus = options.runtime?.nativeStatus;
+        if (nativeStatus === undefined) return;
+        if (
+          closed ||
+          stopRequested ||
+          runtimeRetired ||
+          unsolicitedActivityDetected ||
+          sessionEntity.status === "stopped" ||
+          extensionStatusReset !== null
+        )
+          return;
+        const reported = yield* nativeStatus
+          .read(connection)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (reported === undefined) return;
+        const managed = reported.flatMap((entry) => {
+          const key = entry.key.trim().slice(0, MAX_EXTENSION_STATUS_KEY_LENGTH);
+          const text = entry.text.trim().slice(0, MAX_EXTENSION_STATUS_TEXT_LENGTH);
+          return key.length > 0 && text.length > 0 ? [{ key, text }] : [];
+        });
+        const current = sessionEntity.extensionStatuses ?? [];
+        const kept = current.filter((status) => !status.key.startsWith(nativeStatus.keyPrefix));
+        const merged = [...kept, ...managed].slice(0, MAX_EXTENSION_STATUSES);
+        if (
+          current.length === merged.length &&
+          current.every(
+            (status, index) =>
+              status.key === merged[index]?.key && status.text === merged[index]?.text,
+          )
+        )
+          return;
+        sessionEntity = { ...sessionEntity, extensionStatuses: merged };
+        yield* updateProviderSession(sessionEntity.status);
+      });
+
       const clearExtensionWidgets = Effect.fn("PiAdapter.clearExtensionWidgets")(function* () {
         if ((sessionEntity.extensionWidgets?.length ?? 0) === 0) return;
         sessionEntity = { ...sessionEntity, extensionWidgets: [] };
@@ -1167,6 +1327,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
           readonly action: "inspect" | "send" | "redispatch" | "stop";
           readonly message?: string;
+          readonly transcriptFromByte?: number;
         }) {
           const name = options.runtime?.nativeSubagents?.consoleRequestName;
           const state = threadState;
@@ -1198,6 +1359,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     ? undefined
                     : DateTime.toEpochMillis(control.requestedAt),
                 message: control.message,
+                ...(control.transcriptFromByte === undefined
+                  ? {}
+                  : { transcriptFromByte: control.transcriptFromByte }),
               },
             },
             10_000,
@@ -1206,7 +1370,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               protocolError(
                 cause._tag === "PiRpcError" && cause.detail !== undefined
                   ? cause.detail
-                  : "OmO did not confirm the subagent action. Check its details before trying again.",
+                  : `${providerLabel} did not confirm the subagent action. Check its details before trying again.`,
               ),
             ),
           );
@@ -1214,8 +1378,129 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         (effect) => sessionEventPermit.withPermits(1)(effect),
       );
 
-      const applyRuntimePolicy = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
-        options.runtime?.applyRuntimePolicy?.(connection, policy) ?? Effect.void;
+      const nativeHandoff = Effect.fn("PiAdapter.nativeHandoff")(function* (control: {
+        readonly providerThread: OrchestrationV2ProviderThread;
+        readonly local?: boolean;
+        readonly customInstructions?: string;
+      }) {
+        const name = options.runtime?.nativeHandoff?.requestName;
+        const state = threadState;
+        const inputThread = control.providerThread;
+        const nativeThreadId = inputThread.nativeThreadRef?.nativeId;
+        if (
+          name === undefined ||
+          state === null ||
+          nativeThreadId == null ||
+          state.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+          state.providerThread.id !== inputThread.id ||
+          state.providerThread.appThreadId !== inputThread.appThreadId ||
+          state.providerThread.providerInstanceId !== inputThread.providerInstanceId
+        ) {
+          return yield* protocolError("This provider session does not own the requested handoff.");
+        }
+        const handoffRequest = () =>
+          request(
+            {
+              type: "extension_request",
+              name,
+              data: {
+                nativeThreadId,
+                ...(control.local === undefined ? {} : { local: control.local }),
+                ...(control.customInstructions === undefined
+                  ? {}
+                  : { customInstructions: control.customInstructions }),
+              },
+            },
+            110_000,
+          ).pipe(
+            Effect.mapError((cause) =>
+              protocolError(
+                cause._tag === "PiRpcError" && cause.detail !== undefined
+                  ? cause.detail
+                  : `${providerLabel} did not complete the handoff.`,
+              ),
+            ),
+          );
+        if (control.local === true) return yield* handoffRequest();
+        return yield* Effect.acquireUseRelease(
+          Effect.suspend(() => {
+            const current = threadState;
+            if (modelHandoffInFlight)
+              return Effect.fail(
+                protocolError(
+                  `${providerLabel} is already generating a handoff; try again when it finishes.`,
+                ),
+              );
+            if (turnStarting || current === null || current.activeTurn !== null)
+              return Effect.fail(
+                protocolError("Cannot generate a handoff while a turn is active."),
+              );
+            modelHandoffInFlight = true;
+            return Effect.succeed(true);
+          }),
+          () => handoffRequest(),
+          () =>
+            Effect.sync(() => {
+              modelHandoffInFlight = false;
+            }),
+        );
+      });
+
+      const nativeSideQuestion = Effect.fn("PiAdapter.nativeSideQuestion")(
+        function* (control: {
+          readonly providerThread: OrchestrationV2ProviderThread;
+          readonly action: "ask" | "cancel" | "history";
+          readonly question?: string;
+          readonly recordId?: string;
+          readonly inject?: boolean;
+        }) {
+          const name = options.runtime?.nativeSideQuestions?.requestName;
+          const state = threadState;
+          const inputThread = control.providerThread;
+          const nativeThreadId = inputThread.nativeThreadRef?.nativeId;
+          if (
+            name === undefined ||
+            state === null ||
+            nativeThreadId == null ||
+            state.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+            state.providerThread.id !== inputThread.id ||
+            state.providerThread.appThreadId !== inputThread.appThreadId ||
+            state.providerThread.providerInstanceId !== inputThread.providerInstanceId
+          ) {
+            return yield* protocolError(
+              "This provider session does not own the requested side question.",
+            );
+          }
+          return yield* request(
+            {
+              type: "extension_request",
+              name,
+              data: {
+                nativeThreadId,
+                action: control.action,
+                ...(control.question === undefined ? {} : { question: control.question }),
+                ...(control.recordId === undefined ? {} : { recordId: control.recordId }),
+                ...(control.inject === undefined ? {} : { inject: control.inject }),
+              },
+            },
+            30_000,
+          ).pipe(
+            Effect.mapError((cause) =>
+              protocolError(
+                cause._tag === "PiRpcError" && cause.detail !== undefined
+                  ? cause.detail
+                  : `${providerLabel} did not answer the side question request.`,
+              ),
+            ),
+          );
+        },
+        (effect) => sessionEventPermit.withPermits(1)(effect),
+      );
+
+      const applyRuntimePolicy = (
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+        context?: { readonly continuation?: boolean },
+      ) => options.runtime?.applyRuntimePolicy?.(connection, policy, context) ?? Effect.void;
 
       const nonNegativeInteger = (input: unknown, key: string): number | undefined => {
         const value = recordNumber(input, key);
@@ -1498,6 +1783,63 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             completedAt,
           },
         });
+
+      const planNodeId = (plan: PiPlanState) =>
+        idAllocator.derive.nodeFromProviderItem({
+          driver: PI_PROVIDER,
+          nativeItemId: plan.nativeItemId,
+        });
+
+      const emitPlanUpdate = (plan: PiPlanState, status: PiPlanState["status"]) =>
+        emit({
+          type: "plan.updated",
+          driver: PI_PROVIDER,
+          plan: {
+            id: plan.planId,
+            threadId: plan.threadId,
+            runId: plan.runId,
+            nodeId: planNodeId(plan),
+            kind: "proposed_plan",
+            status,
+            markdown: plan.markdown,
+          },
+        });
+
+      const setPlanStatus = Effect.fnUntraced(function* (
+        plan: PiPlanState,
+        status: "completed" | "superseded",
+      ) {
+        if (plan.status === status || plan.status !== "draft") return;
+        plan.status = status;
+        yield* emitPlanUpdate(plan, status);
+      });
+
+      const emitProposedPlan = Effect.fnUntraced(function* (turn: ActivePiTurn, plan: PiPlanState) {
+        const base = baseItemFields(turn, plan.nativeItemId, plan.startedAt, plan.startedAt);
+        yield* emitItemNode(
+          turn,
+          plan.nativeItemId,
+          "plan",
+          "completed",
+          plan.startedAt,
+          plan.startedAt,
+        );
+        yield* emitPlanUpdate(plan, plan.status);
+        yield* emit({
+          type: "turn_item.updated",
+          driver: PI_PROVIDER,
+          turnItem: {
+            ...base,
+            status: "completed",
+            completedAt: plan.startedAt,
+            title: null,
+            type: "proposed_plan",
+            planId: plan.planId,
+            markdown: plan.markdown,
+            streaming: false,
+          },
+        });
+      });
 
       const emitTodoList = Effect.fnUntraced(function* (
         state: PiThreadState,
@@ -2314,6 +2656,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         pending: PendingPiPrompt,
         resolvedAt: DateTime.Utc,
       ) {
+        rememberFinishedPrompt(String(pending.runtimeRequest.id));
         if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
         yield* connection
           .send({
@@ -2322,6 +2665,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             cancelled: true,
           })
           .pipe(Effect.ignore);
+        if (pending.plan !== undefined) yield* setPlanStatus(pending.plan, "superseded");
         pending.runtimeRequest = {
           ...pending.runtimeRequest,
           status: "cancelled",
@@ -2472,6 +2816,47 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const method = recordString(event, "method");
         const nativeRequestId = recordString(event, "id");
         if (method === undefined) return;
+        if (method === "cancel") {
+          const targetId = recordString(event, "targetId");
+          if (targetId === undefined) return;
+          const pending = Array.from(pendingPrompts.values()).find(
+            (candidate) => candidate.nativeRequestId === targetId,
+          );
+          if (pending === undefined) return;
+          const requestId = String(pending.runtimeRequest.id);
+          pendingPrompts.delete(requestId);
+          rememberFinishedPrompt(requestId);
+          if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
+          const resolvedAt = yield* DateTime.now;
+          if (pending.plan !== undefined) yield* setPlanStatus(pending.plan, "superseded");
+          pending.runtimeRequest = {
+            ...pending.runtimeRequest,
+            status: "cancelled",
+            resolvedAt,
+          };
+          yield* emit({
+            type: "runtime_request.updated",
+            driver: PI_PROVIDER,
+            threadId: pending.node.threadId,
+            runtimeRequest: pending.runtimeRequest,
+          });
+          yield* emit({
+            type: "node.updated",
+            driver: PI_PROVIDER,
+            node: { ...pending.node, status: "cancelled", completedAt: resolvedAt },
+          });
+          yield* emit({
+            type: "turn_item.updated",
+            driver: PI_PROVIDER,
+            turnItem: {
+              ...pending.turnItem,
+              status: "cancelled",
+              completedAt: resolvedAt,
+              updatedAt: resolvedAt,
+            },
+          });
+          return;
+        }
         if (event.secret === true) {
           if (method === "input" && nativeRequestId !== undefined)
             yield* handleSecretInput(event, nativeRequestId);
@@ -2562,7 +2947,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const approvalTitle = recordString(event, "title") ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
         const nativeSessionApproval = event.nativeSessionApproval === true;
-        if (method === "confirm" && !nativeSessionApproval && sessionApprovals.has(approvalKey)) {
+        if (
+          method === "confirm" &&
+          !nativeSessionApproval &&
+          syntheticSessionApprovalCache &&
+          sessionApprovals.has(approvalKey)
+        ) {
           yield* connection.send({
             type: "extension_ui_response",
             id: nativeRequestId,
@@ -2573,6 +2963,36 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const state = threadState;
         const turn = state?.activeTurn ?? null;
         const createdAt = yield* DateTime.now;
+        let planState: PiPlanState | undefined;
+        if (options.runtime?.plan !== undefined && method === "select" && turn !== null) {
+          const planApproval = yield* options.runtime.plan.approval(event, {
+            cwd,
+            sessionFile: state?.providerThread.nativeThreadRef?.nativeId ?? undefined,
+          });
+          if (planApproval !== undefined) {
+            const planId = yield* idAllocator.allocate.plan({
+              threadId: turn.turnInput.threadId,
+              ...(turn.turnInput.runId === null ? {} : { runId: turn.turnInput.runId }),
+              driver: PI_PROVIDER,
+            });
+            planState = {
+              planId,
+              nativeItemId: `plan:${turn.providerTurn.id}:${nativeRequestId}`,
+              threadId: turn.turnInput.threadId,
+              runId: turn.turnInput.runId,
+              markdown: planApproval.markdown,
+              title: planApproval.title,
+              startedAt: createdAt,
+              status: "draft",
+            };
+            if (state !== null) {
+              if (state.plan !== undefined && state.plan.status === "draft")
+                yield* setPlanStatus(state.plan, "superseded");
+              state.plan = planState;
+            }
+            yield* emitProposedPlan(turn, planState);
+          }
+        }
         const timeout = recordNumber(event, "timeout");
         // Pi treats zero as no timeout and negative durations as immediate expiry.
         const expiresAt =
@@ -2618,6 +3038,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           startedAt: createdAt,
           completedAt: null,
         };
+        const approvalParentNativeItemId =
+          method === "confirm" && turn !== null
+            ? [recordString(event, "toolCallId"), recordString(event, "parentToolCallId")].find(
+                (candidate): candidate is string =>
+                  candidate !== undefined &&
+                  (turn.toolStartedAt.has(candidate) ||
+                    turn.toolArgs.has(candidate) ||
+                    turn.endedToolCalls.has(candidate)),
+              )
+            : undefined;
         const itemBase = {
           id: idAllocator.derive.approvalTurnItem({ requestId }),
           threadId,
@@ -2626,7 +3056,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           providerThreadId,
           providerTurnId,
           nativeItemRef: providerRef(nativeRequestId),
-          parentItemId: null,
+          parentItemId:
+            approvalParentNativeItemId === undefined
+              ? null
+              : idAllocator.derive.turnItemFromProviderItem({
+                  driver: PI_PROVIDER,
+                  nativeItemId: approvalParentNativeItemId,
+                }),
           ordinal: turn === null ? 0 : itemOrdinal(turn, nativeRequestId),
           status: "waiting" as const,
           title,
@@ -2656,6 +3092,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                           ];
                     })
                   : [];
+                const rawInitialSelections = recordField(value, "initialSelections");
+                const initialSelections = Array.isArray(rawInitialSelections)
+                  ? rawInitialSelections.filter(
+                      (entry): entry is string => typeof entry === "string",
+                    )
+                  : [];
+                const allowCustomAnswer = recordField(value, "allowCustomAnswer");
+                const initialAnswer = recordString(value, "initialAnswer");
+                const required = recordField(value, "required");
                 return [
                   {
                     id,
@@ -2663,11 +3108,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     question: question.trim() || "Question",
                     options,
                     ...(recordField(value, "multiSelect") === true ? { multiSelect: true } : {}),
-                    allowCustomAnswer: true,
+                    allowCustomAnswer:
+                      typeof allowCustomAnswer === "boolean" ? allowCustomAnswer : true,
+                    ...(initialAnswer === undefined ? {} : { initialAnswer }),
+                    ...(initialSelections.length > 0 ? { initialSelections } : {}),
+                    ...(typeof required === "boolean" ? { required } : {}),
                   },
                 ];
               })
             : [];
+        const planQuestions =
+          planState !== undefined && options.runtime?.plan !== undefined
+            ? [
+                piPlanApprovalQuestion(
+                  nativeRequestId,
+                  title,
+                  event,
+                  options.runtime.plan.approveLabel,
+                ),
+              ]
+            : null;
         const turnItem: OrchestrationV2TurnItem =
           method === "confirm"
             ? {
@@ -2684,7 +3144,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 questions:
                   method === "question"
                     ? questionSpecs
-                    : [piQuestion(nativeRequestId, method, title, event)],
+                    : (planQuestions ?? [piQuestion(nativeRequestId, method, title, event)]),
               };
         const pending: PendingPiPrompt = {
           nativeRequestId,
@@ -2694,6 +3154,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           questionId: nativeRequestId,
           approvalKey,
           nativeSessionApproval,
+          ...(planState === undefined ? {} : { plan: planState }),
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -3081,6 +3542,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           );
           if (pending !== undefined) {
             pendingPrompts.delete(String(pending.runtimeRequest.id));
+            rememberFinishedPrompt(String(pending.runtimeRequest.id));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
             const resolvedAt = yield* DateTime.now;
             const resolved = ["answered", "comment-submitted"].includes(
@@ -3125,6 +3587,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           event.name === options.runtime.todo.eventName
         ) {
           if (threadState !== null) yield* acceptTodoSnapshot(threadState, event.data);
+          return;
+        }
+        if (
+          options.runtime?.nativeSideQuestions?.eventName !== undefined &&
+          event.type === "extension_event" &&
+          event.name === options.runtime.nativeSideQuestions.eventName
+        ) {
           return;
         }
         if (event["type"] === "t3.extension_status_reset") {
@@ -3569,6 +4038,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return;
           }
           case "agent_settled": {
+            yield* refreshNativeStatus();
             if (turn?.interrupted === true) {
               if (state === null) return;
               const liveState = yield* request({ type: "get_state" }, 2_000).pipe(
@@ -4589,6 +5059,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           const stateData = yield* request({ type: "get_state" });
           yield* applyRuntimePolicy(threadInput.runtimePolicy);
+          yield* refreshNativeStatus();
           if (discoveredModels === null) yield* discoverModels();
           contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
           // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
@@ -4788,6 +5259,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           serviceTierMayBeSet = serviceTier !== null;
         }
+        if (options.runtime?.applySelectionOptions === undefined) return [];
+        return (
+          (yield* options.runtime.applySelectionOptions(connection, { modelSelection, cwd })) ?? []
+        );
       });
 
       // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
@@ -5218,7 +5693,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           ),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
-            if (turnInput.runtimePolicy.interactionMode === "plan")
+            if (
+              turnInput.runtimePolicy.interactionMode === "plan" &&
+              options.runtime?.plan === undefined
+            )
               return yield* protocolError("Pi does not support dedicated Plan mode");
             if (registrationInProgress)
               return yield* protocolError("Cannot start a Pi turn during registration");
@@ -5240,12 +5718,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (!isLiveSessionOf(state, turnInput.providerThread.nativeThreadRef?.nativeId)) {
               return yield* protocolError("Pi turn requested for a different native session");
             }
-            yield* applyRuntimePolicy(turnInput.runtimePolicy);
             // Fork adoption uses the orchestrator-allocated row; preserve that identity in later updates.
             const continuation =
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
-            if (!continuation) yield* applySelection(turnInput.modelSelection);
+            yield* applyRuntimePolicy(turnInput.runtimePolicy, { continuation });
+            const selectionNotices = continuation
+              ? []
+              : yield* applySelection(turnInput.modelSelection);
+            if (!continuation) yield* refreshNativeStatus();
             yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
@@ -5344,6 +5825,25 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               state.activeTurn = activeTurn;
               activeTurn.adoptedWake = wake !== null && !continuation;
               yield* releaseAsyncCompletionWakeHolds();
+              yield* emit({
+                type: "provider_turn.updated",
+                driver: PI_PROVIDER,
+                threadId: turnInput.threadId,
+                providerTurn,
+              });
+              yield* updateProviderThread(state, {
+                status: "active",
+                firstRunOrdinal: state.providerThread.firstRunOrdinal ?? turnInput.runOrdinal,
+                lastRunOrdinal: turnInput.runOrdinal,
+              });
+              yield* updateProviderSession("running", null);
+              for (const [index, notice] of selectionNotices.entries())
+                yield* emitSystemNotice(
+                  activeTurn,
+                  `selection:${activeTurn.providerTurn.id}:${index}`,
+                  notice.message,
+                  notice.level,
+                );
               if (compactCommand !== null) {
                 yield* connection.send(compactRpcRecord(compactCommand));
                 pendingCompactResponses.push({
@@ -5362,18 +5862,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   },
                 });
               }
-              yield* emit({
-                type: "provider_turn.updated",
-                driver: PI_PROVIDER,
-                threadId: turnInput.threadId,
-                providerTurn,
-              });
-              yield* updateProviderThread(state, {
-                status: "active",
-                firstRunOrdinal: state.providerThread.firstRunOrdinal ?? turnInput.runOrdinal,
-                lastRunOrdinal: turnInput.runOrdinal,
-              });
-              yield* updateProviderSession("running", null);
               if (options.runtime?.todo !== undefined) {
                 yield* refreshTodoSnapshot(state);
               }
@@ -5406,21 +5894,49 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             // handled by the event pump.
           },
           (effect, turnInput) =>
-            effect.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: PI_PROVIDER,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
-                    cause,
-                  }),
-              ),
+            Effect.acquireUseRelease(
+              Effect.suspend(() => {
+                if (modelHandoffInFlight)
+                  return Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: PI_PROVIDER,
+                      threadId: turnInput.threadId,
+                      providerThreadId: turnInput.providerThread.id,
+                      runId: turnInput.runId,
+                      cause: protocolError(
+                        `${providerLabel} is generating a handoff; try again when it finishes.`,
+                      ),
+                      refusedBeforePrompt: true,
+                    }),
+                  );
+                turnStarting = true;
+                return Effect.succeed(true);
+              }),
+              () =>
+                effect.pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderAdapter.ProviderAdapterTurnStartError({
+                        driver: PI_PROVIDER,
+                        threadId: turnInput.threadId,
+                        providerThreadId: turnInput.providerThread.id,
+                        runId: turnInput.runId,
+                        cause,
+                      }),
+                  ),
+                ),
+              () =>
+                Effect.sync(() => {
+                  turnStarting = false;
+                }),
             ),
         ),
         steerTurn: Effect.fn("PiAdapter.steerTurn")(
           function* (steerInput: ProviderAdapter.ProviderAdapterV2SteerInput) {
+            if (modelHandoffInFlight)
+              return yield* protocolError(
+                `${providerLabel} is generating a handoff; try again when it finishes.`,
+              );
             const turn = threadState?.activeTurn ?? null;
             if (turn === null || turn.providerTurn.id !== steerInput.providerTurnId) {
               return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
@@ -5567,6 +6083,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           function* (requestInput) {
             const pending = pendingPrompts.get(String(requestInput.requestId));
             if (pending === undefined) {
+              if (finishedPromptRequests.has(String(requestInput.requestId))) return;
               return yield* protocolError(
                 `No pending Pi extension request ${requestInput.requestId}`,
               );
@@ -5582,7 +6099,37 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 `Pi extension request ${requestInput.requestId} has expired`,
               );
             }
-            const response = piUiResponse(pending, requestInput.decision, requestInput.answers);
+            let response = piUiResponse(pending, requestInput.decision, requestInput.answers);
+            let planOutcome: "approved" | "refined" | "cancelled" | undefined;
+            let planFollowUp: string | undefined;
+            const planRuntime = options.runtime?.plan;
+            if (pending.plan !== undefined && planRuntime !== undefined) {
+              if (
+                response.cancelled === true ||
+                requestInput.decision === "cancel" ||
+                requestInput.decision === "decline"
+              ) {
+                planOutcome = "cancelled";
+                response = { ...response, cancelled: true };
+              } else if (
+                response.value === planRuntime.approveLabel ||
+                response.value === PLAN_APPROVAL_APPROVE_VALUE
+              ) {
+                planOutcome = "approved";
+                response = { ...response, value: planRuntime.approveLabel };
+              } else {
+                planOutcome = "refined";
+                if (
+                  typeof response.value === "string" &&
+                  response.value.trim().length > 0 &&
+                  response.value !== planRuntime.refineLabel &&
+                  response.value !== PLAN_APPROVAL_APPROVE_VALUE
+                ) {
+                  planFollowUp = response.value;
+                }
+                response = { ...response, value: planRuntime.refineLabel };
+              }
+            }
             if (
               pending.method === "question" &&
               (requestInput.decision === "cancel" || requestInput.decision === "decline")
@@ -5600,9 +6147,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 ...(pending.nativeSessionApproval ? { decision: requestInput.decision } : {}),
               });
             }
+            if (planFollowUp !== undefined && planRuntime?.followUp !== undefined) {
+              yield* planRuntime.followUp(connection, planFollowUp);
+            }
             pendingPrompts.delete(String(requestInput.requestId));
+            rememberFinishedPrompt(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
             if (
+              syntheticSessionApprovalCache &&
               pending.method === "confirm" &&
               !pending.nativeSessionApproval &&
               requestInput.decision === "acceptForSession"
@@ -5636,6 +6188,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 updatedAt: resolvedAt,
               },
             });
+            if (pending.plan !== undefined && planOutcome !== undefined) {
+              if (planOutcome === "approved") {
+                yield* setPlanStatus(pending.plan, "completed");
+              } else if (planOutcome === "cancelled") {
+                yield* setPlanStatus(pending.plan, "superseded");
+              }
+            }
           },
           (effect, requestInput) =>
             effect.pipe(
@@ -5662,7 +6221,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   Effect.flatMap((response) =>
                     decodeOmoSubagentConsoleResult(response).pipe(
                       Effect.mapError(() =>
-                        protocolError("Invalid OmO subagent console response."),
+                        protocolError(`Invalid ${providerLabel} subagent console response.`),
                       ),
                     ),
                   ),
@@ -5672,6 +6231,89 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["stopSubagent"]>
                 >[0],
               ) => nativeSubagentConsole({ ...input, action: "stop" }).pipe(Effect.asVoid),
+            }),
+        ...(options.runtime?.nativeHandoff === undefined
+          ? {}
+          : {
+              nativeHandoff: (
+                input: Parameters<
+                  NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["nativeHandoff"]>
+                >[0],
+              ) =>
+                nativeHandoff(input).pipe(
+                  Effect.flatMap((response) =>
+                    decodeNativeHandoffResult(response).pipe(
+                      Effect.mapError(() =>
+                        protocolError(`Invalid ${providerLabel} handoff response.`),
+                      ),
+                    ),
+                  ),
+                ),
+            }),
+        ...(options.runtime?.nativeSideQuestions === undefined
+          ? {}
+          : {
+              nativeSideQuestionAsk: (
+                input: Parameters<
+                  NonNullable<
+                    ProviderAdapter.ProviderAdapterV2SessionRuntime["nativeSideQuestionAsk"]
+                  >
+                >[0],
+              ) =>
+                nativeSideQuestion({
+                  providerThread: input.providerThread,
+                  action: "ask",
+                  question: input.question,
+                  ...(input.recordId === undefined ? {} : { recordId: input.recordId }),
+                  ...(input.inject === undefined ? {} : { inject: input.inject }),
+                }).pipe(
+                  Effect.flatMap((response) =>
+                    decodeNativeSideQuestionAskResult(response).pipe(
+                      Effect.mapError(() =>
+                        protocolError(`Invalid ${providerLabel} side question response.`),
+                      ),
+                    ),
+                  ),
+                ),
+              nativeSideQuestionCancel: (
+                input: Parameters<
+                  NonNullable<
+                    ProviderAdapter.ProviderAdapterV2SessionRuntime["nativeSideQuestionCancel"]
+                  >
+                >[0],
+              ) =>
+                nativeSideQuestion({
+                  providerThread: input.providerThread,
+                  action: "cancel",
+                  ...(input.recordId === undefined ? {} : { recordId: input.recordId }),
+                }).pipe(
+                  Effect.flatMap((response) =>
+                    decodeNativeSideQuestionCancelResult(response).pipe(
+                      Effect.mapError(() =>
+                        protocolError(`Invalid ${providerLabel} side question response.`),
+                      ),
+                    ),
+                  ),
+                ),
+              nativeSideQuestionHistory: (
+                input: Parameters<
+                  NonNullable<
+                    ProviderAdapter.ProviderAdapterV2SessionRuntime["nativeSideQuestionHistory"]
+                  >
+                >[0],
+              ) =>
+                nativeSideQuestion({
+                  providerThread: input.providerThread,
+                  action: "history",
+                }).pipe(
+                  Effect.flatMap((response) =>
+                    decodeNativeSideQuestionHistoryResult(response).pipe(
+                      Effect.mapError(() =>
+                        protocolError(`Invalid ${providerLabel} side question history response.`),
+                      ),
+                    ),
+                  ),
+                ),
             }),
         ...(stopBrowserRequestName === undefined
           ? {}
@@ -6556,12 +7198,34 @@ function piQuestion(
     (text) => text !== undefined && text.trim().length > 0,
   );
   const questionTitle = title.trim() ? title : "Question";
+  const allowCustomAnswer = recordField(event, "allowCustomAnswer");
+  const initialAnswer =
+    method === "editor"
+      ? (recordString(event, "prefill") ?? "")
+      : recordString(event, "initialAnswer");
   return {
     id: questionId,
     header: detail === undefined ? "Question" : questionTitle,
     question: detail ?? questionTitle,
-    ...(method === "editor" ? { initialAnswer: recordString(event, "prefill") ?? "" } : {}),
+    ...(initialAnswer === undefined ? {} : { initialAnswer }),
     options,
+    ...(typeof allowCustomAnswer === "boolean" ? { allowCustomAnswer } : {}),
+  };
+}
+
+function piPlanApprovalQuestion(
+  questionId: string,
+  title: string,
+  event: PiRpcRecord,
+  approveLabel: string,
+): OrchestrationV2UserInputQuestion {
+  const base = piQuestion(questionId, "select", title, event);
+  return {
+    ...base,
+    kind: PLAN_APPROVAL_QUESTION_KIND,
+    options: base.options.map((option) =>
+      option.value === approveLabel ? { ...option, value: PLAN_APPROVAL_APPROVE_VALUE } : option,
+    ),
   };
 }
 
@@ -6584,16 +7248,22 @@ function piUiResponse(
       if (Array.isArray(raw)) {
         const strings = raw.filter((value): value is string => typeof value === "string");
         const selected = strings.filter((value) => known.has(value));
-        const text = strings
-          .filter((value) => !known.has(value) && value.trim().length > 0)
-          .join("\n");
-        questionAnswers[question.id] = { selected, ...(text.length > 0 ? { text } : {}) };
+        const custom = strings.filter((value) => !known.has(value));
+        questionAnswers[question.id] = {
+          selected,
+          ...(custom.length > 0 ? { text: custom.join("\n") } : {}),
+        };
       } else if (typeof raw === "string") {
         const trimmed = raw.trim();
         questionAnswers[question.id] =
           !question.multiSelect && known.has(trimmed)
             ? { selected: [trimmed] }
-            : { selected: [], ...(trimmed.length > 0 ? { text: raw } : {}) };
+            : {
+                selected: [],
+                ...(trimmed.length > 0 || question.initialAnswer !== undefined
+                  ? { text: raw }
+                  : {}),
+              };
       } else {
         questionAnswers[question.id] = { selected: [] };
       }

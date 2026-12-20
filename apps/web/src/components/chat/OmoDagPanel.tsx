@@ -53,6 +53,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Dialog, DialogBackdrop, DialogClose } from "../ui/dialog";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
+import { projectionSupportsNativeSubagentConsole } from "./nativeProviderFeatures.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -839,6 +840,11 @@ function GraphNodeDetails({
   readonly variant: "panel" | "expanded";
 }) {
   const { t } = useTranslation();
+  const thread = useQuietThreadProjection(scopeThreadRef(environmentId, run.parentThreadId));
+  const supportsConsole = projectionSupportsNativeSubagentConsole(
+    thread?.projection,
+    run.providerInstanceId,
+  );
   const [openedConsoleKey, setOpenedConsoleKey] = useState<string>();
   const consoleKey =
     node.subagentId === undefined
@@ -904,7 +910,7 @@ function GraphNodeDetails({
           </div>
         ))}
       </dl>
-      {node.subagentId !== undefined && node.childThreadId === undefined ? (
+      {supportsConsole && node.subagentId !== undefined && node.childThreadId === undefined ? (
         <div className="mt-2">
           <Button
             type="button"

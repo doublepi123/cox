@@ -169,12 +169,29 @@ export class OmpPromptFrames {
       const { html: _html, ...request } = event;
       return { ...request, method: "question", title: "Form", questions: form.questions };
     }
-    if (event.method === "cancel" && typeof event.targetId === "string")
+    if (event.method === "cancel" && typeof event.targetId === "string") {
       this.forms.delete(event.targetId);
+      this.approvals.delete(event.targetId);
+    }
     const choices = Array.isArray(event.options) ? event.options : [];
-    const accept = choices.find(
-      (value): value is string => value === "Approve" || value === "Approve Once",
-    );
+    if (
+      event.method === "select" &&
+      typeof event.planFilePath === "string" &&
+      (event.approval === true ||
+        choices.includes("Approve and execute") ||
+        choices.includes("Refine plan"))
+    )
+      return event;
+    const accept =
+      choices.find((value): value is string => value === "Approve" || value === "Approve Once") ??
+      (event.approval === true
+        ? choices.find(
+            (value): value is string =>
+              typeof value === "string" &&
+              value.startsWith("Approve ") &&
+              !/^Approve .+ for this session$/.test(value),
+          )
+        : undefined);
     if (
       event.method !== "select" ||
       typeof event.id !== "string" ||

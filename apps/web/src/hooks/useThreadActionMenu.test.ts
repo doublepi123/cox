@@ -6,6 +6,7 @@ import {
   type ContextMenuItem,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
@@ -21,6 +22,8 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
+  toasts: [] as unknown[],
+  handoffFailure: null as string | null,
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   structure: null as unknown,
   completed: deferred<void>(),
@@ -71,9 +74,17 @@ vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primar
 vi.mock("../components/ThreadProjectMoveDialog", () => ({
   openThreadProjectMoveDialog: vi.fn(),
 }));
-vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+vi.mock("../state/threads", () => ({
+  threadEnvironment: { updateMetadata: "metadata", nativeHandoff: "nativeHandoff" },
+}));
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: () => async () => {
+  useAtomCommand: (command: unknown) => async () => {
+    if (command === "nativeHandoff") {
+      state.effects.push("native-handoff");
+      return state.handoffFailure === null
+        ? AsyncResult.success({ savedPath: "/tmp/handoff.json" })
+        : AsyncResult.failure(Cause.fail(new Error(state.handoffFailure)));
+    }
     recordEffect("metadata");
     return AsyncResult.success(undefined);
   },
@@ -105,7 +116,12 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
-  toastManager: { add: () => state.completed.resolve() },
+  toastManager: {
+    add: (toast: unknown) => {
+      state.toasts.push(toast);
+      state.completed.resolve();
+    },
+  },
 }));
 vi.mock("../components/Sidebar.snooze", () => ({
   resolveSnoozePresets: () => [
@@ -170,6 +186,8 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
+  state.toasts = [];
+  state.handoffFailure = null;
   state.latestRun = null;
   state.structure = null;
   state.completed = deferred<void>();
@@ -252,6 +270,51 @@ describe("thread menu OMO history", () => {
       { id: "omo-history", label: "OMO history…" },
       { id: "omo-history-export", label: "Export HTML" },
     ]);
+  });
+});
+
+describe("thread menu native handoff", () => {
+  const handoffStructure = {
+    thread: { activeProviderThreadId: "provider-thread" },
+    providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
+    providerSessions: [
+      {
+        id: "session",
+        capabilities: {
+          threads: { canUseOmoHistory: false },
+          context: { supportsNativeHandoff: true },
+        },
+      },
+    ],
+  };
+
+  it("reports a saved handoff brief path", async () => {
+    state.granted.add("secondary");
+    state.structure = handoffStructure;
+    state.show.mockResolvedValue("native-handoff:local");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.effects).toContain("native-handoff");
+    expect(state.toasts.at(-1)).toMatchObject({
+      type: "success",
+      title: "Oh My Pi handoff brief saved",
+      description: "/tmp/handoff.json",
+    });
+  });
+
+  it("surfaces the server message when nothing can be handed off", async () => {
+    state.granted.add("secondary");
+    state.structure = handoffStructure;
+    state.handoffFailure = "Nothing to hand off yet.";
+    state.show.mockResolvedValue("native-handoff:local");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.effects).toContain("native-handoff");
+    expect(state.toasts.at(-1)).toMatchObject({
+      type: "error",
+      title: "Could not export Oh My Pi handoff",
+      description: "Nothing to hand off yet.",
+    });
   });
 });
 

@@ -114,10 +114,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
   const activeQuestion = progress.activeQuestion;
   const customAnswerActive = progress.customAnswer.trim().length > 0;
+  const customAnswerReplacesSelection = activeQuestion?.multiSelect !== true && customAnswerActive;
   // Read before later hooks to preserve the question's compiler cache.
   const draftSelectedOptions = activeQuestion?.options.map(
     (option) =>
-      !customAnswerActive && progress.selectedOptionValues.includes(option.value ?? option.label),
+      !customAnswerReplacesSelection &&
+      progress.selectedOptionValues.includes(option.value ?? option.label),
   );
   const isCollapsed = collapsedQuestionId !== null && collapsedQuestionId === activeQuestion?.id;
 
@@ -126,7 +128,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     activeQuestion &&
     !activeQuestion.multiSelect &&
     (optimisticSingleSelect.questionId !== activeQuestion.id ||
-      (!customAnswerActive &&
+      (!customAnswerReplacesSelection &&
         progress.selectedOptionValues.includes(optimisticSingleSelect.optionValue)))
   ) {
     setOptimisticSingleSelect(null);

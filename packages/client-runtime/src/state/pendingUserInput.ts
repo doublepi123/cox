@@ -7,6 +7,7 @@ export interface PendingUserInputQuestion {
   readonly required?: boolean | undefined;
   readonly allowCustomAnswer?: boolean | undefined;
   readonly initialAnswer?: string | undefined;
+  readonly initialSelections?: ReadonlyArray<string> | undefined;
 }
 
 export interface PendingUserInputDraftAnswer {
@@ -75,23 +76,30 @@ export function resolvePendingUserInputAnswer(
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
-  if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
+  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  if (question.multiSelect) {
+    const customText = customAnswer?.trim() ?? "";
+    const minSelections = question.minSelections ?? 1;
+    if (selectionsRequired) {
+      if (selectedOptionValues.length < minSelections) return null;
+      return customText.length > 0 ? [...selectedOptionValues, customText] : selectedOptionValues;
+    }
+    if (selectedOptionValues.length > 0) {
+      if (selectedOptionValues.length < minSelections) return null;
+      return customText.length > 0 ? [...selectedOptionValues, customText] : selectedOptionValues;
+    }
+    if (customText.length > 0) return [customText];
+    const fallback =
+      customAnswer ??
+      (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
+    return fallback ?? (question.required ? null : []);
+  }
+  if (customAnswer !== null && customAnswer.length > 0) {
     return customAnswer;
   }
-
-  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   const fallback =
     customAnswer ??
     (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
-  if (question.multiSelect) {
-    // Checking nothing answers "none of these" unless the provider requires a choice.
-    if (selectedOptionValues.length === 0) {
-      return selectionsRequired ? null : (fallback ?? (question.required ? null : []));
-    }
-    return selectedOptionValues.length >= (question.minSelections ?? 1)
-      ? selectedOptionValues
-      : null;
-  }
   return selectedOptionValues[0] ?? fallback;
 }
 
@@ -102,6 +110,19 @@ export function setPendingUserInputCustomAnswer(
 ): PendingUserInputDraftAnswer {
   if (question.allowCustomAnswer === false) {
     return draft ?? {};
+  }
+
+  if (question.multiSelect) {
+    const selectedOptionValues = normalizeSelectedOptionValues(
+      question,
+      draft?.selectedOptionValues,
+    );
+    const { selectedOptionValues: _previous, ...rest } = draft ?? {};
+    return {
+      ...rest,
+      customAnswer,
+      ...(selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
+    };
   }
 
   const selectedOptionValues =
@@ -119,7 +140,11 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (
+    question.multiSelect !== true &&
+    question.allowCustomAnswer !== false &&
+    normalizeDraftAnswer(draft?.customAnswer)
+  ) {
     return false;
   }
 
@@ -151,9 +176,10 @@ export function togglePendingUserInputOptionSelection(
     const nextSelectedOptionValues = selectedOptionValues.includes(resolvedOptionValue)
       ? selectedOptionValues.filter((value) => value !== resolvedOptionValue)
       : [...selectedOptionValues, resolvedOptionValue];
+    const { selectedOptionValues: _previous, ...rest } = draft ?? {};
 
     return {
-      customAnswer: "",
+      ...rest,
       ...(nextSelectedOptionValues.length > 0
         ? { selectedOptionValues: nextSelectedOptionValues }
         : {}),

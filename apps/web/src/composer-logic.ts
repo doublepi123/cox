@@ -316,6 +316,19 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
       rangeEnd: cursor,
     };
   }
+  if (token.length === 0 && cursor > 0 && text[cursor - 1] === " ") {
+    const before = text.slice(0, cursor - 1);
+    const commandStart = tokenStartForCursor(before, before.length);
+    const commandToken = before.slice(commandStart);
+    if (/^\/[^\s/]+$/u.test(commandToken) && before.slice(0, commandStart).trim() === "") {
+      return {
+        kind: "slash-command",
+        query: `${commandToken.slice(1)} `,
+        rangeStart: commandStart,
+        rangeEnd: cursor,
+      };
+    }
+  }
   const pullRequestMatch = /^#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$/u.exec(token);
   if (pullRequestMatch) {
     return {
@@ -354,12 +367,30 @@ export function composerStateAtPromptEnd(
   };
 }
 
-/** A side chat or scoped computer task as the whole message. */
-export function parseSideChatCommand(text: string): { prompt: string; computer?: true } | null {
+/** A side chat, side question or scoped computer task as the whole message. */
+export function parseSideChatCommand(
+  text: string,
+): { prompt: string; command: "side" | "btw" | "computer" } | null {
   const match = /^\/(side|btw|computer)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!match) return null;
   const prompt = match[2]?.trim() ?? "";
-  return match[1]?.toLowerCase() === "computer" ? { prompt, computer: true } : { prompt };
+  const command = match[1]?.toLowerCase();
+  return {
+    prompt,
+    command: command === "btw" ? "btw" : command === "computer" ? "computer" : "side",
+  };
+}
+
+export function usesNativeSideQuestion(input: {
+  readonly command: "side" | "btw" | "computer";
+  readonly providerSupportsNativeSideQuestions: boolean;
+  readonly hasNativeSideQuestionHandler: boolean;
+}): boolean {
+  return (
+    input.command === "btw" &&
+    input.providerSupportsNativeSideQuestions &&
+    input.hasNativeSideQuestionHandler
+  );
 }
 
 export function parseStandaloneComposerSlashCommand(

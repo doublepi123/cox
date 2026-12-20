@@ -690,6 +690,9 @@ importers:
       '@t3tools/provider-omo':
         specifier: workspace:*
         version: link:../../packages/provider-omo
+      '@t3tools/provider-omp':
+        specifier: workspace:*
+        version: link:../../packages/provider-omp
       '@t3tools/secret-provider-definitions':
         specifier: workspace:*
         version: link:../../packages/secret-provider-definitions
@@ -1489,6 +1492,9 @@ importers:
       entities:
         specifier: 8.1.0
         version: 8.1.0
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.1
     devDependencies:
       '@effect/platform-node':
         specifier: 4.1.6

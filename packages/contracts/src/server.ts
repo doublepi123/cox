@@ -111,10 +111,19 @@ export const ServerProviderSlashCommandInput = Schema.Struct({
 });
 export type ServerProviderSlashCommandInput = typeof ServerProviderSlashCommandInput.Type;
 
+export const ServerProviderSlashCommandSubcommand = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  description: Schema.optional(TrimmedNonEmptyString),
+  usage: Schema.optional(TrimmedNonEmptyString),
+});
+export type ServerProviderSlashCommandSubcommand = typeof ServerProviderSlashCommandSubcommand.Type;
+
 export const ServerProviderSlashCommand = Schema.Struct({
   name: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),
+  aliases: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   input: Schema.optional(ServerProviderSlashCommandInput),
+  subcommands: Schema.optional(Schema.Array(ServerProviderSlashCommandSubcommand)),
 });
 export type ServerProviderSlashCommand = typeof ServerProviderSlashCommand.Type;
 

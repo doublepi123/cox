@@ -10,6 +10,7 @@ import type {
   ServerSettings,
 } from "@t3tools/contracts";
 import { omoFallbackModelSlug, type OmoRoleFallbackEntry } from "@t3tools/provider-omo/settings";
+import { OMP_MODEL_ROLES, parseOmpSelector } from "@t3tools/provider-omp/settings";
 import {
   isModelServiceTargetAvailable,
   modelServiceDefaultRef,
@@ -59,6 +60,164 @@ export function modelRemovalChanges(
   };
 }
 
+const OMP_BUILTIN_ROLES = new Set<string>([...OMP_MODEL_ROLES, "speech", "dictation"]);
+
+function ompSelectorTargetsRemoved(
+  selector: unknown,
+  removedSlugs: ReadonlySet<string>,
+  catalogSlugs: ReadonlySet<string>,
+): boolean {
+  if (typeof selector !== "string") return false;
+  const trimmed = selector.trim();
+  if (!trimmed) return false;
+  const parsed = parseOmpSelector(trimmed, catalogSlugs);
+  return parsed !== undefined && removedSlugs.has(parsed.target);
+}
+
+function ompSelectorRoleName(
+  selector: unknown,
+  catalogSlugs: ReadonlySet<string>,
+): string | undefined {
+  if (typeof selector !== "string") return undefined;
+  const parsed = parseOmpSelector(selector, catalogSlugs);
+  if (parsed === undefined) return undefined;
+  if (parsed.target === "*") return "default";
+  if (!parsed.target.startsWith("@") || parsed.target.length < 2) return undefined;
+  return parsed.target.slice(1);
+}
+
+function withoutOmpModelReferences(
+  config: Record<string, unknown>,
+  removedSlugs: ReadonlySet<string>,
+  catalogSlugs: ReadonlySet<string>,
+): Record<string, unknown> {
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  const originalRoleModels = record(config.roleModels);
+  const originalRoleFallbacks = record(config.roleFallbacks);
+  const originalAgentModels = record(config.agentModels);
+  const originalModelPresets = record(config.modelPresets);
+  const roleModels = originalRoleModels === undefined ? undefined : { ...originalRoleModels };
+  const roleFallbacks =
+    originalRoleFallbacks === undefined ? undefined : { ...originalRoleFallbacks };
+  const agentModels = originalAgentModels === undefined ? undefined : { ...originalAgentModels };
+  const modelPresets =
+    originalModelPresets === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(originalModelPresets).map(([name, preset]) => {
+            const entry = record(preset);
+            if (entry === undefined) return [name, preset];
+            const modelRoles = record(entry.modelRoles);
+            return [
+              name,
+              modelRoles === undefined ? entry : { ...entry, modelRoles: { ...modelRoles } },
+            ];
+          }),
+        );
+
+  const removeRemovedModels = (map: Record<string, unknown> | undefined) => {
+    if (map === undefined) return;
+    for (const [key, value] of Object.entries(map)) {
+      if (ompSelectorTargetsRemoved(value, removedSlugs, catalogSlugs)) delete map[key];
+    }
+  };
+  removeRemovedModels(roleModels);
+  removeRemovedModels(agentModels);
+  if (modelPresets !== undefined) {
+    for (const preset of Object.values(modelPresets)) {
+      const entry = record(preset);
+      const modelRoles = entry === undefined ? undefined : record(entry.modelRoles);
+      if (modelRoles !== undefined) removeRemovedModels(modelRoles);
+    }
+  }
+  if (roleFallbacks !== undefined) {
+    for (const [key, chain] of Object.entries(roleFallbacks)) {
+      if (ompSelectorTargetsRemoved(key, removedSlugs, catalogSlugs)) {
+        delete roleFallbacks[key];
+        continue;
+      }
+      if (!Array.isArray(chain)) continue;
+      const retained = chain.filter(
+        (entry) => !ompSelectorTargetsRemoved(entry, removedSlugs, catalogSlugs),
+      );
+      if (retained.length === chain.length) continue;
+      if (retained.length === 0) delete roleFallbacks[key];
+      else roleFallbacks[key] = retained;
+    }
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const configuredRoles = new Set<string>();
+    if (roleModels !== undefined) {
+      for (const role of Object.keys(roleModels)) configuredRoles.add(role);
+    }
+    if (modelPresets !== undefined) {
+      for (const preset of Object.values(modelPresets)) {
+        const entry = record(preset);
+        const modelRoles = entry === undefined ? undefined : record(entry.modelRoles);
+        if (modelRoles === undefined) continue;
+        for (const role of Object.keys(modelRoles)) configuredRoles.add(role);
+      }
+    }
+    const referencesDanglingRole = (selector: unknown) => {
+      const role = ompSelectorRoleName(selector, catalogSlugs);
+      return role !== undefined && !OMP_BUILTIN_ROLES.has(role) && !configuredRoles.has(role);
+    };
+    const pruneMap = (map: Record<string, unknown> | undefined): boolean => {
+      if (map === undefined) return false;
+      let pruned = false;
+      for (const [key, value] of Object.entries(map)) {
+        if (referencesDanglingRole(value)) {
+          delete map[key];
+          pruned = true;
+        }
+      }
+      return pruned;
+    };
+    if (pruneMap(roleModels)) changed = true;
+    if (pruneMap(agentModels)) changed = true;
+    if (modelPresets !== undefined) {
+      for (const [name, preset] of Object.entries(modelPresets)) {
+        const entry = record(preset);
+        const modelRoles = entry === undefined ? undefined : record(entry.modelRoles);
+        if (entry === undefined || modelRoles === undefined) continue;
+        if (pruneMap(modelRoles)) {
+          modelPresets[name] = { ...entry, modelRoles };
+          changed = true;
+        }
+      }
+    }
+    if (roleFallbacks !== undefined) {
+      for (const [key, chain] of Object.entries(roleFallbacks)) {
+        if (referencesDanglingRole(key)) {
+          delete roleFallbacks[key];
+          changed = true;
+          continue;
+        }
+        if (!Array.isArray(chain)) continue;
+        const retained = chain.filter((entry) => !referencesDanglingRole(entry));
+        if (retained.length === chain.length) continue;
+        changed = true;
+        if (retained.length === 0) delete roleFallbacks[key];
+        else roleFallbacks[key] = retained;
+      }
+    }
+  }
+
+  return {
+    ...config,
+    ...(roleModels === undefined ? {} : { roleModels }),
+    ...(roleFallbacks === undefined ? {} : { roleFallbacks }),
+    ...(agentModels === undefined ? {} : { agentModels }),
+    ...(modelPresets === undefined ? {} : { modelPresets }),
+  };
+}
+
 function instanceWithoutModels(
   instance: ProviderInstanceConfig,
   serviceId: ModelServiceId,
@@ -84,19 +243,28 @@ function instanceWithoutModels(
   const kept = new Set(
     nextBinding ? modelServiceTargets(nextServices, nextBinding).map((target) => target.id) : [],
   );
+  const catalogSlugs = new Set(
+    modelServiceTargets(services, binding).map((target) => `cox/${target.id}`),
+  );
   const removedSlugs = new Set(
     modelServiceTargets(services, binding).flatMap((target) =>
       kept.has(target.id) ? [] : [`cox/${target.id}`],
     ),
   );
   if (
-    instance.driver !== "omo" ||
+    (instance.driver !== "omo" && instance.driver !== "omp") ||
     instance.config === null ||
     typeof instance.config !== "object" ||
     removedSlugs.size === 0
   )
     return rebound;
   const config = instance.config as Record<string, unknown>;
+  if (instance.driver === "omp") {
+    return {
+      ...rebound,
+      config: withoutOmpModelReferences(config, removedSlugs, catalogSlugs),
+    };
+  }
   const roles = (value: unknown) =>
     value !== null && typeof value === "object" && !Array.isArray(value)
       ? Object.entries(value as Record<string, unknown>)

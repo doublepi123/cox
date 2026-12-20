@@ -31,6 +31,7 @@ import {
   isPathSuggestionCurrent,
   parseSideChatCommand,
   replaceTextRange,
+  usesNativeSideQuestion,
 } from "./composer-logic";
 import {
   searchSlashCommandItems,
@@ -347,6 +348,17 @@ describe("detectComposerTrigger", () => {
   ])("does not trigger for %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
+
+  it("detects a pending subcommand after a prompt-leading command and single space", () => {
+    expect(detectComposerTrigger("/compact ", "/compact ".length)).toEqual({
+      kind: "slash-command",
+      query: "compact ",
+      rangeStart: 0,
+      rangeEnd: "/compact ".length,
+    });
+    expect(detectComposerTrigger("/compact  ", "/compact  ".length)).toBeNull();
+    expect(detectComposerTrigger("/compact mode", "/compact mode".length)).toBeNull();
+  });
 
   it("does not keep a subcommand trigger active after /model arguments", () => {
     const text = "/model spark";
@@ -710,11 +722,15 @@ describe("extendReplacementRangeForTrailingSpace", () => {
 
 describe("parseSideChatCommand", () => {
   it("reads an optional prompt after /side or /btw", () => {
-    expect(parseSideChatCommand("/side")).toEqual({ prompt: "" });
+    expect(parseSideChatCommand("/side")).toEqual({ prompt: "", command: "side" });
     expect(parseSideChatCommand("  /SIDE  why does this fail?\nline two ")).toEqual({
       prompt: "why does this fail?\nline two",
+      command: "side",
     });
-    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
+    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({
+      prompt: "check @src/a.ts",
+      command: "btw",
+    });
   });
 
   it("ignores other commands and inline mentions, which the menu does not offer", () => {
@@ -737,13 +753,42 @@ describe("parseSideChatCommand", () => {
 
   it("recognizes an isolated computer step only at the start of the message", () => {
     const step = "Goal: show preview\nRelevant field: color=green\nCompleted: selected account";
-    expect(parseSideChatCommand("/computer")).toEqual({ prompt: "", computer: true });
+    expect(parseSideChatCommand("/computer")).toEqual({ prompt: "", command: "computer" });
     expect(parseSideChatCommand(` /COMPUTER ${step} `)).toEqual({
       prompt: step,
-      computer: true,
+      command: "computer",
     });
     expect(parseSideChatCommand("not /computer")).toBeNull();
     expect(parseSideChatCommand("/computer_status")).toBeNull();
+  });
+
+  it("routes /btw natively only when the provider supports it", () => {
+    const btw = parseSideChatCommand("/btw check this");
+    const side = parseSideChatCommand("/side check this");
+    expect(btw).not.toBeNull();
+    expect(side).not.toBeNull();
+    if (btw === null || side === null) return;
+    expect(
+      usesNativeSideQuestion({
+        command: btw.command,
+        providerSupportsNativeSideQuestions: true,
+        hasNativeSideQuestionHandler: true,
+      }),
+    ).toBe(true);
+    expect(
+      usesNativeSideQuestion({
+        command: btw.command,
+        providerSupportsNativeSideQuestions: false,
+        hasNativeSideQuestionHandler: true,
+      }),
+    ).toBe(false);
+    expect(
+      usesNativeSideQuestion({
+        command: side.command,
+        providerSupportsNativeSideQuestions: true,
+        hasNativeSideQuestionHandler: true,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -792,6 +837,25 @@ describe("searchSlashCommandItems", () => {
     ];
     expect(searchSlashCommandItems(items, "/skill:mode\u0300le").map((item) => item.id)).toEqual([
       "skill:codex:mode-skill",
+    ]);
+  });
+
+  it("matches provider slash command aliases", () => {
+    const items = [
+      {
+        id: "provider-slash-command:omp:model",
+        type: "provider-slash-command" as const,
+        provider: ProviderDriverKind.make("omp"),
+        command: { name: "model", aliases: ["models", "pick-model"], description: "Choose" },
+        label: "/model",
+        description: "Choose",
+      },
+    ];
+    expect(searchSlashCommandItems(items, "models").map((item) => item.id)).toEqual([
+      "provider-slash-command:omp:model",
+    ]);
+    expect(searchSlashCommandItems(items, "pick").map((item) => item.id)).toEqual([
+      "provider-slash-command:omp:model",
     ]);
   });
 });

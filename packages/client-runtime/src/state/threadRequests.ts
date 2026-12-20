@@ -19,6 +19,7 @@ import {
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import { normalizeSelectedOptionValues } from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
@@ -327,19 +328,48 @@ export interface PendingThreadRequests {
   readonly userInputs: ReadonlyArray<ThreadPendingUserInput>;
 }
 
-export function seedUserInputDraftAnswers<Draft extends { readonly customAnswer?: string }>(
+export interface SeededUserInputDraft {
+  readonly customAnswer?: string;
+  readonly selectedOptionValues?: ReadonlyArray<string>;
+}
+
+export function seedUserInputDraftAnswers<
+  Draft extends {
+    readonly customAnswer?: string;
+    readonly selectedOptionValues?: ReadonlyArray<string>;
+  },
+>(
   questions: ReadonlyArray<
-    Pick<OrchestrationV2UserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">
+    Pick<
+      OrchestrationV2UserInputQuestion,
+      "id" | "allowCustomAnswer" | "initialAnswer" | "initialSelections"
+    > & {
+      readonly options?: ReadonlyArray<{
+        readonly label: string;
+        readonly value?: string | undefined;
+      }>;
+    }
   >,
   drafts: Record<string, Draft>,
-): Record<string, Draft | { customAnswer: string }> {
-  const seeds = questions.flatMap((question) =>
-    question.initialAnswer === undefined ||
-    question.allowCustomAnswer === false ||
-    Object.hasOwn(drafts, question.id)
-      ? []
-      : [[question.id, { customAnswer: question.initialAnswer }] as const],
-  );
+): Record<string, Draft | SeededUserInputDraft> {
+  const seeds = questions.flatMap((question) => {
+    if (Object.hasOwn(drafts, question.id)) return [];
+    const seed: {
+      customAnswer?: string;
+      selectedOptionValues?: ReadonlyArray<string>;
+    } = {};
+    if (question.initialAnswer !== undefined && question.allowCustomAnswer !== false) {
+      seed.customAnswer = question.initialAnswer;
+    }
+    if (question.initialSelections !== undefined) {
+      const selections = normalizeSelectedOptionValues(
+        { id: question.id, options: question.options ?? [] },
+        question.initialSelections,
+      );
+      if (selections.length > 0) seed.selectedOptionValues = selections;
+    }
+    return Object.keys(seed).length === 0 ? [] : [[question.id, seed] as const];
+  });
   return seeds.length === 0 ? drafts : { ...drafts, ...Object.fromEntries(seeds) };
 }
 

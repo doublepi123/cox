@@ -26,7 +26,8 @@
     "@t3tools/provider-pi": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "effect": "catalog:",
-    "entities": "8.1.0"
+    "entities": "8.1.0",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",

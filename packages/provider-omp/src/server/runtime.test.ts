@@ -11,7 +11,12 @@ import { makeOmpRpcConnection } from "./runtime.ts";
 import { ompRecord } from "./framing.ts";
 import { ompTodoSnapshot } from "./todo.ts";
 
-const harness = Effect.fnUntraced(function* () {
+const harness = Effect.fnUntraced(function* (options?: {
+  readonly respond?: (
+    record: PiRpcRecord,
+  ) => { readonly success?: boolean; readonly data?: unknown; readonly error?: string } | undefined;
+  readonly btwInjectSupported?: Effect.Effect<boolean>;
+}) {
   const stdout = yield* Queue.unbounded<Uint8Array>();
   const writes = yield* Queue.unbounded<PiRpcRecord>();
   const records: PiRpcRecord[] = [];
@@ -82,6 +87,18 @@ const harness = Effect.fnUntraced(function* () {
                 });
               return;
             }
+            const custom = options?.respond?.(record);
+            if (custom !== undefined) {
+              yield* emit({
+                type: "response",
+                id: record.id,
+                command: record.type,
+                success: custom.success ?? true,
+                ...(custom.error === undefined ? {} : { error: custom.error }),
+                data: custom.data,
+              });
+              return;
+            }
             const data =
               record.type === "negotiate_protocol"
                 ? { protocolVersion: 2 }
@@ -115,12 +132,17 @@ const harness = Effect.fnUntraced(function* () {
       }),
     ),
   );
-  const connection = yield* makeOmpRpcConnection({
-    command: "omp",
-    args: [],
-    cwd: undefined,
-    env: {},
-  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  const connection = yield* makeOmpRpcConnection(
+    {
+      command: "omp",
+      args: [],
+      cwd: undefined,
+      env: {},
+    },
+    options?.btwInjectSupported === undefined
+      ? undefined
+      : { btwInjectSupported: options.btwInjectSupported },
+  ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   const takeWrite = (type: string) =>
     Effect.gen(function* () {
       while (true) {
@@ -388,6 +410,480 @@ describe("OMP native wire normalization", () => {
       });
       const error = yield* fake.takeEvent("never").pipe(Effect.flip);
       assert.equal(error._tag, "PiRpcError");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("OMP native subagent console and handoff", () => {
+  it.effect("inspects a listed subagent and pages its bounded transcript", () =>
+    Effect.gen(function* () {
+      const pageRequests: PiRpcRecord[] = [];
+      const pageMessages = (start: number, count: number) =>
+        Array.from({ length: count }, (_, offset) => {
+          const index = start + offset;
+          return index % 2 === 0
+            ? {
+                role: "assistant",
+                content: [{ type: "text", text: `line ${index}` }],
+              }
+            : {
+                role: "toolResult",
+                toolName: "Read",
+                content: `tool ${index}`,
+              };
+        });
+      const fake = yield* harness({
+        respond: (record) => {
+          if (record.type === "get_subagents")
+            return {
+              data: {
+                subagents: [
+                  {
+                    id: "child-1",
+                    agent: "worker",
+                    status: "running",
+                    sessionFile: "/child-1",
+                  },
+                ],
+              },
+            };
+          if (record.type === "get_subagent_messages") {
+            pageRequests.push(record);
+            const fromByte = typeof record.fromByte === "number" ? record.fromByte : 0;
+            return {
+              data:
+                fromByte === 0
+                  ? {
+                      sessionFile: "/child-1",
+                      fromByte,
+                      nextByte: 300,
+                      reset: false,
+                      messages: pageMessages(0, 120),
+                    }
+                  : fromByte === 300
+                    ? {
+                        sessionFile: "/child-1",
+                        fromByte,
+                        nextByte: 600,
+                        reset: false,
+                        messages: pageMessages(120, 120),
+                      }
+                    : {
+                        sessionFile: "/child-1",
+                        fromByte,
+                        nextByte: fromByte,
+                        reset: false,
+                        messages: [],
+                      },
+            };
+          }
+          return undefined;
+        },
+      });
+      const first = ompRecord(
+        yield* fake.connection.request({
+          type: "extension_request",
+          name: "cox.omp.task-console",
+          data: {
+            nativeThreadId: "/parent-1",
+            taskId: "child-1",
+            action: "inspect",
+            requestedAt: 1,
+          },
+        }),
+      );
+      expect(first).toMatchObject({ canSend: true, canStop: true, transcriptNextByte: 300 });
+      expect(ompRecord(first.transcript)).toMatchObject({ truncated: true });
+      expect(ompRecord(first.transcript).entries).toHaveLength(120);
+      const second = ompRecord(
+        yield* fake.connection.request({
+          type: "extension_request",
+          name: "cox.omp.task-console",
+          data: {
+            nativeThreadId: "/parent-1",
+            taskId: "child-1",
+            action: "inspect",
+            requestedAt: 1,
+            transcriptFromByte: 300,
+          },
+        }),
+      );
+      expect(second.transcriptNextByte).toBeUndefined();
+      const secondEntries = ompRecord(second.transcript).entries;
+      expect(secondEntries).toHaveLength(120);
+      expect(secondEntries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ index: 0, kind: "assistant", text: "line 120" }),
+          expect.objectContaining({ index: 119, kind: "tool", text: "tool 239" }),
+        ]),
+      );
+      expect(ompRecord(second.transcript).truncated).toBe(false);
+      expect(pageRequests.map((record) => record.fromByte)).toEqual([0, 300, 300, 600]);
+      expect(fake.records.filter((record) => record.type === "get_subagents")).toHaveLength(2);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("steers and cancels a listed running subagent", () =>
+    Effect.gen(function* () {
+      const actions: PiRpcRecord[] = [];
+      const fake = yield* harness({
+        respond: (record) => {
+          if (record.type === "get_subagents")
+            return {
+              data: {
+                subagents: [
+                  {
+                    id: "child-1",
+                    agent: "worker",
+                    status: "running",
+                    sessionFile: "/child-1",
+                  },
+                ],
+              },
+            };
+          if (record.type === "steer_subagent" || record.type === "cancel_subagent") {
+            actions.push(record);
+            return { data: record.type === "cancel_subagent" ? { cancelled: true } : {} };
+          }
+          return undefined;
+        },
+      });
+      const sent = yield* fake.connection.request({
+        type: "extension_request",
+        name: "cox.omp.task-console",
+        data: {
+          nativeThreadId: "/parent-1",
+          taskId: "child-1",
+          action: "send",
+          requestedAt: 1,
+          message: "check cache",
+        },
+      });
+      expect(sent).toMatchObject({ canSend: true, canStop: true });
+      const stopped = yield* fake.connection.request({
+        type: "extension_request",
+        name: "cox.omp.task-console",
+        data: {
+          nativeThreadId: "/parent-1",
+          taskId: "child-1",
+          action: "stop",
+          requestedAt: 1,
+        },
+      });
+      expect(stopped).toMatchObject({ canSend: false, canStop: false });
+      expect(actions).toMatchObject([
+        { type: "steer_subagent", subagentId: "child-1", message: "check cache" },
+        { type: "cancel_subagent", subagentId: "child-1" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refuses console actions for a subagent missing from the session roster", () =>
+    Effect.gen(function* () {
+      const fake = yield* harness({
+        respond: (record) =>
+          record.type === "get_subagents" ? { data: { subagents: [] } } : undefined,
+      });
+      const result = yield* fake.connection
+        .request({
+          type: "extension_request",
+          name: "cox.omp.task-console",
+          data: {
+            nativeThreadId: "/parent-1",
+            taskId: "gone",
+            action: "send",
+            requestedAt: 1,
+            message: "hello",
+          },
+        })
+        .pipe(Effect.result);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "PiRpcError",
+          detail: expect.stringContaining("no longer listed"),
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("generates a model handoff and saves a local brief when the version supports it", () =>
+    Effect.gen(function* () {
+      const handoffs: PiRpcRecord[] = [];
+      const fake = yield* harness({
+        respond: (record) => {
+          if (record.type === "get_available_commands")
+            return {
+              data: {
+                commands: [
+                  {
+                    name: "handoff",
+                    description:
+                      "Compact with a handoff summary, or export a model-free continuation brief with --local",
+                  },
+                ],
+              },
+            };
+          if (record.type === "handoff") {
+            handoffs.push(record);
+            return {
+              data: record.local === true ? { savedPath: "/tmp/handoff.json" } : null,
+            };
+          }
+          return undefined;
+        },
+      });
+      const model = yield* fake.connection.request({
+        type: "extension_request",
+        name: "cox.omp.handoff",
+        data: { nativeThreadId: "/parent-1", customInstructions: "Focus on tests" },
+      });
+      expect(model).toEqual({});
+      const local = yield* fake.connection.request({
+        type: "extension_request",
+        name: "cox.omp.handoff",
+        data: { nativeThreadId: "/parent-1", local: true },
+      });
+      expect(local).toEqual({ savedPath: "/tmp/handoff.json" });
+      expect(
+        handoffs.map(({ type, local: isLocal, customInstructions }) => ({
+          type,
+          local: isLocal,
+          customInstructions,
+        })),
+      ).toEqual([
+        { type: "handoff", local: undefined, customInstructions: "Focus on tests" },
+        { type: "handoff", local: true, customInstructions: undefined },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("handles native side questions and forwards their frames", () =>
+    Effect.gen(function* () {
+      const record = {
+        id: "btw-1",
+        leafId: "/parent-1",
+        question: "Why?",
+        answer: "",
+        status: "running",
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      const fake = yield* harness({
+        btwInjectSupported: Effect.succeed(true),
+        respond: (request) => {
+          if (request.type === "btw")
+            return { data: { record: { ...record, question: request.question } } };
+          if (request.type === "btw_cancel") return { data: { cancelled: true } };
+          if (request.type === "get_btw_history")
+            return {
+              data: {
+                records: [
+                  {
+                    ...record,
+                    answer: "Because <inject>Do the thing</inject>",
+                    status: "complete",
+                    updatedAt: 2,
+                  },
+                ],
+              },
+            };
+          return undefined;
+        },
+      });
+      const asked = ompRecord(
+        yield* fake.connection.request({
+          type: "extension_request",
+          name: "cox.omp.btw",
+          data: { action: "ask", question: "Why?", inject: true },
+        }),
+      );
+      expect(ompRecord(asked.record)).toMatchObject({ id: "btw-1", question: "Why?" });
+      expect(yield* fake.takeWrite("btw")).toMatchObject({
+        type: "btw",
+        question: "Why?",
+        inject: true,
+      });
+      expect(
+        yield* fake.connection.request({
+          type: "extension_request",
+          name: "cox.omp.btw",
+          data: { action: "cancel", recordId: "btw-1" },
+        }),
+      ).toEqual({ cancelled: true });
+      expect(yield* fake.takeWrite("btw_cancel")).toMatchObject({
+        type: "btw_cancel",
+        recordId: "btw-1",
+      });
+      expect(
+        yield* fake.connection.request({
+          type: "extension_request",
+          name: "cox.omp.btw",
+          data: { action: "history" },
+        }),
+      ).toEqual({
+        records: [
+          {
+            ...record,
+            answer: "Because <inject>Do the thing</inject>",
+            status: "complete",
+            updatedAt: 2,
+            inject: "Do the thing",
+          },
+        ],
+      });
+      yield* fake.emit({
+        type: "btw_record",
+        record: { ...record, answer: "Done", status: "complete", updatedAt: 3 },
+        inject: "Ship it",
+      });
+      expect(yield* fake.takeEvent("extension_event")).toMatchObject({
+        type: "extension_event",
+        name: "cox.omp.btw.updated",
+        data: {
+          type: "btw_record",
+          record: { id: "btw-1", inject: "Ship it" },
+          inject: "Ship it",
+        },
+      });
+      yield* fake.emit({ type: "btw_delta", recordId: "btw-1", delta: " more" });
+      expect(yield* fake.takeEvent("extension_event")).toMatchObject({
+        type: "extension_event",
+        name: "cox.omp.btw.updated",
+        data: { type: "btw_delta", recordId: "btw-1", delta: " more" },
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("omits inject for OMP versions before 19.8.6", () =>
+    Effect.gen(function* () {
+      const fake = yield* harness({
+        btwInjectSupported: Effect.succeed(false),
+        respond: (request) =>
+          request.type === "btw"
+            ? {
+                data: {
+                  record: {
+                    id: "btw-1",
+                    leafId: "/parent-1",
+                    question: request.question,
+                    answer: "",
+                    status: "running",
+                    createdAt: 1,
+                    updatedAt: 1,
+                  },
+                },
+              }
+            : request.type === "get_btw_history"
+              ? {
+                  data: {
+                    records: [
+                      {
+                        id: "btw-1",
+                        leafId: "/parent-1",
+                        question: "Why?",
+                        answer: "Because <inject>Do the thing</inject>",
+                        status: "complete",
+                        createdAt: 1,
+                        updatedAt: 2,
+                      },
+                    ],
+                  },
+                }
+              : undefined,
+      });
+      yield* fake.connection.request({
+        type: "extension_request",
+        name: "cox.omp.btw",
+        data: { action: "ask", question: "Why?", inject: true },
+      });
+      const written = yield* fake.takeWrite("btw");
+      expect(written).toMatchObject({ type: "btw", question: "Why?" });
+      expect("inject" in written).toBe(false);
+      const history = ompRecord(
+        yield* fake.connection.request({
+          type: "extension_request",
+          name: "cox.omp.btw",
+          data: { action: "history" },
+        }),
+      );
+      expect(Array.isArray(history.records) && history.records[0]).not.toHaveProperty("inject");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refuses a local handoff brief on versions without local handoff support", () =>
+    Effect.gen(function* () {
+      const handoffs: PiRpcRecord[] = [];
+      const fake = yield* harness({
+        respond: (record) => {
+          if (record.type === "get_available_commands")
+            return {
+              data: {
+                commands: [
+                  {
+                    name: "handoff",
+                    description:
+                      "Summarize the session into a handoff document and compact in place",
+                  },
+                ],
+              },
+            };
+          if (record.type === "handoff") {
+            handoffs.push(record);
+            return { data: null };
+          }
+          return undefined;
+        },
+      });
+      const result = yield* fake.connection
+        .request({
+          type: "extension_request",
+          name: "cox.omp.handoff",
+          data: { nativeThreadId: "/parent-1", local: true },
+        })
+        .pipe(Effect.result);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "PiRpcError",
+          detail: expect.stringContaining("cannot save a local handoff brief"),
+        },
+      });
+      expect(handoffs).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reports a null local handoff result as nothing to hand off", () =>
+    Effect.gen(function* () {
+      const fake = yield* harness({
+        respond: (record) => {
+          if (record.type === "get_available_commands")
+            return {
+              data: {
+                commands: [
+                  {
+                    name: "handoff",
+                    description:
+                      "Compact with a handoff summary, or export a model-free continuation brief with --local",
+                  },
+                ],
+              },
+            };
+          if (record.type === "handoff") return { data: null };
+          return undefined;
+        },
+      });
+      const result = yield* fake.connection
+        .request({
+          type: "extension_request",
+          name: "cox.omp.handoff",
+          data: { nativeThreadId: "/parent-1", local: true },
+        })
+        .pipe(Effect.result);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "PiRpcError", detail: "Nothing to hand off yet." },
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

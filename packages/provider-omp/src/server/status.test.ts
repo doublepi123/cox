@@ -8,6 +8,7 @@ import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider
 import {
   buildInitialOmpProviderSnapshot,
   enrichOmpSnapshot,
+  ompPresentation,
   parseOmpDiscoveredModels,
 } from "./status.ts";
 import { OmpSettings } from "../settings.ts";
@@ -80,6 +81,51 @@ describe("parseOmpDiscoveredModels", () => {
     expect(
       Result.isFailure(parseOmpDiscoveredModels({ models: [{ provider: "", id: "broken" }] }, {})),
     ).toBe(true);
+  });
+
+  it("advertises Fast mode from the probe support flags", () => {
+    const supported = parseOmpDiscoveredModels(
+      { models: [{ provider: "openai", id: "gpt-5" }] },
+      { fastModeSupported: true, fastModeEnabled: false },
+    );
+    expect(Result.isSuccess(supported)).toBe(true);
+    const descriptor = Result.isSuccess(supported)
+      ? supported.success[0]?.capabilities?.optionDescriptors?.find(
+          (candidate) => candidate.id === "fastMode" && candidate.type === "boolean",
+        )
+      : undefined;
+    expect(descriptor).toMatchObject({ id: "fastMode", label: "Fast mode", currentValue: false });
+
+    const legacy = parseOmpDiscoveredModels(
+      { models: [{ provider: "anthropic", id: "claude-sonnet-4" }] },
+      { fastModeEnabled: true },
+    );
+    expect(Result.isSuccess(legacy)).toBe(true);
+    const legacyDescriptor = Result.isSuccess(legacy)
+      ? legacy.success[0]?.capabilities?.optionDescriptors?.find(
+          (candidate) => candidate.id === "fastMode" && candidate.type === "boolean",
+        )
+      : undefined;
+    expect(legacyDescriptor).toMatchObject({ id: "fastMode", currentValue: true });
+
+    const unsupported = parseOmpDiscoveredModels(
+      { models: [{ provider: "openai", id: "gpt-5" }] },
+      { fastModeSupported: false, fastModeEnabled: false },
+    );
+    expect(Result.isSuccess(unsupported)).toBe(true);
+    const ids = Result.isSuccess(unsupported)
+      ? unsupported.success[0]?.capabilities?.optionDescriptors?.map((entry) => entry.id)
+      : [];
+    expect(ids).not.toContain("fastMode");
+  });
+});
+
+describe("ompPresentation", () => {
+  it("shows the interaction mode toggle only for native plan mode versions", () => {
+    expect(ompPresentation("19.8.6").showInteractionModeToggle).toBe(true);
+    expect(ompPresentation("21.0.0").showInteractionModeToggle).toBe(true);
+    expect(ompPresentation("18.20.2").showInteractionModeToggle).toBe(false);
+    expect(ompPresentation(null).showInteractionModeToggle).toBe(false);
   });
 });
 

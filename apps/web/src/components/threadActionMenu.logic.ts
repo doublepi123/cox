@@ -44,6 +44,9 @@ export type ThreadActionMenuId =
   | "mark-unread"
   | "omo-history"
   | "omo-history-export"
+  | "native-handoff"
+  | "native-handoff:local"
+  | "native-handoff:model"
   | "share-guest"
   | "copy"
   | "copy-path"
@@ -130,6 +133,7 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   readonly canMoveToProject?: boolean;
   readonly canUseOmoHistory?: boolean;
+  readonly canNativeHandoff?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -308,6 +312,26 @@ export function buildThreadActionMenuItems(
           { id: "omo-history-export" as const, label: "Export HTML", icon: "download" },
         ]
       : []),
+    ...(state.canNativeHandoff
+      ? [
+          {
+            id: "native-handoff" as const,
+            label: "Export Oh My Pi handoff",
+            icon: "download",
+            separatorBefore: true,
+            children: [
+              {
+                id: "native-handoff:local" as const,
+                label: "Save a brief file only (requires Oh My Pi 19.8.6 or newer)",
+              },
+              {
+                id: "native-handoff:model" as const,
+                label: "Generate handoff with the model (compacts this conversation)",
+              },
+            ],
+          },
+        ]
+      : []),
     { id: "copy-thread", label: "Copy link", icon: "message-square", separatorBefore: true },
     {
       id: "copy",
@@ -363,6 +387,7 @@ export function buildThreadActionMenuItems(
     "regenerate-title",
     "omo-history",
     "omo-history-export",
+    "native-handoff",
   ]);
   const children = enabled.filter((item) => organize.has(item.id));
   const compact = enabled.filter((item) => !organize.has(item.id));

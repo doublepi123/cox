@@ -41,6 +41,8 @@ describe("Oh My Pi launch arguments", () => {
     "--print",
     "--cwd",
     "--no-ui",
+    "--plan",
+    "--plan-yolo",
   ])("rejects Cox-controlled omp flag %s", (flag) => {
     const resolution = resolveOmpLaunchArgs(`${flag} value`);
     expect(resolution.ok).toBe(false);

@@ -109,6 +109,51 @@ it("redispatches a subagent when the server allows it", async () => {
   });
 });
 
+it("loads another transcript page and hides redispatch when the result omits it", async () => {
+  using _commands = commandScope();
+  commands.console
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        canSend: true,
+        canStop: true,
+        transcript: {
+          entries: [{ index: 0, kind: "assistant", text: "First page" }],
+          truncated: true,
+        },
+        transcriptNextByte: 120,
+      },
+    })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        canSend: true,
+        canStop: true,
+        transcript: {
+          entries: [{ index: 0, kind: "assistant", text: "Second page" }],
+          truncated: false,
+        },
+      },
+    });
+  await using screen = await render(
+    <OmoSubagentConsole
+      environmentId={environmentId}
+      threadId={threadId}
+      subagentId={subagentId}
+    />,
+  );
+  await expect.element(screen.getByText("First page")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Redispatch subagent" }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Load more" }).click();
+  await expect.element(screen.getByText("Second page")).toBeVisible();
+  await expect.element(screen.getByText("First page")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Load more" }).query()).toBeNull();
+  expect(commands.console).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { threadId, subagentId, action: "inspect", transcriptFromByte: 120 },
+  });
+});
+
 it("keeps a legacy engine read-only and distinguishes unreported usage", async () => {
   using _commands = commandScope();
   commands.console.mockResolvedValue({

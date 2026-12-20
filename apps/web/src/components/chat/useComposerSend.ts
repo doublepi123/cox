@@ -68,6 +68,7 @@ import {
   collapseExpandedComposerCursor,
   parseSideChatCommand,
   parseStandaloneComposerSlashCommand,
+  usesNativeSideQuestion,
 } from "../../composer-logic";
 import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
 import { type ChatMessage } from "../../types";
@@ -281,6 +282,8 @@ interface ComposerSendInput {
   readonly handleInteractionModeChange: (mode: ProviderInteractionMode) => void;
   /** Resolves true once the side chat started and got the prompt. */
   readonly onSideChat?: ((prompt: string, isolated?: boolean) => Promise<boolean>) | undefined;
+  readonly onNativeSideQuestion?: ((prompt: string) => Promise<boolean>) | undefined;
+  readonly providerSupportsNativeSideQuestions?: boolean;
   readonly computerTaskAvailable: boolean;
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
@@ -372,6 +375,8 @@ export function useComposerSend(input: ComposerSendInput) {
     acknowledgeActiveThreadWoke,
     handleInteractionModeChange,
     onSideChat,
+    onNativeSideQuestion,
+    providerSupportsNativeSideQuestions,
     computerTaskAvailable,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
@@ -590,7 +595,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
     const parsedSideChatCommand = parseSideChatCommand(promptAtSend);
-    if (parsedSideChatCommand?.computer && directAnnotation) {
+    if (parsedSideChatCommand?.command === "computer" && directAnnotation) {
       notifyDirectAnnotationAttached();
       return;
     }
@@ -599,7 +604,57 @@ export function useComposerSend(input: ComposerSendInput) {
     const answeringQuestion =
       Boolean(activePendingProgress) && sendCtx?.answeringPendingUserInput !== false;
     if (
-      sideChatCommand?.computer &&
+      sideChatCommand !== null &&
+      onNativeSideQuestion !== undefined &&
+      usesNativeSideQuestion({
+        command: sideChatCommand.command,
+        providerSupportsNativeSideQuestions: providerSupportsNativeSideQuestions === true,
+        hasNativeSideQuestionHandler: true,
+      })
+    ) {
+      if (sideChatCommand.prompt.length === 0) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Side question not started",
+            description: "Type your question after /btw.",
+          }),
+        );
+        return;
+      }
+      if (
+        sendCtx !== undefined &&
+        (sendCtx.images.length > 0 ||
+          sendCtx.files.length > 0 ||
+          filterTerminalContextsWithText(sendCtx.terminalContexts).length > 0 ||
+          sendCtx.previewAnnotations.length > 0 ||
+          sendCtx.reviewComments.length > 0 ||
+          sendCtx.threadContexts.length > 0 ||
+          sendCtx.environmentContexts.length > 0)
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Side questions take text only",
+            description: "Remove the attachments and context, then send it again.",
+          }),
+        );
+        return;
+      }
+      const started = await onNativeSideQuestion(sideChatCommand.prompt);
+      if (
+        started &&
+        currentRouteThreadKeyRef.current === routeThreadKey &&
+        promptRef.current === promptAtSend
+      ) {
+        promptRef.current = "";
+        setComposerDraftPrompt(composerDraftTarget, "");
+        composerRef.current?.resetCursorState();
+      }
+      return;
+    }
+    if (
+      sideChatCommand?.command === "computer" &&
       (!sideChatCommand.prompt ||
         !computerTaskAvailable ||
         sideChatDisabledReason !== null ||
@@ -650,7 +705,10 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
-      const started = await onSideChat(sideChatCommand.prompt, sideChatCommand.computer);
+      const started = await onSideChat(
+        sideChatCommand.prompt,
+        sideChatCommand.command === "computer",
+      );
       // Clear only what was sent; the user may have edited the draft or left meanwhile.
       if (
         started &&

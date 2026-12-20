@@ -5,6 +5,11 @@ import * as Path from "effect/Path";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 
 import { OMP_MINIMUM_VERSION } from "./compatibility.ts";
+import {
+  ensureOmpPrivateDirectory,
+  materializeOmpConfigOverlay,
+  validateOmpConfigSettings,
+} from "./overlay.ts";
 
 export { OMP_INSTALL_SPEC, OMP_MINIMUM_VERSION, isSupportedOmpVersion } from "./compatibility.ts";
 export const OMP_VERSION = OMP_MINIMUM_VERSION;
@@ -65,6 +70,8 @@ const RESERVED_OMP_LAUNCH_ARGUMENTS = new Set([
   "--no-session",
   "--no-tools",
   "--no-ui",
+  "--plan",
+  "--plan-yolo",
   "--print",
   "--print-thoughts",
   "--restore",
@@ -268,6 +275,8 @@ export function resolveOmpLaunchArgs(launchArgs: string): OmpLaunchArgsResolutio
 export function configuredOmpLaunchArgs(settings: OmpSettings): OmpLaunchArgsResolution {
   const resolved = resolveOmpLaunchArgs(settings.launchArgs);
   if (!resolved.ok) return resolved;
+  const invalid = validateOmpConfigSettings(settings);
+  if (invalid !== undefined) return { ok: false, message: invalid };
   if (settings.apiKey?.trim() && !ompApiKeyVariable(settings))
     return {
       ok: false,
@@ -310,6 +319,8 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
   const path = yield* Path.Path;
   yield* Effect.try(() => {
     if (!instanceId.trim()) throw new Error("Oh My Pi requires a Cox instance ID.");
+    const invalid = validateOmpConfigSettings(settings);
+    if (invalid !== undefined) throw new Error(invalid);
   });
   const instanceDirectory = ompInstanceDirectory(baseDir, instanceId, path);
   const agentDir = settings.agentDir?.trim() || path.join(instanceDirectory, "agent");
@@ -319,6 +330,8 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
     sessionDir: settings.sessionDir?.trim() || path.join(agentDir, "sessions"),
   };
   const scoped = ompEnvironment(configured, environment);
+  yield* ensureOmpPrivateDirectory(instanceDirectory, "Oh My Pi instance directory");
   yield* fs.makeDirectory(agentDir, { recursive: true });
-  return { settings: configured, environment: scoped };
+  const configOverlayPath = yield* materializeOmpConfigOverlay(configured, instanceDirectory, path);
+  return { settings: configured, environment: scoped, configOverlayPath };
 });

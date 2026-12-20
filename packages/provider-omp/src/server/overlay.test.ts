@@ -1,0 +1,391 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
+import { describe, expect, it } from "vite-plus/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { OmpSettings, parseOmpSelector } from "../settings.ts";
+import {
+  configuredOmpLaunchArgs,
+  ompInstanceDirectory,
+  prepareOmpConfiguration,
+} from "./configuration.ts";
+import {
+  OMP_CONFIG_OVERLAY_DIRECTORY,
+  buildOmpConfigOverlay,
+  materializeOmpConfigOverlay,
+  validateOmpConfigSettings,
+} from "./overlay.ts";
+
+const decodeSettings = Schema.decodeSync(OmpSettings);
+const settings = (patch: Partial<OmpSettings> = {}): OmpSettings => ({
+  ...decodeSettings({}),
+  ...patch,
+});
+
+function expectedOverlayPath(
+  config: OmpSettings,
+  instanceDirectory: string,
+  path: Path.Path,
+): string {
+  const content = stringifyYaml(buildOmpConfigOverlay(config));
+  const hash = NodeCrypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
+  return path.resolve(instanceDirectory, OMP_CONFIG_OVERLAY_DIRECTORY, `${hash}.yml`);
+}
+
+describe("Oh My Pi config overlay", () => {
+  it("builds explicit nested keys and omits unset fields while preserving false, 0 and empty lists", () => {
+    const overlay = buildOmpConfigOverlay(
+      decodeSettings({
+        roleModels: { default: "cox/main", smol: "@slow" },
+        roleFallbacks: { default: ["cox/main:high", "@smol"], smol: [] },
+        agentModels: { oracle: "cox/main", scout: "@task" },
+        taskMaxConcurrency: 0,
+        taskMaxRecursionDepth: -1,
+        taskIsolation: false,
+        advisorEnabled: false,
+        prewalkEnabled: false,
+        modelPresets: {
+          fast: {
+            modelRoles: { default: "cox/main" },
+            defaultThinkingLevel: "high",
+          },
+          minimal: { modelRoles: {} },
+        },
+        modelPreset: "fast",
+        compactionEnabled: false,
+        compactionThresholdPercent: 0,
+        compactionKeepRecentTokens: 0,
+        memoryBackend: "off",
+        editMode: "magic",
+        lspEnabled: false,
+        evalPython: false,
+        evalJavaScript: false,
+        mcpNamespaceThreshold: 0,
+      }),
+    );
+    expect(overlay).toEqual({
+      modelRoles: { default: "cox/main", smol: "@slow" },
+      retry: { fallbackChains: { default: ["cox/main:high", "@smol"], smol: [] } },
+      task: {
+        agentModelOverrides: { oracle: "cox/main", scout: "@task" },
+        maxConcurrency: 0,
+        maxRecursionDepth: -1,
+        isolation: { enabled: false },
+        prewalk: false,
+      },
+      advisor: { enabled: false },
+      modelPresets: {
+        fast: {
+          modelRoles: { default: "cox/main" },
+          defaultThinkingLevel: "high",
+        },
+        minimal: { modelRoles: {} },
+      },
+      modelPreset: "fast",
+      compaction: { enabled: false, thresholdPercent: 0, keepRecentTokens: 0 },
+      memory: { backend: "off" },
+      edit: { mode: "magic" },
+      lsp: { enabled: false },
+      eval: { py: false, js: false },
+      mcp: { namespaceThreshold: 0 },
+    });
+    expect(buildOmpConfigOverlay(decodeSettings({}))).toEqual({});
+  });
+
+  it("recognises only OMP thinking levels and prefers exact catalog slugs", () => {
+    expect(parseOmpSelector("ollama/qwen:7b")).toEqual({ target: "ollama/qwen:7b" });
+    expect(parseOmpSelector("cox/x:high")).toEqual({
+      target: "cox/x",
+      thinkingLevel: "high",
+    });
+    expect(parseOmpSelector("cox/x:7b", ["cox/x:7b"])).toEqual({ target: "cox/x:7b" });
+    expect(parseOmpSelector("cox/x:max", new Set(["cox/x:max"]))).toEqual({
+      target: "cox/x:max",
+    });
+    expect(parseOmpSelector("cox/x:hi")).toEqual({ target: "cox/x", thinkingLevel: "high" });
+    expect(
+      validateOmpConfigSettings(settings({ roleModels: { default: "ollama/qwen:7b" } })),
+    ).toBeUndefined();
+  });
+
+  it("rejects cox selectors missing from the bound model list in every map", () => {
+    const bound = settings({
+      provider: "cox",
+      customModels: ["cox/main", { slug: "cox/other" }],
+    });
+    expect(
+      validateOmpConfigSettings({ ...bound, roleModels: { default: "cox/main:high" } }),
+    ).toBeUndefined();
+    expect(
+      validateOmpConfigSettings({ ...bound, roleModels: { default: "cox/missing" } }),
+    ).toContain("cox/missing");
+    expect(
+      validateOmpConfigSettings({ ...bound, roleFallbacks: { default: ["cox/missing"] } }),
+    ).toContain("cox/missing");
+    expect(
+      validateOmpConfigSettings({ ...bound, agentModels: { oracle: "cox/missing" } }),
+    ).toContain("cox/missing");
+    expect(
+      validateOmpConfigSettings({
+        ...bound,
+        modelPresets: { fast: { modelRoles: { default: "cox/missing" } } },
+      }),
+    ).toContain("cox/missing");
+    expect(
+      validateOmpConfigSettings({ ...bound, roleFallbacks: { "cox/missing": ["cox/main"] } }),
+    ).toContain("cox/missing");
+    expect(
+      validateOmpConfigSettings(settings({ roleModels: { default: "cox/anything" } })),
+    ).toBeUndefined();
+    const colonModel = settings({
+      provider: "cox",
+      customModels: ["cox/x:7b", "cox/x"],
+    });
+    expect(
+      validateOmpConfigSettings({ ...colonModel, roleModels: { default: "cox/x:7b" } }),
+    ).toBeUndefined();
+    expect(
+      validateOmpConfigSettings({ ...colonModel, roleModels: { default: "cox/x:high" } }),
+    ).toBeUndefined();
+    expect(
+      validateOmpConfigSettings({
+        ...settings({ provider: "cox", customModels: ["cox/x"] }),
+        roleModels: { default: "cox/x:7b" },
+      }),
+    ).toContain("cox/x:7b");
+    expect(
+      validateOmpConfigSettings({
+        ...settings({ provider: "cox", customModels: ["cox/x:max"] }),
+        roleModels: { default: "cox/x:max" },
+      }),
+    ).toBeUndefined();
+    expect(
+      validateOmpConfigSettings({
+        ...settings({ provider: "cox", customModels: ["cox/x"] }),
+        roleModels: { default: "cox/x:high" },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("rejects unknown role aliases and role cycles", () => {
+    expect(validateOmpConfigSettings(settings({ roleModels: { default: "@unknown" } }))).toContain(
+      "@unknown",
+    );
+    expect(
+      validateOmpConfigSettings(
+        settings({ roleModels: { custom: "cox/main" }, agentModels: { scout: "@custom" } }),
+      ),
+    ).toBeUndefined();
+    expect(
+      validateOmpConfigSettings(settings({ roleModels: { default: "@smol", smol: "@default" } })),
+    ).toContain("cycle");
+    expect(
+      validateOmpConfigSettings(
+        settings({
+          modelPresets: {
+            loop: { modelRoles: { default: "@smol", smol: "@default" } },
+          },
+        }),
+      ),
+    ).toContain("cycle");
+    expect(
+      configuredOmpLaunchArgs(settings({ roleModels: { default: "@unknown" } })),
+    ).toMatchObject({ ok: false });
+  });
+
+  it("rejects invalid model preset names and thinking levels", () => {
+    expect(
+      validateOmpConfigSettings(settings({ modelPresets: { "1bad": { modelRoles: {} } } })),
+    ).toContain("invalid");
+    expect(
+      validateOmpConfigSettings(
+        settings({
+          modelPresets: {
+            fast: { modelRoles: {}, defaultThinkingLevel: "extreme" },
+          },
+        }),
+      ),
+    ).toContain("thinking level");
+  });
+});
+
+effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
+  it.effect("writes content-addressed snapshots atomically with private permissions", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped().pipe(
+        Effect.scoped,
+        Effect.map((dir) => dir.replace(/\\/g, "/")),
+      );
+      const config = settings({
+        roleModels: { default: "cox/main" },
+        taskIsolation: false,
+        roleFallbacks: { default: [] },
+      });
+      const prepared = yield* prepareOmpConfiguration(
+        config,
+        { PATH: "/bin" },
+        baseDir,
+        "instance-1",
+      );
+      const instanceDirectory = ompInstanceDirectory(baseDir, "instance-1", path);
+      const overlayDirectory = path.join(instanceDirectory, OMP_CONFIG_OVERLAY_DIRECTORY);
+      const overlayPath = prepared.configOverlayPath;
+      expect(overlayPath).toBeDefined();
+      if (overlayPath === undefined) return;
+      expect(path.isAbsolute(overlayPath)).toBe(true);
+      expect(path.dirname(overlayPath)).toBe(overlayDirectory);
+      const content = yield* fs.readFileString(overlayPath);
+      const hash = NodeCrypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
+      expect(path.basename(overlayPath)).toBe(`${hash}.yml`);
+      expect(parseYaml(content)).toEqual({
+        modelRoles: { default: "cox/main" },
+        retry: { fallbackChains: { default: [] } },
+        task: { isolation: { enabled: false } },
+      });
+      expect((yield* fs.stat(overlayDirectory)).mode & 0o777).toBe(0o700);
+      expect((yield* fs.stat(overlayPath)).mode & 0o777).toBe(0o600);
+      const before = yield* fs.stat(overlayPath);
+      const again = yield* materializeOmpConfigOverlay(config, instanceDirectory, path);
+      expect(again).toBe(overlayPath);
+      expect((yield* fs.stat(overlayPath)).mtime).toEqual(before.mtime);
+      const nextPath = yield* materializeOmpConfigOverlay(
+        settings({ roleModels: { default: "cox/other" } }),
+        instanceDirectory,
+        path,
+      );
+      expect(nextPath).not.toBe(overlayPath);
+      expect(yield* fs.exists(overlayPath)).toBe(true);
+    }),
+  );
+
+  it.effect("rewrites tampered snapshots and fixes private permissions", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped().pipe(
+        Effect.scoped,
+        Effect.map((dir) => dir.replace(/\\/g, "/")),
+      );
+      const instanceDirectory = ompInstanceDirectory(baseDir, "instance-hardened", path);
+      const config = settings({ roleModels: { default: "cox/main" } });
+      const overlayPath = yield* materializeOmpConfigOverlay(config, instanceDirectory, path);
+      expect(overlayPath).toBe(expectedOverlayPath(config, instanceDirectory, path));
+      if (overlayPath === undefined) return;
+      const overlayDirectory = path.dirname(overlayPath);
+      yield* fs.writeFileString(overlayPath, "advisor:\n  enabled: true\n", { mode: 0o600 });
+      const rewritten = yield* materializeOmpConfigOverlay(config, instanceDirectory, path);
+      expect(rewritten).toBe(overlayPath);
+      expect(yield* fs.readFileString(overlayPath)).toBe(
+        stringifyYaml(buildOmpConfigOverlay(config)),
+      );
+      expect((yield* fs.stat(overlayPath)).mode & 0o777).toBe(0o600);
+      yield* fs.chmod(overlayPath, 0o644);
+      yield* fs.chmod(overlayDirectory, 0o755);
+      yield* fs.chmod(instanceDirectory, 0o755);
+      yield* materializeOmpConfigOverlay(config, instanceDirectory, path);
+      expect((yield* fs.stat(overlayPath)).mode & 0o777).toBe(0o600);
+      expect((yield* fs.stat(overlayDirectory)).mode & 0o777).toBe(0o700);
+      expect((yield* fs.stat(instanceDirectory)).mode & 0o777).toBe(0o700);
+    }),
+  );
+
+  it.effect("rejects symlinked overlay directories and snapshot files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped().pipe(
+        Effect.scoped,
+        Effect.map((dir) => dir.replace(/\\/g, "/")),
+      );
+      const config = settings({ roleModels: { default: "cox/main" } });
+      const instanceDirectory = ompInstanceDirectory(baseDir, "instance-symlinks", path);
+      yield* fs.makeDirectory(instanceDirectory, { recursive: true, mode: 0o700 });
+      const outside = path.join(baseDir, "outside");
+      yield* fs.makeDirectory(outside, { recursive: true, mode: 0o700 });
+      const overlayDirectory = path.join(instanceDirectory, OMP_CONFIG_OVERLAY_DIRECTORY);
+      yield* fs.symlink(outside, overlayDirectory);
+      const dirExit = yield* Effect.exit(
+        materializeOmpConfigOverlay(config, instanceDirectory, path),
+      );
+      expect(Exit.isFailure(dirExit)).toBe(true);
+      expect(
+        yield* fs.exists(
+          path.join(outside, path.basename(expectedOverlayPath(config, instanceDirectory, path))),
+        ),
+      ).toBe(false);
+      yield* fs.remove(overlayDirectory);
+      yield* fs.makeDirectory(overlayDirectory, { recursive: true, mode: 0o700 });
+      const overlayPath = expectedOverlayPath(config, instanceDirectory, path);
+      const target = path.join(baseDir, "tampered.yml");
+      yield* fs.writeFileString(target, "advisor:\n  enabled: true\n", { mode: 0o600 });
+      yield* fs.symlink(target, overlayPath);
+      const fileExit = yield* Effect.exit(
+        materializeOmpConfigOverlay(config, instanceDirectory, path),
+      );
+      expect(Exit.isFailure(fileExit)).toBe(true);
+      expect(yield* fs.readFileString(target)).toBe("advisor:\n  enabled: true\n");
+      const symlinkedInstance = path.join(baseDir, "instance-link");
+      const realInstance = path.join(baseDir, "real-instance");
+      yield* fs.makeDirectory(realInstance, { recursive: true, mode: 0o700 });
+      yield* fs.symlink(realInstance, symlinkedInstance);
+      const instanceExit = yield* Effect.exit(
+        materializeOmpConfigOverlay(config, symlinkedInstance, path),
+      );
+      expect(Exit.isFailure(instanceExit)).toBe(true);
+    }),
+  );
+
+  it.effect("omits the overlay when no native settings are configured", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped().pipe(
+        Effect.scoped,
+        Effect.map((dir) => dir.replace(/\\/g, "/")),
+      );
+      const prepared = yield* prepareOmpConfiguration(
+        settings(),
+        { PATH: "/bin" },
+        baseDir,
+        "instance-1",
+      );
+      expect(prepared.configOverlayPath).toBeUndefined();
+      const overlayDirectory = path.join(
+        ompInstanceDirectory(baseDir, "instance-1", path),
+        OMP_CONFIG_OVERLAY_DIRECTORY,
+      );
+      expect(yield* fs.exists(overlayDirectory)).toBe(false);
+    }),
+  );
+
+  it.effect("fails closed when a bound Cox model is missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped().pipe(
+        Effect.scoped,
+        Effect.map((dir) => dir.replace(/\\/g, "/")),
+      );
+      const exit = yield* Effect.exit(
+        prepareOmpConfiguration(
+          settings({
+            provider: "cox",
+            customModels: ["cox/main"],
+            roleModels: { default: "cox/missing" },
+          }),
+          { PATH: "/bin" },
+          baseDir,
+          "instance-1",
+        ),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
+});

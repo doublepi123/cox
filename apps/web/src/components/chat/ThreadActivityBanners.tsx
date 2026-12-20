@@ -50,9 +50,43 @@ type ExtensionStatuses = NonNullable<OrchestrationV2ProviderSession["extensionSt
 
 type MemoryStatusText = "Memory reflecting" | "Memory sync blocked" | "Memory sync held";
 
+const OMP_NATIVE_STATUS_PREFIX = "omp-native:";
+const OMP_ADVISOR_STATUS_LABELS: Readonly<Record<string, string>> = {
+  error: "error",
+  quota_exhausted: "quota exhausted",
+  paused: "paused",
+  no_model: "no model",
+};
+
+type TranslateUi = (key: string, values?: Readonly<Record<string, string | number>>) => string;
+
 export type VisibleExtensionStatus =
   | { readonly kind: "memory"; readonly key: string; readonly text: MemoryStatusText }
   | { readonly kind: "raw"; readonly key: string; readonly text: string };
+
+function ompNativeStatusText(
+  status: VisibleExtensionStatus,
+  translateUi: TranslateUi,
+): string | null {
+  if (!status.key.startsWith(OMP_NATIVE_STATUS_PREFIX)) return null;
+  const kind = status.key.slice(OMP_NATIVE_STATUS_PREFIX.length);
+  if (kind === "plan") return translateUi("Plan mode");
+  if (kind === "fast") return translateUi("Fast active");
+  if (kind === "long-context") return translateUi("Long context");
+  if (!kind.startsWith("advisor:")) return null;
+  const rest = kind.slice("advisor:".length);
+  const separator = rest.indexOf(":");
+  if (separator < 0) return status.text;
+  try {
+    const model = decodeURIComponent(rest.slice(0, separator));
+    const rawStatus = decodeURIComponent(rest.slice(separator + 1));
+    if (rawStatus === "running") return translateUi("Advisor: {model}", { model });
+    const statusLabel = translateUi(OMP_ADVISOR_STATUS_LABELS[rawStatus] ?? rawStatus);
+    return translateUi("Advisor: {model} ({status})", { model, status: statusLabel });
+  } catch {
+    return status.text;
+  }
+}
 
 function memoryStatusText(text: string): MemoryStatusText | null {
   if (text.includes("reflecting")) return "Memory reflecting";
@@ -111,7 +145,9 @@ function ExtensionStatusDisclosure({
   const compact = useIsCompactPhoneViewport();
   const label = translateUi("{provider} extension status", { provider: providerLabel });
   const texts = statuses.map((status) =>
-    status.kind === "memory" ? translateUi(status.text) : status.text,
+    status.kind === "memory"
+      ? translateUi(status.text)
+      : (ompNativeStatusText(status, translateUi) ?? status.text),
   );
   const summaryIndex = Math.max(
     0,

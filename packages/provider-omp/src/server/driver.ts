@@ -1,9 +1,12 @@
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { ServerProvider } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -25,7 +28,7 @@ import { makePiTextGeneration } from "@t3tools/provider-pi/server";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { OmpSettings } from "../settings.ts";
-import { OMP_DRIVER, OmpAdapterDriver, type OmpAdapterEnv } from "./adapter.ts";
+import { createOmpAdapterV2, OMP_DRIVER, type OmpAdapterEnv } from "./adapter.ts";
 import { prepareOmpConfiguration } from "./configuration.ts";
 import {
   buildInitialOmpProviderSnapshot,
@@ -117,7 +120,12 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, Path.Path> = {
         haveSettingsChanged: haveProviderSnapshotSettingsChanged,
         initialSnapshot: (settings) =>
           buildInitialOmpProviderSnapshot(settings.provider).pipe(Effect.map(stamp)),
-        checkProvider: checkOmpProviderStatus(config, environment, host.paths.cwd).pipe(
+        checkProvider: checkOmpProviderStatus(
+          config,
+          environment,
+          host.paths.cwd,
+          prepared.configOverlayPath,
+        ).pipe(
           Effect.map(stamp),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
@@ -148,26 +156,46 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, Path.Path> = {
         ),
       );
 
-      const adapter = yield* OmpAdapterDriver.create({
-        ...input,
-        config,
-        environment: [
-          ...input.environment,
-          ...Object.entries(environment).flatMap(([name, value]) =>
-            name === installation.pathKey && value !== undefined
-              ? [{ name, value, sensitive: false }]
-              : [],
-          ),
-        ],
-      }).pipe(
+      const commandRescans = yield* Queue.unbounded<string, Cause.Done>();
+      yield* Effect.addFinalizer(() => Queue.end(commandRescans));
+      const lastCommandsByCwd = new Map<string, string>();
+      const adapter = yield* createOmpAdapterV2(
+        {
+          ...input,
+          config,
+          environment: [
+            ...input.environment,
+            ...Object.entries(environment).flatMap(([name, value]) =>
+              name === installation.pathKey && value !== undefined
+                ? [{ name, value, sensitive: false }]
+                : [],
+            ),
+          ],
+        },
+        {
+          onCommandsUpdated: (cwd, commands) => {
+            const key = JSON.stringify(commands);
+            if (lastCommandsByCwd.get(cwd) === key) return Effect.void;
+            lastCommandsByCwd.set(cwd, key);
+            return Queue.offer(commandRescans, cwd).pipe(Effect.asVoid);
+          },
+        },
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       );
 
+      const buildLaunch: typeof buildOmpLaunch = (launchInput) =>
+        buildOmpLaunch({
+          ...launchInput,
+          ...(prepared.configOverlayPath === undefined
+            ? {}
+            : { configOverlayPath: prepared.configOverlayPath }),
+        });
       const textGeneration = yield* makePiTextGeneration(config, environment, {
         label: "Oh My Pi",
         connect: makeOmpRpcConnection,
-        buildLaunch: buildOmpLaunch,
+        buildLaunch,
       });
 
       return {
@@ -183,7 +211,12 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, Path.Path> = {
             ? snapshot.getSnapshot
             : Effect.all([
                 snapshot.getSnapshot,
-                discoverOmpCommandsForCwd(config, environment, workspaceCwd).pipe(
+                discoverOmpCommandsForCwd(
+                  config,
+                  environment,
+                  workspaceCwd,
+                  prepared.configOverlayPath,
+                ).pipe(
                   Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                   Effect.mapError(
                     (cause) =>
@@ -203,6 +236,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, Path.Path> = {
                 })),
               ),
         orchestrationAdapter: adapter,
+        workspaceRescans: Stream.fromQueue(commandRescans),
         textGeneration,
         installation,
       } satisfies ProviderInstance;

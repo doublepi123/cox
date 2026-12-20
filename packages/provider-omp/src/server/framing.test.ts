@@ -37,6 +37,69 @@ describe("OMP native approval responses", () => {
     expect(frames.uiResponse({ id: "approval", ...response })).toMatchObject({ value });
   });
 
+  it("uses approval metadata and keeps the label fallback", () => {
+    const frames = new OmpPromptFrames();
+    const metadata = frames.uiRequest({
+      id: "metadata",
+      method: "select",
+      approval: true,
+      title: "Allow bash?",
+      options: ["Approve Once", "Approve for this session", "Deny"],
+    });
+    expect(metadata).toMatchObject({ method: "confirm" });
+    expect(metadata).not.toHaveProperty("nativeSessionApproval");
+    expect(
+      frames.uiResponse({ id: "metadata", confirmed: true, decision: "accept" }),
+    ).toMatchObject({ value: "Approve Once" });
+    const fallback = frames.uiRequest({
+      id: "fallback",
+      method: "select",
+      title: "Allow bash?",
+      options: ["Approve", "Deny"],
+    });
+    expect(fallback).toMatchObject({ method: "confirm" });
+    const unrecognised = frames.uiRequest({
+      id: "unrecognised",
+      method: "select",
+      approval: true,
+      title: "Pick",
+      options: ["Yes", "No"],
+    });
+    expect(unrecognised.method).toBe("select");
+  });
+
+  it("never converts plan approval selects to confirm", () => {
+    const frames = new OmpPromptFrames();
+    const plan = {
+      id: "plan",
+      method: "select",
+      approval: true,
+      title: 'Approve plan "Ship it" and start implementation?\n\n# Plan',
+      options: ["Approve and execute", "Refine plan"],
+      planFilePath: "/sessions/session/local/PLAN.md",
+    };
+    expect(frames.uiRequest(plan)).toEqual(plan);
+    expect(frames.uiResponse({ id: "plan", value: "Refine plan" })).toEqual({
+      id: "plan",
+      value: "Refine plan",
+    });
+  });
+
+  it("clears form and approval mappings on native cancel", () => {
+    const frames = new OmpPromptFrames();
+    frames.uiRequest({
+      id: "approval",
+      method: "select",
+      approval: true,
+      title: "Allow bash?",
+      options: ["Approve", "Deny"],
+    });
+    frames.uiRequest({ id: "cancel", method: "cancel", targetId: "approval" });
+    expect(
+      frames.uiResponse({ id: "approval", confirmed: true, decision: "accept" }),
+    ).not.toHaveProperty("value");
+  });
+
   it("keeps nonapproval questions and their responses unchanged", () => {
     const frames = new OmpPromptFrames();
     const question = { id: "question", method: "select", options: ["One", "Two"] };

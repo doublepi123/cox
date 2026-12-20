@@ -207,7 +207,11 @@ function isOmpRuntimeMode(
   return value !== undefined && (OMP_RUNTIME_MODES as readonly string[]).includes(value);
 }
 
-export const buildOmpLaunch: typeof buildPiRpcLaunch = (input) => {
+export type OmpLaunchInput = Parameters<typeof buildPiRpcLaunch>[0] & {
+  readonly configOverlayPath?: string;
+};
+
+export const buildOmpLaunch = (input: OmpLaunchInput): ReturnType<typeof buildPiRpcLaunch> => {
   const hasT3Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
   const controlled = withoutControlledOmpArguments(
     input.disableExtensions === true
@@ -237,6 +241,9 @@ export const buildOmpLaunch: typeof buildPiRpcLaunch = (input) => {
     !hasExplicitExtension(args, input.extensionPath)
   ) {
     args.push("--extension", input.extensionPath);
+  }
+  if (input.configOverlayPath !== undefined) {
+    args.push("--config", input.configOverlayPath);
   }
   const env: NodeJS.ProcessEnv = { ...buildPiRpcLaunch(input).env };
   delete env[OMP_APPROVAL_MODE_ENV];

@@ -21,10 +21,57 @@ function recordString(input: unknown, key: string): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
+function recordStringList(input: unknown, key: string): string[] {
+  const value = recordField(input, key);
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const normalized = entry.trim();
+    if (normalized.length === 0 || seen.has(normalized)) continue;
+    seen.add(normalized);
+    list.push(normalized);
+  }
+  return list;
+}
+
+function recordSubcommands(input: unknown): ReadonlyArray<{
+  readonly name: string;
+  readonly description?: string;
+  readonly usage?: string;
+}> {
+  const value = recordField(input, "subcommands");
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const name = recordString(entry, "name");
+    if (name === undefined) return [];
+    const description = recordString(entry, "description");
+    const usage = recordString(entry, "usage");
+    return [
+      {
+        name,
+        ...(description === undefined ? {} : { description }),
+        ...(usage === undefined ? {} : { usage }),
+      },
+    ];
+  });
+}
+
 export function withOmpBuiltinSlashCommands(
   commands: ReadonlyArray<ServerProviderSlashCommand>,
 ): ReadonlyArray<ServerProviderSlashCommand> {
-  return [OMP_COMPACT_SLASH_COMMAND, ...commands.filter((command) => command.name !== "compact")];
+  const compact = commands.find((command) => command.name === "compact");
+  const merged: ServerProviderSlashCommand =
+    compact === undefined
+      ? OMP_COMPACT_SLASH_COMMAND
+      : {
+          ...OMP_COMPACT_SLASH_COMMAND,
+          ...(compact.aliases === undefined ? {} : { aliases: compact.aliases }),
+          ...(compact.input === undefined ? {} : { input: compact.input }),
+          ...(compact.subcommands === undefined ? {} : { subcommands: compact.subcommands }),
+        };
+  return [merged, ...commands.filter((command) => command.name !== "compact")];
 }
 
 function normalizeOmpSkillScope(scope: string | undefined): string | undefined {
@@ -60,9 +107,15 @@ export function parseOmpDiscoveredCommands(data: unknown): OmpDiscoveredCommands
       });
       continue;
     }
+    const aliases = recordStringList(command, "aliases");
+    const inputHint = recordString(recordField(command, "input"), "hint");
+    const subcommands = recordSubcommands(command);
     slashCommands.push({
       name: commandName,
       ...(description === undefined ? {} : { description }),
+      ...(aliases.length > 0 ? { aliases } : {}),
+      ...(inputHint === undefined ? {} : { input: { hint: inputHint } }),
+      ...(subcommands.length > 0 ? { subcommands } : {}),
     });
   }
   return { slashCommands, skills };

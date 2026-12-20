@@ -57,6 +57,7 @@ import { openThreadProjectMoveDialog } from "../components/ThreadProjectMoveDial
 import { threadSupportsOmoHistory } from "../components/chat/omoHistory.logic";
 import { openOmoHistoryDialog } from "../components/chat/omoHistoryDialogStore";
 import { useOmoHistoryExport } from "../components/chat/useOmoHistoryExport";
+import { threadSupportsNativeHandoff } from "../components/chat/nativeProviderFeatures.logic";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -96,6 +97,10 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const exportOmoHistory = useOmoHistoryExport();
+  const runNativeHandoff = useOrchestrationCommand(threadEnvironment.nativeHandoff, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -165,6 +170,7 @@ export function useThreadActionMenu(input: {
               !project.isScratch,
           ),
         canUseOmoHistory: threadSupportsOmoHistory(readThreadStructure(threadRef)),
+        canNativeHandoff: threadSupportsNativeHandoff(readThreadStructure(threadRef)),
       },
       getLanguage(),
     );
@@ -295,6 +301,28 @@ export function useThreadActionMenu(input: {
         case "omo-history-export":
           await exportOmoHistory(threadRef);
           return;
+        case "native-handoff:local":
+        case "native-handoff:model": {
+          const local = action === "native-handoff:local";
+          const result = await runNativeHandoff({
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              ...(local ? { local: true } : {}),
+            },
+          });
+          if (result._tag === "Success") {
+            const savedPath = result.value.savedPath;
+            toastManager.add({
+              type: "success",
+              title: t(local ? "Oh My Pi handoff brief saved" : "Oh My Pi handoff generated"),
+              ...(savedPath === undefined ? {} : { description: savedPath }),
+            });
+          } else if (!isAtomCommandInterrupted(result)) {
+            failureToast("Could not export Oh My Pi handoff", squashAtomCommandFailure(result));
+          }
+          return;
+        }
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);
           if (result._tag === "Success") {

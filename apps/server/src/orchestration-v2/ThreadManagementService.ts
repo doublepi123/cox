@@ -20,11 +20,21 @@ import {
   type OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2OmoSubagentConsoleError,
+  OrchestrationV2NativeHandoffError,
+  OrchestrationV2NativeSideQuestionError,
+  type OrchestrationV2NativeSideQuestionAskInput,
+  type OrchestrationV2NativeSideQuestionAskResult,
+  type OrchestrationV2NativeSideQuestionCancelInput,
+  type OrchestrationV2NativeSideQuestionCancelResult,
+  type OrchestrationV2NativeSideQuestionHistoryInput,
+  type OrchestrationV2NativeSideQuestionHistoryResult,
   OrchestrationV2StopOmoBrowserError,
   type OrchestrationV2StopOmoBrowserInput,
   type OrchestrationV2StopOmoBrowserResult,
   type OrchestrationV2OmoSubagentConsoleInput,
   type OrchestrationV2OmoSubagentConsoleResult,
+  type OrchestrationV2NativeHandoffInput,
+  type OrchestrationV2NativeHandoffResult,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
   type ModelSelection,
@@ -41,6 +51,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   ProjectId,
+  PROVIDER_DISPLAY_NAMES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   type ProviderSessionId,
@@ -560,6 +571,27 @@ export interface ThreadManagementServiceShape {
     OrchestrationV2OmoSubagentConsoleResult,
     OrchestrationV2OmoSubagentConsoleError
   >;
+  readonly nativeHandoff: (
+    input: OrchestrationV2NativeHandoffInput,
+  ) => Effect.Effect<OrchestrationV2NativeHandoffResult, OrchestrationV2NativeHandoffError>;
+  readonly nativeSideQuestionAsk: (
+    input: OrchestrationV2NativeSideQuestionAskInput,
+  ) => Effect.Effect<
+    OrchestrationV2NativeSideQuestionAskResult,
+    OrchestrationV2NativeSideQuestionError
+  >;
+  readonly nativeSideQuestionCancel: (
+    input: OrchestrationV2NativeSideQuestionCancelInput,
+  ) => Effect.Effect<
+    OrchestrationV2NativeSideQuestionCancelResult,
+    OrchestrationV2NativeSideQuestionError
+  >;
+  readonly nativeSideQuestionHistory: (
+    input: OrchestrationV2NativeSideQuestionHistoryInput,
+  ) => Effect.Effect<
+    OrchestrationV2NativeSideQuestionHistoryResult,
+    OrchestrationV2NativeSideQuestionError
+  >;
   /**
    * Kills the thread's agent for a provider that no longer responds, then ends
    * its turn as interrupted. Never kills a process other working threads share.
@@ -794,6 +826,7 @@ const make = Effect.gen(function* () {
     );
   // Full-thread exports can otherwise hold every SQLite reader and stall ordinary thread opens.
   const transcriptExportPermits = yield* Semaphore.make(2);
+  const handoffsInFlight = yield* Ref.make<ReadonlySet<ProviderSessionId>>(new Set());
   const getThreadTranscript = Effect.fn("orchestrationV2.threadManagement.getThreadTranscript")(
     function* (threadId: ThreadId) {
       const { projection } = yield* getThreadSnapshot(threadId);
@@ -1998,17 +2031,18 @@ const make = Effect.gen(function* () {
       const readonly = { canSend: false, canStop: false };
       const records = yield* orchestrator
         .getThreadRecords(input.threadId, ["providerThreads", "subagents"])
-        .pipe(Effect.mapError(() => fail("The OmO subagent could not be found.")));
+        .pipe(Effect.mapError(() => fail("The subagent could not be found.")));
       const task = records.subagents.find((candidate) => candidate.id === input.subagentId);
-      const unavailable = () => fail("This subagent has no matching live OmO session.");
+      const label =
+        task === undefined ? "provider" : (PROVIDER_DISPLAY_NAMES[task.driver] ?? task.driver);
+      const unavailable = () => fail(`This subagent has no matching live ${label} session.`);
       if (
         records.thread.deletedAt !== null ||
         task?.threadId !== input.threadId ||
         task.origin !== "provider_native" ||
-        task.driver !== "omo" ||
         task.workflow !== undefined ||
         task.nativeTaskRef?.strength !== "strong" ||
-        task.nativeTaskRef.driver !== "omo" ||
+        task.nativeTaskRef.driver !== task.driver ||
         task.nativeTaskRef.nativeId == null
       )
         return yield* unavailable();
@@ -2018,7 +2052,7 @@ const make = Effect.gen(function* () {
           candidate.id === records.thread.activeProviderThreadId &&
           candidate.appThreadId === input.threadId &&
           candidate.providerInstanceId === task.providerInstanceId &&
-          candidate.driver === "omo",
+          candidate.driver === task.driver,
       );
       if (providerThread?.providerSessionId == null) {
         if (input.action === "inspect") return readonly;
@@ -2037,10 +2071,10 @@ const make = Effect.gen(function* () {
       }
       if (input.action !== "inspect") {
         if (!["pending", "running", "waiting"].includes(task.status)) {
-          return yield* fail("Only an active OmO subagent can receive a message.");
+          return yield* fail(`Only an active ${label} subagent can receive a message.`);
         }
         if (input.action === "send" && input.message.trim() === "") {
-          return yield* fail("Only an active OmO subagent can receive a message.");
+          return yield* fail(`Only an active ${label} subagent can receive a message.`);
         }
         const limit = yield* DispatchModeLimit;
         if (limit !== undefined && exceededDispatchModeLimit(limit, records.thread) !== undefined) {
@@ -2057,6 +2091,9 @@ const make = Effect.gen(function* () {
           requestedAt,
           action: input.action,
           ...(input.action === "send" ? { message: input.message } : {}),
+          ...(input.action === "inspect" && input.transcriptFromByte !== undefined
+            ? { transcriptFromByte: input.transcriptFromByte }
+            : {}),
         })
         .pipe(
           Effect.timeout("12 seconds"),
@@ -2065,8 +2102,8 @@ const make = Effect.gen(function* () {
               isProviderAdapterProtocolError(cause)
                 ? cause.detail
                 : input.action === "send"
-                  ? "OmO did not confirm delivery. Check the subagent before trying again."
-                  : "OmO could not load this subagent’s details.",
+                  ? `${label} did not confirm delivery. Check the subagent before trying again.`
+                  : `${label} could not load this subagent’s details.`,
             ),
           ),
         );
@@ -2074,6 +2111,214 @@ const make = Effect.gen(function* () {
     },
     (effect, input) => threadDispatch.withLock(input.threadId, effect),
   );
+
+  const nativeHandoff: ThreadManagementServiceShape["nativeHandoff"] = Effect.fn(
+    "ThreadManagementService.nativeHandoff",
+  )(function* (input) {
+    const fail = (message: string) => new OrchestrationV2NativeHandoffError({ message });
+    const releaseHandoff = (providerSessionId: ProviderSessionId) =>
+      Ref.update(handoffsInFlight, (current) => {
+        if (!current.has(providerSessionId)) return current;
+        const next = new Set(current);
+        next.delete(providerSessionId);
+        return next;
+      });
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const { providerThread, nativeHandoff, label, providerSessionId } =
+          yield* threadDispatch.withLock(
+            input.threadId,
+            Effect.gen(function* () {
+              const records = yield* orchestrator
+                .getThreadRecords(input.threadId, ["providerThreads", "runs", "providerTurns"])
+                .pipe(Effect.mapError(() => fail("The thread could not be read for a handoff.")));
+              if (records.thread.deletedAt !== null)
+                return yield* fail("This thread has been deleted.");
+              if (input.local !== true && records.thread.archivedAt !== null)
+                return yield* fail("Unarchive the thread before generating a handoff.");
+              const providerThread = records.providerThreads.find(
+                (candidate) =>
+                  candidate.id === records.thread.activeProviderThreadId &&
+                  candidate.appThreadId === input.threadId &&
+                  candidate.providerSessionId !== null,
+              );
+              const providerSessionId = providerThread?.providerSessionId;
+              if (providerThread === undefined || providerSessionId == null)
+                return yield* fail("This thread has no live session that can export a handoff.");
+              const label = PROVIDER_DISPLAY_NAMES[providerThread.driver] ?? providerThread.driver;
+              const runs = records.runs ?? [];
+              const providerTurns = records.providerTurns ?? [];
+              if (
+                input.local !== true &&
+                (runs.some((run) => run.status === "queued" || isActiveRun(run)) ||
+                  providerTurns.some(
+                    (turn) => turn.status === "pending" || turn.status === "running",
+                  ))
+              )
+                return yield* fail(
+                  "Wait for the current turn to finish before generating a handoff.",
+                );
+              const unavailable = () => fail(`The ${label} session cannot export a handoff.`);
+              const runtime = yield* sessions
+                .get(providerSessionId)
+                .pipe(Effect.mapError(unavailable));
+              if (
+                Option.isNone(runtime) ||
+                runtime.value.instanceId !== providerThread.providerInstanceId ||
+                runtime.value.providerSessionId !== providerSessionId ||
+                runtime.value.nativeHandoff === undefined
+              )
+                return yield* unavailable();
+              const claimed = yield* Ref.modify(handoffsInFlight, (inFlight) =>
+                inFlight.has(providerSessionId)
+                  ? ([false, inFlight] as const)
+                  : ([true, new Set([...inFlight, providerSessionId])] as const),
+              );
+              if (!claimed)
+                return yield* fail(`Another ${label} handoff is already running for this session.`);
+              return {
+                providerThread,
+                nativeHandoff: runtime.value.nativeHandoff,
+                label,
+                providerSessionId,
+              };
+            }),
+          );
+        return yield* Effect.acquireUseRelease(
+          Effect.void,
+          () =>
+            restore(
+              nativeHandoff({
+                providerThread,
+                ...(input.local === undefined ? {} : { local: input.local }),
+                ...(input.customInstructions === undefined
+                  ? {}
+                  : { customInstructions: input.customInstructions }),
+              }).pipe(
+                Effect.timeout("2 minutes"),
+                Effect.mapError((cause) =>
+                  fail(
+                    isProviderAdapterProtocolError(cause)
+                      ? cause.detail
+                      : `${label} did not complete the handoff.`,
+                  ),
+                ),
+              ),
+            ),
+          () => releaseHandoff(providerSessionId),
+        );
+      }),
+    );
+  });
+
+  const nativeSideQuestionTarget = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    fail: (message: string) => OrchestrationV2NativeSideQuestionError,
+  ) {
+    const records = yield* orchestrator
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.mapError(() => fail("The thread could not be read for a side question.")));
+    const providerThread = records.providerThreads.find(
+      (candidate) =>
+        candidate.id === records.thread.activeProviderThreadId &&
+        candidate.appThreadId === threadId &&
+        candidate.providerSessionId !== null,
+    );
+    const providerSessionId = providerThread?.providerSessionId;
+    if (
+      records.thread.deletedAt !== null ||
+      providerThread === undefined ||
+      providerSessionId == null
+    ) {
+      return yield* fail("This thread has no live session for a side question.");
+    }
+    const label = PROVIDER_DISPLAY_NAMES[providerThread.driver] ?? providerThread.driver;
+    const runtime = yield* sessions
+      .get(providerSessionId)
+      .pipe(Effect.mapError(() => fail(`The ${label} session is not live.`)));
+    if (Option.isNone(runtime) || runtime.value.instanceId !== providerThread.providerInstanceId) {
+      return yield* fail(`The ${label} session is not live.`);
+    }
+    return { providerThread, runtime: runtime.value, label };
+  });
+
+  const nativeSideQuestionAsk: ThreadManagementServiceShape["nativeSideQuestionAsk"] = Effect.fn(
+    "ThreadManagementService.nativeSideQuestionAsk",
+  )(
+    function* (input) {
+      const fail = (message: string) => new OrchestrationV2NativeSideQuestionError({ message });
+      const target = yield* nativeSideQuestionTarget(input.threadId, fail);
+      if (target.runtime.nativeSideQuestionAsk === undefined) {
+        return yield* fail(`The ${target.label} session does not support native side questions.`);
+      }
+      return yield* target.runtime
+        .nativeSideQuestionAsk({
+          providerThread: target.providerThread,
+          question: input.question,
+          ...(input.recordId === undefined ? {} : { recordId: input.recordId }),
+          ...(input.inject === undefined ? {} : { inject: input.inject }),
+        })
+        .pipe(
+          Effect.timeout("30 seconds"),
+          Effect.mapError((cause) =>
+            fail(
+              isProviderAdapterProtocolError(cause)
+                ? cause.detail
+                : `${target.label} did not answer the side question.`,
+            ),
+          ),
+        );
+    },
+    (effect, input) => threadDispatch.withLock(input.threadId, effect),
+  );
+
+  const nativeSideQuestionCancel: ThreadManagementServiceShape["nativeSideQuestionCancel"] =
+    Effect.fn("ThreadManagementService.nativeSideQuestionCancel")(
+      function* (input) {
+        const fail = (message: string) => new OrchestrationV2NativeSideQuestionError({ message });
+        const target = yield* nativeSideQuestionTarget(input.threadId, fail);
+        if (target.runtime.nativeSideQuestionCancel === undefined) {
+          return yield* fail(`The ${target.label} session does not support native side questions.`);
+        }
+        return yield* target.runtime
+          .nativeSideQuestionCancel({
+            providerThread: target.providerThread,
+            ...(input.recordId === undefined ? {} : { recordId: input.recordId }),
+          })
+          .pipe(
+            Effect.timeout("12 seconds"),
+            Effect.mapError((cause) =>
+              fail(
+                isProviderAdapterProtocolError(cause)
+                  ? cause.detail
+                  : `${target.label} did not cancel the side question.`,
+              ),
+            ),
+          );
+      },
+      (effect, input) => threadDispatch.withLock(input.threadId, effect),
+    );
+
+  const nativeSideQuestionHistory: ThreadManagementServiceShape["nativeSideQuestionHistory"] =
+    Effect.fn("ThreadManagementService.nativeSideQuestionHistory")(function* (input) {
+      const fail = (message: string) => new OrchestrationV2NativeSideQuestionError({ message });
+      const target = yield* nativeSideQuestionTarget(input.threadId, fail);
+      if (target.runtime.nativeSideQuestionHistory === undefined) {
+        return yield* fail(`The ${target.label} session does not support native side questions.`);
+      }
+      return yield* target.runtime
+        .nativeSideQuestionHistory({ providerThread: target.providerThread })
+        .pipe(
+          Effect.timeout("15 seconds"),
+          Effect.mapError((cause) =>
+            fail(
+              isProviderAdapterProtocolError(cause)
+                ? cause.detail
+                : `${target.label} could not load side question history.`,
+            ),
+          ),
+        );
+    });
 
   const stopOmoBrowser: ThreadManagementServiceShape["stopOmoBrowser"] = Effect.fn(
     "ThreadManagementService.stopOmoBrowser",
@@ -2407,6 +2652,10 @@ const make = Effect.gen(function* () {
     stopWorkflow,
     forceStopThread,
     omoSubagentConsole,
+    nativeHandoff,
+    nativeSideQuestionAsk,
+    nativeSideQuestionCancel,
+    nativeSideQuestionHistory,
     stopOmoBrowser,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,

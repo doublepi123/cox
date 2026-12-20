@@ -1470,6 +1470,124 @@ it("an unmatched background wait says Workflow IDs already keep the thread worki
   expect(error.message).toContain("Workflow");
 });
 
+it.effect("routes native side questions to the active provider runtime", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:native-side-question");
+    const providerThreadId = ProviderThreadId.make("provider-thread:native-side-question");
+    const providerSessionId = ProviderSessionId.make("provider-session:native-side-question");
+    const driver = ProviderDriverKind.make("omp");
+    const instanceId = ProviderInstanceId.make("omp");
+    const now = yield* DateTime.now;
+    const providerThread: OrchestrationV2ProviderThread = {
+      id: providerThreadId,
+      driver,
+      providerInstanceId: instanceId,
+      providerSessionId,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      pendingBackgroundTasks: [],
+      contextUsage: null,
+      nativeMetadata: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const record = {
+      id: "btw-1",
+      leafId: "native-thread",
+      question: "Why?",
+      answer: "",
+      status: "running" as const,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const calls: Array<Record<string, unknown>> = [];
+    const runtime = {
+      instanceId,
+      driver,
+      providerSessionId,
+      nativeSideQuestionAsk: (input: {
+        readonly providerThread: OrchestrationV2ProviderThread;
+        readonly question: string;
+        readonly recordId?: string;
+        readonly inject?: boolean;
+      }) =>
+        Effect.sync(() => {
+          calls.push({ kind: "ask", ...input });
+          return { record };
+        }),
+      nativeSideQuestionCancel: (input: {
+        readonly providerThread: OrchestrationV2ProviderThread;
+        readonly recordId?: string;
+      }) =>
+        Effect.sync(() => {
+          calls.push({ kind: "cancel", ...input });
+          return { cancelled: true };
+        }),
+      nativeSideQuestionHistory: (input: {
+        readonly providerThread: OrchestrationV2ProviderThread;
+      }) =>
+        Effect.sync(() => {
+          calls.push({ kind: "history", ...input });
+          return { records: [record] };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: {
+                  id: threadId,
+                  deletedAt: null,
+                  activeProviderThreadId: providerThreadId,
+                },
+                providerThreads: [providerThread],
+              } as unknown as OrchestrationV2ThreadProjection),
+          }),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            get: () => Effect.succeedSome(runtime),
+          }),
+        ),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const results = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      const asked = yield* service.nativeSideQuestionAsk({
+        threadId,
+        question: "Why?",
+        inject: true,
+      });
+      const cancelled = yield* service.nativeSideQuestionCancel({
+        threadId,
+        recordId: "btw-1",
+      });
+      const history = yield* service.nativeSideQuestionHistory({ threadId });
+      return { asked, cancelled, history };
+    }).pipe(Effect.provide(Layer.merge(layerTest, ThreadCommandExecutor.layer)));
+
+    expect(results).toMatchObject({
+      asked: { record },
+      cancelled: { cancelled: true },
+      history: { records: [record] },
+    });
+    expect(calls).toMatchObject([
+      { kind: "ask", question: "Why?", inject: true, providerThread: { id: providerThreadId } },
+      { kind: "cancel", recordId: "btw-1", providerThread: { id: providerThreadId } },
+      { kind: "history", providerThread: { id: providerThreadId } },
+    ]);
+  }),
+);
+
 it.effect.each([
   { status: "completed" as const, followUp: "none", settles: true },
   { status: "failed" as const, followUp: "none", settles: false },
@@ -1913,4 +2031,406 @@ it.effect(
         expect(yield* Queue.size(started)).toBe(0);
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+it.effect.each(["omo", "omp"] as const)(
+  "accepts a provider-native %s subagent console request through its live runtime",
+  (driverName) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make(`thread:subagent-console:${driverName}`);
+      const providerThreadId = ProviderThreadId.make(
+        `provider-thread:subagent-console:${driverName}`,
+      );
+      const providerSessionId = ProviderSessionId.make(
+        `provider-session:subagent-console:${driverName}`,
+      );
+      const subagentId = NodeId.make(`subagent-console:${driverName}`);
+      const driver = ProviderDriverKind.make(driverName);
+      const providerInstanceId = ProviderInstanceId.make(`${driverName}Console`);
+      const calls: Array<
+        Parameters<
+          NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["omoSubagentConsole"]>
+        >[0]
+      > = [];
+      const runtime = {
+        instanceId: providerInstanceId,
+        driver,
+        providerSessionId,
+        omoSubagentConsole: (input: (typeof calls)[number]) =>
+          Effect.sync(() => {
+            calls.push(input);
+            return {
+              canSend: true,
+              canStop: true,
+              transcript: {
+                entries: [{ index: 0, kind: "assistant" as const, text: `${driverName} output` }],
+                truncated: false,
+              },
+              transcriptNextByte: 456,
+            };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              getThreadRecords: () =>
+                Effect.succeed({
+                  thread: {
+                    id: threadId,
+                    deletedAt: null,
+                    activeProviderThreadId: providerThreadId,
+                  },
+                  providerThreads: [
+                    {
+                      id: providerThreadId,
+                      appThreadId: threadId,
+                      driver,
+                      providerInstanceId,
+                      providerSessionId,
+                    },
+                  ],
+                  subagents: [
+                    {
+                      id: subagentId,
+                      threadId,
+                      origin: "provider_native",
+                      driver,
+                      providerInstanceId,
+                      providerThreadId,
+                      nativeTaskRef: { driver, nativeId: "child-1", strength: "strong" },
+                      status: "running",
+                      runId: RunId.make(`run:subagent-console:${driverName}`),
+                    },
+                  ],
+                } as unknown as OrchestrationV2ThreadProjection),
+            }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              get: () => Effect.succeedSome(runtime),
+            }),
+          ),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+      const result = yield* Effect.gen(function* () {
+        const service = yield* ThreadManagementService.ThreadManagementService;
+        return yield* service.omoSubagentConsole({
+          threadId,
+          subagentId,
+          action: "inspect",
+          transcriptFromByte: 123,
+        });
+      }).pipe(Effect.provide(layerTest));
+      expect(result).toMatchObject({
+        canSend: true,
+        canStop: true,
+        transcriptNextByte: 456,
+        transcript: { entries: [{ index: 0, kind: "assistant", text: `${driverName} output` }] },
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        nativeTaskId: "child-1",
+        action: "inspect",
+        transcriptFromByte: 123,
+      });
+    }),
+);
+
+it.effect("names the provider when an OMP subagent console has no live runtime", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:subagent-console:omp-unavailable");
+    const providerThreadId = ProviderThreadId.make(
+      "provider-thread:subagent-console:omp-unavailable",
+    );
+    const providerSessionId = ProviderSessionId.make(
+      "provider-session:subagent-console:omp-unavailable",
+    );
+    const subagentId = NodeId.make("subagent-console:omp-unavailable");
+    const driver = ProviderDriverKind.make("omp");
+    const providerInstanceId = ProviderInstanceId.make("ompConsoleUnavailable");
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: {
+                  id: threadId,
+                  deletedAt: null,
+                  activeProviderThreadId: providerThreadId,
+                },
+                providerThreads: [
+                  {
+                    id: providerThreadId,
+                    appThreadId: threadId,
+                    driver,
+                    providerInstanceId,
+                    providerSessionId,
+                  },
+                ],
+                subagents: [
+                  {
+                    id: subagentId,
+                    threadId,
+                    origin: "provider_native",
+                    driver,
+                    providerInstanceId,
+                    providerThreadId,
+                    nativeTaskRef: { driver, nativeId: "child-1", strength: "strong" },
+                    status: "running",
+                    runId: RunId.make("run:subagent-console:omp-unavailable"),
+                  },
+                ],
+              } as unknown as OrchestrationV2ThreadProjection),
+          }),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            get: () => Effect.succeedNone,
+          }),
+        ),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const error = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      return yield* Effect.flip(
+        service.omoSubagentConsole({ threadId, subagentId, action: "send", message: "hello" }),
+      );
+    }).pipe(Effect.provide(layerTest));
+    expect(error.message).toContain("Oh My Pi");
+    expect(error.message).not.toContain("OmO");
+  }),
+);
+
+function nativeHandoffFixture(input: {
+  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly runs?: ReadonlyArray<Record<string, unknown>>;
+  readonly providerTurns?: ReadonlyArray<Record<string, unknown>>;
+  readonly archivedAt?: unknown;
+  readonly deletedAt?: unknown;
+  readonly isLive?: boolean;
+}) {
+  const threadId = ThreadId.make("thread:native-handoff");
+  const providerThreadId = ProviderThreadId.make("provider-thread:native-handoff");
+  const providerSessionId = ProviderSessionId.make("provider-session:native-handoff");
+  const providerInstanceId = ProviderInstanceId.make("ompHandoff");
+  const driver = ProviderDriverKind.make("omp");
+  const records = {
+    thread: {
+      id: threadId,
+      deletedAt: input.deletedAt ?? null,
+      archivedAt: input.archivedAt ?? null,
+      activeProviderThreadId: providerThreadId,
+    },
+    providerThreads: [
+      {
+        id: providerThreadId,
+        appThreadId: threadId,
+        driver,
+        providerInstanceId,
+        providerSessionId,
+      },
+    ],
+    runs: input.runs ?? [],
+    providerTurns: input.providerTurns ?? [],
+  };
+  const layerTest = ThreadManagementService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed(records as unknown as OrchestrationV2ThreadProjection),
+        }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: () => Effect.succeedSome(input.runtime),
+          isLive: () => Effect.succeed(input.isLive ?? false),
+        }),
+      ),
+    ),
+    Layer.provide(
+      Layer.succeed(AgentScope, {
+        ...AgentScope.defaultValue(),
+        kill: () => Effect.succeed(false),
+      }),
+    ),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(layerReceiptsTest),
+  );
+  return { threadId, providerThreadId, providerSessionId, layerTest };
+}
+
+it.effect("native handoff releases the thread lock while the provider call is pending", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const gate = yield* Deferred.make<void>();
+    const providerSessionId = ProviderSessionId.make("provider-session:native-handoff");
+    const runtime = {
+      instanceId: ProviderInstanceId.make("ompHandoff"),
+      providerSessionId,
+      nativeHandoff: () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(gate)),
+          Effect.as({ savedPath: "/tmp/handoff.json" }),
+        ),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = nativeHandoffFixture({ runtime });
+    const result = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      const pending = yield* service
+        .nativeHandoff({ threadId: fixture.threadId, local: true })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const forced = yield* service
+        .forceStopThread({ threadId: fixture.threadId })
+        .pipe(Effect.timeoutOption("1 second"));
+      expect(Option.isSome(forced)).toBe(true);
+      expect(Option.getOrUndefined(forced)).toMatchObject({ outcome: "released" });
+      yield* Deferred.succeed(gate, undefined);
+      return yield* Fiber.join(pending);
+    }).pipe(Effect.provide(fixture.layerTest));
+    expect(result).toEqual({ savedPath: "/tmp/handoff.json" });
+  }),
+);
+
+it.effect.each(["queued", "preparing", "starting", "running", "waiting"] as const)(
+  "native handoff rejects a model handoff while the thread is %s",
+  (status) =>
+    Effect.gen(function* () {
+      const calls: Array<unknown> = [];
+      const runtime = {
+        instanceId: ProviderInstanceId.make("ompHandoff"),
+        providerSessionId: ProviderSessionId.make("provider-session:native-handoff"),
+        nativeHandoff: (input: unknown) =>
+          Effect.sync(() => {
+            calls.push(input);
+            return { savedPath: "/tmp/handoff.json" };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      const fixture = nativeHandoffFixture({
+        runtime,
+        runs: [{ id: RunId.make("run:native-handoff"), ordinal: 1, status }],
+      });
+      const result = yield* Effect.gen(function* () {
+        const service = yield* ThreadManagementService.ThreadManagementService;
+        return yield* Effect.result(service.nativeHandoff({ threadId: fixture.threadId }));
+      }).pipe(Effect.provide(fixture.layerTest));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "OrchestrationV2NativeHandoffError",
+          message: expect.stringContaining("Wait for the current turn to finish"),
+        },
+      });
+      expect(calls).toEqual([]);
+    }),
+);
+
+it.effect("native handoff allows a local brief while a turn is active", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const runtime = {
+      instanceId: ProviderInstanceId.make("ompHandoff"),
+      providerSessionId: ProviderSessionId.make("provider-session:native-handoff"),
+      nativeHandoff: (input: unknown) =>
+        Effect.sync(() => {
+          calls.push(input);
+          return { savedPath: "/tmp/handoff.json" };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = nativeHandoffFixture({
+      runtime,
+      runs: [{ id: RunId.make("run:native-handoff"), ordinal: 1, status: "running" }],
+      providerTurns: [{ id: "turn", status: "running" }],
+    });
+    const result = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      return yield* service.nativeHandoff({ threadId: fixture.threadId, local: true });
+    }).pipe(Effect.provide(fixture.layerTest));
+    expect(result).toEqual({ savedPath: "/tmp/handoff.json" });
+    expect(calls).toMatchObject([{ local: true }]);
+  }),
+);
+
+it.effect("native handoff rejects a second concurrent handoff for the same session", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const gate = yield* Deferred.make<void>();
+    let calls = 0;
+    const runtime = {
+      instanceId: ProviderInstanceId.make("ompHandoff"),
+      providerSessionId: ProviderSessionId.make("provider-session:native-handoff"),
+      nativeHandoff: () =>
+        Effect.gen(function* () {
+          calls++;
+          if (calls === 1) {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(gate);
+          }
+          return { savedPath: "/tmp/handoff.json" };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = nativeHandoffFixture({ runtime });
+    const results = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      const first = yield* service
+        .nativeHandoff({ threadId: fixture.threadId, local: true })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const second = yield* service
+        .nativeHandoff({ threadId: fixture.threadId, local: true })
+        .pipe(Effect.result, Effect.timeoutOption("1 second"));
+      expect(Option.isSome(second)).toBe(true);
+      expect(Option.getOrUndefined(second)).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "OrchestrationV2NativeHandoffError",
+          message: expect.stringContaining("already running"),
+        },
+      });
+      yield* Deferred.succeed(gate, undefined);
+      const firstResult = yield* Fiber.join(first);
+      const third = yield* service.nativeHandoff({ threadId: fixture.threadId, local: true });
+      return { firstResult, third };
+    }).pipe(Effect.provide(fixture.layerTest));
+    expect(results).toEqual({
+      firstResult: { savedPath: "/tmp/handoff.json" },
+      third: { savedPath: "/tmp/handoff.json" },
+    });
+    expect(calls).toBe(2);
+  }),
+);
+
+it.effect("native handoff releases its session guard when the provider call times out", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    let calls = 0;
+    const runtime = {
+      instanceId: ProviderInstanceId.make("ompHandoff"),
+      providerSessionId: ProviderSessionId.make("provider-session:native-handoff"),
+      nativeHandoff: () =>
+        Effect.gen(function* () {
+          calls++;
+          if (calls === 1) {
+            yield* Deferred.succeed(started, undefined);
+            return yield* Effect.never;
+          }
+          return { savedPath: "/tmp/handoff.json" };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = nativeHandoffFixture({ runtime });
+    const result = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      const pending = yield* service
+        .nativeHandoff({ threadId: fixture.threadId, local: true })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("2 minutes");
+      const settled = yield* Fiber.await(pending);
+      expect(settled._tag).toBe("Failure");
+      return yield* service.nativeHandoff({ threadId: fixture.threadId, local: true });
+    }).pipe(Effect.provide(fixture.layerTest));
+    expect(result).toEqual({ savedPath: "/tmp/handoff.json" });
+    expect(calls).toBe(2);
+  }),
 );

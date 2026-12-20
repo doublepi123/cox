@@ -47,6 +47,7 @@ import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environmen
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
+import { subagentInstanceSupportsNativeConsole } from "./nativeProviderFeatures.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { textDirection } from "~/textDirection";
@@ -107,12 +108,14 @@ function NativeSubagentDetails({ agent }: { readonly agent: VisibleSubagentInsta
 function SubagentInstanceRow({
   agent,
   environmentId,
+  projection,
   providers,
   threadId,
 }: {
   readonly threadId: ThreadId;
   readonly agent: VisibleSubagentInstance;
   readonly environmentId: EnvironmentId;
+  readonly projection: Parameters<typeof subagentInstanceSupportsNativeConsole>[0]["projection"];
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
   const navigate = useNavigate();
@@ -142,6 +145,13 @@ function SubagentInstanceRow({
   const waiting = agent.status === "waiting";
   const terminal = isTerminalSubagentStatus(agent.status);
   const expandable = agent.origin === "provider_native" && agent.childThreadId === null;
+  const supportsConsole =
+    agent.kind === "subagent" &&
+    subagentInstanceSupportsNativeConsole({
+      driver: agent.driver,
+      providerInstanceId: agent.providerInstanceId,
+      projection,
+    });
   const StatusIcon = running
     ? LoaderCircleIcon
     : waiting
@@ -277,7 +287,7 @@ function SubagentInstanceRow({
           </button>
           <div id={detailsId} hidden={!expanded}>
             <NativeSubagentDetails agent={agent} />
-            {expanded && agent.driver === "omo" && agent.kind === "subagent" ? (
+            {expanded && supportsConsole ? (
               <OmoSubagentConsole
                 key={`${environmentId}:${threadId}:${agent.id}`}
                 threadId={threadId}
@@ -359,6 +369,7 @@ export function ThreadSubagentsPanel(
             key={agent.id}
             agent={agent}
             environmentId={environmentId}
+            projection={thread?.projection ?? null}
             providers={providers}
             threadId={threadId}
           />

@@ -190,6 +190,37 @@ describe("buildOmpLaunch", () => {
     }).args;
     expect(args).toEqual(["--mode", "rpc-ui", "--extension=/cache/cox-omp-extension.ts"]);
   });
+
+  it("appends the Cox config overlay after every other argument and omits it when unset", () => {
+    const overlayPath = "/instances/omp/config-overlays/0123456789abcdef.yml";
+    const withOverlay = buildOmpLaunch({
+      launchArgs: ["--config", "/user/config.yml", "--no-skills"],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: "/cache/cox-omp-extension.ts",
+      configOverlayPath: overlayPath,
+    });
+    expect(withOverlay.args).toEqual([
+      "--mode",
+      "rpc-ui",
+      "--config",
+      "/user/config.yml",
+      "--no-skills",
+      "--extension",
+      "/cache/cox-omp-extension.ts",
+      "--config",
+      overlayPath,
+    ]);
+    expect(withOverlay.args.at(-2)).toBe("--config");
+    expect(withOverlay.args.at(-1)).toBe(overlayPath);
+    const withoutOverlay = buildOmpLaunch({
+      launchArgs: ["--no-skills"],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: "/cache/cox-omp-extension.ts",
+    });
+    expect(withoutOverlay.args).not.toContain("--config");
+  });
 });
 
 describe("OMP extension source", () => {

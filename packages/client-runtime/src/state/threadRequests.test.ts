@@ -241,6 +241,36 @@ describe("initial user input drafts", () => {
     });
   });
 
+  it("seeds selections from initialSelections and preserves edits", () => {
+    const questions = [
+      {
+        id: "store",
+        options: [
+          { label: "SQLite", value: "sqlite" },
+          { label: "Redis", value: "redis" },
+        ],
+        initialSelections: ["sqlite"],
+        allowCustomAnswer: false,
+      },
+      {
+        id: "langs",
+        options: [{ label: "Go" }, { label: "Rust" }],
+        initialSelections: ["Rust", "unknown"],
+      },
+      {
+        id: "none",
+        options: [{ label: "A" }],
+        initialSelections: ["missing"],
+      },
+    ];
+    expect(seedUserInputDraftAnswers(questions, {})).toEqual({
+      store: { selectedOptionValues: ["sqlite"] },
+      langs: { selectedOptionValues: ["Rust"] },
+    });
+    const edits = { store: { selectedOptionValues: [] }, langs: { customAnswer: "edited" } };
+    expect(seedUserInputDraftAnswers(questions, edits)).toBe(edits);
+  });
+
   it("seeds a question with the id __proto__ as its own draft", () => {
     const seeded = seedUserInputDraftAnswers(
       [

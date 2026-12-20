@@ -59,7 +59,7 @@ export function OmoSubagentConsole({
         setSnapshot(result.value);
       } else {
         setSnapshot(null);
-        setFeedback({ text: t("OmO subagent details are unavailable."), error: true });
+        setFeedback({ text: t("Subagent details are unavailable."), error: true });
       }
     },
   );
@@ -70,6 +70,50 @@ export function OmoSubagentConsole({
       lock.current = false;
     };
   }, [inspect, environmentId, threadId, subagentId]);
+
+  const loadMore = async () => {
+    if (lock.current || snapshot?.transcriptNextByte === undefined) return;
+    const current = ++generation.current;
+    lock.current = true;
+    setBusy(true);
+    setFeedback(undefined);
+    const result = await runConsole({
+      environmentId,
+      input: {
+        threadId,
+        subagentId,
+        action: "inspect",
+        transcriptFromByte: snapshot.transcriptNextByte,
+      },
+    });
+    if (current !== generation.current) return;
+    lock.current = false;
+    setBusy(false);
+    if (result._tag === "Success") {
+      const next = result.value;
+      setSnapshot((previous) => {
+        if (previous === null) return next;
+        const previousEntries = previous.transcript?.entries ?? [];
+        const offset = previousEntries.length;
+        const continuation = (next.transcript?.entries ?? []).map((entry) => ({
+          ...entry,
+          index: offset + entry.index,
+        }));
+        const transcript = next.transcript
+          ? {
+              entries: [...previousEntries, ...continuation],
+              truncated: next.transcript.truncated,
+            }
+          : previous.transcript;
+        return {
+          ...next,
+          ...(transcript === undefined ? {} : { transcript }),
+        };
+      });
+    } else {
+      setFeedback({ text: t("Subagent details are unavailable."), error: true });
+    }
+  };
 
   const act = async (action: "send" | "stop" | "redispatch") => {
     if (lock.current || inactive || snapshot === null) return;
@@ -124,11 +168,11 @@ export function OmoSubagentConsole({
     value === undefined ? t("Not reported") : value.toLocaleString(locale);
   return (
     <section
-      aria-label={t("OmO subagent console")}
+      aria-label={t("Subagent console")}
       className="space-y-2 border-t border-border/60 px-2.5 py-2 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <span className="font-medium">{t("OmO subagent console")}</span>
+        <span className="font-medium">{t("Subagent console")}</span>
         <Button
           type="button"
           size="compact"
@@ -171,6 +215,17 @@ export function OmoSubagentConsole({
           )}
           {transcript?.truncated ? (
             <p>{t("The engine returned only part of this transcript.")}</p>
+          ) : null}
+          {snapshot.transcriptNextByte !== undefined ? (
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void loadMore()}
+            >
+              {t("Load more")}
+            </Button>
           ) : null}
           {!snapshot.canSend && !snapshot.canStop && !snapshot.canRedispatch ? (
             <p>{t("This subagent is read-only.")}</p>

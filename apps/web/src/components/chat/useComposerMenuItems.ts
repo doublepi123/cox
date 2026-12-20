@@ -15,6 +15,8 @@ import type {
   ProviderDriverKind,
   PullRequestListInput,
   ServerProvider,
+  ServerProviderSlashCommand,
+  ServerProviderSlashCommandSubcommand,
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -57,6 +59,43 @@ const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
+
+function providerSlashCommandDescription(command: ServerProviderSlashCommand): string {
+  const description = command.description ?? "Run provider command";
+  const hint = command.input?.hint;
+  return hint === undefined || command.description === undefined
+    ? (command.description ?? hint ?? "Run provider command")
+    : `${description} · ${hint}`;
+}
+
+function providerSubcommandDescription(
+  parent: ServerProviderSlashCommand,
+  subcommand: ServerProviderSlashCommandSubcommand,
+): string {
+  const details = [subcommand.description, subcommand.usage].filter(
+    (part): part is string => part !== undefined && part.length > 0,
+  );
+  return details.length > 0 ? details.join(" · ") : providerSlashCommandDescription(parent);
+}
+
+function isProviderSlashCommandVisible(
+  command: ServerProviderSlashCommand,
+  availability: {
+    readonly compactSlashCommandAvailable: boolean;
+    readonly freshSessionAvailable: boolean;
+    readonly sideChatAvailable: boolean;
+    readonly computerTaskAvailable: boolean;
+  },
+): boolean {
+  return (
+    (command.name !== "compact" || availability.compactSlashCommandAvailable) &&
+    command.name !== "fork" &&
+    (command.name !== "clear" || !availability.freshSessionAvailable) &&
+    (command.name !== "computer" ||
+      !availability.sideChatAvailable ||
+      !availability.computerTaskAvailable)
+  );
+}
 
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
@@ -220,6 +259,42 @@ export function useComposerMenuItems({
       ];
     }
     if (composerTrigger.kind === "slash-command") {
+      const subcommandMatch = /^([^\s]+)\s$/u.exec(composerTrigger.query);
+      if (subcommandMatch !== null) {
+        const commandName = subcommandMatch[1]!.toLowerCase();
+        const providerCommand = selectedProviderSlashCommands.find(
+          (command) =>
+            command.name.toLowerCase() === commandName ||
+            (command.aliases ?? []).some((alias) => alias.toLowerCase() === commandName),
+        );
+        if (
+          providerCommand === undefined ||
+          providerCommand.subcommands === undefined ||
+          providerCommand.subcommands.length === 0 ||
+          !isProviderSlashCommandVisible(providerCommand, {
+            compactSlashCommandAvailable,
+            freshSessionAvailable,
+            sideChatAvailable,
+            computerTaskAvailable,
+          })
+        ) {
+          return [];
+        }
+        return providerCommand.subcommands.map((subcommand) => ({
+          id: `provider-slash-command:${selectedProvider}:${providerCommand.name}:${subcommand.name}`,
+          type: "provider-slash-command" as const,
+          provider: selectedProvider,
+          command: {
+            name: `${providerCommand.name} ${subcommand.name}`,
+            ...(subcommand.description === undefined
+              ? {}
+              : { description: subcommand.description }),
+            ...(subcommand.usage === undefined ? {} : { input: { hint: subcommand.usage } }),
+          },
+          label: `/${providerCommand.name} ${subcommand.name}`,
+          description: providerSubcommandDescription(providerCommand, subcommand),
+        }));
+      }
       const builtInSlashCommandItems = [
         {
           id: "slash:model",
@@ -317,7 +392,7 @@ export function useComposerMenuItems({
         provider: selectedProvider,
         command,
         label: `/${command.name}`,
-        description: command.description ?? command.input?.hint ?? "Run provider command",
+        description: providerSlashCommandDescription(command),
       }));
       const query = composerTrigger.query.trim().toLowerCase();
       const skillItems = slashMenuSkills.map((skill) => ({
@@ -331,12 +406,13 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? `${skill.scope} skill` : ""),
       }));
-      const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
-        (item) =>
-          (item.command.name !== "compact" || compactSlashCommandAvailable) &&
-          item.command.name !== "fork" &&
-          (item.command.name !== "clear" || !freshSessionAvailable) &&
-          (item.command.name !== "computer" || !sideChatAvailable || !computerTaskAvailable),
+      const visibleProviderSlashCommandItems = providerSlashCommandItems.filter((item) =>
+        isProviderSlashCommandVisible(item.command, {
+          compactSlashCommandAvailable,
+          freshSessionAvailable,
+          sideChatAvailable,
+          computerTaskAvailable,
+        }),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],

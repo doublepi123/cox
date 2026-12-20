@@ -261,6 +261,8 @@ import {
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2OmoSubagentConsoleError,
+  OrchestrationV2NativeHandoffError,
+  OrchestrationV2NativeSideQuestionError,
   OrchestrationV2StopOmoBrowserError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
@@ -1945,6 +1947,39 @@ const WsOrchestrationV2OmoSubagentConsoleRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2NativeHandoffRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.nativeHandoff, {
+  payload: OrchestrationV2RpcSchemas.nativeHandoff.input,
+  success: OrchestrationV2RpcSchemas.nativeHandoff.output,
+  error: Schema.Union([OrchestrationV2NativeHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsOrchestrationV2NativeSideQuestionAskRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionAsk,
+  {
+    payload: OrchestrationV2RpcSchemas.nativeSideQuestionAsk.input,
+    success: OrchestrationV2RpcSchemas.nativeSideQuestionAsk.output,
+    error: Schema.Union([OrchestrationV2NativeSideQuestionError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2NativeSideQuestionCancelRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionCancel,
+  {
+    payload: OrchestrationV2RpcSchemas.nativeSideQuestionCancel.input,
+    success: OrchestrationV2RpcSchemas.nativeSideQuestionCancel.output,
+    error: Schema.Union([OrchestrationV2NativeSideQuestionError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2NativeSideQuestionHistoryRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionHistory,
+  {
+    payload: OrchestrationV2RpcSchemas.nativeSideQuestionHistory.input,
+    success: OrchestrationV2RpcSchemas.nativeSideQuestionHistory.output,
+    error: Schema.Union([OrchestrationV2NativeSideQuestionError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2StopOmoBrowserRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser, {
   payload: OrchestrationV2RpcSchemas.stopOmoBrowser.input,
   success: OrchestrationV2RpcSchemas.stopOmoBrowser.output,
@@ -2442,6 +2477,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2OmoSubagentConsoleRpc,
+  WsOrchestrationV2NativeHandoffRpc,
+  WsOrchestrationV2NativeSideQuestionAskRpc,
+  WsOrchestrationV2NativeSideQuestionCancelRpc,
+  WsOrchestrationV2NativeSideQuestionHistoryRpc,
   WsOrchestrationV2OmoHistoryRpc,
   WsOrchestrationV2StopOmoBrowserRpc,
   WsOmoMemoryListRpc,

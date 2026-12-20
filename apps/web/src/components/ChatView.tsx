@@ -342,10 +342,13 @@ import type {
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { OmoSubagentConsole } from "./chat/OmoSubagentConsole";
+import { providerSessionSupportsNativeSubagentConsole } from "./chat/nativeProviderFeatures.logic";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
+import { useNativeSideQuestions } from "./chat/useNativeSideQuestions";
+import { NativeSideQuestionPanel } from "./chat/NativeSideQuestionPanel";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 import {
@@ -1580,11 +1583,11 @@ export default function ChatView(props: ChatViewProps) {
       (session) => session.providerInstanceId === conversationProviderStatus?.instanceId,
     ) ??
     null;
-  const omoChildConsoleTarget =
+  const childSubagentConsoleTarget =
     activeThread?.lineage.relationshipToParent === "subagent" &&
     activeThread.lineage.parentThreadId !== null &&
     activeThread.forkedFrom?.type === "node" &&
-    activeProviderSession?.driver === "omo"
+    providerSessionSupportsNativeSubagentConsole(activeProviderSession)
       ? {
           threadId: activeThread.lineage.parentThreadId,
           subagentId: activeThread.forkedFrom.nodeId,
@@ -3316,6 +3319,46 @@ export default function ChatView(props: ChatViewProps) {
       if (activeThread) setThreadError(activeThread.id, message);
     },
   });
+  const nativeSideQuestionsOffered =
+    !embedded &&
+    canOperateThread &&
+    isServerThread &&
+    activeProviderSession?.capabilities.threads.supportsNativeSideQuestions === true;
+  const nativeSideQuestions = useNativeSideQuestions({
+    threadRef: nativeSideQuestionsOffered ? activeThreadRef : null,
+  });
+  const sendNativeSideQuestionToMain = async (text: string) => {
+    if (!activeThreadRef || !activeThread) return false;
+    const result = await startThreadTurn({
+      environmentId: activeThread.environmentId,
+      input: {
+        threadId: activeThread.id,
+        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        modelSelection: activeThread.modelSelection,
+        runtimeMode: activeThread.runtimeMode,
+        interactionMode: activeThread.interactionMode,
+        dispatchMode: phase === "running" ? "steer" : "auto",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        setThreadError(
+          activeThread.id,
+          error instanceof Error
+            ? error.message
+            : "Could not send the side question to the main task.",
+        );
+      }
+      return false;
+    }
+    return true;
+  };
+  const sendNativeSideQuestionToMainStable = useStableCallback(sendNativeSideQuestionToMain);
+  const askNativeSideQuestionStable = useStableCallback((prompt: string) =>
+    nativeSideQuestions.ask(prompt),
+  );
   // A maximized panel covers the terminal drawer the command runs in.
   const runSideChatShellCommandStable = useStableCallback((command: string) => {
     if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
@@ -3543,6 +3586,12 @@ export default function ChatView(props: ChatViewProps) {
     acknowledgeActiveThreadWoke,
     handleInteractionModeChange,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
+    onNativeSideQuestion:
+      nativeSideQuestionsOffered && activeThreadRef !== null
+        ? askNativeSideQuestionStable
+        : undefined,
+    providerSupportsNativeSideQuestions:
+      activeProviderSession?.capabilities.threads.supportsNativeSideQuestions === true,
     computerTaskAvailable,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
@@ -4229,11 +4278,11 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    {omoChildConsoleTarget ? (
+                    {childSubagentConsoleTarget ? (
                       <OmoSubagentConsole
                         environmentId={environmentId}
-                        threadId={omoChildConsoleTarget.threadId}
-                        subagentId={omoChildConsoleTarget.subagentId}
+                        threadId={childSubagentConsoleTarget.threadId}
+                        subagentId={childSubagentConsoleTarget.subagentId}
                       />
                     ) : null}
                     <div className="relative w-full">
@@ -4626,6 +4675,23 @@ export default function ChatView(props: ChatViewProps) {
           <RightPanelTerminalReconciler threadRef={activeThreadRef} />
         ) : null}
       </div>
+
+      {nativeSideQuestionsOffered && nativeSideQuestions.open && activeThreadRef && !embedded ? (
+        <NativeSideQuestionPanel
+          key={activeThreadRef.threadId}
+          records={nativeSideQuestions.records}
+          selectedRecordId={nativeSideQuestions.selectedRecordId}
+          busy={nativeSideQuestions.busy}
+          error={nativeSideQuestions.error}
+          pollError={nativeSideQuestions.pollError}
+          onSelect={nativeSideQuestions.select}
+          onAsk={nativeSideQuestions.ask}
+          onCancel={nativeSideQuestions.cancel}
+          onRetry={nativeSideQuestions.retry}
+          onSendToMain={sendNativeSideQuestionToMainStable}
+          onClose={nativeSideQuestions.close}
+        />
+      ) : null}
 
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel

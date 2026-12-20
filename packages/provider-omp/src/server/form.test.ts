@@ -22,7 +22,7 @@ describe("OMP ask forms", () => {
         options: [
           {
             label: "SQLite: one file, no new service",
-            description: "SQLite: one file, no new service (preselected)",
+            description: "SQLite: one file, no new service",
           },
           {
             label: "Redis: shared across instances, needs ops",
@@ -30,13 +30,17 @@ describe("OMP ask forms", () => {
           },
         ],
         multiSelect: false,
+        allowCustomAnswer: true,
+        initialSelections: ["SQLite: one file, no new service"],
       },
       {
         id: "ttl_days",
         header: "Session lifetime (days)",
-        question: "Session lifetime (days)\n\nDefault: 30",
+        question: "Session lifetime (days)\n\nHint: number, min 1",
         options: [],
         multiSelect: false,
+        allowCustomAnswer: true,
+        initialAnswer: "30",
       },
     ]);
   });
@@ -56,6 +60,16 @@ describe("OMP ask forms", () => {
       }),
     ).toEqual({ store: "Postgres", ttl_days: "7" });
     expect(ompFormData(form, {})).toEqual({ ttl_days: "30" });
+  });
+
+  it("preserves an explicitly cleared text default", () => {
+    const form = parseOmpForm(STORE_FORM);
+    expect(
+      ompFormData(form, {
+        store: { selected: ["SQLite: one file, no new service"] },
+        ttl_days: { selected: [], text: "" },
+      }),
+    ).toEqual({ store: "sqlite", ttl_days: "" });
   });
 
   it("keeps checkbox groups as arrays and lone checkboxes as one value", () => {
@@ -88,8 +102,14 @@ describe("OMP ask forms", () => {
       header: "Region",
       options: [
         { label: "Europe", description: "Europe" },
-        { label: "United States", description: "United States (preselected)" },
+        { label: "United States", description: "United States" },
       ],
+      allowCustomAnswer: false,
+      initialSelections: ["United States"],
+    });
+    expect(form.questions[1]).toMatchObject({
+      id: "langs",
+      allowCustomAnswer: false,
     });
     expect(
       ompFormData(form, {
@@ -119,6 +139,8 @@ describe("OMP ask forms", () => {
           { label: "Ignore", description: "Ignore" },
         ],
         multiSelect: false,
+        allowCustomAnswer: false,
+        required: false,
       },
       {
         id: "stale_badge",
@@ -129,6 +151,8 @@ describe("OMP ask forms", () => {
           { label: "Ignore", description: "Ignore" },
         ],
         multiSelect: false,
+        allowCustomAnswer: false,
+        required: false,
       },
     ]);
     expect(
@@ -144,7 +168,31 @@ describe("OMP ask forms", () => {
 this</textarea></label>
     </form>`);
     expect(form.questions[0]?.question).toBe(
-      "| File | Lines |\n| --- | --- |\n| a\\|b.ts | 12 |\n\n- first\n- second\n\nNotes\n\nDefault: keep\nthis",
+      "| File | Lines |\n| --- | --- |\n| a\\|b.ts | 12 |\n\n- first\n- second\n\nNotes",
+    );
+    expect(form.questions[0]).toMatchObject({ initialAnswer: "keep\nthis" });
+  });
+
+  it("renders remote and data images as Markdown and keeps alt text for local pictures", () => {
+    const form = parseOmpForm(`<form>
+      <p>Compare <img src="https://example.com/a.png" alt="Before [draft]"> with
+      <img src="data:image/png;base64,AAAA" alt="After">.</p>
+      <p>Local <img src="shots/local.png" alt="Local only"></p>
+      <label>Notes <textarea name="notes"></textarea></label>
+    </form>`);
+    expect(form.questions[0]?.question).toContain(
+      "![Before \\[draft\\]](<https://example.com/a.png>)",
+    );
+    expect(form.questions[0]?.question).toContain("![After](<data:image/png;base64,AAAA>)");
+    expect(form.questions[0]?.question).toContain("Local only");
+    expect(form.questions[0]?.question).not.toContain("shots/local.png");
+    expect(form.questions[0]).toMatchObject({ allowCustomAnswer: true });
+    expect(form.questions[0]).not.toHaveProperty("initialAnswer");
+    const dateForm = parseOmpForm(
+      `<form><label>Due <input type="date" name="due" min="2026-01-01" max="2026-12-31"></label></form>`,
+    );
+    expect(dateForm.questions[0]?.question).toBe(
+      "Due\n\nHint: date, min 2026-01-01, max 2026-12-31",
     );
   });
 
@@ -157,6 +205,7 @@ this</textarea></label>
         question: "Nothing to choose.",
         options: [{ label: "Submit", description: "Submit the form." }],
         multiSelect: false,
+        allowCustomAnswer: false,
       },
     ]);
     expect(ompFormData(form, { "cox-omp-form-submit": { selected: ["Submit"] } })).toEqual({});

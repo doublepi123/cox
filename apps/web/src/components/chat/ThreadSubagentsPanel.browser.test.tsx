@@ -16,18 +16,21 @@ import { userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   subagents: [] as ReadonlyArray<OrchestrationV2Subagent>,
+  providerSessions: [] as ReadonlyArray<unknown>,
   childShells: [] as ReadonlyArray<unknown>,
   childShellsComplete: false,
 }));
 
 vi.mock(import("../../state/entities"), () => ({
-  useQuietThreadProjection: (() => ({ projection: { subagents: state.subagents } })) as never,
+  useQuietThreadProjection: (() => ({
+    projection: { subagents: state.subagents, providerSessions: state.providerSessions },
+  })) as never,
   useDescendantSubagentShells: (() => state.childShells) as never,
   useSubagentChildShellsComplete: (() => state.childShellsComplete) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
   useEnvironmentProvidersIgnoringCheckedAt: (() =>
-    new Map([[environmentId, [provider, omoProvider]]])) as never,
+    new Map([[environmentId, [provider, omoProvider, ompProvider]]])) as never,
 }));
 
 vi.mock(import("./OmoSubagentConsole"), () => ({
@@ -58,6 +61,12 @@ const omoProvider = Schema.decodeSync(ServerProvider)({
   instanceId: "omo-native",
   driver: "omo",
   displayName: "Native OMO",
+});
+const ompProvider = Schema.decodeSync(ServerProvider)({
+  ...provider,
+  instanceId: "omp-native",
+  driver: "omp",
+  displayName: "Oh My Pi",
 });
 
 function agent(overrides: Partial<OrchestrationV2Subagent> = {}): OrchestrationV2Subagent {
@@ -104,6 +113,7 @@ function languageScope() {
   return {
     [Symbol.dispose]() {
       state.subagents = [];
+      state.providerSessions = [];
       state.childShells = [];
       state.childShellsComplete = false;
       setLanguagePreference(preference);
@@ -272,6 +282,48 @@ it("keeps native task details and terminal output available without a child thre
   expect(screen.container.textContent).toContain("Native OMO · raw-model-name");
   await userEvent.keyboard("{Enter}");
   expect(details.hidden).toBe(true);
+});
+
+it("shows the subagent console for OMP only when its session capability allows it", async () => {
+  using _language = languageScope();
+  state.subagents = [
+    nativeAgent({
+      id: NodeId.make("omp-worker"),
+      driver: ompProvider.driver,
+      providerInstanceId: ompProvider.instanceId,
+      title: "omp-worker",
+    }),
+  ];
+  state.providerSessions = [
+    {
+      id: "session",
+      driver: "omp",
+      providerInstanceId: ompProvider.instanceId,
+      capabilities: {
+        subagents: { supportsNativeSubagentConsole: true },
+        context: { supportsNativeHandoff: true },
+      },
+    },
+  ];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  const toggle = screen.getByRole("button", { name: "Details for subagent omp-worker" });
+  await toggle.click();
+  await expect.element(screen.getByTestId("subagent-console")).toHaveTextContent("omp-worker");
+  state.providerSessions = [
+    {
+      id: "session",
+      driver: "omp",
+      providerInstanceId: ompProvider.instanceId,
+      capabilities: { subagents: { supportsNativeSubagentConsole: false } },
+    },
+  ];
+  await screen.rerender(<ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />);
+  const updatedToggle = screen.getByRole("button", { name: "Details for subagent omp-worker" });
+  if (updatedToggle.element().getAttribute("aria-expanded") === "false")
+    await updatedToggle.click();
+  expect(screen.getByTestId("subagent-console").query()).toBeNull();
 });
 
 it("retains native completed, failed, cancelled and interrupted rows with truthful status and raw errors", async () => {

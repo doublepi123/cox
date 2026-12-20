@@ -235,3 +235,47 @@ it("shows the next question from the top after the previous one was scrolled", a
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
 });
+
+it("renders preselected options and keeps multi-select choices selected with custom text", async () => {
+  const multiPrompt: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        id: "targets",
+        header: "Targets",
+        question: "Which targets?",
+        options: [
+          { label: "Web", value: "web", description: "Web" },
+          { label: "Desktop", value: "desktop", description: "Desktop" },
+        ],
+        multiSelect: true,
+        allowCustomAnswer: true,
+        initialSelections: ["web"],
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[multiPrompt]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{
+        targets: { selectedOptionValues: ["web"], customAnswer: "Extra" },
+      }}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("button", { name: /Web/ }).element().getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  expect(
+    screen
+      .getByRole("button", { name: /Desktop/ })
+      .element()
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+});

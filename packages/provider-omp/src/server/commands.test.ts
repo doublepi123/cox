@@ -31,6 +31,45 @@ describe("parseOmpDiscoveredCommands", () => {
     ]);
   });
 
+  it("keeps aliases, argument hints and subcommands from OMP commands", () => {
+    const discovered = parseOmpDiscoveredCommands({
+      commands: [
+        {
+          name: "model",
+          aliases: ["models", " model ", ""],
+          description: "Choose a model",
+          input: { hint: "provider/id" },
+          subcommands: [
+            { name: "list", description: "List models", usage: "[provider]" },
+            { name: "set", description: "Select a model" },
+            { name: "" },
+          ],
+          source: "builtin",
+        },
+        {
+          name: "plain",
+          aliases: "nope",
+          input: {},
+          subcommands: "nope",
+          source: "custom",
+        },
+      ],
+    });
+    expect(discovered.slashCommands).toEqual([
+      {
+        name: "model",
+        description: "Choose a model",
+        aliases: ["models", "model"],
+        input: { hint: "provider/id" },
+        subcommands: [
+          { name: "list", description: "List models", usage: "[provider]" },
+          { name: "set", description: "Select a model" },
+        ],
+      },
+      { name: "plain" },
+    ]);
+  });
+
   it("normalizes legacy scopes onto Cox scopes", () => {
     const discovered = parseOmpDiscoveredCommands({
       commands: [{ name: "skill:legacy", source: "skill", location: "workspace" }],
@@ -59,6 +98,22 @@ describe("parseOmpDiscoveredCommands", () => {
         name: "compact",
         description: "Summarize the conversation and reduce context usage",
         input: { hint: "Optional instructions" },
+      },
+    ]);
+    expect(
+      withOmpBuiltinSlashCommands([
+        {
+          name: "compact",
+          input: { hint: "[mode] [focus]" },
+          subcommands: [{ name: "soft", description: "Soft compact" }],
+        },
+      ]),
+    ).toEqual([
+      {
+        name: "compact",
+        description: "Summarize the conversation and reduce context usage",
+        input: { hint: "[mode] [focus]" },
+        subcommands: [{ name: "soft", description: "Soft compact" }],
       },
     ]);
   });

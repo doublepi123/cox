@@ -60,6 +60,49 @@ describe("resolvePendingUserInputAnswer", () => {
     ).toBe("Keep the existing envelope for one release");
   });
 
+  it("keeps multi-select choices alongside trimmed custom text", () => {
+    const question = {
+      ...singleSelectQuestion,
+      options: [
+        { label: "Lint", description: "Lint" },
+        { label: "Tests", description: "Tests" },
+      ],
+      multiSelect: true,
+    };
+    let draft = togglePendingUserInputOptionSelection(question, undefined, "Lint");
+    draft = setPendingUserInputCustomAnswer(question, draft, "  Typecheck  ");
+    expect(draft).toEqual({ customAnswer: "  Typecheck  ", selectedOptionValues: ["Lint"] });
+    expect(isPendingUserInputOptionSelected(question, draft, "Lint")).toBe(true);
+    expect(resolvePendingUserInputAnswer(question, draft)).toEqual(["Lint", "Typecheck"]);
+
+    const toggled = togglePendingUserInputOptionSelection(question, draft, "Tests");
+    expect(toggled).toEqual({
+      customAnswer: "  Typecheck  ",
+      selectedOptionValues: ["Lint", "Tests"],
+    });
+    expect(resolvePendingUserInputAnswer(question, toggled)).toEqual([
+      "Lint",
+      "Tests",
+      "Typecheck",
+    ]);
+    expect(resolvePendingUserInputAnswer(question, { customAnswer: " Other " })).toEqual(["Other"]);
+  });
+
+  it("replaces single-choice selections with custom text and restores them when cleared", () => {
+    const selected = togglePendingUserInputOptionSelection(
+      singleSelectQuestion,
+      undefined,
+      "Orchestration-first",
+    );
+    expect(setPendingUserInputCustomAnswer(singleSelectQuestion, selected, "Custom")).toEqual({
+      customAnswer: "Custom",
+    });
+    expect(setPendingUserInputCustomAnswer(singleSelectQuestion, selected, "")).toEqual({
+      customAnswer: "",
+      selectedOptionValues: ["Orchestration-first"],
+    });
+  });
+
   it("does not replace a required choice with a custom answer", () => {
     expect(
       resolvePendingUserInputAnswer(nativeChoiceQuestion, {

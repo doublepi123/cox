@@ -275,8 +275,14 @@ export function isForkComposerCommand(text: string): boolean {
   return text.trim().toLowerCase() === "/fork";
 }
 
-/** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
-export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
-  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
+/** `/side [prompt]` or its alias `/btw [prompt]` as the whole message. */
+export function parseSideChatCommand(
+  text: string,
+): { prompt: string; command: "side" | "btw" } | null {
+  const match = /^\/(side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  if (!match) return null;
+  return {
+    prompt: trimMessageText(match[2] ?? ""),
+    command: match[1]?.toLowerCase() === "btw" ? "btw" : "side",
+  };
 }

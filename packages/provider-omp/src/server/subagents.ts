@@ -2,6 +2,7 @@ import { type PiRpcConnection, type PiRpcRecord } from "@t3tools/provider-pi/ser
 import type { ProviderNativeSubagentTranscript } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { ompRecord } from "./framing.ts";
 
@@ -18,6 +19,12 @@ const Agent = Schema.Struct({
   progress: Schema.optional(RecordSchema),
 });
 const decodeAgents = Schema.decodeUnknownSync(Schema.Struct({ subagents: Schema.Array(Agent) }));
+const decodeRoster = Schema.decodeUnknownOption(Schema.Struct({ subagents: Schema.Array(Agent) }));
+export type OmpSubagent = typeof Agent.Type;
+export function readOmpSubagents(value: unknown): ReadonlyArray<OmpSubagent> | undefined {
+  const parsed = decodeRoster(value);
+  return Option.isSome(parsed) ? parsed.value.subagents : undefined;
+}
 const decodeAgent = Schema.decodeUnknownOption(Agent);
 const Page = Schema.Struct({
   sessionFile: Schema.String,
@@ -27,8 +34,14 @@ const Page = Schema.Struct({
   messages: Schema.Array(RecordSchema),
 });
 const decodePage = Schema.decodeUnknownSync(Page);
+const decodePageOption = Schema.decodeUnknownOption(Page);
+export type OmpSubagentMessagePage = typeof Page.Type;
+export function readOmpSubagentMessagePage(value: unknown): OmpSubagentMessagePage | undefined {
+  const parsed = decodePageOption(value);
+  return Option.isSome(parsed) ? parsed.value : undefined;
+}
 
-function messageText(message: PiRpcRecord): string {
+export function ompSubagentMessageText(message: PiRpcRecord): string {
   if (message.stopReason === "error" && typeof message.errorMessage === "string")
     return message.errorMessage;
   if (typeof message.content === "string") return message.content;
@@ -78,7 +91,7 @@ export class OmpSubagents {
           lastUpdate: updatedAt,
           progress: {
             ...previous.progress,
-            recentOutput: [messageText(message)],
+            recentOutput: [ompSubagentMessageText(message)],
           },
         });
       }
@@ -232,7 +245,7 @@ export class OmpSubagents {
           0,
         );
         for (const message of page.messages) {
-          const text = messageText(message);
+          const text = ompSubagentMessageText(message);
           const toolName =
             typeof message.toolName === "string" ? message.toolName.slice(0, 256) : undefined;
           if (message.role !== "assistant" && message.role !== "toolResult") continue;

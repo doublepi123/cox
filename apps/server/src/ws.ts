@@ -2556,6 +2556,14 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.omoHistory]: (input) => orchestrationEngine.omoHistory(input),
         [ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole]: (input) =>
           threadManagement.omoSubagentConsole(input),
+        [ORCHESTRATION_V2_WS_METHODS.nativeHandoff]: (input) =>
+          threadManagement.nativeHandoff(input),
+        [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionAsk]: (input) =>
+          threadManagement.nativeSideQuestionAsk(input),
+        [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionCancel]: (input) =>
+          threadManagement.nativeSideQuestionCancel(input),
+        [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionHistory]: (input) =>
+          threadManagement.nativeSideQuestionHistory(input),
         [ORCHESTRATION_V2_WS_METHODS.stopOmoBrowser]: (input) =>
           threadManagement.stopOmoBrowser(input),
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),

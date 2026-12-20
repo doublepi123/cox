@@ -17,10 +17,54 @@ import {
 } from "@t3tools/shared/modelServices";
 import { useTranslation } from "../../i18n";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 import { ModelServiceBindingFields } from "./ModelServiceBindingFields";
 import { OmoSettingsSection, omoBoundRoleModels } from "./OmoSettingsSection";
+import { OmpSettingsSection, ompBoundRoleModels, ompLiveRoleModels } from "./OmpSettingsSection";
+
+function OmpModelServiceSettings({
+  environmentId,
+  instanceId,
+  instance,
+  savedInstance,
+  models,
+  readOnly,
+  canSave,
+  onSavingChange,
+  onReset,
+  onUpdate,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId | undefined;
+  readonly instance: ProviderInstanceConfig;
+  readonly savedInstance: ProviderInstanceConfig;
+  readonly models: ReturnType<typeof ompBoundRoleModels>;
+  readonly readOnly: boolean;
+  readonly canSave: boolean;
+  readonly onSavingChange: (saving: boolean) => void;
+  readonly onReset: () => void;
+  readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean> | void;
+}) {
+  const providers = useEnvironmentProvidersIgnoringCheckedAt();
+  const liveProvider = instanceId
+    ? providers.get(environmentId)?.find((provider) => provider.instanceId === instanceId)
+    : undefined;
+  return (
+    <OmpSettingsSection
+      instance={instance}
+      savedInstance={savedInstance}
+      models={instance.modelService ? models : ompLiveRoleModels(liveProvider?.models ?? [])}
+      ompVersion={liveProvider?.version}
+      readOnly={readOnly}
+      canSave={canSave}
+      onSavingChange={onSavingChange}
+      onReset={onReset}
+      onUpdate={onUpdate}
+    />
+  );
+}
 
 export function ModelServiceBindingSection({
   environmentId,
@@ -90,7 +134,7 @@ export function ModelServiceBindingSection({
           readOnly={readOnly || saving}
           onChange={setBinding}
         />
-        {!readOnly && instance.driver !== "omo" ? (
+        {!readOnly && instance.driver !== "omo" && instance.driver !== "omp" ? (
           <div className="mt-3">
             <Button
               size="sm"
@@ -121,6 +165,20 @@ export function ModelServiceBindingSection({
           models={omoBoundRoleModels(targets, services)}
           canSave={canSave}
           readOnly={readOnly}
+          onUpdate={onUpdate}
+        />
+      ) : null}
+      {instance.driver === "omp" ? (
+        <OmpModelServiceSettings
+          environmentId={environmentId}
+          instanceId={instanceId}
+          instance={candidate}
+          savedInstance={instance}
+          models={ompBoundRoleModels(targets, services)}
+          canSave={canSave}
+          readOnly={readOnly}
+          onSavingChange={setSaving}
+          onReset={() => setBinding(instance.modelService)}
           onUpdate={onUpdate}
         />
       ) : null}
