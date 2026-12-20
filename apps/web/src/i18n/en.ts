@@ -2715,8 +2715,8 @@ export const en = {
     "Could not open the sign-in page. Copy the link and open it in your browser.",
   "in your browser.": "in your browser.",
   "Loading sign-in terminal…": "Loading sign-in terminal…",
-  "After Google sign-in, paste the full URL of the Antigravity callback page here.":
-    "After Google sign-in, paste the full URL of the Antigravity callback page here.",
+  "After Google sign-in, paste the code shown on the Antigravity page, or that page's full URL.":
+    "After Google sign-in, paste the code shown on the Antigravity page, or that page's full URL.",
   "If the final localhost page does not load, paste its full URL here.":
     "If the final localhost page does not load, paste its full URL here.",
   "Sensitive, stored separately": "Sensitive, stored separately",

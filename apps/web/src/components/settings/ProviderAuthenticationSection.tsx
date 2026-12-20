@@ -100,6 +100,10 @@ export function ProviderAuthenticationSection({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+  const pastesCode =
+    provider.driver === "antigravity" &&
+    URL.parse(url ?? "")?.searchParams.get("redirect_uri") ===
+      "https://antigravity.google/oauth-callback";
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
@@ -466,17 +470,15 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                {provider.driver === "antigravity" &&
-                URL.parse(url)?.searchParams.get("redirect_uri") ===
-                  "https://antigravity.google/oauth-callback"
+                {pastesCode
                   ? t(
-                      "After Google sign-in, paste the full URL of the Antigravity callback page here.",
+                      "After Google sign-in, paste the code shown on the Antigravity page, or that page's full URL.",
                     )
                   : t("If the final localhost page does not load, paste its full URL here.")}
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type="url"
+                  type={pastesCode ? "text" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}

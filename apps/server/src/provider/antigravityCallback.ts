@@ -22,9 +22,21 @@ export const validateAntigravityCallbackUrl = Effect.fn("validateAntigravityCall
     if (callbackUrl.length > 16_384) {
       return yield* invalid("The sign-in response URL is too long.");
     }
+    const pasted = callbackUrl.trim();
+    if (pending.redirectUri === ANTIGRAVITY_TERMINAL_REDIRECT && /^[\w/-]+$/.test(pasted)) {
+      const callback = new URL(ANTIGRAVITY_TERMINAL_REDIRECT);
+      callback.searchParams.set("state", pending.state);
+      callback.searchParams.set("code", pasted);
+      return callback;
+    }
     const callback = yield* Effect.try({
-      try: () => new URL(callbackUrl),
-      catch: () => invalid("Paste the complete redirect URL from the Google sign-in page."),
+      try: () => new URL(pasted),
+      catch: () =>
+        invalid(
+          pending.redirectUri === ANTIGRAVITY_TERMINAL_REDIRECT
+            ? "Paste the code shown on the Antigravity page, or that page's full URL."
+            : "Paste the complete redirect URL from the Google sign-in page.",
+        ),
     });
     const expected = new URL(pending.redirectUri);
     if (

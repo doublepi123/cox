@@ -884,10 +884,10 @@ describe("Antigravity setup", () => {
     await using screen = await renderSetup();
     expect(
       screen.occurrences(
-        "After Google sign-in, paste the full URL of the Antigravity callback page here.",
+        "After Google sign-in, paste the code shown on the Antigravity page, or that page's full URL.",
       ),
     ).toBe(1);
-    const callbackUrl = "https://antigravity.google/oauth-callback?state=test&code=test";
+    const callbackUrl = "4/0Abc-test_code";
     await userEvent.fill(screen.callbackInput(), callbackUrl);
     await screen.click("Continue");
     expect(setup.completeAuth).toHaveBeenCalledWith({

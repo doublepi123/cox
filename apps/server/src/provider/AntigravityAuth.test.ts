@@ -193,11 +193,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         terminalCallback.replace("test-state", "wrong"),
         terminalCallback.replace("antigravity.google", "example.com"),
         terminalCallback + "&code=other",
+        "test code",
       ]) {
         assert.isTrue(Exit.isFailure(yield* Effect.exit(complete(invalid))));
       }
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(complete(terminalCallback, otherOwner))));
-      yield* complete(terminalCallback);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(complete("test-code", otherOwner))));
+      yield* complete(" test-code\n");
       yield* Deferred.succeed(harness.authenticated, undefined);
       yield* Deferred.succeed(harness.discovered, undefined);
       yield* phase(harness.auth, "succeeded");
