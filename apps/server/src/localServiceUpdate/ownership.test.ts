@@ -357,6 +357,26 @@ describe("local service update transaction", () => {
     });
   });
 
+  it("downloads the newest release published after the last check", async () => {
+    await using harness = await makeService();
+    expect(await harness.runtime.runPromise(harness.service.check)).toMatchObject({
+      status: "available",
+      latestVersion: "99.0.0",
+    });
+    mocks.fetchRelease.mockResolvedValue({
+      version: "99.0.1",
+      url: "https://registry.npmjs.org/@doublepi123/cox/-/cox-99.0.1.tgz",
+      integrity: "sha512-" + "B".repeat(86) + "==",
+    });
+    expect(await harness.runtime.runPromise(harness.service.download())).toMatchObject({
+      status: "ready",
+      latestVersion: "99.0.1",
+    });
+    expect(mocks.installRelease).toHaveBeenLastCalledWith(
+      expect.objectContaining({ release: expect.objectContaining({ version: "99.0.1" }) }),
+    );
+  });
+
   it("observes an activating receipt become healthy without inventing an applicable plan", async () => {
     await using harness = await makeService(receipt("activating"));
     expect(await harness.runtime.runPromise(harness.service.state)).toMatchObject({

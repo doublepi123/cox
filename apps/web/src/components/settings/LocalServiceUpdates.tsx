@@ -51,6 +51,19 @@ export function LocalServiceUpdates() {
   const busy = updates.busy || ["checking", "downloading", "restarting"].includes(state.status);
   const canDownload =
     !state.checkOnly && (state.status === "available" || state.status === "error");
+  const checkButton = (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={busy}
+      onClick={() => {
+        setBackupDatabase(false);
+        void updates.check();
+      }}
+    >
+      {t(state.status === "checking" ? "Checking for updates…" : "Check for updates")}
+    </Button>
+  );
   const description = updates.error
     ? t(updates.error)
     : state.status === "checking"
@@ -87,21 +100,18 @@ export function LocalServiceUpdates() {
               {t("Restart and update")}
             </Button>
           ) : canDownload ? (
-            <Button size="sm" disabled={busy} onClick={() => void updates.download(backupDatabase)}>
-              {t(state.status === "error" ? "Retry" : "Download update")}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {checkButton}
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void updates.download(backupDatabase)}
+              >
+                {t(state.status === "error" ? "Retry" : "Download update")}
+              </Button>
+            </div>
           ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setBackupDatabase(false);
-                void updates.check();
-              }}
-            >
-              {t(state.status === "checking" ? "Checking for updates…" : "Check for updates")}
-            </Button>
+            checkButton
           )
         }
       >

@@ -175,10 +175,8 @@ export const make = Effect.fn("localServiceUpdate.make")(function* () {
     }
     if (current.status === "restarting" || (current.status === "ready" && ready && plan))
       return current;
-    if (!release || current.status !== "available") {
-      yield* check;
-      if (current.status !== "available" || !release) return current;
-    }
+    yield* check;
+    if (current.status !== "available" || !release) return current;
     const selected = release;
     current = {
       ...current,

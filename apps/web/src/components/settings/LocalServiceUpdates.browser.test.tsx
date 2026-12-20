@@ -99,6 +99,8 @@ describe("local service update settings", () => {
     expect(mocks.check).toHaveBeenCalledOnce();
     mocks.state = { ...mocks.state, status: "available", latestVersion: "0.2.0" };
     await screen.rerender(<LocalServiceUpdates />);
+    await screen.getByRole("button", { name: "Check for updates" }).click();
+    expect(mocks.check).toHaveBeenCalledTimes(2);
     await screen.getByRole("button", { name: "Download update" }).click();
     expect(mocks.download).toHaveBeenCalledOnce();
     mocks.state = {

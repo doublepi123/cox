@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Service updates: Settings keeps "Check for updates" next to "Download update", and a download checks npm again first, so a release published since the last hourly check is installed instead of the one found earlier.
+
 ## 0.2.97 — 2026-12-20
 
 - Oh My Pi settings: choose models for each Oh My Pi role (main, quick, careful reasoning, planning, delegated tasks, vision, advisor and the rest, plus your own roles), with thinking strength, role references such as `@slow`, ordered fallback models and reusable model presets, and give each subagent (task, scout, reviewer and custom agents) its own model. Subagent concurrency, nesting depth and worktree isolation, advisor, prewalk, compaction, memory backend, edit mode, LSP, Python and JavaScript evaluation and the MCP namespace threshold can be set too. Cox writes only the fields you set to a Cox-managed overlay passed with `--config`, never to your own `config.yml`; everything else stays inherited, and cost-bearing options stay off unless you turn them on. Deleting a Cox model service model updates the Oh My Pi roles that used it.
