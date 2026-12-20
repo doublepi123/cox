@@ -78,6 +78,20 @@ export const ClientActivityReportInput = Schema.Struct({
 });
 export type ClientActivityReportInput = typeof ClientActivityReportInput.Type;
 
+const NonNegativeMillis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const ClientConnectionLossReport = Schema.Struct({
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  detail: Schema.String.check(Schema.isMaxLength(512)),
+  recovery: Schema.Literals(["replaced", "reconnected"]),
+  network: Schema.Literals(["unknown", "offline", "online"]),
+  connectedMs: NonNegativeMillis,
+  lastInboundAgeMs: NonNegativeMillis,
+  retransmissionTimeoutMs: Schema.optionalKey(NonNegativeMillis),
+  lostAt: Schema.DateTimeUtc,
+});
+export type ClientConnectionLossReport = typeof ClientConnectionLossReport.Type;
+
 export const ClientActivityLease = Schema.Struct({
   sessionId: AuthSessionId,
   rpcClientId: RpcClientId,

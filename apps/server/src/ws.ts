@@ -243,6 +243,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
+import { type SocketCloseSummary, withSocketCloseTrace } from "./socketCloseTrace.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -3524,6 +3525,19 @@ export const layerWsRpc = (
               ),
             ),
           ),
+        [WS_METHODS.serverReportConnectionLoss]: (input) =>
+          Effect.annotateCurrentSpan({
+            "connection.loss.reason": input.reason,
+            "connection.loss.detail": input.detail,
+            "connection.loss.recovery": input.recovery,
+            "connection.loss.network": input.network,
+            "connection.loss.connected_ms": input.connectedMs,
+            "connection.loss.last_inbound_age_ms": input.lastInboundAgeMs,
+            "connection.loss.lost_at": DateTime.formatIso(input.lostAt),
+            ...(input.retransmissionTimeoutMs === undefined
+              ? {}
+              : { "connection.loss.rto_ms": input.retransmissionTimeoutMs }),
+          }),
         [WS_METHODS.pullRequestsList]: (input) => pullRequests.list(input),
         [WS_METHODS.pullRequestsListStats]: (input) => pullRequests.listStats(input),
         [WS_METHODS.pullRequestsFilterOptions]: (input) => pullRequests.filterOptions(input),
@@ -4451,6 +4465,29 @@ export const layer = Layer.unwrap(
           ),
         );
         const clientAnalyticsProps = readClientAnalyticsProps(request);
+        const reportSocketClose = (summary: SocketCloseSummary) =>
+          Effect.void.pipe(
+            Effect.withSpan("ws.connection.closed", {
+              root: true,
+              attributes: {
+                "ws.close.initiator": summary.initiator,
+                "ws.connected_ms": summary.connectedMs,
+                "ws.last_inbound_age_ms": summary.lastInboundAgeMs,
+                "ws.inbound_batches": summary.inboundBatches,
+                ...(summary.code === undefined ? {} : { "ws.close.code": summary.code }),
+                ...(summary.reason === undefined ? {} : { "ws.close.reason": summary.reason }),
+                ...(clientAnalyticsProps.surface === undefined
+                  ? {}
+                  : { "t3.client.surface": clientAnalyticsProps.surface }),
+                ...(clientAnalyticsProps.clientDeviceType === undefined
+                  ? {}
+                  : { "t3.client.device_type": clientAnalyticsProps.clientDeviceType }),
+                ...(clientAnalyticsProps.clientAppVersion === undefined
+                  ? {}
+                  : { "t3.client.app_version": clientAnalyticsProps.clientAppVersion }),
+              },
+            }),
+          );
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
         const ackWindow = parseSocketAckWindow(
@@ -4548,7 +4585,11 @@ export const layer = Layer.unwrap(
                 Effect.provideService(
                   HttpServerRequest.HttpServerRequest,
                   Object.create(request, {
-                    upgrade: { value: Effect.map(request.upgrade, withSocketHeartbeat) },
+                    upgrade: {
+                      value: Effect.map(request.upgrade, (socket) =>
+                        withSocketCloseTrace(withSocketHeartbeat(socket), reportSocketClose),
+                      ),
+                    },
                   }),
                 ),
               ),

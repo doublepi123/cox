@@ -1,4 +1,8 @@
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ServerConfig,
+  type ClientConnectionLossReport,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Clock from "effect/Clock";
@@ -83,6 +87,17 @@ const PROBE_CAPABLE_CONFIG = {
   environment: { capabilities: { connectionProbe: true } },
 } as ServerConfig;
 
+const LOSS_REPORTING_CONFIG = {
+  environment: { capabilities: { connectionProbe: true, connectionLossReports: true } },
+} as ServerConfig;
+
+function reportRecordingClient(reports: Array<ClientConnectionLossReport>) {
+  return {
+    "server.reportConnectionLoss": (report: ClientConnectionLossReport) =>
+      Effect.sync(() => void reports.push(report)),
+  } as unknown as WsRpcProtocolClient;
+}
+
 function preparedFor(target: ConnectionTarget): PreparedConnection {
   return { ...PREPARED_CONNECTION, target };
 }
@@ -132,6 +147,8 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly inboundFrames?: Effect.Effect<number>;
   readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
   readonly lastInboundFrameAt?: Effect.Effect<number>;
+  readonly retransmissionTimeoutMillis?: Effect.Effect<number | undefined>;
+  readonly client?: (attempt: number) => WsRpcProtocolClient;
   readonly release?: (attempt: number) => Effect.Effect<void>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
@@ -177,7 +194,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
 
     const session = yield* Effect.acquireRelease(
       Effect.succeed({
-        client: TEST_RPC_CLIENT,
+        client: options?.client?.(attempt) ?? TEST_RPC_CLIENT,
         initialConfig:
           options?.initialConfig?.(attempt) ??
           Effect.die(new Error("Initial config is not used by supervisor tests.")),
@@ -187,6 +204,9 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
         inboundFrames: options?.inboundFrames ?? Effect.succeed(0),
         awaitingReply: options?.awaitingReply?.(attempt) ?? Effect.succeed(false),
         ...(options?.lastInboundFrameAt ? { lastInboundFrameAt: options.lastInboundFrameAt } : {}),
+        ...(options?.retransmissionTimeoutMillis
+          ? { retransmissionTimeoutMillis: options.retransmissionTimeoutMillis }
+          : {}),
         closed: Deferred.await(closed),
       } satisfies RpcSession.RpcSession),
       () =>
@@ -1597,6 +1617,171 @@ describe("EnvironmentSupervisor", () => {
 
       expect(yield* Ref.get(harness.sessionCount)).toBe(2);
       expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps a slow socket on screen until its replacement connects after a probe timeout",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+          ready: (attempt) => (attempt === 2 ? Effect.sleep("2 seconds") : Effect.void),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active");
+        yield* TestClock.adjust("2999 millis");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+          phase: "connected",
+          generation: 1,
+        });
+        expect(Option.isSome(yield* SubscriptionRef.get(supervisor.session))).toBe(true);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+
+        yield* TestClock.adjust("2 seconds");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps a slow socket that answers its probe after the timeout and drops the replacement",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          probe: (attempt) => (attempt === 1 ? Effect.sleep("4 seconds") : Effect.void),
+          ready: (attempt) => (attempt === 2 ? Effect.sleep("10 seconds") : Effect.void),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active");
+        yield* TestClock.adjust("3 seconds");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+        expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+          phase: "connected",
+          generation: 1,
+        });
+
+        yield* TestClock.adjust("20 seconds");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("reconnects when a timed-out probe's replacement cannot connect", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: failingReplacement,
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active");
+      yield* TestClock.adjust("3 seconds");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("stretches the foreground probe budget on a slow route", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        retransmissionTimeoutMillis: Effect.succeed(4_000),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active");
+      yield* TestClock.adjust("7999 millis");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("reports a lost session to its replacement when the server accepts reports", () =>
+    Effect.gen(function* () {
+      const reports: Array<ClientConnectionLossReport> = [];
+      const harness = yield* makeHarness({
+        initialConfig: () => Effect.succeed(LOSS_REPORTING_CONFIG),
+        client: () => reportRecordingClient(reports),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* TestClock.adjust("5 seconds");
+      yield* harness.closeLatestSession();
+      yield* TestClock.adjust("1 second");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      yield* Effect.yieldNow;
+
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toMatchObject({
+        reason: "transport",
+        detail: "Session closed.",
+        recovery: "reconnected",
+        network: "online",
+        connectedMs: 5_000,
+      });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("sends no loss report to a server that does not advertise them", () =>
+    Effect.gen(function* () {
+      const reports: Array<ClientConnectionLossReport> = [];
+      const harness = yield* makeHarness({
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        client: () => reportRecordingClient(reports),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.closeLatestSession();
+      yield* TestClock.adjust("1 second");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      yield* Effect.yieldNow;
+
+      expect(reports).toHaveLength(0);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

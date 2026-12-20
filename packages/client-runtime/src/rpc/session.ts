@@ -41,7 +41,12 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
-import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
+import { makeWsRpcProtocolClient, type WsRpcProtocolClient } from "./protocol.ts";
+import {
+  livenessTimeoutMillis,
+  makeRoundTripEstimator,
+  type RoundTripEstimator,
+} from "./roundTrip.ts";
 import { UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
@@ -83,18 +88,17 @@ function withIdleOnlyClientPings(
   clock: Clock.Clock,
   options: {
     readonly pingInterval: Duration.Duration;
-    readonly pingTimeout: Duration.Duration;
+    readonly livenessTimeoutMillis: () => number;
+    readonly roundTrip: RoundTripEstimator;
     readonly onPingTimeout: () => void;
     readonly pingCohort: PingCohort;
   },
 ): Socket.Socket {
   const intervalMillis = Duration.toMillis(options.pingInterval);
-  const timeoutMillis = Duration.toMillis(options.pingTimeout);
-  if (!Number.isFinite(intervalMillis) || intervalMillis <= 0 || !Number.isFinite(timeoutMillis)) {
+  if (!Number.isFinite(intervalMillis) || intervalMillis <= 0) {
     return socket;
   }
   const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
-  const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
   // A delayed first tick still needs time for a reply, but a longer idle interval
   // must not extend the 15s silence deadline by another full interval after sleep.
   const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
@@ -189,6 +193,9 @@ function withIdleOnlyClientPings(
           }
           if (closed) return;
           lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+          if (firstPingSentNanos !== undefined) {
+            options.roundTrip.sample(Number(lastInboundNanos - firstPingSentNanos) / 1_000_000);
+          }
           firstPingSentNanos = undefined;
           lastPingSentNanos = undefined;
           if (consumerWaiter !== undefined) {
@@ -213,7 +220,7 @@ function withIdleOnlyClientPings(
           coalescedPingRequested = false;
           if (firstPingSentNanos !== undefined) {
             const timeoutAt = maxBigInt(
-              lastInboundNanos + timeoutNanos,
+              lastInboundNanos + BigInt(options.livenessTimeoutMillis()) * 1_000_000n,
               firstPingSentNanos + probeReplyWindowNanos,
             );
             if (now >= timeoutAt) {
@@ -302,6 +309,8 @@ export interface RpcSession {
   readonly lastInboundFrameAt?: Effect.Effect<number>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
+  readonly retransmissionTimeoutMillis?: Effect.Effect<number | undefined>;
+  readonly livenessTimeoutMillis?: Effect.Effect<number>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -389,8 +398,6 @@ function serverConfigReplayEvents(
 }
 
 const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
-const PING_TIMEOUT_DURATION = Duration.fromInputUnsafe(PING_TIMEOUT);
-const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 
 function mapSessionRpcError(
   error: InitialConfigError | ProbeError | ServerConfigSubscriptionError | ConnectionAttemptError,
@@ -522,6 +529,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
 
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
+    const roundTrip = makeRoundTripEstimator();
+    const livenessTimeout = () =>
+      livenessTimeoutMillis(
+        Duration.toMillis(pingInterval),
+        roundTrip.retransmissionTimeoutMillis(),
+      );
     let pingTimedOut = false;
     const socketFailure = () =>
       new ConnectionTransientErrorClass({
@@ -529,7 +542,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         detail: !Deferred.isDoneUnsafe(connected)
           ? `${connection.label} could not establish a WebSocket connection.`
           : pingTimedOut
-            ? `${connection.label} stopped responding for ${PING_TIMEOUT_SECONDS}s. ${UNRESPONSIVE_HOST_HINT}`
+            ? `${connection.label} stopped responding for ${Math.round(livenessTimeout() / 1000)}s. ${UNRESPONSIVE_HOST_HINT}`
             : `${connection.label} disconnected.`,
         ...socketFailureLocation(via),
       });
@@ -569,7 +582,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         const socket = yield* Effect.service(Socket.Socket);
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
-          pingTimeout: PING_TIMEOUT_DURATION,
+          livenessTimeoutMillis: livenessTimeout,
+          roundTrip,
           onPingTimeout: () => {
             pingTimedOut = true;
           },
@@ -1029,7 +1043,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     };
     const probe = initialConfig.pipe(
       Effect.flatMap(() =>
-        protocolClient[WS_METHODS.serverProbe]({}).pipe(Effect.mapError(mapRpcError)),
+        protocolClient[WS_METHODS.serverProbe]({}).pipe(
+          Effect.mapError(mapRpcError),
+          Effect.timed,
+          Effect.map(([elapsed]) => roundTrip.sample(Duration.toMillis(elapsed))),
+        ),
       ),
       Effect.asVoid,
       Effect.withSpan("clientRuntime.connection.rpcSession.probe"),
@@ -1045,6 +1063,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
       lastInboundFrameAt: Effect.sync(() => lastInboundFrameAtMs),
+      retransmissionTimeoutMillis: Effect.sync(roundTrip.retransmissionTimeoutMillis),
+      livenessTimeoutMillis: Effect.sync(livenessTimeout),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

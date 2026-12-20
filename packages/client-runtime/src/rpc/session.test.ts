@@ -1276,6 +1276,38 @@ describe("RpcSessionFactory", () => {
       }),
   );
 
+  it.effect("allows a slow route more silence once its Ping replies are measured", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+      yield* TestClock.adjust(0);
+
+      yield* TestClock.adjust("5 seconds");
+      expect(socket.sent.filter((frame) => frame === '{"_tag":"Ping"}')).toHaveLength(1);
+      yield* TestClock.adjust("8 seconds");
+      socket.serverMessage(encodeJson({ _tag: "Pong" }));
+      yield* TestClock.adjust(0);
+      expect(yield* session.retransmissionTimeoutMillis!).toBe(24_000);
+      expect(yield* session.livenessTimeoutMillis!).toBe(45_000);
+
+      yield* TestClock.adjust("44 seconds");
+      expect(closedFiber.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(closedFiber)).toMatchObject({
+        _tag: "ConnectionTransientError",
+        reason: "transport",
+        detail:
+          "Test environment stopped responding for 45s. It may be overloaded, asleep, or off the network.",
+      });
+    }),
+  );
+
   it.effect(
     "probes after a delayed 10s ping tick and preserves the 15s timeout on the next idle interval",
     () =>
