@@ -1,7 +1,10 @@
+import { inspect } from "node:util";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  createGitHubApi,
   desktopLatestNotes,
   desktopLatestTag,
+  githubApiErrorDiagnostics,
   resolveDesktopLatestBundle,
   syncDesktopLatest,
 } from "./sync-latest.ts";
@@ -53,6 +56,20 @@ function feed(source = release()) {
   });
 }
 
+const rollingRelease = (overrides: Record<string, unknown> = {}) => ({
+  id: 99,
+  tag_name: desktopLatestTag,
+  target_commitish: commit,
+  name: "Cox Desktop — latest stable",
+  body: "",
+  draft: false,
+  prerelease: false,
+  immutable: false,
+  author: { login: "github-actions[bot]" },
+  assets: [],
+  ...overrides,
+});
+
 function fixture(existing = false) {
   const source = release();
   const api = vi.fn(
@@ -71,7 +88,7 @@ function fixture(existing = false) {
       if (path === `commits/${source.tag_name}`) return { sha: commit };
       if (path === `git/ref/tags/${desktopLatestTag}`)
         return existing ? { object: { sha: previousCommit } } : null;
-      if (path === `releases/tags/${desktopLatestTag}`) return existing ? { id: 99 } : null;
+      if (path === `releases/tags/${desktopLatestTag}`) return existing ? rollingRelease() : null;
       throw new Error("Unexpected request: " + path);
     },
   );
@@ -97,11 +114,10 @@ describe("rolling desktop download release", () => {
         if (path === `releases/tags/${source.tag_name}`) return source;
         if (path === `commits/${source.tag_name}`) return { sha: commit };
         if (path === `releases/tags/${desktopLatestTag}`)
-          return {
-            id: 99,
+          return rollingRelease({
             body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.52\n\nClient / 客户端: **0.2.52** · Bundled Cox / 内置后端: **0.2.95**",
             assets: [{ name: "desktop-update.json" }],
-          };
+          });
         if (path === `git/ref/tags/${desktopLatestTag}`) return { object: { sha: previousCommit } };
         throw new Error("Unexpected request: " + path);
       },
@@ -167,11 +183,10 @@ describe("rolling desktop download release", () => {
         if (path === `releases/tags/${source.tag_name}`) return source;
         if (path === `commits/${source.tag_name}`) return { sha: commit };
         if (path === `releases/tags/${desktopLatestTag}`)
-          return {
-            id: 99,
+          return rollingRelease({
             body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.52\n\nClient / 客户端: **0.2.52** · Bundled Cox / 内置后端: **0.2.94**",
             assets: [{ name: "desktop-update.json" }],
-          };
+          });
         if (path === `git/ref/tags/${desktopLatestTag}`) return { object: { sha: previousCommit } };
         throw new Error("Unexpected request: " + path);
       },
@@ -245,11 +260,12 @@ describe("rolling desktop download release", () => {
         if (path === `releases/tags/${source.tag_name}`) return source;
         if (path === `commits/${source.tag_name}`) return { sha: targetCommit };
         if (path === `releases/tags/${desktopLatestTag}`)
-          return {
-            id: 99,
+          return rollingRelease({
+            id: 436199248,
+            target_commitish: targetCommit,
             body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.53\n\nClient / 客户端: **0.2.53** · Bundled Cox / 内置后端: **0.2.95**\n\nAutomatic update feed / 自动更新源: **desktop-v0.2.53** · bundled Cox / 内置后端: **0.2.95**",
             assets: [{ name: "desktop-update.json" }],
-          };
+          });
         if (path === `git/ref/tags/${desktopLatestTag}`)
           return {
             ref: `refs/tags/${desktopLatestTag}`,
@@ -270,7 +286,14 @@ describe("rolling desktop download release", () => {
       "PATCH",
       expect.anything(),
     );
-    const body = api.mock.calls.find(([path]) => path === "releases/99")?.[2]?.body as string;
+    const update = api.mock.calls.find(([path]) => path === "releases/436199248")?.[2];
+    expect(update).toEqual({
+      body: expect.stringContaining(
+        "releases/download/v0.2.96/cox-desktop-0.2.53-cox-0.2.96-mac-arm64.dmg",
+      ),
+    });
+    expect(Object.keys(update ?? {})).toEqual(["body"]);
+    const body = update?.body as string;
     expect(body).toContain("releases/download/v0.2.96/cox-desktop-0.2.53-cox-0.2.96-mac-arm64.dmg");
     expect(body).toContain(
       "Automatic update feed / 自动更新源: **desktop-v0.2.53** · bundled Cox / 内置后端: **0.2.95**",
@@ -347,6 +370,83 @@ describe("rolling desktop download release", () => {
     expect(api.mock.calls.filter(([, method]) => method && method !== "GET")).toHaveLength(0);
   });
 
+  it("surfaces a release update 403 without publishing the feed or rolling assets", async () => {
+    const { api, options: fixtureOptions } = fixture(true);
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) => {
+      if (method === "PATCH" && path === "releases/99")
+        throw new Error(`GitHub PATCH ${path} failed: HTTP 403`);
+      return original(path, method, body);
+    });
+    const options = { ...fixtureOptions, publishRollingAssets: vi.fn(async () => {}) };
+    await expect(syncDesktopLatest(api, options)).rejects.toThrow(
+      "GitHub PATCH releases/99 failed: HTTP 403",
+    );
+    expect(options.publishFeed).not.toHaveBeenCalled();
+    expect(options.publishRollingAssets).not.toHaveBeenCalled();
+  });
+
+  it("updates only changed managed release metadata and never re-sends tag or release state", async () => {
+    const { api, source, options } = fixture(true);
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) =>
+      path === `releases/tags/${desktopLatestTag}`
+        ? rollingRelease({
+            name: "Old rolling title",
+            body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.2",
+          })
+        : original(path, method, body),
+    );
+    await syncDesktopLatest(api, options);
+    const update = api.mock.calls.find(([path]) => path === "releases/99")?.[2];
+    expect(update).toEqual({
+      name: "Cox Desktop — latest stable",
+      body: desktopLatestNotes(source, [source]),
+    });
+    expect(Object.keys(update ?? {})).toEqual(["name", "body"]);
+    expect(update).not.toHaveProperty("tag_name");
+    expect(update).not.toHaveProperty("target_commitish");
+    expect(update).not.toHaveProperty("draft");
+    expect(update).not.toHaveProperty("prerelease");
+    expect(update).not.toHaveProperty("make_latest");
+  });
+
+  it("skips the release PATCH when managed metadata already matches", async () => {
+    const { api, source, options } = fixture(true);
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (path, method, body) =>
+      path === `releases/tags/${desktopLatestTag}`
+        ? rollingRelease({ body: desktopLatestNotes(source, [source]) })
+        : original(path, method, body),
+    );
+    await syncDesktopLatest(api, options);
+    expect(api).not.toHaveBeenCalledWith("releases/99", "PATCH", expect.anything());
+  });
+
+  it("rejects unsafe rolling release states before any mutation", async () => {
+    const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
+      [{ draft: true }, "published and stable"],
+      [{ prerelease: true }, "published and stable"],
+      [{ immutable: true }, "immutable"],
+      [{ tag_name: "desktop-v0.2.3" }, "Invalid rolling desktop release tag."],
+      [{ author: { login: "doublepi123" } }, "unexpected account"],
+      [{ id: 0 }, "Invalid rolling desktop release ID."],
+      [{ name: 42 }, "Invalid rolling desktop release metadata."],
+    ];
+    for (const [overrides, message] of cases) {
+      const { api, options } = fixture(true);
+      const original = api.getMockImplementation()!;
+      api.mockImplementation(async (path, method, body) =>
+        path === `releases/tags/${desktopLatestTag}`
+          ? rollingRelease(overrides)
+          : original(path, method, body),
+      );
+      await expect(syncDesktopLatest(api, options)).rejects.toThrow(message);
+      expect(api.mock.calls.every(([, method]) => !method || method === "GET")).toBe(true);
+      expect(options.publishFeed).not.toHaveBeenCalled();
+    }
+  });
+
   it("rejects a newer bundled backend that is not from an independent Cox v* release", async () => {
     const { api, source, options } = fixture(true);
     const originalFeed = feed(source);
@@ -385,11 +485,9 @@ describe("rolling desktop download release", () => {
     const original = api.getMockImplementation()!;
     api.mockImplementation(async (path, method, body) =>
       path === `releases/tags/${desktopLatestTag}`
-        ? {
-            id: 99,
+        ? rollingRelease({
             body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.3\n\nClient / 客户端: **0.2.3** · Bundled Cox / 内置后端: **0.1.99**",
-            assets: [],
-          }
+          })
         : original(path, method, body),
     );
     await expect(syncDesktopLatest(api, options)).rejects.toThrow(
@@ -415,6 +513,7 @@ describe("rolling desktop download release", () => {
       expect.objectContaining({
         tag_name: desktopLatestTag,
         target_commitish: commit,
+        name: "Cox Desktop — latest stable",
         draft: false,
         prerelease: false,
         make_latest: "false",
@@ -538,7 +637,7 @@ describe("rolling desktop download release", () => {
     const original = api.getMockImplementation()!;
     api.mockImplementation(async (path, method, body) =>
       path === `releases/tags/${desktopLatestTag}`
-        ? { id: 99, body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.9.0" }
+        ? rollingRelease({ body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.9.0" })
         : original(path, method, body),
     );
     await expect(syncDesktopLatest(api, options)).rejects.toThrow(
@@ -553,7 +652,7 @@ describe("rolling desktop download release", () => {
     const original = api.getMockImplementation()!;
     api.mockImplementation(async (path, method, body) =>
       path === `releases/tags/${desktopLatestTag}`
-        ? { id: 99, assets: [{ name: "desktop-update.json" }] }
+        ? rollingRelease({ assets: [{ name: "desktop-update.json" }] })
         : original(path, method, body),
     );
     options.readFeed.mockImplementation(async (url?: string) =>
@@ -570,7 +669,7 @@ describe("rolling desktop download release", () => {
     const original = api.getMockImplementation()!;
     api.mockImplementation(async (path, method, body) =>
       path === `releases/tags/${desktopLatestTag}`
-        ? { id: 99, assets: [{ name: "desktop-update.json" }] }
+        ? rollingRelease({ assets: [{ name: "desktop-update.json" }] })
         : original(path, method, body),
     );
     options.readFeed.mockImplementation(async (url?: string) =>
@@ -604,11 +703,10 @@ describe("rolling desktop download release", () => {
     const originalApi = api.getMockImplementation()!;
     api.mockImplementation(async (path, method, body) => {
       if (path === `releases/tags/${desktopLatestTag}`)
-        return {
-          id: 99,
+        return rollingRelease({
           body: "https://github.com/doublepi123/cox/releases/tag/desktop-v0.2.3\n\nClient / 客户端: **0.2.3** · Bundled Cox / 内置后端: **0.1.42**",
           assets: [{ name: "desktop-update.json" }],
-        };
+        });
       if (path.startsWith("releases?")) return [source, coxRelease, { tag_name: desktopLatestTag }];
       return originalApi(path, method, body);
     });
@@ -653,5 +751,127 @@ describe("rolling desktop download release", () => {
         targetName: "Cox-Desktop-client-only-win-x64.exe",
       },
     ]);
+  });
+});
+
+describe("GitHub API error diagnostics", () => {
+  it("includes allowlisted request context and known error type without leaking body or token", async () => {
+    const secret = "private-body-detail-and-secret-token";
+    const api = createGitHubApi(
+      "secret-token-value",
+      async () =>
+        new Response(
+          JSON.stringify({
+            message: "Resource not accessible by integration",
+            extra: secret,
+            documentation_url: "https://docs.github.com/rest",
+          }),
+          {
+            status: 403,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "x-github-request-id": "ABCD:1234:EFGH",
+              "x-ratelimit-limit": "5000",
+              "x-ratelimit-remaining": "0",
+              "x-ratelimit-used": "5000",
+              "x-ratelimit-reset": "1766221200",
+              "retry-after": "60",
+            },
+          },
+        ),
+    );
+    let message = "";
+    try {
+      await api("releases/436199248", "PATCH", { body: "updated" });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toBe(
+      "GitHub PATCH releases/436199248 failed: HTTP 403 (request_id=ABCD:1234:EFGH rate_limit_limit=5000 rate_limit_remaining=0 rate_limit_used=5000 rate_limit_reset=1766221200 retry_after=60 error_type=resource_not_accessible_by_integration)",
+    );
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain("secret-token-value");
+    expect(message).not.toContain("documentation_url");
+  });
+
+  it("drops unknown messages and non-JSON response bodies", async () => {
+    const unknown = await githubApiErrorDiagnostics(
+      new Response(JSON.stringify({ message: "Unrecognized private detail: token=abc" }), {
+        status: 403,
+        headers: {
+          "content-type": "application/json",
+          "x-github-request-id": "REQ-1",
+        },
+      }),
+    );
+    expect(unknown).toBe("HTTP 403 (request_id=REQ-1)");
+    expect(unknown).not.toContain("Unrecognized");
+    expect(unknown).not.toContain("token=abc");
+    const plain = await githubApiErrorDiagnostics(
+      new Response("internal stack trace and secret value", {
+        status: 500,
+        headers: { "content-type": "text/plain", "x-ratelimit-remaining": "0" },
+      }),
+    );
+    expect(plain).toBe("HTTP 500 (rate_limit_remaining=0)");
+    expect(plain).not.toContain("internal stack trace");
+  });
+
+  it("recognizes a workflow permission error without printing the response text", async () => {
+    const diagnostics = await githubApiErrorDiagnostics(
+      new Response(
+        JSON.stringify({
+          message:
+            "refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission",
+        }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      ),
+    );
+    expect(diagnostics).toBe("HTTP 403 (error_type=workflow_permission_required)");
+    expect(diagnostics).not.toContain(".github/workflows/ci.yml");
+  });
+
+  it("does not retain network or JSON parse causes with private contents", async () => {
+    const networkMarker = "PRIVATE-NETWORK-DETAIL-12345";
+    const networkApi = createGitHubApi("secret-token", async () => {
+      throw new Error(`network failure ${networkMarker}`);
+    });
+    let networkError: unknown;
+    try {
+      await networkApi("releases/tags/missing");
+    } catch (error) {
+      networkError = error;
+    }
+    expect(networkError).toBeInstanceOf(Error);
+    expect((networkError as Error).message).toBe(
+      "GitHub GET releases/tags/missing request failed: error_type=Error",
+    );
+    expect(inspect(networkError, { depth: null, showHidden: true })).not.toContain(networkMarker);
+
+    const jsonMarker = "PRIVATE-JSON-DETAIL-67890";
+    const jsonApi = createGitHubApi(
+      "secret-token",
+      async () =>
+        new Response(`{invalid ${jsonMarker}`, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    let jsonError: unknown;
+    try {
+      await jsonApi("releases/tags/missing");
+    } catch (error) {
+      jsonError = error;
+    }
+    expect(jsonError).toBeInstanceOf(Error);
+    expect((jsonError as Error).message).toBe(
+      "GitHub GET releases/tags/missing response failed: error_type=SyntaxError",
+    );
+    expect(inspect(jsonError, { depth: null, showHidden: true })).not.toContain(jsonMarker);
+  });
+
+  it("keeps 404 GET lookups as null", async () => {
+    const api = createGitHubApi("token", async () => new Response("{}", { status: 404 }));
+    await expect(api("releases/tags/missing")).resolves.toBeNull();
   });
 });

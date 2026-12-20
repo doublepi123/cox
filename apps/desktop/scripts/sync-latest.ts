@@ -13,11 +13,26 @@ import { latestDesktopTag } from "./release-plan.ts";
 
 export const desktopLatestTag = "cox-desktop-latest";
 const repository = "doublepi123/cox";
+const rollingReleaseName = "Cox Desktop — latest stable";
+const rollingReleaseOwner = "github-actions[bot]";
+const githubErrorTypes: ReadonlyArray<readonly [string, string]> = [
+  ["Bad credentials", "bad_credentials"],
+  ["Requires authentication", "requires_authentication"],
+  ["Resource not accessible by integration", "resource_not_accessible_by_integration"],
+  ["refusing to allow a GitHub App to create or update workflow", "workflow_permission_required"],
+  ["API rate limit exceeded", "rate_limit_exceeded"],
+  ["You have exceeded a secondary rate limit", "secondary_rate_limit"],
+  ["Validation Failed", "validation_failed"],
+  ["Not Found", "not_found"],
+  ["Already exists", "already_exists"],
+  ["Unprocessable Entity", "unprocessable_entity"],
+];
 type GitHubApi = (
   path: string,
   method?: "GET" | "POST" | "PATCH",
   body?: Readonly<Record<string, unknown>>,
 ) => Promise<unknown>;
+type GitHubFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface DesktopRollingAsset {
   readonly releaseTag: string;
@@ -316,10 +331,33 @@ export async function syncDesktopLatest(
   if (typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit))
     throw new Error("Invalid desktop source commit.");
   let previousFeed: ClientUpdateFeed | undefined;
+  let existingId: number | undefined;
+  let existingName: string | null = null;
+  let existingBody: string | null = null;
   const existing = await api(`releases/tags/${desktopLatestTag}`);
   if (existing !== null) {
     const previous = record(existing);
-    const previousBody = typeof previous.body === "string" ? previous.body : "";
+    const id = previous.id;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
+      throw new Error("Invalid rolling desktop release ID.");
+    if (previous.tag_name !== desktopLatestTag)
+      throw new Error("Invalid rolling desktop release tag.");
+    if (previous.draft !== false || previous.prerelease !== false)
+      throw new Error("The rolling desktop release must be published and stable.");
+    if (previous.immutable !== undefined && previous.immutable !== false)
+      throw new Error("The rolling desktop release is immutable.");
+    const author = record(previous.author);
+    if (author.login !== rollingReleaseOwner)
+      throw new Error("The rolling desktop release is owned by an unexpected account.");
+    if (
+      (previous.name !== null && typeof previous.name !== "string") ||
+      (previous.body !== null && typeof previous.body !== "string")
+    )
+      throw new Error("Invalid rolling desktop release metadata.");
+    existingId = id;
+    existingName = typeof previous.name === "string" ? previous.name : null;
+    existingBody = typeof previous.body === "string" ? previous.body : null;
+    const previousBody = existingBody ?? "";
     const previousVersion = previousBody.match(
       /releases\/tag\/desktop-v([0-9]+\.[0-9]+\.[0-9]+)/,
     )?.[1];
@@ -369,7 +407,7 @@ export async function syncDesktopLatest(
   const release = {
     tag_name: desktopLatestTag,
     target_commitish: commit,
-    name: "Cox Desktop — latest stable",
+    name: rollingReleaseName,
     body,
     draft: false,
     prerelease: false,
@@ -378,22 +416,68 @@ export async function syncDesktopLatest(
   if (existing === null) {
     await api("releases", "POST", release);
   } else {
-    const id = record(existing).id;
-    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
-      throw new Error("Invalid rolling desktop release ID.");
-    await api(`releases/${id}`, "PATCH", release);
+    if (existingId === undefined) throw new Error("Invalid rolling desktop release ID.");
+    const update: Record<string, string> = {};
+    if (existingName !== rollingReleaseName) update.name = rollingReleaseName;
+    if (existingBody !== body) update.body = body;
+    if (Object.keys(update).length > 0) await api(`releases/${existingId}`, "PATCH", update);
   }
   if (updateFeed) await options.publishFeed(feed);
   await options.publishRollingAssets?.(resolved.rollingAssets);
   return tag;
 }
 
-async function main() {
-  const token = process.env.GH_TOKEN;
-  if (!token) throw new Error("GitHub authentication is required to sync desktop releases.");
-  const tag = await syncDesktopLatest(
-    async (path, method = "GET", body) => {
-      const response = await fetch(`https://api.github.com/repos/${repository}/${path}`, {
+function safeHeader(response: Response, name: string, pattern: RegExp): string | undefined {
+  const value = response.headers.get(name);
+  return value !== null && pattern.test(value) ? value : undefined;
+}
+
+function safeRequestErrorType(error: unknown): string {
+  const name = error instanceof Error ? error.name : "";
+  return ["AbortError", "TimeoutError", "TypeError", "SyntaxError"].includes(name) ? name : "Error";
+}
+
+async function githubResponseErrorType(response: Response): Promise<string | undefined> {
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("application/json")) return undefined;
+  try {
+    const payload: unknown = await response.json();
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return undefined;
+    const message = (payload as Record<string, unknown>).message;
+    if (typeof message !== "string") return undefined;
+    return githubErrorTypes.find(([prefix]) => message.startsWith(prefix))?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+export async function githubApiErrorDiagnostics(response: Response): Promise<string> {
+  const parts: string[] = [];
+  const requestId = safeHeader(response, "x-github-request-id", /^[A-Za-z0-9:._-]{1,128}$/);
+  if (requestId) parts.push(`request_id=${requestId}`);
+  for (const [header, label] of [
+    ["x-ratelimit-limit", "rate_limit_limit"],
+    ["x-ratelimit-remaining", "rate_limit_remaining"],
+    ["x-ratelimit-used", "rate_limit_used"],
+    ["x-ratelimit-reset", "rate_limit_reset"],
+    ["retry-after", "retry_after"],
+  ] as const) {
+    const value = safeHeader(response, header, /^\d{1,20}$/);
+    if (value) parts.push(`${label}=${value}`);
+  }
+  const errorType = await githubResponseErrorType(response);
+  if (errorType) parts.push(`error_type=${errorType}`);
+  return parts.length > 0
+    ? `HTTP ${response.status} (${parts.join(" ")})`
+    : `HTTP ${response.status}`;
+}
+
+export function createGitHubApi(token: string, fetcher: GitHubFetch = fetch): GitHubApi {
+  return async (path, method = "GET", body) => {
+    let response: Response | undefined;
+    let requestError: string | undefined;
+    try {
+      response = await fetcher(`https://api.github.com/repos/${repository}/${path}`, {
         method,
         headers: {
           Authorization: `Bearer ${token}`,
@@ -404,89 +488,112 @@ async function main() {
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(30_000),
       });
-      if (response.status === 404 && method === "GET" && !path.includes("?")) return null;
-      if (!response.ok) throw new Error(`GitHub ${method} ${path} failed: HTTP ${response.status}`);
-      return response.json() as Promise<unknown>;
+    } catch (error) {
+      requestError = safeRequestErrorType(error);
+    }
+    if (requestError !== undefined || response === undefined)
+      throw new Error(
+        `GitHub ${method} ${path} request failed: error_type=${requestError ?? "Error"}`,
+      );
+    if (response.status === 404 && method === "GET" && !path.includes("?")) return null;
+    if (!response.ok)
+      throw new Error(
+        `GitHub ${method} ${path} failed: ${await githubApiErrorDiagnostics(response)}`,
+      );
+    let payload: unknown;
+    let responseError: string | undefined;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      responseError = safeRequestErrorType(error);
+    }
+    if (responseError !== undefined)
+      throw new Error(`GitHub ${method} ${path} response failed: error_type=${responseError}`);
+    return payload;
+  };
+}
+
+async function main() {
+  const token = process.env.GH_TOKEN;
+  if (!token) throw new Error("GitHub authentication is required to sync desktop releases.");
+  const tag = await syncDesktopLatest(createGitHubApi(token), {
+    readFeed: (url) => fetchClientUpdateFeed(url, AbortSignal.timeout(30_000)),
+    publishFeed: async (feed) => {
+      const temporary = await mkdtemp(join(tmpdir(), "cox-desktop-feed-"));
+      try {
+        const path = join(temporary, "desktop-update.json");
+        await writeFile(path, JSON.stringify(feed, null, 2) + "\n");
+        execFileSync(
+          "gh",
+          ["release", "upload", desktopLatestTag, "--repo", repository, "--clobber", path],
+          { stdio: "inherit" },
+        );
+      } finally {
+        await rm(temporary, { recursive: true, force: true });
+      }
     },
-    {
-      readFeed: (url) => fetchClientUpdateFeed(url, AbortSignal.timeout(30_000)),
-      publishFeed: async (feed) => {
-        const temporary = await mkdtemp(join(tmpdir(), "cox-desktop-feed-"));
-        try {
-          const path = join(temporary, "desktop-update.json");
-          await writeFile(path, JSON.stringify(feed, null, 2) + "\n");
-          execFileSync(
-            "gh",
-            ["release", "upload", desktopLatestTag, "--repo", repository, "--clobber", path],
-            { stdio: "inherit" },
-          );
-        } finally {
-          await rm(temporary, { recursive: true, force: true });
+    publishRollingAssets: async (assets) => {
+      const temporary = await mkdtemp(join(tmpdir(), "cox-desktop-rolling-"));
+      try {
+        const { createHash } = await import("node:crypto");
+        const { readFile, rename } = await import("node:fs/promises");
+        const byTag = new Map<string, DesktopRollingAsset[]>();
+        for (const item of assets) {
+          const list = byTag.get(item.releaseTag) ?? [];
+          list.push(item);
+          byTag.set(item.releaseTag, list);
         }
-      },
-      publishRollingAssets: async (assets) => {
-        const temporary = await mkdtemp(join(tmpdir(), "cox-desktop-rolling-"));
-        try {
-          const { createHash } = await import("node:crypto");
-          const { readFile, rename } = await import("node:fs/promises");
-          const byTag = new Map<string, DesktopRollingAsset[]>();
-          for (const item of assets) {
-            const list = byTag.get(item.releaseTag) ?? [];
-            list.push(item);
-            byTag.set(item.releaseTag, list);
-          }
-          const uploadPaths: string[] = [];
-          const summaryLines: string[] = [];
-          for (const [releaseTag, group] of byTag) {
-            execFileSync(
-              "gh",
-              [
-                "release",
-                "download",
-                releaseTag,
-                "--repo",
-                repository,
-                "--dir",
-                temporary,
-                ...group.flatMap((item) => ["-p", item.sourceName]),
-              ],
-              { stdio: "inherit" },
-            );
-            for (const item of group) {
-              const targetPath = join(temporary, item.targetName);
-              await rename(join(temporary, item.sourceName), targetPath);
-              const digest = createHash("sha256")
-                .update(await readFile(targetPath))
-                .digest("hex");
-              const line = `${digest}  ${item.targetName}\n`;
-              const shaPath = `${targetPath}.sha256`;
-              await writeFile(shaPath, line);
-              summaryLines.push(line);
-              uploadPaths.push(targetPath, shaPath);
-            }
-          }
-          const sumsPath = join(temporary, "DESKTOP-SHA256SUMS.txt");
-          await writeFile(sumsPath, summaryLines.join(""));
-          uploadPaths.push(sumsPath);
+        const uploadPaths: string[] = [];
+        const summaryLines: string[] = [];
+        for (const [releaseTag, group] of byTag) {
           execFileSync(
             "gh",
             [
               "release",
-              "upload",
-              desktopLatestTag,
+              "download",
+              releaseTag,
               "--repo",
               repository,
-              "--clobber",
-              ...uploadPaths,
+              "--dir",
+              temporary,
+              ...group.flatMap((item) => ["-p", item.sourceName]),
             ],
             { stdio: "inherit" },
           );
-        } finally {
-          await rm(temporary, { recursive: true, force: true });
+          for (const item of group) {
+            const targetPath = join(temporary, item.targetName);
+            await rename(join(temporary, item.sourceName), targetPath);
+            const digest = createHash("sha256")
+              .update(await readFile(targetPath))
+              .digest("hex");
+            const line = `${digest}  ${item.targetName}\n`;
+            const shaPath = `${targetPath}.sha256`;
+            await writeFile(shaPath, line);
+            summaryLines.push(line);
+            uploadPaths.push(targetPath, shaPath);
+          }
         }
-      },
+        const sumsPath = join(temporary, "DESKTOP-SHA256SUMS.txt");
+        await writeFile(sumsPath, summaryLines.join(""));
+        uploadPaths.push(sumsPath);
+        execFileSync(
+          "gh",
+          [
+            "release",
+            "upload",
+            desktopLatestTag,
+            "--repo",
+            repository,
+            "--clobber",
+            ...uploadPaths,
+          ],
+          { stdio: "inherit" },
+        );
+      } finally {
+        await rm(temporary, { recursive: true, force: true });
+      }
     },
-  );
+  });
   console.log(`${desktopLatestTag} -> ${tag}`);
 }
 
