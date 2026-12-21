@@ -441,6 +441,7 @@ export function attachmentContextRecord(
 }
 
 export function buildMessageContext(input: {
+  nativeWorkflow?: OrchestrationMessageContext["nativeWorkflow"];
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
@@ -465,6 +466,7 @@ export function buildMessageContext(input: {
     ),
     ...(input.attachments ?? []).map(attachmentContextRecord),
   ];
+  if (input.nativeWorkflow) return { version: 1, records, nativeWorkflow: input.nativeWorkflow };
   return records.length === 0 ? undefined : { version: 1, records };
 }
 

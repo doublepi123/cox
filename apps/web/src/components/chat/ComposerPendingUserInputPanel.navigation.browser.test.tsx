@@ -1,6 +1,8 @@
 import {
   EnvironmentId,
   NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -102,14 +104,20 @@ async function mobileSoftwareKeyboardScope() {
   };
 }
 
-const mobileProgress = derivePendingUserInputProgress(mobilePrompt.questions, {}, 0);
-
 function SoftwareKeyboardHost({ children }: { readonly children: ReactNode }) {
   useSoftwareKeyboardOpen();
   return children;
 }
 
-function MobileChatComposerFixture() {
+function MobileChatComposerFixture({
+  request = mobilePrompt,
+  attachments = false,
+  omp = false,
+}: {
+  request?: PendingUserInput | null;
+  attachments?: boolean;
+  omp?: boolean;
+}) {
   useSoftwareKeyboardOpen();
   const promptRef = useRef("");
   const composerRef = useRef<ChatComposerHandle | null>(null);
@@ -135,7 +143,7 @@ function MobileChatComposerFixture() {
           canOperateThread
           attachmentUploadsCapabilityKnown={false}
           supportsAttachmentUploads={false}
-          supportsQuestionAttachments={false}
+          supportsQuestionAttachments={attachments}
           maxFileAttachmentBytes={null}
           routeKind="server"
           routeThreadRef={threadRef}
@@ -165,8 +173,10 @@ function MobileChatComposerFixture() {
           activePendingApproval={null}
           pendingApprovals={[]}
           onHeldRequestIdsChange={() => {}}
-          pendingUserInputs={[mobilePrompt]}
-          activePendingProgress={mobileProgress}
+          pendingUserInputs={request ? [request] : []}
+          activePendingProgress={
+            request ? derivePendingUserInputProgress(request.questions, {}, 0) : null
+          }
           activePendingResolvedAnswers={null}
           activePendingIsResponding={false}
           activePendingDraftAnswers={{}}
@@ -177,9 +187,34 @@ function MobileChatComposerFixture() {
           threadSyncPhase={null}
           runtimeMode="full-access"
           interactionMode="default"
-          lockedProvider={null}
-          providerStatuses={[]}
-          providerCatalogKnown={false}
+          lockedProvider={omp ? ProviderDriverKind.make("omp") : null}
+          providerStatuses={
+            omp
+              ? [
+                  {
+                    driver: ProviderDriverKind.make("omp"),
+                    instanceId: ProviderInstanceId.make("omp"),
+                    installed: true,
+                    enabled: true,
+                    version: "19.8.6",
+                    status: "ready",
+                    auth: { status: "authenticated" },
+                    checkedAt: "2026-12-21T00:00:00.000Z",
+                    models: [
+                      {
+                        slug: "default",
+                        name: "Oh My Pi default",
+                        isCustom: false,
+                        capabilities: null,
+                      },
+                    ],
+                    slashCommands: [],
+                    skills: [],
+                  },
+                ]
+              : []
+          }
+          providerCatalogKnown={omp}
           activeProjectDefaultModelSelection={null}
           activeThreadModelSelection={null}
           activeProjectId={null}
@@ -409,6 +444,75 @@ function PanelProbe(props: ProbeProps) {
   );
 }
 
+it("lets users review and clear an OMP card verdict before submitting", async () => {
+  const projection = questionProjection(threadRef.threadId, ["form-card"]);
+  const form = {
+    ...projection,
+    turnItems: projection.turnItems.map((item) => ({
+      ...item,
+      questions: [
+        {
+          ...prompt.questions[0]!,
+          ompFormField: "card" as const,
+          required: false,
+          allowCustomAnswer: false,
+          options: [
+            { label: "Fix", description: "Fix" },
+            { label: "Ignore", description: "Ignore" },
+          ],
+        },
+      ],
+    })),
+  };
+  const props = { environmentId: EnvironmentId.make("review-card"), projection: form };
+  await using screen = await render(
+    <>
+      <PanelProbe {...props} />
+      <PendingRequestsProbe {...props} />
+    </>,
+  );
+  await expect.element(screen.getByText(/Leave a card unselected to skip it/)).toBeVisible();
+  expect(requests.activePendingResolvedAnswers).toEqual({});
+  const option = screen.getByRole("button", { name: /Ignore/ });
+  await userEvent.click(option);
+  await expect.element(option).toHaveAttribute("aria-pressed", "true");
+  expect(requests.activePendingResolvedAnswers).toEqual({ "question-0": "Ignore" });
+  await userEvent.click(option);
+  await expect.element(option).toHaveAttribute("aria-pressed", "false");
+  expect(requests.activePendingResolvedAnswers).toEqual({});
+});
+
+it("keeps OMP checkbox defaults on the first toggle or Other edit and allows a blank text field", async () => {
+  const projection = questionProjection(threadRef.threadId, ["form-defaults"]);
+  const form = {
+    ...projection,
+    turnItems: projection.turnItems.map((item) => ({
+      ...item,
+      questions: item.questions.map((question, index) =>
+        index === 2
+          ? { ...question, ompFormField: "text" as const, options: [], initialAnswer: "" }
+          : {
+              ...question,
+              ompFormField: "choice" as const,
+              multiSelect: true,
+              initialSelections: ["Incremental"],
+              options: [...question.options, { label: "Full", description: "Full" }],
+            },
+      ),
+    })),
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={EnvironmentId.make("form-defaults")} projection={form} />,
+  );
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Full"));
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-1", "Canary"));
+  expect(requests.activePendingResolvedAnswers).toEqual({
+    "question-0": ["Incremental", "Full"],
+    "question-1": ["Incremental", "Canary"],
+    "question-2": "",
+  });
+});
+
 it("keeps keyboard focus on the options when an answer moves to the next question", async () => {
   await using screen = await render(
     <PanelProbe
@@ -607,6 +711,60 @@ it("keeps a four-question prompt scrollable with 44px options when the visual vi
     scroller.getBoundingClientRect().bottom + 1,
   );
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+});
+
+it("offers attachment paths for free text but not OMP choices or typed fields", async () => {
+  await using _viewport = await mobileSoftwareKeyboardScope();
+  const composer = (ompFormField: "text" | "input" | "choice") => {
+    const question = prompt.questions[0]!;
+    const request = {
+      ...prompt,
+      questions: [
+        {
+          ...question,
+          ompFormField,
+          allowCustomAnswer: true,
+          ...(ompFormField === "choice" ? {} : { initialAnswer: "", options: [] }),
+        },
+      ],
+    };
+    return <MobileChatComposerFixture request={request} attachments />;
+  };
+  await using screen = await render(composer("text"));
+  const attach = screen.getByRole("button", { name: /Attach files/ });
+  await expect.element(attach).toBeVisible();
+  await expect.element(screen.getByText(/attachments as file paths/)).toBeVisible();
+  await screen.rerender(composer("input"));
+  await expect.element(attach).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/only the field value/)).toBeVisible();
+  await screen.rerender(composer("choice"));
+  await expect.element(attach).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/option notes or images/)).toBeVisible();
+});
+
+it("offers OMP keywords on a phone draft but not while answering a question", async () => {
+  await using _viewport = await mobileSoftwareKeyboardScope();
+  await using screen = await render(<MobileChatComposerFixture omp request={null} />);
+  const workflowz = screen.getByRole("button", { name: "Workflowz" });
+  const orchestrate = screen.getByRole("button", { name: "Orchestrate" });
+  await workflowz.click();
+  await orchestrate.click();
+  const store = useComposerDraftStore.getState();
+  expect(store.getComposerDraft(threadRef)?.nativeWorkflow).toBe("omp-both");
+  expect(store.getComposerDraft(threadRef)?.prompt).toBe("");
+  expect(screen.getByTestId("composer-editor").element().textContent).not.toMatch(
+    /orchestrate|workflowz/,
+  );
+  for (const button of [orchestrate, workflowz]) {
+    await expect.element(button).toHaveAttribute("aria-pressed", "true");
+    const bounds = button.element().getBoundingClientRect();
+    expect(bounds.left).toBeGreaterThanOrEqual(0);
+    expect(bounds.right).toBeLessThanOrEqual(window.innerWidth);
+  }
+  await screen.rerender(<MobileChatComposerFixture omp />);
+  await expect.element(workflowz).not.toBeInTheDocument();
+  await expect.element(orchestrate).not.toBeInTheDocument();
+  await act(() => store.clearComposerContent(threadRef));
 });
 
 it("keeps the integrated composer answer and submit controls above a 480px software keyboard", async () => {

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
-import { PiRpcError, type PiRpcConnection, type PiRpcRecord } from "@t3tools/provider-pi/server";
+import {
+  PiProviderCapabilitiesV2,
+  PiRpcError,
+  type PiRpcConnection,
+  type PiRpcRecord,
+} from "@t3tools/provider-pi/server";
+import { ompSelectionTransition } from "./sessionOptions.ts";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import { applyOmpSelectionOptions } from "./fastMode.ts";
@@ -25,6 +31,14 @@ const makeConnection = Effect.fnUntraced(function* (input: {
       Effect.gen(function* () {
         input.requests.push(record);
         if (record.type === "get_state") return { ...input.state };
+        if (
+          record.type === "prompt" &&
+          typeof record.message === "string" &&
+          record.message.startsWith("/advisor ")
+        ) {
+          if (!input.preserveState) input.state.advisorEnabled = record.message === "/advisor on";
+          return input.resultOverride ?? { agentInvoked: false };
+        }
         if (record.type === "set_fast_mode") {
           if (input.refusal !== undefined)
             return yield* new PiRpcError({ operation: "set_fast_mode", detail: input.refusal });
@@ -42,6 +56,67 @@ const makeConnection = Effect.fnUntraced(function* (input: {
 });
 
 describe("applyOmpSelectionOptions", () => {
+  it("reopens for config changes and restoring inherited Advisor, not for live Advisor switches", () => {
+    const transition = (id: string, current: string, target: string) =>
+      ompSelectionTransition({
+        current: { ...selection(), options: [{ id, value: current }] },
+        target: { ...selection(), options: [{ id, value: target }] },
+        sessionCapabilities: PiProviderCapabilitiesV2,
+      }).type;
+    expect(transition("ompSessionAdvisor", "on", "off")).toBe("apply_on_next_turn");
+    expect(transition("ompSessionAdvisor", "off", "inherit")).toBe("restart_session");
+    expect(transition("ompSessionLongContext", "inherit", "on")).toBe("restart_session");
+    expect(transition("ompSessionLongContext", "on", "on")).toBe("apply_on_next_turn");
+    expect(transition("ompSessionCompaction", "off", "on")).toBe("restart_session");
+  });
+
+  it.effect(
+    "uses explicit Advisor commands only for a real change, and confirms them before the turn",
+    () =>
+      Effect.gen(function* () {
+        const requests: PiRpcRecord[] = [];
+        const connection = yield* makeConnection({ state: { advisorEnabled: false }, requests });
+        for (const value of ["on", "on", "off"]) {
+          yield* applyOmpSelectionOptions(connection, {
+            cwd: null,
+            modelSelection: { ...selection(), options: [{ id: "ompSessionAdvisor", value }] },
+          });
+        }
+        expect(requests.map((request) => request.message ?? request.type)).toEqual([
+          "get_state",
+          "/advisor on",
+          "get_state",
+          "get_state",
+          "get_state",
+          "/advisor off",
+          "get_state",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "does not send a toggle on unsupported or busy sessions, or continue after unconfirmed choices",
+    () =>
+      Effect.gen(function* () {
+        for (const [id, state, prompt] of [
+          ["ompSessionAdvisor", {}, false],
+          ["ompSessionAdvisor", { advisorEnabled: false, queuedMessageCount: 1 }, false],
+          ["ompSessionAdvisor", { advisorEnabled: false }, true],
+          ["ompSessionLongContext", { extendedContextEnabled: false }, false],
+          ["ompSessionCompaction", { autoCompactionEnabled: false }, false],
+        ] as const) {
+          const requests: PiRpcRecord[] = [];
+          const connection = yield* makeConnection({ state, requests, preserveState: true });
+          const error = yield* applyOmpSelectionOptions(connection, {
+            cwd: null,
+            modelSelection: { ...selection(), options: [{ id, value: "on" }] },
+          }).pipe(Effect.flip);
+          expect(error._tag).toBe("PiRpcError");
+          expect(requests.some((request) => request.type === "prompt")).toBe(prompt);
+        }
+      }),
+  );
+
   it.effect("distinguishes unset, off, and on without redundant enables", () =>
     Effect.gen(function* () {
       const unsetRequests: Array<PiRpcRecord> = [];

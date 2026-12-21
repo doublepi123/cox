@@ -83,6 +83,24 @@ it("shows reported details and targets only the selected child for send and stop
   });
 });
 
+it("shows only missing usage from a refreshed transcript alongside live OMP details", async () => {
+  using _commands = commandScope();
+  commands.console.mockResolvedValue({
+    _tag: "Success",
+    value: { canSend: false, canStop: false, totalTokens: 42, outputTokens: 3 },
+  });
+  await using screen = await render(
+    <OmoSubagentConsole
+      environmentId={environmentId}
+      threadId={threadId}
+      subagentId={subagentId}
+      reportedUsage={{ totalTokens: 51 }}
+    />,
+  );
+  await expect.element(screen.getByText("Output tokens: 3")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Total tokens:");
+});
+
 it("redispatches a subagent when the server allows it", async () => {
   using _commands = commandScope();
   commands.console

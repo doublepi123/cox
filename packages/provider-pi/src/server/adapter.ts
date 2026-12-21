@@ -39,6 +39,7 @@ import {
   OrchestrationV2PlanStep,
   OrchestrationV2OmoBrowserState,
   type OrchestrationV2Subagent,
+  OrchestrationV2SubagentExecution,
   OrchestrationV2OmoSubagentConsoleResult,
   OrchestrationV2NativeHandoffResult,
   OrchestrationV2SubagentWorkflow,
@@ -53,6 +54,7 @@ import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type * as PlatformError from "effect/PlatformError";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
@@ -87,7 +89,11 @@ import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import {
+  turnScopedSelectionTransition,
+  type ProviderSelectionTransitionInput,
+  type ProviderSelectionTransitionPlan,
+} from "@t3tools/provider-core/server/selectionTransition";
 import {
   findReportedPiModel,
   makePiRpcConnection,
@@ -162,6 +168,7 @@ const encodeNativeSubagent = Schema.encodeSync(Schema.fromJsonString(Schema.Unkn
 const decodeNativeTranscript = Schema.decodeUnknownOption(
   ProviderAdapter.ProviderNativeSubagentTranscript,
 );
+const decodeNativeExecution = Schema.decodeUnknownOption(OrchestrationV2SubagentExecution);
 const decodeNativeWorkflow = Schema.decodeUnknownOption(OrchestrationV2SubagentWorkflow);
 const decodeOmoBrowserState = Schema.decodeUnknownOption(OrchestrationV2OmoBrowserState);
 const decodeOmoSubagentConsoleResult = Schema.decodeUnknownEffect(
@@ -324,6 +331,18 @@ export interface PiAdapterV2Options {
     readonly connect: typeof makePiRpcConnection;
     readonly materializeExtension: typeof materializePiT3McpExtension;
     readonly buildLaunch: typeof buildPiRpcLaunch;
+    readonly sessionLaunchArgs?: (
+      args: ReadonlyArray<string>,
+      selection: ModelSelection,
+      cacheDir: string,
+    ) => Effect.Effect<
+      ReadonlyArray<string>,
+      PlatformError.PlatformError,
+      FileSystem.FileSystem | Scope.Scope
+    >;
+    readonly selectionTransition?: (
+      input: ProviderSelectionTransitionInput,
+    ) => ProviderSelectionTransitionPlan;
     readonly prepareThread?: (
       connection: PiRpcConnection,
       input: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
@@ -764,8 +783,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
       return Effect.succeed(capabilities);
     }),
-    planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
-      return Effect.succeed(turnScopedSelectionTransition());
+    planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function (
+      input: ProviderSelectionTransitionInput,
+    ) {
+      return Effect.succeed(
+        options.runtime?.selectionTransition?.(input) ?? turnScopedSelectionTransition(),
+      );
     }),
     openSession: Effect.fn("PiAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
@@ -782,7 +805,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
       const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
-      const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
+      const provideCacheFs = <A, E>(
+        effect: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>,
+      ) =>
         effect.pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.mapError(
@@ -817,12 +842,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         extensionPath,
         runtimeMode: input.runtimePolicy.runtimeMode,
       });
+      const sessionArgs = options.runtime?.sessionLaunchArgs
+        ? yield* provideCacheFs(
+            options.runtime.sessionLaunchArgs(
+              launch.args,
+              input.modelSelection,
+              host.paths.providerStatusCacheDir,
+            ),
+          )
+        : launch.args;
       const startConnection = Effect.fnUntraced(function* () {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || options.runtime?.label.toLowerCase() || "pi",
-            args: launch.args,
+            args: sessionArgs,
             name: options.runtime?.label.toLowerCase() ?? "pi",
             threadId: input.threadId,
             env: launch.env,
@@ -2463,9 +2497,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               openSubagentTasks.set(toolCallId, open);
             }
           }
+          const model = recordString(result, "model") ?? null;
+          const ompTask = state !== undefined && PI_PROVIDER === "omp";
+          const execution = ompTask
+            ? Option.getOrUndefined(decodeNativeExecution(recordField(result, "execution")))
+            : undefined;
           const outputText = piSubagentOutput(result);
-          const progress =
-            !finished && outputText.length > 0 ? { progress: outputText.slice(0, 200) } : {};
+          const progressText =
+            (ompTask ? recordString(result, "progress") : undefined) ??
+            (finished ? "" : outputText);
+          const progress = progressText.length > 0 ? { progress: progressText.slice(0, 200) } : {};
           const resultText =
             finished && outputText.length > 0
               ? outputText.slice(0, state === undefined ? 10_000 : 64_000)
@@ -2498,8 +2539,18 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             nativeTaskRef: providerRef(recordString(result, "taskRef") ?? nativeTaskId),
             prompt: task,
             title: agent,
-            model: recordString(result, "model") ?? null,
+            model,
+            ...(model === null || execution?.thinkingLevel === undefined
+              ? {}
+              : {
+                  modelSelection: {
+                    instanceId: options.instanceId,
+                    model,
+                    options: [{ id: "thinking", value: execution.thinkingLevel }],
+                  },
+                }),
             status,
+            ...(execution === undefined ? {} : { execution }),
             ...(Option.isNone(workflow) ? {} : { workflow: workflow.value }),
             ...progress,
             result: resultText,
@@ -2655,6 +2706,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const cancelPrompt = Effect.fn("PiAdapter.cancelPrompt")(function* (
         pending: PendingPiPrompt,
         resolvedAt: DateTime.Utc,
+        timedOut = false,
       ) {
         rememberFinishedPrompt(String(pending.runtimeRequest.id));
         if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
@@ -2663,6 +2715,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             type: "extension_ui_response",
             id: pending.nativeRequestId,
             cancelled: true,
+            ...(timedOut && pending.questions[0]?.ompFormField !== undefined
+              ? { timedOut: true }
+              : {}),
           })
           .pipe(Effect.ignore);
         if (pending.plan !== undefined) yield* setPlanStatus(pending.plan, "superseded");
@@ -3072,7 +3127,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         };
         const questionSpecs =
           method === "question" && Array.isArray(event["questions"])
-            ? event["questions"].flatMap((value) => {
+            ? event["questions"].flatMap<OrchestrationV2UserInputQuestion>((value) => {
                 const id = recordString(value, "id");
                 const header = recordString(value, "header");
                 const question = recordString(value, "question");
@@ -3101,6 +3156,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 const allowCustomAnswer = recordField(value, "allowCustomAnswer");
                 const initialAnswer = recordString(value, "initialAnswer");
                 const required = recordField(value, "required");
+                const ompFormField = recordString(value, "ompFormField");
                 return [
                   {
                     id,
@@ -3113,6 +3169,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     ...(initialAnswer === undefined ? {} : { initialAnswer }),
                     ...(initialSelections.length > 0 ? { initialSelections } : {}),
                     ...(typeof required === "boolean" ? { required } : {}),
+                    ...(ompFormField === "card" ||
+                    ompFormField === "choice" ||
+                    ompFormField === "text" ||
+                    ompFormField === "input"
+                      ? { ompFormField }
+                      : {}),
                   },
                 ];
               })
@@ -4184,7 +4246,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const pending = pendingPrompts.get(requestId);
             if (pending === undefined || pending !== event["pending"]) return;
             pendingPrompts.delete(requestId);
-            yield* cancelPrompt(pending, yield* DateTime.now);
+            yield* cancelPrompt(pending, yield* DateTime.now, true);
             return;
           }
           case "t3.flush_extension_errors": {
@@ -6094,7 +6156,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               DateTime.toEpochMillis(answeredAt) >= pending.expiresAt
             ) {
               pendingPrompts.delete(String(requestInput.requestId));
-              yield* cancelPrompt(pending, answeredAt);
+              yield* cancelPrompt(pending, answeredAt, true);
               return yield* protocolError(
                 `Pi extension request ${requestInput.requestId} has expired`,
               );

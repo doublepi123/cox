@@ -138,7 +138,7 @@
       "repo": "can1357/oh-my-pi",
       "license": "MIT",
       "commitPrefix": "sync(omp)",
-      "lastChecked": "2026-12-20",
+      "lastChecked": "2026-12-21",
       "sources": [
         {
           "type": "npm",
@@ -194,17 +194,17 @@
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omp test",
-        "pnpm --filter @t3tools/provider-omp test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts (native-omp, both matrix versions)",
+        "cd packages/provider-omp && pnpm test --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts (native-omp, both matrix versions; Linux x64/arm64, macOS arm64, Windows x64 and standalone musl x64/arm64)",
         "pnpm --filter @t3tools/shared exec vp test run --config ../../vite.config.ts src/ompRoles.test.ts"
       ],
       "open": [
         {
           "id": "omp-ask-form-notes-images",
-          "summary": "Ask forms now keep defaults, preselections, custom text and skippable cards, but omp's RPC form response carries only field data, so per-card notes and answer images from the native form dialog cannot reach omp from Cox."
+          "summary": "19.8.6 RPC validates named form data only. Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
         },
         {
           "id": "omp-native-platforms",
-          "summary": "The native-omp matrix and this round native suites ran on Linux x64 only. macOS, Windows, Linux arm64, the musl standalone binary and authenticated model turns were not run in this round."
+          "summary": "The expanded native-omp matrix covers Linux, macOS, Windows and standalone musl. Confirm hosted runner results before claiming cross-platform verification. Authenticated model turns remain outside the offline fixtures."
         }
       ]
     },

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Oh My Pi's Orchestrate and Workflowz buttons and OMO's parallel workflow button now toggle for the next message. Only the provider receives the keywords; the composer and Cox chat keep your original text.
+- Oh My Pi: choose Advisor, long context and automatic compaction for one conversation without changing your global config. The composer also shows Slow mode, computer use, dictation availability and an advisor with no assigned model. Native subagent details show reported model, effort, usage, cost and recent tools.
+- Oh My Pi questions preserve defaults and typed text, let you clear a card verdict, and show what the form can send before submission. Unused configuration snapshots expire after seven days on unshared installations. See the [Oh My Pi guide](README.md#oh-my-pi).
+
 ## 0.2.99 — 2026-12-21
 
 - Oh My Pi role models: recommended models written with a gateway prefix, such as `stencil/openai/gpt-6.3-astra`, now match your Cox model services, so the deep-thinking role picks GPT-6.3 Astra instead of falling back to a later entry. The recommendation preview lets you choose a model for every role, shows the current automatic pick next to the recommendation, and says plainly when nothing needs to change. Role settings now label each role as customised, automatic, following another role or decided by Oh My Pi, keep secondary roles folded away, mark unsaved roles and count them in the save bar, and fit phone screens without the save bar covering the last section.

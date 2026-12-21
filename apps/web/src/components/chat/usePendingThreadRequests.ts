@@ -91,6 +91,7 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
 function makePendingCustomAnswerSetter(input: {
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingRequestKey: string;
+  readonly activePendingAnswerDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly writePrompt: (prompt: string) => void;
   readonly withdrawRestoredAnswer: (questionId: string, value: string) => void;
   readonly setPendingUserInputAnswersByRequestId: (
@@ -114,7 +115,8 @@ function makePendingCustomAnswerSetter(input: {
         ...existing[activePendingRequestKey],
         [questionId]: setPendingUserInputCustomAnswer(
           question,
-          existing[activePendingRequestKey]?.[questionId],
+          existing[activePendingRequestKey]?.[questionId] ??
+            input.activePendingAnswerDrafts[questionId],
           value,
         ),
       },
@@ -259,7 +261,9 @@ export function usePendingThreadRequests(input: {
                 ...activePendingAnswerDrafts[question.id],
                 attachmentCount: attachments.length,
                 attachmentsBlocked:
-                  (attachments.length > 0 && !supportsQuestionAttachments) ||
+                  (attachments.length > 0 &&
+                    (!supportsQuestionAttachments ||
+                      (question.ompFormField !== undefined && question.ompFormField !== "text"))) ||
                   (questionPreparations[key] ?? 0) > 0 ||
                   questionUploadsBlocked[key] === true,
               },
@@ -442,10 +446,7 @@ export function usePendingThreadRequests(input: {
     if (!activePendingUserInput) {
       return false;
     }
-    const question =
-      (activePendingProgress?.activeQuestion?.id === questionId
-        ? activePendingProgress.activeQuestion
-        : undefined) ?? activePendingUserInput.questions.find((entry) => entry.id === questionId);
+    const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
     if (!question) {
       return false;
     }
@@ -506,17 +507,23 @@ export function usePendingThreadRequests(input: {
         );
       }
     }
-    setPendingUserInputAnswersByRequestId((existing) => ({
-      ...existing,
-      [activePendingRequestKey]: {
-        ...existing[activePendingRequestKey],
-        [questionId]: togglePendingUserInputOptionSelection(
-          question,
-          existing[activePendingRequestKey]?.[questionId],
-          optionValue,
-        ),
-      },
-    }));
+    setPendingUserInputAnswersByRequestId((existing) => {
+      const draft =
+        existing[activePendingRequestKey]?.[questionId] ?? activePendingAnswerDrafts[questionId];
+      const clear =
+        question.ompFormField !== undefined &&
+        question.required === false &&
+        draft?.selectedOptionValues?.includes(optionValue);
+      return {
+        ...existing,
+        [activePendingRequestKey]: {
+          ...existing[activePendingRequestKey],
+          [questionId]: clear
+            ? {}
+            : togglePendingUserInputOptionSelection(question, draft, optionValue),
+        },
+      };
+    });
     if (!keepsCustomAnswer) {
       promptRef.current = "";
       composerRef.current?.resetCursorState({ cursor: 0 });
@@ -576,6 +583,7 @@ export function usePendingThreadRequests(input: {
   const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({
     activePendingUserInput,
     activePendingRequestKey,
+    activePendingAnswerDrafts,
     writePrompt,
     withdrawRestoredAnswer,
     setPendingUserInputAnswersByRequestId,

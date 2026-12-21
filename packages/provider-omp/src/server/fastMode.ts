@@ -7,6 +7,7 @@ import {
 } from "@t3tools/provider-pi/server";
 import { getModelSelectionBooleanOptionValue } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
+import { applyOmpSessionOptions, hasOmpSessionOptions } from "./sessionOptions.ts";
 
 function record(value: unknown): PiRpcRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -23,8 +24,11 @@ export const applyOmpSelectionOptions = Effect.fn("OmpRuntime.applySelectionOpti
   input: { readonly modelSelection: ModelSelection; readonly cwd: string | null },
 ) {
   const requested = getModelSelectionBooleanOptionValue(input.modelSelection, "fastMode");
-  if (requested === undefined) return [];
+  const sessionOptions = hasOmpSessionOptions(input.modelSelection);
+  if (requested === undefined && !sessionOptions) return [];
   const state = record(yield* connection.request({ type: "get_state" }));
+  if (sessionOptions) yield* applyOmpSessionOptions(connection, input.modelSelection, state);
+  if (requested === undefined) return [];
   if (state.fastModeSupported === false && requested) {
     return [warning("Fast mode is unavailable for the current model.")];
   }

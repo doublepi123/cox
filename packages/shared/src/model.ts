@@ -164,6 +164,12 @@ function getProviderOptionBooleanSelectionValue(
   return typeof value === "boolean" ? value : undefined;
 }
 
+export function isOmpSessionOption(id: string): boolean {
+  return (
+    id === "ompSessionAdvisor" || id === "ompSessionLongContext" || id === "ompSessionCompaction"
+  );
+}
+
 export function getModelSelectionStringOptionValue(
   modelSelection: ModelSelection | null | undefined,
   id: string,

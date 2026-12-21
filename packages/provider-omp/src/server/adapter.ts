@@ -30,6 +30,7 @@ import { applyOmpSelectionOptions } from "./fastMode.ts";
 import { OMP_NATIVE_STATUS_PREFIX, readOmpNativeStatus } from "./nativeStatus.ts";
 import { applyOmpRuntimePolicy, ompPlanRuntime } from "./plan.ts";
 import { makeOmpRpcConnection } from "./runtime.ts";
+import { ompSelectionTransition, ompSessionLaunchArgs } from "./sessionOptions.ts";
 import { probeOmpVersion } from "./status.ts";
 import { ompTodoSnapshot } from "./todo.ts";
 
@@ -102,6 +103,7 @@ export const createOmpAdapterV2 = (
       environment,
       host.paths.baseDir,
       input.instanceId,
+      host.isBaseDirShared ?? Effect.succeed(true),
     );
     const btwInjectSupported = yield* Effect.cached(
       probeOmpVersion(configured.settings, environment).pipe(
@@ -138,6 +140,8 @@ export const createOmpAdapterV2 = (
         applyRuntimePolicy: applyOmpRuntimePolicy,
         plan: ompPlanRuntime,
         applySelectionOptions: applyOmpSelectionOptions,
+        selectionTransition: ompSelectionTransition,
+        sessionLaunchArgs: ompSessionLaunchArgs,
         syntheticSessionApprovalCache: false,
         nativeStatus: {
           keyPrefix: OMP_NATIVE_STATUS_PREFIX,

@@ -394,6 +394,8 @@ export const layer: Layer.Layer<
                 text: projectComposerContextForProvider({
                   text: message.text,
                   records: message.context?.records ?? [],
+                  driver: loaded.session.value.driver,
+                  nativeWorkflow: message.context?.nativeWorkflow,
                 }),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

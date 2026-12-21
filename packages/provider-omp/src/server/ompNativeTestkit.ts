@@ -1,5 +1,53 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Native fixtures own child process lifecycle for the omp CLI.
 import { spawn, type ChildProcess } from "node:child_process";
+import { delimiter, dirname, join, win32 } from "node:path";
+
+const npmLauncher = process.env.COX_OMP_NPM_TEST_LAUNCHER;
+const standalone = process.env.COX_OMP_STANDALONE_TEST_LAUNCHER;
+export const nativeOmpLauncher = npmLauncher || standalone;
+if (npmLauncher && standalone) throw new Error("Configure only one native OMP launcher");
+if (npmLauncher && !process.env.COX_OMP_BUN_PATH) throw new Error("The npm launcher needs Bun");
+if (process.env.COX_OMP_NATIVE_EXPECTED_VERSION && !nativeOmpLauncher) {
+  throw new Error("Native OMP version requested without a launcher");
+}
+
+export function ompNativeEnvironment(home: string, agent: string): NodeJS.ProcessEnv {
+  const bun = npmLauncher && process.env.COX_OMP_BUN_PATH;
+  const path = process.env.PATH ?? process.env.Path ?? "";
+  const env: NodeJS.ProcessEnv = {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: home,
+    LOCALAPPDATA: home,
+    TMPDIR: home,
+    TEMP: home,
+    TMP: home,
+    PATH: bun ? `${dirname(bun)}${delimiter}${path}` : path,
+    PI_CONFIG_DIR: agent,
+    PI_CODING_AGENT_DIR: agent,
+    XDG_CONFIG_HOME: home,
+    XDG_DATA_HOME: home,
+    XDG_CACHE_HOME: join(home, "cache"),
+    BUN_INSTALL_CACHE_DIR: join(home, "bun-install"),
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(home, "bun-cache"),
+    NODE_COMPILE_CACHE: join(home, "node-cache"),
+    CI: "1",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
+  };
+  for (const key of ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "ProgramFiles"]) {
+    const value = process.env[key] ?? process.env[key.toUpperCase()];
+    if (value) env[key] = value;
+  }
+  return env;
+}
+
+export function ompRawCommand(launcher: string, args: ReadonlyArray<string>, bun?: string) {
+  if (!launcher.toLowerCase().endsWith(".cmd")) return { command: launcher, args };
+  if (!bun) throw new Error("Windows npm launcher requires Bun");
+  const entry = win32.join(win32.dirname(launcher), "..", "@oh-my-pi/pi-coding-agent/dist/cli.js");
+  return { command: bun, args: [entry, ...args] };
+}
 
 export interface OmpRpcProcess {
   readonly child: ChildProcess;
@@ -60,16 +108,22 @@ export async function probeOmpVersion(
   environment: NodeJS.ProcessEnv,
   timeoutMs = 10_000,
 ): Promise<string> {
-  const child = spawn(launcher, ["--version"], {
+  const raw = ompRawCommand(launcher, ["--version"], process.env.COX_OMP_BUN_PATH);
+  const child = spawn(raw.command, raw.args, {
+    cwd: environment.HOME,
     env: environment,
     stdio: ["ignore", "pipe", "pipe"],
   });
   const closed = closedOf(child);
   const settled = closed.then(
-    () => ({ kind: "closed" as const }),
+    (info) => ({ kind: "closed" as const, info }),
     (error: unknown) => ({ kind: "error" as const, error }),
   );
   let output = "";
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
   child.stdout?.on("data", (chunk: Buffer) => {
     output += chunk.toString();
   });
@@ -87,7 +141,12 @@ export async function probeOmpVersion(
     await stopOwnedChild(child, closed);
     throw outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error));
   }
-  return /\d+\.\d+\.\d+/.exec(output)?.[0] ?? "";
+  const version = /\d+\.\d+\.\d+/.exec(output)?.[0];
+  if (outcome.info.code !== 0 || !version) {
+    throw new Error(`omp --version failed (code ${outcome.info.code}): ${stderr.slice(0, 800)}`);
+  }
+  assertExpectedOmpVersion(version);
+  return version;
 }
 
 export function startOmpRpc(
@@ -95,7 +154,8 @@ export function startOmpRpc(
   args: ReadonlyArray<string>,
   options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
 ): OmpRpcProcess {
-  const child = spawn(launcher, args, {
+  const raw = ompRawCommand(launcher, args, process.env.COX_OMP_BUN_PATH);
+  const child = spawn(raw.command, raw.args, {
     cwd: options.cwd,
     env: options.env,
     stdio: ["pipe", "pipe", "pipe"],

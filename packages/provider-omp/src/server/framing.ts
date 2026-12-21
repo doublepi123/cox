@@ -217,7 +217,12 @@ export class OmpPromptFrames {
     if (form !== undefined) {
       this.forms.delete(String(record.id));
       return record.cancelled === true
-        ? { type: record.type, id: record.id, cancelled: true }
+        ? {
+            type: record.type,
+            id: record.id,
+            cancelled: true,
+            ...(record.timedOut === true ? { timedOut: true } : {}),
+          }
         : { type: record.type, id: record.id, data: ompFormData(form, record.answers) };
     }
     const labels = typeof record.id === "string" ? this.approvals.get(record.id) : undefined;

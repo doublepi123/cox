@@ -8,7 +8,13 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
-import { WS_METHODS, ORCHESTRATION_V2_WS_METHODS, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  WS_METHODS,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
@@ -28,6 +34,7 @@ import stylesheet from "~/index.css?inline";
 import { getRouter } from "~/router";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -1130,6 +1137,57 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
       ?.prompt ?? "",
   ).toBe("");
 });
+
+it.each([
+  { driver: "omp", buttons: ["Orchestrate", "Workflowz"], workflow: "omp-both" },
+  { driver: "omo", buttons: ["Start a parallel workflow"], workflow: "omo-parallel" },
+])(
+  "keeps $driver workflow triggers out of the editor and the submitted message text",
+  async ({ driver, buttons, workflow }) => {
+    await using _viewport = await withTestViewport(1400, 900);
+    using _styles = withAppStyles();
+    using _drafts = isolateComposerDrafts();
+    returningUserSettings();
+    const instanceId = ProviderInstanceId.make(driver);
+    const history = {
+      ...threadWithHistory(`workflow-${driver}`, 1),
+      modelSelection: { instanceId, model: "gpt-5.4" },
+    };
+    using _environment = installFakeEnvironment([history], {
+      settings: { providerInstances: { [instanceId]: { driver, enabled: true } } },
+      providers: [
+        { ...CODEX_PROVIDER, instanceId, driver, version: driver === "omp" ? "19.8.6" : "5.1.160" },
+      ],
+    });
+    await using _app = await mountThread(history.id);
+    await expect.element(page.getByText(`Answer 0 for ${history.id}.`)).toBeVisible();
+    const editor = page.getByTestId("composer-editor");
+    const text = `Check the ${driver} adapter`;
+    await userEvent.type(editor, text);
+    for (const name of buttons) {
+      const button = page.getByRole("button", { name, exact: true });
+      await button.click();
+      await expect.element(button).toHaveAttribute("aria-pressed", "true");
+      await expect.element(editor).toHaveTextContent(text);
+      expect(editor.element().textContent).not.toMatch(/mass ulw|orchestrate|workflowz/);
+    }
+    await page.getByRole("button", { name: "Submit message", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({
+          type: "message.dispatch",
+          threadId: history.id,
+          text,
+          context: { version: 1, records: [], nativeWorkflow: workflow },
+        }),
+      ),
+    );
+    for (const name of buttons)
+      await expect
+        .element(page.getByRole("button", { name, exact: true }))
+        .toHaveAttribute("aria-pressed", "false");
+  },
+);
 
 it("sends /computer only to a new isolated side chat", async () => {
   using _drafts = isolateComposerDrafts();

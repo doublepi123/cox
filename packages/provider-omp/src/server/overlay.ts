@@ -1,10 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
+import { constants as NodeFsConstants } from "node:fs";
+import { lstat, open, unlink } from "node:fs/promises";
 import { readCustomModelEntries } from "@t3tools/shared/model";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Semaphore from "effect/Semaphore";
 import { stringify } from "yaml";
 import { parseOmpSelector, type OmpSettings } from "../settings.ts";
 
@@ -310,6 +314,9 @@ export function validateOmpConfigSettings(settings: OmpSettings): string | undef
   return undefined;
 }
 
+const overlayFileName = (content: string | Uint8Array) =>
+  `${NodeCrypto.createHash("sha256").update(content).digest("hex").slice(0, 16)}.yml`;
+
 export const materializeOmpConfigOverlay = Effect.fn("materializeOmpConfigOverlay")(function* (
   settings: OmpSettings,
   instanceDirectory: string,
@@ -318,10 +325,9 @@ export const materializeOmpConfigOverlay = Effect.fn("materializeOmpConfigOverla
   const overlay = buildOmpConfigOverlay(settings);
   if (Object.keys(overlay).length === 0) return undefined;
   const content = stringify(overlay);
-  const hash = NodeCrypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
   const fs = yield* FileSystem.FileSystem;
   const directory = path.resolve(instanceDirectory, OMP_CONFIG_OVERLAY_DIRECTORY);
-  const overlayPath = path.resolve(directory, `${hash}.yml`);
+  const overlayPath = path.resolve(directory, overlayFileName(content));
   yield* ensureOmpPrivateDirectory(instanceDirectory, "Oh My Pi instance directory");
   yield* ensureOmpPrivateDirectory(directory, "Oh My Pi config overlay directory");
   const existing = yield* lstatIfPresent(fs, overlayPath);
@@ -355,3 +361,104 @@ export const materializeOmpConfigOverlay = Effect.fn("materializeOmpConfigOverla
   }).pipe(Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
   return overlayPath;
 });
+
+const SNAPSHOT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_SNAPSHOT_SCAN_BYTES = 1024 * 1024;
+const SNAPSHOT_HEADER =
+  /^(?:modelRoles|retry|task|advisor|modelPresets?|compaction|memory|edit|lsp|eval|mcp):/;
+const activeSnapshots = new Map<string, number>();
+const withSnapshotLock = Semaphore.makeUnsafe(1).withPermits(1);
+
+const collectStaleSnapshots = Effect.fn("collectStaleOmpSnapshots")(function* (
+  instanceDirectory: string,
+  path: Path.Path,
+  isBaseDirShared: Effect.Effect<boolean>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const directory = path.resolve(instanceDirectory, OMP_CONFIG_OVERLAY_DIRECTORY);
+  const provider = path.dirname(instanceDirectory);
+  for (const parent of [path.dirname(provider), provider, instanceDirectory]) {
+    if ((yield* lstatIfPresent(fs, parent))?.type !== "Directory") return;
+  }
+  const cutoff = (yield* Clock.currentTimeMillis) - SNAPSHOT_RETENTION_MS;
+  const root = yield* Effect.tryPromise(() => lstat(directory));
+  if (!root.isDirectory()) return;
+  for (const name of yield* fs.readDirectory(directory)) {
+    if (!/^[0-9a-f]{16}\.yml$/.test(name)) continue;
+    const target = path.join(directory, name);
+    if (activeSnapshots.has(target)) continue;
+    const stale = yield* Effect.tryPromise(async () => {
+      const info = await lstat(target);
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        info.mtimeMs >= cutoff ||
+        info.size > MAX_SNAPSHOT_SCAN_BYTES
+      ) {
+        return undefined;
+      }
+      const file = await open(
+        target,
+        NodeFsConstants.O_RDONLY |
+          (NodeFsConstants.O_NOFOLLOW ?? 0) |
+          (NodeFsConstants.O_NONBLOCK ?? 0),
+      );
+      try {
+        const opened = await file.stat();
+        if (opened.ino !== info.ino || opened.dev !== info.dev || opened.size !== info.size) {
+          return undefined;
+        }
+        const bytes = await file.readFile();
+        if (
+          overlayFileName(bytes) !== name ||
+          !SNAPSHOT_HEADER.test(bytes.toString("utf8", 0, 32))
+        ) {
+          return undefined;
+        }
+        return info;
+      } finally {
+        await file.close();
+      }
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (stale === undefined) continue;
+    if (yield* isBaseDirShared) return;
+    yield* Effect.tryPromise(async () => {
+      const parent = await lstat(directory);
+      if (!parent.isDirectory() || parent.dev !== root.dev || parent.ino !== root.ino) return;
+      const current = await lstat(target);
+      if (
+        current.isFile() &&
+        current.nlink === 1 &&
+        current.ino === stale.ino &&
+        current.dev === stale.dev &&
+        current.ctimeMs === stale.ctimeMs
+      ) {
+        await unlink(target);
+      }
+    }).pipe(Effect.uninterruptible, Effect.ignore);
+  }
+});
+
+export const acquireOmpConfigOverlay = Effect.fn("acquireOmpConfigOverlay")(function* (
+  settings: OmpSettings,
+  instanceDirectory: string,
+  path: Path.Path,
+  isBaseDirShared: Effect.Effect<boolean>,
+) {
+  const target = yield* materializeOmpConfigOverlay(settings, instanceDirectory, path);
+  if (target !== undefined) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        activeSnapshots.set(target, (activeSnapshots.get(target) ?? 0) + 1);
+      }),
+      () =>
+        Effect.sync(() => {
+          const remaining = activeSnapshots.get(target)! - 1;
+          if (remaining === 0) activeSnapshots.delete(target);
+          else activeSnapshots.set(target, remaining);
+        }),
+    );
+  }
+  yield* collectStaleSnapshots(instanceDirectory, path, isBaseDirShared).pipe(Effect.ignore);
+  return target;
+}, withSnapshotLock);

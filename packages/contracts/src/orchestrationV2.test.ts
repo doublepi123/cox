@@ -424,6 +424,45 @@ describe("orchestration V2 contracts", () => {
     expect(explicit.runtimePolicy).toEqual({ enforcement: "native" });
   });
 
+  it("preserves partial native execution data without filling in absent counts", () => {
+    const execution = {
+      thinkingLevel: "off",
+      completionPercent: 0,
+      currentTool: "search",
+      recentActivity: [{ summary: "read", isError: true }],
+      usage: { workTokens: 12, outputTokens: 0, costUsd: 0.001 },
+    };
+    const subagent = decodeOrchestrationV2Subagent({
+      id: "worker",
+      threadId: "thread-1",
+      runId: null,
+      parentNodeId: "node-root-1",
+      origin: "provider_native",
+      createdBy: "agent",
+      driver: "omp",
+      providerInstanceId: "omp",
+      providerThreadId: null,
+      childThreadId: null,
+      nativeTaskRef: null,
+      prompt: "Find callers",
+      title: null,
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      execution,
+    });
+    for (const codec of [
+      OrchestrationV2SubagentJson,
+      Schema.toCodecJson(OrchestrationV2Subagent),
+    ]) {
+      const json: unknown = JSON.parse(JSON.stringify(Schema.encodeSync(codec)(subagent)));
+      expect(Schema.decodeUnknownSync(codec)(json).execution).toEqual(execution);
+    }
+  });
+
   it.each(["  indented prompt\n", "\n \t\n"])(
     "preserves workflow prompt and result %j in stored and wire JSON",
     (preview) => {

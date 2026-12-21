@@ -69,32 +69,70 @@ jobs:
           echo "COX_OMO_NATIVE_TEST_ROOT=$root" >> "$GITHUB_ENV"
       - run: pnpm --filter @t3tools/provider-omo test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts
   native-omp:
-    runs-on: ubuntu-24.04
+    name: native-omp (${{ matrix.omp-version }}, ${{ matrix.target.name }})
+    runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         omp-version: ["18.20.2", "19.8.6"]
+        target:
+          - { name: linux-x64, runner: ubuntu-24.04, bun: "@oven/bun-linux-x64@1.4.4" }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, bun: "@oven/bun-linux-aarch64@1.4.4" }
+          - { name: macos-arm64, runner: macos-15, bun: "@oven/bun-darwin-aarch64@1.4.4" }
+          - { name: windows-x64, runner: windows-2025, bun: "@oven/bun-windows-x64@1.4.4" }
+          - { name: linux-musl-x64, runner: ubuntu-24.04, asset: omp-linux-musl-x64 }
+          - { name: linux-musl-arm64, runner: ubuntu-24.04-arm, asset: omp-linux-musl-arm64 }
+    env:
+      COX_OMP_NATIVE_EXPECTED_VERSION: ${{ matrix.omp-version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: |
-          prefix="$HOME/.cox-ci/omp-${{ matrix.omp-version }}"
+        if: matrix.target.bun
+      - name: Run native fixtures with the npm launcher and pinned Bun
+        if: matrix.target.bun
+        shell: bash
+        working-directory: packages/provider-omp
+        env:
+          BUN_PACKAGE: ${{ matrix.target.bun }}
+        run: |
+          prefix="$RUNNER_TEMP/omp-$COX_OMP_NATIVE_EXPECTED_VERSION"
           mkdir -p "$prefix"
-          npm install --prefix "$prefix" "@oh-my-pi/pi-coding-agent@${{ matrix.omp-version }}" "@oven/bun-linux-x64@1.4.4"
+          npm install --prefix "$prefix" "@oh-my-pi/pi-coding-agent@$COX_OMP_NATIVE_EXPECTED_VERSION" "$BUN_PACKAGE"
           launcher="$prefix/node_modules/.bin/omp"
-          bun="$prefix/node_modules/@oven/bun-linux-x64/bin/bun"
-          test -x "$launcher" || launcher="$prefix/node_modules/@oh-my-pi/pi-coding-agent/dist/omp.js"
-          test -e "$launcher"
-          test -e "$bun"
-          echo "COX_OMP_NPM_TEST_LAUNCHER=$launcher" >> "$GITHUB_ENV"
-          echo "COX_OMP_BUN_PATH=$bun" >> "$GITHUB_ENV"
-          echo "COX_OMP_NATIVE_EXPECTED_VERSION=${{ matrix.omp-version }}" >> "$GITHUB_ENV"
-      - run: |
-          version="$(PATH="$(dirname "$COX_OMP_BUN_PATH"):$PATH" "$COX_OMP_NPM_TEST_LAUNCHER" --version 2>&1)"
-          echo "$version"
-          printf '%s\n' "$version" | grep -F "$COX_OMP_NATIVE_EXPECTED_VERSION"
-          pnpm --filter @t3tools/provider-omp test -- --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts
+          bun="$prefix/node_modules/${BUN_PACKAGE%@*}/bin/bun"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            launcher="$(cygpath -w "$launcher.cmd")"
+            bun="$(cygpath -w "$bun.exe")"
+          fi
+          test -f "$launcher"
+          test -f "$bun"
+          export COX_OMP_NPM_TEST_LAUNCHER="$launcher" COX_OMP_BUN_PATH="$bun"
+          pnpm test --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts
+      - name: Verify the standalone release and run native fixtures on Alpine
+        if: matrix.target.asset
+        shell: bash
+        env:
+          ASSET: ${{ matrix.target.asset }}
+        run: |
+          release="https://github.com/can1357/oh-my-pi/releases/download/v$COX_OMP_NATIVE_EXPECTED_VERSION"
+          cd "$RUNNER_TEMP"
+          curl -fsSL "$release/SHA256SUMS.txt" -o SHA256SUMS.txt
+          curl -fsSL "$release/$ASSET" -o "$ASSET"
+          awk -v asset="$ASSET" '$2 == asset || $2 == "*" asset' SHA256SUMS.txt | sha256sum --check -
+          chmod +x "$ASSET"
+          docker run --rm -v "$GITHUB_WORKSPACE:/cox" -w /cox \
+            -v "$RUNNER_TEMP/$ASSET:/usr/local/bin/omp:ro" \
+            -e CI=1 -e COX_OMP_NATIVE_EXPECTED_VERSION -e COX_OMP_STANDALONE_TEST_LAUNCHER=/usr/local/bin/omp \
+            node:26.12.1-alpine sh -ec '
+              apk add --no-cache bash git
+              npm install --global pnpm@12.14.0
+              pnpm --filter cox-workspace --filter @t3tools/provider-omp... install --frozen-lockfile
+              cd packages/provider-omp
+              ./node_modules/.bin/vp test run --config ../../vite.config.ts --dir . --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts
+            '
   distribution:
     needs: [core, server, web]
     runs-on: ubuntu-24.04

@@ -8,6 +8,7 @@ import {
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
+  ComposerWorkflow,
   ElementContextDetails,
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -49,6 +50,7 @@ import { DeepMutable } from "effect/Types";
 import {
   createModelSelection,
   draftModelPickMatchesThread,
+  isOmpSessionOption,
   normalizeCustomModelSlug,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
@@ -106,6 +108,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { UnifiedSettings } from "@t3tools/contracts/settings";
 const isElementContextDetails = Schema.is(ElementContextDetails);
+const isComposerWorkflow = Schema.is(ComposerWorkflow);
 import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewCommentContext";
 const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
@@ -426,6 +429,7 @@ const PersistedTerminalContextDraft = Schema.Struct({
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
+  nativeWorkflow: Schema.optionalKey(ComposerWorkflow),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
   terminalContexts: Schema.optionalKey(Schema.Array(PersistedTerminalContextDraft)),
@@ -531,6 +535,7 @@ export type ComposerContextInsertionHandler = (
 const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler>();
 export interface ComposerThreadDraftState {
   prompt: string;
+  nativeWorkflow?: ComposerWorkflow | undefined;
   images: ComposerImageAttachment[];
   files: ComposerFileAttachment[];
   nonPersistedImageIds: string[];
@@ -684,6 +689,7 @@ interface ComposerDraftStoreState {
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
+  setNativeWorkflow: (target: ComposerThreadTarget, workflow: ComposerWorkflow | undefined) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
     threadRef: ComposerThreadTarget,
@@ -852,6 +858,12 @@ function modelSelectionByProviderToOptions(
   }
   return Object.keys(result).length > 0 ? result : null;
 }
+function stickyModelOptions(options: ReadonlyArray<ProviderOptionSelection> | undefined) {
+  if (!options?.some(({ id }) => isOmpSessionOption(id))) return options;
+  const sticky = options.filter(({ id }) => !isOmpSessionOption(id));
+  return sticky.length ? sticky : undefined;
+}
+
 function cloneModelSelection(selection: ModelSelection): DeepMutable<ModelSelection> {
   return {
     ...selection,
@@ -1048,6 +1060,7 @@ function normalizeTerminalContextsForThread(
 function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
   return (
     draft.prompt.length === 0 &&
+    draft.nativeWorkflow === undefined &&
     draft.images.length === 0 &&
     draft.files.length === 0 &&
     draft.persistedAttachments.length === 0 &&
@@ -2029,6 +2042,9 @@ function normalizePersistedDraftsByThreadId(
     }
     const draftCandidate = draftValue as PersistedComposerThreadDraftState;
     const promptCandidate = typeof draftCandidate.prompt === "string" ? draftCandidate.prompt : "";
+    const nativeWorkflow = isComposerWorkflow(draftCandidate.nativeWorkflow)
+      ? draftCandidate.nativeWorkflow
+      : undefined;
     const attachments = Array.isArray(draftCandidate.attachments)
       ? draftCandidate.attachments.flatMap((entry) => {
           const normalized = normalizePersistedAttachment(entry);
@@ -2162,6 +2178,7 @@ function normalizePersistedDraftsByThreadId(
     if (
       promptCandidate.length === 0 &&
       attachments.length === 0 &&
+      nativeWorkflow === undefined &&
       files.length === 0 &&
       terminalContexts.length === 0 &&
       previewAnnotations.length === 0 &&
@@ -2189,6 +2206,7 @@ function normalizePersistedDraftsByThreadId(
     nextDraftsByThreadKey[normalizedThreadKey] = {
       prompt,
       attachments,
+      ...(nativeWorkflow ? { nativeWorkflow } : {}),
       ...(files.length > 0 ? { files } : {}),
       ...(terminalContexts.length > 0 ? { terminalContexts } : {}),
       ...(previewAnnotations.length > 0 ? { previewAnnotations } : {}),
@@ -2313,6 +2331,7 @@ export function partializeComposerDraftStoreState(
     if (
       draft.prompt.length === 0 &&
       attachments.length === 0 &&
+      draft.nativeWorkflow === undefined &&
       draft.files.length === 0 &&
       draft.terminalContexts.length === 0 &&
       draft.previewAnnotations.length === 0 &&
@@ -2327,6 +2346,7 @@ export function partializeComposerDraftStoreState(
     }
     const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
       prompt: draft.prompt,
+      ...(draft.nativeWorkflow ? { nativeWorkflow: draft.nativeWorkflow } : {}),
       attachments,
       ...(draft.files.length > 0
         ? {
@@ -2645,6 +2665,7 @@ function toHydratedThreadDraft(
         : {}),
     })) ?? [];
   return {
+    ...(persistedDraft.nativeWorkflow ? { nativeWorkflow: persistedDraft.nativeWorkflow } : {}),
     prompt: ensureInlineContextReferences(persistedDraft.prompt, [
       ...(persistedDraft.reviewComments ?? []).map(reviewCommentContextReference),
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
@@ -3138,10 +3159,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const current = state.stickyModelSelectionByProvider[normalized.instanceId];
             // Model-only updates omit options; preserve sticky traits across model switches and new chats.
-            const nextSelection =
-              normalized.options !== undefined
-                ? normalized
-                : createModelSelection(normalized.instanceId, normalized.model, current?.options);
+            const nextSelection = createModelSelection(
+              normalized.instanceId,
+              normalized.model,
+              stickyModelOptions(normalized.options ?? current?.options),
+            );
             const nextMap: Partial<Record<ProviderInstanceId, ModelSelection>> = {
               ...state.stickyModelSelectionByProvider,
               [normalized.instanceId]: nextSelection,
@@ -3206,6 +3228,20 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftsByThreadKey[threadKey] = nextDraft;
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        setNativeWorkflow: (target, nativeWorkflow) => {
+          const key = resolveComposerDraftKey(get(), target);
+          if (!key || get().draftsByThreadKey[key]?.nativeWorkflow === nativeWorkflow) return;
+          set((state) => {
+            const draft = {
+              ...(state.draftsByThreadKey[key] ?? createEmptyThreadDraft()),
+              nativeWorkflow,
+            };
+            const draftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(draft)) delete draftsByThreadKey[key];
+            else draftsByThreadKey[key] = draft;
+            return { draftsByThreadKey };
           });
         },
         setPrompt: (threadRef, prompt) => {
@@ -3354,17 +3390,18 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 base.modelSelectionByProvider[instanceKey] ??
                 createModelSelection(instanceKey, fallbackModel);
               const rememberedModel = normalizeCustomModelSlug(options?.model) ?? stickyBase.model;
-              if (providerOpts) {
+              const sticky = stickyModelOptions(providerOpts);
+              if (sticky) {
                 nextStickyMap[instanceKey] = createModelSelection(
                   instanceKey,
                   stickyBase.model,
-                  providerOpts,
+                  sticky,
                 );
                 nextOptionsByModel = {
                   ...state.stickyOptionsByModelByProvider,
                   [instanceKey]: {
                     ...state.stickyOptionsByModelByProvider[instanceKey],
-                    [rememberedModel]: providerOpts,
+                    [rememberedModel]: sticky,
                   },
                 };
               } else if ((stickyBase.options?.length ?? 0) > 0) {
@@ -4431,6 +4468,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           composerDraftClearedKeys.add(threadKey);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
+            nativeWorkflow: undefined,
             prompt: "",
             images: [],
             files: [],
@@ -4483,6 +4521,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
+              nativeWorkflow: undefined,
               prompt: ensureInlineContextReferences("", [
                 ...current.terminalContexts.map(terminalContextReference),
                 ...current.reviewComments.map(reviewCommentContextReference),

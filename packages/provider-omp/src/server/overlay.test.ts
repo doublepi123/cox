@@ -3,11 +3,13 @@ import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { OmpSettings, parseOmpSelector } from "../settings.ts";
 import {
@@ -263,6 +265,104 @@ effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
       );
       expect(nextPath).not.toBe(overlayPath);
       expect(yield* fs.exists(overlayPath)).toBe(true);
+    }),
+  );
+
+  it.effect("protects concurrent adapter leases until the last closes, including on reset", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const instance = ompInstanceDirectory(baseDir, "shared", path);
+      const config = settings({ advisorEnabled: true });
+      const target = expectedOverlayPath(config, instance, path);
+      const prepare = (value: OmpSettings, shared = false) =>
+        prepareOmpConfiguration(value, {}, baseDir, "shared", Effect.succeed(shared));
+      yield* TestClock.setTime(Date.UTC(2025, 0, 10));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const other = settings({ advisorEnabled: false });
+          const stale = DateTime.toDateUtc(DateTime.makeUnsafe("2025-01-01T00:00:00Z"));
+          for (const snapshot of [config, other]) {
+            yield* materializeOmpConfigOverlay(snapshot, instance, path);
+            yield* fs.utimes(expectedOverlayPath(snapshot, instance, path), stale, stale);
+          }
+          yield* Effect.all([prepare(config), prepare(other)], { concurrency: "unbounded" });
+          expect(yield* fs.exists(expectedOverlayPath(other, instance, path))).toBe(true);
+          yield* fs.utimes(target, stale, stale);
+          yield* prepare(config).pipe(Effect.scoped);
+          yield* prepare(settings());
+          expect(yield* fs.readFileString(target)).toBe(
+            stringifyYaml(buildOmpConfigOverlay(config)),
+          );
+        }),
+      );
+      yield* prepare(settings(), true);
+      expect(yield* fs.exists(target)).toBe(true);
+      yield* prepare(settings());
+      expect(yield* fs.exists(target)).toBe(false);
+    }),
+  );
+
+  it.effect("collects only expired, intact Cox snapshots and leaves other entries alone", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const instance = ompInstanceDirectory(baseDir, "cleanup", path);
+      const directory = path.join(instance, OMP_CONFIG_OVERLAY_DIRECTORY);
+      const snapshot = (n: number) => settings({ taskMaxConcurrency: n });
+      const target = (n: number) => expectedOverlayPath(snapshot(n), instance, path);
+      const stale = DateTime.toDateUtc(DateTime.makeUnsafe("2025-01-01T00:00:00Z"));
+      const recent = DateTime.toDateUtc(DateTime.makeUnsafe("2025-01-04T00:00:00Z"));
+      yield* TestClock.setTime(Date.UTC(2025, 0, 10));
+      for (const n of [1, 2, 3, 4]) {
+        yield* materializeOmpConfigOverlay(snapshot(n), instance, path);
+      }
+      yield* fs.writeFileString(target(3), "task:\n  maxConcurrency: 99\n");
+      const other = path.join(directory, "mine.yml");
+      const userConfig = "name: not a Cox overlay\n";
+      const hash = NodeCrypto.createHash("sha256").update(userConfig).digest("hex").slice(0, 16);
+      const hashed = path.join(directory, `${hash}.yml`);
+      yield* fs.writeFileString(other, userConfig);
+      yield* fs.writeFileString(hashed, userConfig);
+      const outside = path.join(baseDir, "outside.yml");
+      yield* fs.writeFileString(outside, stringifyYaml(buildOmpConfigOverlay(snapshot(5))));
+      yield* fs.symlink(outside, target(5));
+      yield* fs.makeDirectory(target(6));
+      yield* fs.link(target(4), path.join(baseDir, "linked.yml"));
+      for (const entry of [target(1), target(3), target(4), target(6), outside, hashed, other]) {
+        yield* fs.utimes(entry, stale, stale);
+      }
+      yield* fs.utimes(target(2), recent, recent);
+      yield* prepareOmpConfiguration(snapshot(7), {}, baseDir, "cleanup");
+      expect(yield* fs.exists(target(1))).toBe(false);
+      for (const entry of [target(2), target(3), target(4), target(7), hashed, other, outside]) {
+        expect(yield* fs.exists(entry)).toBe(true);
+      }
+      expect((yield* fs.lstat(target(5))).type).toBe("SymbolicLink");
+      expect((yield* fs.lstat(target(6))).type).toBe("Directory");
+    }),
+  );
+
+  it.effect("does not follow a symlinked overlay directory when settings are reset", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const real = ompInstanceDirectory(baseDir, "real", path);
+      const linked = ompInstanceDirectory(baseDir, "linked", path);
+      const config = settings({ advisorEnabled: false });
+      yield* materializeOmpConfigOverlay(config, real, path);
+      const target = expectedOverlayPath(config, real, path);
+      const stale = DateTime.toDateUtc(DateTime.makeUnsafe("2025-01-01T00:00:00Z"));
+      yield* fs.utimes(target, stale, stale);
+      yield* TestClock.setTime(Date.UTC(2025, 0, 10));
+      yield* fs.makeDirectory(linked);
+      yield* fs.symlink(path.dirname(target), path.join(linked, OMP_CONFIG_OVERLAY_DIRECTORY));
+      const reset = yield* prepareOmpConfiguration(settings(), {}, baseDir, "linked");
+      expect(reset.configOverlayPath).toBeUndefined();
+      expect(yield* fs.exists(target)).toBe(true);
     }),
   );
 

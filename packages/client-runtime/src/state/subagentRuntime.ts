@@ -4,12 +4,13 @@ import * as DateTime from "effect/DateTime";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Subagent,
+  OrchestrationV2SubagentExecution,
   OrchestrationV2SubagentWorkflow,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { graphemeCutIndex } from "@t3tools/shared/String";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type RuntimeSubagentStatus =
@@ -22,20 +23,10 @@ export type RuntimeSubagentStatus =
   | "cancelled"
   | "interrupted";
 
-export interface SubagentUsage {
-  readonly totalTokens: number;
-  readonly inputTokens?: number;
-  readonly cachedInputTokens?: number;
-  readonly outputTokens?: number;
-  readonly reasoningOutputTokens?: number;
-  readonly toolUses?: number;
-  readonly durationMs?: number;
-}
-
-export interface SubagentActivityEntry {
-  readonly at: string;
-  readonly summary: string;
-}
+export type SubagentUsage = NonNullable<OrchestrationV2SubagentExecution["usage"]>;
+export type SubagentActivityEntry = NonNullable<
+  OrchestrationV2SubagentExecution["recentActivity"]
+>[number];
 
 export interface SubagentWorkflowPhase {
   readonly index: number;
@@ -49,7 +40,10 @@ export interface SubagentRunHandles {
   readonly sessionUrl?: string | undefined;
 }
 
-export interface RuntimeSubagent {
+export interface RuntimeSubagent extends Pick<
+  OrchestrationV2SubagentExecution,
+  "completionPercent" | "streaming" | "isFallback"
+> {
   readonly id: string;
   readonly kind: "subagent" | "subagent_batch" | "workflow" | "workflow_agent";
   readonly title: string;
@@ -224,6 +218,7 @@ export function projectedSubagentsToRuntime(
     readonly model: string | null;
     readonly status: OrchestrationV2Subagent["status"];
     readonly progress?: string | undefined;
+    readonly execution?: OrchestrationV2SubagentExecution | undefined;
     readonly childThreadId?: string | null | undefined;
     readonly workflow?: OrchestrationV2SubagentWorkflow | undefined;
     readonly result: string | null;
@@ -236,7 +231,7 @@ export function projectedSubagentsToRuntime(
     const updatedAt = DateTime.formatIso(subagent.updatedAt);
     const startedAt = subagent.startedAt === null ? null : DateTime.formatIso(subagent.startedAt);
     const firstSeenAt = startedAt ?? updatedAt;
-    const { workflow } = subagent;
+    const { workflow, execution } = subagent;
     const runHandles = workflow?.runHandles ?? null;
     const coordinator = {
       id: subagent.id,
@@ -244,12 +239,19 @@ export function projectedSubagentsToRuntime(
       title: subagent.title ?? promptTitle(subagent.prompt),
       role: null,
       model: subagent.model,
-      effort: null,
+      effort: execution?.thinkingLevel ?? null,
       status: subagent.status,
       activationCount: 1,
-      usage: workflow === undefined ? null : workflowUsage(workflow),
+      usage: workflow === undefined ? (execution?.usage ?? null) : workflowUsage(workflow),
       progress: subagent.progress ?? null,
-      lastToolName: null,
+      lastToolName: execution?.currentTool ?? null,
+      ...(execution === undefined
+        ? {}
+        : {
+            completionPercent: execution.completionPercent,
+            streaming: execution.streaming,
+            isFallback: execution.isFallback,
+          }),
       result: subagent.result,
       error: subagent.status === "failed" ? (subagent.result ?? null) : null,
       outputFile: null,
@@ -262,7 +264,7 @@ export function projectedSubagentsToRuntime(
       phases: workflow?.phases ?? [],
       runHandles,
       childThreadId: subagent.childThreadId ?? null,
-      recentActivity: [],
+      recentActivity: execution?.recentActivity ?? [],
       firstSeenAt,
       startedAt,
       completedAt: subagent.completedAt === null ? null : DateTime.formatIso(subagent.completedAt),
@@ -315,7 +317,7 @@ export function deriveVisibleSubagentInstances(
   const recentNative = subagents
     .filter(
       (source) =>
-        source.driver === "omo" &&
+        (source.driver === "omo" || source.driver === "omp") &&
         source.origin === "provider_native" &&
         isTerminalSubagentStatus(source.status),
     )

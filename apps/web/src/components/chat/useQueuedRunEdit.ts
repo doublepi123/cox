@@ -187,6 +187,9 @@ async function submitQueuedRunEdit(input: {
           attachments: uploads,
           context: {
             version: 1,
+            ...(editing.context?.nativeWorkflow
+              ? { nativeWorkflow: editing.context.nativeWorkflow }
+              : {}),
             records: [
               ...new Map(
                 [...keptRecords, ...newRecords].map(

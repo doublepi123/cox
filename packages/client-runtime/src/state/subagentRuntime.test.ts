@@ -154,6 +154,28 @@ describe("deriveVisibleSubagentInstances", () => {
     expect(deriveVisibleSubagentInstances([])).toEqual([]);
   });
 
+  it("retains only provider-native OMP details and does not invent a total from a partial usage report", () => {
+    const driver = ProviderDriverKind.make("omp");
+    const rows = deriveVisibleSubagentInstances([
+      native({ id: "app", driver, origin: "app_owned", status: "completed" }),
+      native({
+        id: "native",
+        driver,
+        status: "completed",
+        model: "proxy/model",
+        execution: {
+          thinkingLevel: "off",
+          usage: { outputTokens: 0 },
+          recentActivity: [{ summary: "read", isError: true }],
+        },
+      }),
+    ]);
+    expect(rows.map((row) => row.id)).toEqual(["native"]);
+    expect(rows[0]?.effort).toBe("off");
+    expect(rows[0]?.usage).toEqual({ outputTokens: 0 });
+    expect(rows[0]?.recentActivity).toEqual([{ summary: "read", isError: true }]);
+  });
+
   it("bounds only recent terminal native rows to the newest 20 without mutating sources", () => {
     const sources = [
       ...Array.from({ length: 25 }, (_, index) =>

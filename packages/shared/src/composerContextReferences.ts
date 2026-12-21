@@ -3,6 +3,7 @@ import {
   ComposerContextId,
   type ComposerContextKind,
   type ComposerContextRecord,
+  type ComposerWorkflow,
   type ElementContextDetails,
   type EnvironmentId,
   type KnownComposerContextRecord,
@@ -464,22 +465,47 @@ function formatEnvelopeEntry(
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
+export function workflowForProvider(
+  driver: string,
+  workflow: ComposerWorkflow | undefined,
+): ComposerWorkflow | undefined {
+  if (workflow === undefined) return undefined;
+  return driver === (workflow === "omo-parallel" ? "omo" : "omp") ? workflow : undefined;
+}
+
+function workflowPrompt(text: string, workflow: ComposerWorkflow): string {
+  if (/^\s*\//.test(text)) return text;
+  if (workflow === "omo-parallel") {
+    return /^\s*mass[ \t]+ulw(?:\s|$)/i.test(text) ? text : `mass ulw ${text}`;
+  }
+  const leading = /^\s*(orchestrate|workflowz)(?=\s|$)(?:\s+(orchestrate|workflowz)(?=\s|$))?/.exec(
+    text,
+  );
+  const orchestrate = workflow !== "omp-workflowz" && !leading?.includes("orchestrate");
+  const workflowz = workflow !== "omp-orchestrate" && !leading?.includes("workflowz");
+  return `${orchestrate ? "orchestrate " : ""}${workflowz ? "workflowz " : ""}${text}`;
+}
+
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
+  driver?: string;
+  nativeWorkflow?: ComposerWorkflow | undefined;
 }): string {
-  const occurrences = collectComposerContextReferences(input.text);
-  if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
+  const workflow = workflowForProvider(input.driver ?? "", input.nativeWorkflow);
+  const text = workflow ? workflowPrompt(input.text, workflow) : input.text;
+  const occurrences = collectComposerContextReferences(text);
+  if (occurrences.length === 0) return expandAssistantCitationsForProvider(text);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
   // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
-  const inline = codeRanges(input.text, true);
+  const inline = codeRanges(text, true);
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
-    replaceComposerContextReferences(input.text, (occurrence) =>
+    replaceComposerContextReferences(text, (occurrence) =>
       isExample(occurrence)
         ? occurrence.source
         : formatComposerContextProviderMarker(

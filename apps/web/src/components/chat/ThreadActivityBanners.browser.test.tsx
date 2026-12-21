@@ -48,6 +48,34 @@ function stack(statuses: Parameters<typeof extensionStatusBannerItem>[0]) {
   return <ComposerBannerStack items={item ? [item] : []} />;
 }
 
+it("shows available dictation separately from active OMP features and an unassigned advisor", async () => {
+  const item = extensionStatusBannerItem(
+    [
+      { key: "omp-native:computer", text: "computer" },
+      { key: "omp-native:dictation", text: "dictation" },
+      { key: "omp-native:advisor-empty", text: "advisor" },
+      { key: "omp-native:slow", text: "slow" },
+    ],
+    "Oh My Pi",
+  );
+  await using screen = await render(<ComposerBannerStack items={item ? [item] : []} />);
+  await screen.getByRole("button", { name: "Oh My Pi extension status" }).click();
+  await expect
+    .poll(() =>
+      page
+        .getByRole("dialog")
+        .getByRole("listitem")
+        .elements()
+        .map((element) => element.textContent),
+    )
+    .toEqual([
+      "Computer use active",
+      "Dictation available",
+      "Advisor: no model",
+      "Slow mode active",
+    ]);
+});
+
 it("leaves out the strip when the provider reports no extension status", () => {
   expect(extensionStatusBannerItem([], "OMO Native")).toBeNull();
 });

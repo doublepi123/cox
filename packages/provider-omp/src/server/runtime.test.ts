@@ -415,6 +415,50 @@ describe("OMP native wire normalization", () => {
 });
 
 describe("OMP native subagent console and handoff", () => {
+  it.effect("inspects completed children without enabling controls after OMP prunes them", () =>
+    Effect.gen(function* () {
+      const child = { id: "worker", agent: "worker", sessionFile: "/worker" };
+      const fake = yield* harness({
+        respond: (record) => {
+          if (record.type !== "get_subagent_messages") return undefined;
+          return {
+            data: {
+              sessionFile: child.sessionFile,
+              reset: false,
+              fromByte: record.fromByte,
+              nextByte: 10,
+              messages:
+                record.fromByte === 0
+                  ? [{ role: "assistant", content: "done", usage: { totalTokens: 12, output: 0 } }]
+                  : [],
+            },
+          };
+        },
+      });
+      for (const status of ["started", "completed"]) {
+        yield* fake.emit({ type: "subagent_lifecycle", payload: { ...child, status } });
+        yield* fake.takeEvent("t3.native_subagents");
+      }
+      const request = {
+        type: "extension_request",
+        name: "cox.omp.task-console",
+        data: { nativeThreadId: "/parent-1", taskId: child.id, action: "inspect" },
+      };
+      expect(yield* fake.connection.request(request)).toMatchObject({
+        canSend: false,
+        canStop: false,
+        totalTokens: 12,
+        outputTokens: 0,
+        transcript: { entries: [{ kind: "assistant", text: "done" }] },
+      });
+      const stopped = yield* Effect.exit(
+        fake.connection.request({ ...request, data: { ...request.data, action: "stop" } }),
+      );
+      expect(stopped._tag).toBe("Failure");
+      expect(fake.records.some((record) => record.type === "cancel_subagent")).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("inspects a listed subagent and pages its bounded transcript", () =>
     Effect.gen(function* () {
       const pageRequests: PiRpcRecord[] = [];

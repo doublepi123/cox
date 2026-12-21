@@ -61,6 +61,23 @@ function selections(
 }
 
 describe("getComposerProviderState", () => {
+  it("does not mistake a session control for reasoning on a non-thinking OMP model", () => {
+    const state = getComposerProviderState({
+      provider: ProviderDriverKind.make("omp"),
+      model: MODEL,
+      models: modelWith([
+        selectDescriptor("ompSessionAdvisor", [
+          { id: "inherit", label: "Inherit" },
+          { id: "on", label: "On" },
+        ]),
+      ]),
+      modelOptions: selections(["ompSessionAdvisor", "on"]),
+      planModeEnabled: false,
+    });
+    expect(state.promptEffort).toBeNull();
+    expect(state.modelOptionsForDispatch).toEqual(selections(["ompSessionAdvisor", "on"]));
+  });
+
   it("uses descriptor defaults for display without dispatching them as overrides", () => {
     const state = getComposerProviderState({
       provider: PROVIDER,

@@ -284,6 +284,54 @@ it("keeps native task details and terminal output available without a child thre
   expect(details.hidden).toBe(true);
 });
 
+it("keeps OMP execution details visible after the child exits, even without a console", async () => {
+  using _language = languageScope();
+  const worker = nativeAgent({
+    driver: ompProvider.driver,
+    providerInstanceId: ompProvider.instanceId,
+    model: "route/worker-model",
+    progress: "Checking source files",
+    execution: {
+      thinkingLevel: "high",
+      completionPercent: 0,
+      streaming: "thinking",
+      currentTool: "read · Inspect source",
+      usage: { workTokens: 42, outputTokens: 0, toolUses: 3 },
+      recentActivity: [{ summary: "search · Locate declarations", isError: true }],
+    },
+  });
+  state.subagents = [worker];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  const toggle = screen.getByRole("button", { name: "Details for subagent atlas" });
+  await expect
+    .element(toggle.getByText("0% Thinking · Checking source files", { exact: true }))
+    .toBeVisible();
+  await toggle.click();
+  await expect.element(screen.getByText("route/worker-model", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("high", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Tokens excluding cache reads: 42")).toBeVisible();
+  await expect.element(screen.getByText("Output tokens: 0")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Input tokens:");
+  await expect.element(screen.getByText("read · Inspect source")).toBeVisible();
+  await expect.element(screen.getByText("search · Locate declarations · Failed")).toBeVisible();
+  state.subagents = [
+    {
+      ...worker,
+      status: "completed",
+      result: "Verified all paths",
+      execution: { thinkingLevel: "high", usage: { totalTokens: 52, outputTokens: 10 } },
+    },
+  ];
+  await screen.rerender(<ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />);
+  await act(() => setLanguagePreference("zh"));
+  await expect.element(screen.getByText("思考强度")).toBeVisible();
+  await expect.element(screen.getByText("总 token: 52")).toBeVisible();
+  await expect.element(screen.getByText("Verified all paths")).toBeVisible();
+  expect(screen.getByTestId("subagent-console").query()).toBeNull();
+});
+
 it("shows the subagent console for OMP only when its session capability allows it", async () => {
   using _language = languageScope();
   state.subagents = [

@@ -6,7 +6,7 @@ import {
 import { getClientSettings } from "../../hooks/useSettings";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { isMacPlatform } from "../../lib/utils";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   deriveVisibleSubagentInstances,
@@ -36,7 +36,7 @@ import {
 import { useId, useState } from "react";
 
 import { useNowSecond } from "../../hooks/useNowSecond";
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
   useDescendantSubagentShells,
@@ -46,6 +46,7 @@ import {
 import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
+import { formatContextWindowCost } from "./ContextWindowMeter.logic";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
 import { subagentInstanceSupportsNativeConsole } from "./nativeProviderFeatures.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -83,24 +84,111 @@ function SubagentElapsed({ startedAt }: { readonly startedAt: string }) {
   return <SubagentDuration startedAt={startedAt} endedAtMs={nowMs} />;
 }
 
+function SubagentDetail({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="min-w-0">
+      <dt className="font-medium text-foreground">{label}</dt>
+      <dd className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground [overflow-wrap:anywhere]">
+        {children || t("Not reported")}
+      </dd>
+    </div>
+  );
+}
+
 function NativeSubagentDetails({ agent }: { readonly agent: VisibleSubagentInstance }) {
   const { t } = useTranslation();
-  const fields = [
-    { label: t("Task"), value: agent.prompt },
-    { label: t("Progress"), value: agent.progress },
-    { label: t("Result"), value: agent.error === null ? agent.result : null },
-    { label: t("Error"), value: agent.error },
-  ];
+  const locale = useFormattingLocale();
+  const omp = agent.driver === "omp";
+  const usage = omp ? agent.usage : null;
+  const occurrences = new Map<string, number>();
   return (
     <dl className="space-y-2 px-2.5 pb-2 pl-9 text-2xs">
-      {fields.map(({ label, value }) => (
-        <div key={label} className="min-w-0">
-          <dt className="font-medium text-foreground">{label}</dt>
-          <dd className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground [overflow-wrap:anywhere]">
-            {value || t("Not reported")}
-          </dd>
-        </div>
-      ))}
+      <SubagentDetail label={t("Task")}>{agent.prompt}</SubagentDetail>
+      {omp && agent.model ? (
+        <SubagentDetail label={agent.isFallback ? t("Fallback model") : t("Model")}>
+          {agent.model}
+        </SubagentDetail>
+      ) : null}
+      {omp && agent.effort ? (
+        <SubagentDetail label={t("Thinking strength")}>{agent.effort}</SubagentDetail>
+      ) : null}
+      {usage ? (
+        <SubagentDetail label={t("Usage")}>
+          <span className="flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
+            {(
+              [
+                [t("Total tokens"), usage.totalTokens],
+                [t("Tokens excluding cache reads"), usage.workTokens],
+                [t("Input tokens"), usage.inputTokens],
+                [t("Output tokens"), usage.outputTokens],
+                [t("Reasoning tokens"), usage.reasoningOutputTokens],
+                [t("Cache read"), usage.cachedInputTokens],
+                [t("Cache write"), usage.cacheWriteTokens],
+                [t("Context tokens"), usage.contextTokens],
+                [t("Context window"), usage.contextWindow],
+                [t("Model requests"), usage.requests],
+                [t("Tool calls"), usage.toolUses],
+              ] as const
+            ).map(([label, count]) =>
+              count === undefined ? null : (
+                <span key={label}>
+                  {label}: {count.toLocaleString(locale)}
+                </span>
+              ),
+            )}
+            {usage.costUsd === undefined ? null : (
+              <span>
+                {t("Cost")}: {formatContextWindowCost({ amount: usage.costUsd, currency: "USD" })}
+              </span>
+            )}
+            {usage.durationMs === undefined ? null : (
+              <span>
+                {t("Duration")}: {t("{count}s", { count: usage.durationMs / 1000 })}
+              </span>
+            )}
+          </span>
+        </SubagentDetail>
+      ) : null}
+      <SubagentDetail label={t("Progress")}>{agent.progress}</SubagentDetail>
+      {agent.lastToolName && agent.lastToolName !== agent.progress ? (
+        <SubagentDetail label={t("Current tool")}>{agent.lastToolName}</SubagentDetail>
+      ) : null}
+      {agent.recentActivity.length ? (
+        <SubagentDetail label={t("Recent tool calls")}>
+          <ol className="space-y-0.5">
+            {agent.recentActivity.map((entry) => {
+              const key = `${entry.at ?? ""}:${entry.summary}`;
+              const occurrence = occurrences.get(key) ?? 0;
+              occurrences.set(key, occurrence + 1);
+              return (
+                <li
+                  key={`${key}:${occurrence}`}
+                  className={cn(entry.isError && "text-destructive")}
+                >
+                  {entry.at ? (
+                    <time dateTime={entry.at}>
+                      {new Date(entry.at).toLocaleTimeString(locale)} ·{" "}
+                    </time>
+                  ) : null}
+                  {entry.summary}
+                  {entry.isError ? ` · ${t("Failed")}` : null}
+                </li>
+              );
+            })}
+          </ol>
+        </SubagentDetail>
+      ) : null}
+      <SubagentDetail label={t("Result")}>
+        {agent.error === null ? agent.result : null}
+      </SubagentDetail>
+      <SubagentDetail label={t("Error")}>{agent.error}</SubagentDetail>
     </dl>
   );
 }
@@ -144,6 +232,14 @@ function SubagentInstanceRow({
   const running = agent.status === "running";
   const waiting = agent.status === "waiting";
   const terminal = isTerminalSubagentStatus(agent.status);
+  const activity =
+    agent.streaming === "thinking"
+      ? t("Thinking")
+      : agent.streaming === "text"
+        ? t("Writing a response")
+        : agent.streaming === "call"
+          ? t("Preparing a tool call")
+          : null;
   const expandable = agent.origin === "provider_native" && agent.childThreadId === null;
   const supportsConsole =
     agent.kind === "subagent" &&
@@ -227,6 +323,7 @@ function SubagentInstanceRow({
             {entry?.displayName ?? agent.driver}
             {" · "}
             {agent.model ? modelLabel : t("Model not reported")}
+            {agent.driver === "omp" && agent.effort ? ` · ${agent.effort}` : null}
           </span>
           {agent.startedAt ? (
             terminal ? (
@@ -249,8 +346,14 @@ function SubagentInstanceRow({
             />
           ) : null}
         </div>
-        {agent.progress ? (
-          <p className="truncate text-2xs text-muted-foreground" title={agent.progress}>
+        {agent.progress || activity || agent.completionPercent !== undefined ? (
+          <p
+            className="truncate text-2xs text-muted-foreground"
+            title={agent.progress ?? undefined}
+          >
+            {agent.completionPercent === undefined ? null : `${agent.completionPercent}% `}
+            {activity}
+            {activity && agent.progress ? " · " : null}
             {agent.progress}
           </p>
         ) : null}
@@ -286,7 +389,7 @@ function SubagentInstanceRow({
             {content}
           </button>
           <div id={detailsId} hidden={!expanded}>
-            <NativeSubagentDetails agent={agent} />
+            {expanded ? <NativeSubagentDetails agent={agent} /> : null}
             {expanded && supportsConsole ? (
               <OmoSubagentConsole
                 key={`${environmentId}:${threadId}:${agent.id}`}
@@ -294,6 +397,7 @@ function SubagentInstanceRow({
                 environmentId={environmentId}
                 subagentId={NodeId.make(agent.id)}
                 inactive={terminal}
+                reportedUsage={agent.driver === "omp" ? agent.usage : undefined}
               />
             ) : null}
           </div>

@@ -26,6 +26,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "vite-plus/test";
 import { OmpAdapterDriver } from "./adapter.ts";
+import { nativeOmpLauncher, ompNativeEnvironment } from "./ompNativeTestkit.ts";
 
 const ModelRequest = Schema.Struct({
   model: Schema.String,
@@ -33,13 +34,12 @@ const ModelRequest = Schema.Struct({
 });
 const decodeModelRequest = Schema.decodeUnknownSync(ModelRequest);
 
-it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
+it.skipIf(!nativeOmpLauncher)(
   "projects native manual compaction lifecycle through the OMP adapter",
   async () => {
     const { createServer } = await import("node:http");
-    const launcher = process.env.COX_OMP_NPM_TEST_LAUNCHER;
-    const bun = process.env.COX_OMP_BUN_PATH;
-    assert(launcher && bun, "Both native launcher and Bun must be configured");
+    const launcher = nativeOmpLauncher;
+    assert(launcher);
     const requests: string[] = [];
     const server = createServer((request, response) => {
       let body = "";
@@ -119,23 +119,7 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
               },
             }),
           );
-          const environment = {
-            HOME: temporary,
-            USERPROFILE: temporary,
-            TMPDIR: temporary,
-            PATH: `${path.dirname(bun)}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
-            PI_CONFIG_DIR: agent,
-            PI_CODING_AGENT_DIR: agent,
-            XDG_CONFIG_HOME: temporary,
-            XDG_DATA_HOME: temporary,
-            XDG_CACHE_HOME: path.join(temporary, "cache"),
-            BUN_INSTALL_CACHE_DIR: path.join(temporary, "bun-install"),
-            BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(temporary, "bun-cache"),
-            NODE_COMPILE_CACHE: path.join(temporary, "node-cache"),
-            CI: "1",
-            GIT_CONFIG_NOSYSTEM: "1",
-            GIT_CONFIG_GLOBAL: path.join(temporary, "gitconfig"),
-          };
+          const environment = ompNativeEnvironment(temporary, agent);
           const instanceId = ProviderInstanceId.make("omp-compact-native");
           const config = {
             ...OmpAdapterDriver.defaultConfig(),

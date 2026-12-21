@@ -6,8 +6,8 @@ import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 
 import { OMP_MINIMUM_VERSION } from "./compatibility.ts";
 import {
+  acquireOmpConfigOverlay,
   ensureOmpPrivateDirectory,
-  materializeOmpConfigOverlay,
   validateOmpConfigSettings,
 } from "./overlay.ts";
 
@@ -314,6 +314,7 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
   environment: NodeJS.ProcessEnv,
   baseDir: string,
   instanceId: string,
+  isBaseDirShared: Effect.Effect<boolean> = Effect.succeed(false),
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -332,6 +333,11 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
   const scoped = ompEnvironment(configured, environment);
   yield* ensureOmpPrivateDirectory(instanceDirectory, "Oh My Pi instance directory");
   yield* fs.makeDirectory(agentDir, { recursive: true });
-  const configOverlayPath = yield* materializeOmpConfigOverlay(configured, instanceDirectory, path);
+  const configOverlayPath = yield* acquireOmpConfigOverlay(
+    configured,
+    instanceDirectory,
+    path,
+    isBaseDirShared,
+  );
   return { settings: configured, environment: scoped, configOverlayPath };
 });

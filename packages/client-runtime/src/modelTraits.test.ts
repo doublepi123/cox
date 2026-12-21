@@ -59,6 +59,30 @@ const reasoning: Extract<ProviderOptionDescriptor, { type: "select" }> = {
 };
 
 describe("model traits speed controls", () => {
+  it("names explicit OMP controls instead of showing anonymous On and inherited values", () => {
+    const options = [
+      { id: "on", label: "On" },
+      { id: "inherit", label: "Inherit" },
+    ];
+    const display = buildTraitsTriggerDisplay({
+      provider: ProviderDriverKind.make("omp"),
+      descriptors: [
+        reasoning,
+        {
+          id: "ompSessionLongContext",
+          label: "Long context",
+          type: "select",
+          currentValue: "inherit",
+          options,
+        },
+        { id: "ompSessionAdvisor", label: "Advisor", type: "select", currentValue: "on", options },
+      ],
+      primarySelectDescriptorId: "effort",
+      ultrathinkPromptControlled: false,
+    });
+    expect(display.label).toBe("Ultra · Advisor On");
+  });
+
   it.each(["codex", "claudeAgent"])("displays service speed beside reasoning for %s", (kind) => {
     const input = {
       provider: ProviderDriverKind.make(kind),

@@ -83,6 +83,33 @@ describe("parseOmpDiscoveredModels", () => {
     ).toBe(true);
   });
 
+  it("offers inherited session choices only where the native state can confirm them", () => {
+    const models = { models: [{ provider: "fixture", id: "fixture" }] };
+    const current = Result.getOrThrow(
+      parseOmpDiscoveredModels(models, {
+        advisorEnabled: true,
+        extendedContextEnabled: false,
+        autoCompactionEnabled: true,
+      }),
+    );
+    expect(
+      current[0]?.capabilities?.optionDescriptors?.map(({ id, currentValue }) => [
+        id,
+        currentValue,
+      ]),
+    ).toEqual([
+      ["ompSessionAdvisor", "inherit"],
+      ["ompSessionLongContext", "inherit"],
+      ["ompSessionCompaction", "inherit"],
+    ]);
+    const legacy = Result.getOrThrow(
+      parseOmpDiscoveredModels(models, { autoCompactionEnabled: false }),
+    );
+    expect(legacy[0]?.capabilities?.optionDescriptors?.map(({ id }) => id)).toEqual([
+      "ompSessionCompaction",
+    ]);
+  });
+
   it("advertises Fast mode from the probe support flags", () => {
     const supported = parseOmpDiscoveredModels(
       { models: [{ provider: "openai", id: "gpt-5" }] },

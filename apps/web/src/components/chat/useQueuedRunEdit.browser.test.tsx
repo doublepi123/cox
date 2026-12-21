@@ -898,6 +898,7 @@ describe("useQueuedRunEdit", () => {
         text,
         context: {
           version: 1 as const,
+          nativeWorkflow: "omp-both" as const,
           records: [kept, removed, removedImageRecord, keptFileRecord],
         },
       },
@@ -930,7 +931,11 @@ describe("useQueuedRunEdit", () => {
           text: draft?.prompt,
           edit: expect.objectContaining({
             attachments: [keptFile],
-            context: { version: 1 as const, records: [keptFileRecord, kept] },
+            context: {
+              version: 1 as const,
+              nativeWorkflow: "omp-both",
+              records: [keptFileRecord, kept],
+            },
           }),
         }),
       }),

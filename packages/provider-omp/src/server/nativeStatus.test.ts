@@ -48,6 +48,26 @@ describe("readOmpNativeStatus", () => {
     }),
   );
 
+  it.effect(
+    "distinguishes dictation availability, active computer use and an unassigned advisor",
+    () =>
+      Effect.gen(function* () {
+        const connection = yield* makeConnection({
+          advisorEnabled: true,
+          advisors: [],
+          slowModeEnabled: true,
+          computerActive: true,
+          dictationAvailable: true,
+        });
+        expect((yield* readOmpNativeStatus(connection)).map(({ text }) => text)).toEqual([
+          "Slow mode active",
+          "Computer use active",
+          "Dictation available",
+          "Advisor: no model",
+        ]);
+      }),
+  );
+
   it.effect("keeps only fields present on 18.20.2 and hides all-off state", () =>
     Effect.gen(function* () {
       const legacy = yield* makeConnection({ fastModeEnabled: true, fastModeActive: true });

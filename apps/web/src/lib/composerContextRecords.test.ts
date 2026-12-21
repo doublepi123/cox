@@ -117,6 +117,18 @@ describe("composerContextRecords", () => {
       ),
     ).toMatchObject({ attachmentId: "persisted-file", contextId: "file_local-file" });
   });
+  it("sends a workflow choice without needing an attachment or an inline record", () => {
+    const input = { terminalContexts: [], reviewComments: [], previewAnnotations: [] };
+    expect(buildMessageContext(input)).toBeUndefined();
+    const context = buildMessageContext({ ...input, nativeWorkflow: "omp-both" });
+    expect(decodeMessageContext(context)).toEqual({
+      version: 1,
+      nativeWorkflow: "omp-both",
+      records: [],
+    });
+    expect(() => decodeMessageContext({ ...context, nativeWorkflow: "arbitrary text" })).toThrow();
+  });
+
   it("does not bind an annotation screenshot to a same-ID file", () => {
     const context = buildMessageContext({
       terminalContexts: [],

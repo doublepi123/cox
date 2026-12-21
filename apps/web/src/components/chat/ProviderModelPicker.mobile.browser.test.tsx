@@ -24,8 +24,6 @@ import { ComposerEffortColumn, ComposerPickerFooter } from "./ComposerModelEffor
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { runtimeModeConfig } from "./runtimeModeConfig";
 
-const driver = ProviderDriverKind.make("codex");
-const instanceId = ProviderInstanceId.make("codex");
 const levels: Extract<ProviderOptionDescriptor, { type: "select" }> = {
   id: "reasoningEffort",
   label: "Reasoning",
@@ -54,7 +52,33 @@ const runtimeModes = (["approval-required", "full-access"] as const).map((mode) 
   ...runtimeModeConfig[mode],
 }));
 
-function Picker() {
+function Picker({ omp = false }: { omp?: boolean }) {
+  const driver = ProviderDriverKind.make(omp ? "omp" : "codex");
+  const instanceId = ProviderInstanceId.make(driver);
+  const pickerModels = omp
+    ? models.map((model) => ({
+        ...model,
+        capabilities: {
+          optionDescriptors: [
+            levels,
+            ...Object.entries({
+              ompSessionAdvisor: "Advisor",
+              ompSessionLongContext: "Long context",
+              ompSessionCompaction: "Automatic compaction",
+            }).map(([id, label]) => ({
+              id,
+              label,
+              type: "select" as const,
+              currentValue: "inherit",
+              options: ["Inherit", "On", "Off"].map((choice) => ({
+                id: choice.toLowerCase(),
+                label: choice,
+              })),
+            })),
+          ],
+        },
+      }))
+    : models;
   const [model, setModel] = useState("model-1");
   const [modelOptions, setModelOptions] = useState<
     ReadonlyArray<ProviderOptionSelection> | undefined
@@ -63,7 +87,7 @@ function Picker() {
   const traits = {
     provider: driver,
     instanceId,
-    models,
+    models: pickerModels,
     model,
     modelOptions: modelOptions ?? null,
     planModeEnabled: false,
@@ -85,12 +109,12 @@ function Picker() {
           status: "ready",
           auth: { status: "authenticated" },
           checkedAt: "2026-01-01T00:00:00.000Z",
-          models: [...models],
+          models: [...pickerModels],
           slashCommands: [],
           skills: [],
         },
       ])}
-      modelOptionsByInstance={new Map([[instanceId, models]])}
+      modelOptionsByInstance={new Map([[instanceId, pickerModels]])}
       triggerAriaLabel="Choose model"
       onInstanceModelChange={(_, selected) => setModel(selected)}
       effortColumn={<ComposerEffortColumn traits={traits} />}
@@ -290,6 +314,35 @@ for (const close of ["scrim", "Done", "Escape"] as const) {
     await expect.element(page.getByRole("button", { name: "Choose model" })).toBeInTheDocument();
   });
 }
+
+it("changes OMP session controls independently in the desktop model picker", async () => {
+  await using _viewport = await phoneViewport(1280, 900);
+  await using _screen = await render(<Picker omp />);
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Advisor: Inherit" }).click();
+  await page.getByRole("menuitemradio", { name: "On", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Advisor: On" })).toBeVisible();
+  await page.getByRole("button", { name: "Long context: Inherit" }).click();
+  await page.getByRole("menuitemradio", { name: "Off", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Long context: Off" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Advisor: On" })).toBeVisible();
+});
+
+it("keeps the OMP controls reachable without pushing the model list off a short phone", async () => {
+  using _coarse = coarsePointer();
+  await using _viewport = await phoneViewport(400, 650);
+  await using _screen = await render(<Picker omp />);
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const group = page.getByRole("radiogroup", { name: "Automatic compaction" });
+  const off = group.getByRole("radio", { name: "Off" });
+  await off.click();
+  await expect.element(off).toHaveAttribute("aria-checked", "true");
+  const sheet = document.querySelector<HTMLElement>("[data-model-picker-sheet]")!;
+  expect(visibleRows(sheet.querySelector<HTMLElement>("[role=listbox]")!).length).toBeGreaterThan(
+    0,
+  );
+  expect(sheet.scrollHeight - sheet.clientHeight).toBeLessThanOrEqual(1);
+});
 
 it("still puts a fine pointer straight into the search of a popover", async () => {
   await using _viewport = await phoneViewport(1280, 900);

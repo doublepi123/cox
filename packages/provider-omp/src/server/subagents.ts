@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { ompRecord } from "./framing.ts";
+import { OmpSubagentMessages, ompSubagentDetails } from "./subagentExecution.ts";
 
 const RecordSchema = Schema.Record(Schema.String, Schema.Unknown);
 const Agent = Schema.Struct({
@@ -32,6 +33,7 @@ const Page = Schema.Struct({
   nextByte: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   reset: Schema.Boolean,
   messages: Schema.Array(RecordSchema),
+  entries: Schema.optional(Schema.Unknown),
 });
 const decodePage = Schema.decodeUnknownSync(Page);
 const decodePageOption = Schema.decodeUnknownOption(Page);
@@ -47,10 +49,49 @@ export function ompSubagentMessageText(message: PiRpcRecord): string {
   if (typeof message.content === "string") return message.content;
   return Array.isArray(message.content)
     ? message.content
-        .map((part) => ompRecord(part).text)
+        .map((part) => {
+          const block = ompRecord(part);
+          return block.type === "text" || block.type === undefined ? block.text : undefined;
+        })
         .filter((value): value is string => typeof value === "string")
         .join("\n")
     : "";
+}
+
+function mergeProgress(previous: PiRpcRecord | undefined, next: PiRpcRecord | undefined) {
+  if (previous === undefined || next === undefined) return next ?? previous;
+  const progress = { ...next };
+  for (const key of [
+    "tokens",
+    "toolCount",
+    "requests",
+    "cost",
+    "durationMs",
+    "recentTools",
+    "recentOutput",
+    "stage",
+    "lastIntent",
+    "completionPercent",
+  ]) {
+    progress[key] ??= previous[key];
+  }
+  const changedModel =
+    next.resolvedModelIdentity !== undefined
+      ? next.resolvedModelIdentity !== previous.resolvedModelIdentity
+      : next.resolvedModel !== undefined && next.resolvedModel !== previous.resolvedModel;
+  if (!changedModel) {
+    for (const key of [
+      "resolvedModelIdentity",
+      "resolvedModel",
+      "resolvedThinkingLevel",
+      "resolvedModelIsFallback",
+      "contextTokens",
+      "contextWindow",
+    ]) {
+      progress[key] ??= previous[key];
+    }
+  }
+  return progress;
 }
 
 export class OmpSubagents {
@@ -58,10 +99,12 @@ export class OmpSubagents {
   private readonly agents = new Map<string, typeof Agent.Type>();
   private readonly startedAt = new Map<string, number>();
   private readonly completedAt = new Map<string, number>();
+  private readonly live = new Map<string, OmpSubagentMessages>();
   private readonly transcripts = new Map<
     string,
     {
       readonly entries: ProviderNativeSubagentTranscript["entries"][number][];
+      messages: OmpSubagentMessages;
       nextByte: number;
       truncated: boolean;
     }
@@ -72,7 +115,13 @@ export class OmpSubagents {
     this.agents.clear();
     this.startedAt.clear();
     this.completedAt.clear();
+    this.live.clear();
     this.transcripts.clear();
+  }
+
+  retainedTerminal(id: string) {
+    const agent = this.agents.get(id);
+    return agent && agent.status !== "pending" && agent.status !== "running" ? agent : undefined;
   }
 
   observe(event: PiRpcRecord, updatedAt: number) {
@@ -82,33 +131,41 @@ export class OmpSubagents {
     if (typeof id !== "string") return;
     const previous = this.agents.get(id);
     if (previous === undefined && payload.status !== "started") return;
-    if (event.type === "subagent_event" && previous !== undefined) {
-      const native = ompRecord(payload.event);
-      const message = ompRecord(native.message);
-      if (native.type === "message_end" && message.role === "assistant") {
-        this.agents.set(id, {
-          ...previous,
-          lastUpdate: updatedAt,
-          progress: {
-            ...previous.progress,
-            recentOutput: [ompSubagentMessageText(message)],
-          },
-        });
-      }
-      return;
-    }
     if (
       previous?.sessionFile !== undefined &&
       payload.sessionFile !== undefined &&
       previous.sessionFile !== payload.sessionFile
     )
       return;
+    if (event.type === "subagent_event" && previous !== undefined) {
+      const native = ompRecord(payload.event);
+      if (native.type !== "message_end") return;
+      const message = ompRecord(native.message);
+      if (message.role !== "assistant" && message.role !== "toolResult") return;
+      const messages = this.live.get(id) ?? new OmpSubagentMessages();
+      messages.observe(
+        message,
+        message.role === "assistant" ? ompSubagentMessageText(message) : "",
+      );
+      this.live.set(id, messages);
+      const updated = { ...previous, lastUpdate: updatedAt };
+      this.agents.set(id, updated);
+      return updated;
+    }
     const parsed = decodeAgent({
       ...previous,
       ...payload,
-      ...progress,
       id,
-      status: payload.status === "started" ? "running" : (progress.status ?? payload.status),
+      description: progress.description ?? payload.description ?? previous?.description,
+      task: payload.task ?? progress.task ?? previous?.task,
+      progress: mergeProgress(
+        previous?.progress,
+        event.type === "subagent_progress" ? progress : undefined,
+      ),
+      status:
+        payload.status === "started"
+          ? "running"
+          : (progress.status ?? payload.status ?? previous?.status),
       lastUpdate: updatedAt,
     });
     if (parsed._tag === "Some") {
@@ -138,19 +195,27 @@ export class OmpSubagents {
       this.agents.delete(oldest.value);
       this.startedAt.delete(oldest.value);
       this.completedAt.delete(oldest.value);
+      this.live.delete(oldest.value);
       this.transcripts.delete(oldest.value);
     }
+    return Option.getOrUndefined(parsed);
   }
 
-  snapshot(nativeThreadId: string): PiRpcRecord {
+  snapshot(nativeThreadId: string, changed?: OmpSubagent): PiRpcRecord {
     return {
       type: "t3.native_subagents",
       nativeThreadId,
       details: {
-        results: [...this.agents.values()].map((agent) => {
+        results: (changed ? [changed] : [...this.agents.values()]).map((agent) => {
           const finished = !["pending", "running"].includes(agent.status);
           const progress = agent.progress ?? {};
           const transcript = this.transcripts.get(agent.id);
+          const { output, ...details } = ompSubagentDetails(
+            progress,
+            finished,
+            this.live.get(agent.id),
+            transcript?.messages,
+          );
           const startedAt = this.startedAt.get(agent.id);
           const completedAt = this.completedAt.get(agent.id);
           return {
@@ -174,22 +239,8 @@ export class OmpSubagents {
             ...(agent.lastUpdate === undefined
               ? {}
               : { updatedAt: DateTime.formatIso(DateTime.makeUnsafe(agent.lastUpdate)) }),
-            model: progress.resolvedModelIdentity ?? progress.resolvedModel,
-            messages: [
-              {
-                role: "assistant",
-                content: [
-                  {
-                    type: "text",
-                    text: Array.isArray(progress.recentOutput)
-                      ? progress.recentOutput
-                          .filter((v): v is string => typeof v === "string")
-                          .join("\n")
-                      : "",
-                  },
-                ],
-              },
-            ],
+            ...details,
+            messages: [{ role: "assistant", content: [{ type: "text", text: output }] }],
             ...(transcript === undefined
               ? {}
               : { transcript: { entries: transcript.entries, truncated: transcript.truncated } }),
@@ -215,12 +266,23 @@ export class OmpSubagents {
           (previousTerminal && agent.lastUpdate <= previous.lastUpdate))
       )
         continue;
-      this.agents.set(agent.id, agent);
+      if (
+        previous?.sessionFile !== undefined &&
+        agent.sessionFile !== undefined &&
+        previous.sessionFile !== agent.sessionFile
+      )
+        continue;
+      this.agents.set(agent.id, {
+        ...previous,
+        ...agent,
+        progress: mergeProgress(previous?.progress, agent.progress),
+      });
     }
     for (const agent of [...this.agents.values()].slice(-32)) {
       if (agent.sessionFile === undefined) continue;
       const transcript = this.transcripts.get(agent.id) ?? {
         entries: [],
+        messages: new OmpSubagentMessages(),
         nextByte: 0,
         truncated: false,
       };
@@ -236,24 +298,29 @@ export class OmpSubagents {
         if (generation !== this.generation) return;
         if (page.sessionFile !== agent.sessionFile) break;
         if (page.reset) {
+          this.live.delete(agent.id);
           transcript.entries.length = 0;
+          transcript.messages = new OmpSubagentMessages();
           transcript.nextByte = 0;
         }
         if (page.fromByte !== transcript.nextByte || page.nextByte < page.fromByte) break;
+        transcript.messages.readEntries(page.entries);
         let characters = transcript.entries.reduce(
           (sum, entry) => sum + entry.text.length + (entry.toolName?.length ?? 0),
           0,
         );
         for (const message of page.messages) {
+          if (message.role !== "assistant" && message.role !== "toolResult") continue;
           const text = ompSubagentMessageText(message);
+          transcript.messages.observe(message, text);
+          if (transcript.truncated) continue;
           const toolName =
             typeof message.toolName === "string" ? message.toolName.slice(0, 256) : undefined;
-          if (message.role !== "assistant" && message.role !== "toolResult") continue;
           if (message.role === "toolResult" && !toolName?.trim()) continue;
           characters += text.length + (toolName?.length ?? 0);
           if (transcript.entries.length >= 200 || characters > 48_000) {
             transcript.truncated = true;
-            break;
+            continue;
           }
           transcript.entries.push({
             index: transcript.entries.length,

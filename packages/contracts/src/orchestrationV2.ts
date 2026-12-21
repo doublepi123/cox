@@ -1205,6 +1205,43 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+export const OrchestrationV2SubagentExecution = Schema.Struct({
+  thinkingLevel: Schema.optional(TrimmedNonEmptyString),
+  isFallback: Schema.optional(Schema.Boolean),
+  completionPercent: Schema.optional(
+    Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  ),
+  streaming: Schema.optional(Schema.Literals(["thinking", "text", "call"])),
+  currentTool: Schema.optional(TrimmedNonEmptyString),
+  recentActivity: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        summary: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+        at: Schema.optional(Schema.String),
+        isError: Schema.optional(Schema.Boolean),
+      }),
+    ).check(Schema.isMaxLength(10)),
+  ),
+  usage: Schema.optional(
+    Schema.Struct({
+      totalTokens: Schema.optional(NonNegativeInt),
+      workTokens: Schema.optional(NonNegativeInt),
+      inputTokens: Schema.optional(NonNegativeInt),
+      cachedInputTokens: Schema.optional(NonNegativeInt),
+      cacheWriteTokens: Schema.optional(NonNegativeInt),
+      outputTokens: Schema.optional(NonNegativeInt),
+      reasoningOutputTokens: Schema.optional(NonNegativeInt),
+      contextTokens: Schema.optional(NonNegativeInt),
+      contextWindow: Schema.optional(NonNegativeInt),
+      costUsd: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+      toolUses: Schema.optional(NonNegativeInt),
+      requests: Schema.optional(NonNegativeInt),
+      durationMs: Schema.optional(NonNegativeInt),
+    }),
+  ),
+});
+export type OrchestrationV2SubagentExecution = typeof OrchestrationV2SubagentExecution.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1236,6 +1273,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   ]),
   parked: Schema.optional(Schema.Literal(true)),
   progress: Schema.optional(Schema.String),
+  execution: Schema.optional(OrchestrationV2SubagentExecution),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -1828,6 +1866,7 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
     }),
   ),
   kind: Schema.optionalKey(Schema.Literal("plan_approval")),
+  ompFormField: Schema.optionalKey(Schema.Literals(["card", "choice", "text", "input"])),
   multiSelect: Schema.optional(Schema.Boolean),
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),

@@ -82,6 +82,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, Path.Path> = {
         installation.environment,
         host.paths.baseDir,
         input.instanceId,
+        host.isBaseDirShared ?? Effect.succeed(true),
       );
       const config = prepared.settings;
       const environment = prepared.environment;

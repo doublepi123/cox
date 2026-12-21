@@ -20,11 +20,16 @@ export function OmoSubagentConsole({
   threadId,
   subagentId,
   inactive = false,
+  reportedUsage,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly subagentId: NodeId;
   readonly inactive?: boolean;
+  readonly reportedUsage?:
+    | Pick<OrchestrationV2OmoSubagentConsoleResult, "totalTokens" | "outputTokens">
+    | null
+    | undefined;
 }) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
@@ -186,8 +191,14 @@ export function OmoSubagentConsole({
       {busy && snapshot === null ? <p role="status">{t("Loading subagent details…")}</p> : null}
       {snapshot ? (
         <div className="space-y-1 text-muted-foreground">
-          <div>{t("Total tokens: {count}", { count: formatNumber(snapshot.totalTokens) })}</div>
-          <div>{t("Output tokens: {count}", { count: formatNumber(snapshot.outputTokens) })}</div>
+          {reportedUsage === undefined ||
+          (snapshot.totalTokens !== undefined && reportedUsage?.totalTokens === undefined) ? (
+            <div>{t("Total tokens: {count}", { count: formatNumber(snapshot.totalTokens) })}</div>
+          ) : null}
+          {reportedUsage === undefined ||
+          (snapshot.outputTokens !== undefined && reportedUsage?.outputTokens === undefined) ? (
+            <div>{t("Output tokens: {count}", { count: formatNumber(snapshot.outputTokens) })}</div>
+          ) : null}
           {transcript?.entries.length ? (
             <ol className="max-h-48 overflow-y-auto overscroll-contain rounded-md border border-border/60 p-2">
               {transcript.entries.map((entry) => (

@@ -1,13 +1,18 @@
 // @effect-diagnostics nodeBuiltinImport:off - Native fixture drives the omp CLI over raw RPC with a loopback model server.
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { it } from "vite-plus/test";
 import { OMP_EXTENSION_SOURCE, OMP_T3_MCP_EXTENSION_FILENAME } from "./extension.ts";
+import {
+  nativeOmpLauncher,
+  ompNativeEnvironment,
+  probeOmpVersion,
+  startOmpRpc,
+} from "./ompNativeTestkit.ts";
 
 const STUB_BRIDGE = `export default async function coxBridge(omp) {
   omp.registerTool({
@@ -22,12 +27,11 @@ const STUB_BRIDGE = `export default async function coxBridge(omp) {
 }
 `;
 
-it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
+it.skipIf(!nativeOmpLauncher)(
   "reaches optional Cox tools the way the bridge instructions describe",
   async () => {
-    const launcher = process.env.COX_OMP_NPM_TEST_LAUNCHER;
-    const bun = process.env.COX_OMP_BUN_PATH;
-    assert(launcher && bun, "Both native launcher and Bun must be configured");
+    const launcher = nativeOmpLauncher;
+    assert(launcher);
     const home = await mkdtemp(join(tmpdir(), "omp-native-extension-"));
     const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
     let steps: ReadonlyArray<{ name: string; args: object }> = [];
@@ -122,29 +126,8 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
           },
         }),
       );
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        TMPDIR: home,
-        PATH: `${dirname(bun)}${delimiter}${process.env.PATH ?? ""}`,
-        PI_CODING_AGENT_DIR: agent,
-        XDG_CONFIG_HOME: home,
-        XDG_DATA_HOME: home,
-        XDG_CACHE_HOME: join(home, "cache"),
-        CI: "1",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
-      };
-      const version = await new Promise<string>((resolve, reject) => {
-        const probe = spawn(launcher, ["--version"], { env: environment });
-        let output = "";
-        probe.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-        });
-        probe.on("error", reject);
-        probe.on("close", () => resolve(/\d+\.\d+\.\d+/.exec(output)?.[0] ?? ""));
-      });
-      assert(version.length > 0, "omp --version must print a version");
+      const environment = ompNativeEnvironment(home, agent);
+      const version = await probeOmpVersion(launcher, environment);
       const commands = compareSemverVersions(version, "19.1.0") >= 0;
       steps = commands
         ? [
@@ -161,7 +144,7 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
               },
             },
           ];
-      const child = spawn(
+      const running = startOmpRpc(
         launcher,
         [
           "--mode",
@@ -183,20 +166,13 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
           "--extension",
           join(extensions, OMP_T3_MCP_EXTENSION_FILENAME),
         ],
-        { cwd: workspace, env: environment, stdio: ["pipe", "pipe", "pipe"] },
+        { cwd: workspace, env: environment },
       );
       try {
-        await new Promise<void>((resolve, reject) => {
-          let output = "";
-          child.stdout.on("data", (chunk: Buffer) => {
-            output += chunk.toString();
-            if (output.includes('"type":"agent_end"')) resolve();
-          });
-          child.on("exit", (code) => reject(new Error(`omp exited with ${code}`)));
-          child.stdin.write(`${JSON.stringify({ type: "prompt", message: "QA_EXTENSION" })}\n`);
-        });
+        running.prompt("QA_EXTENSION");
+        await running.waitForAgentEnd(30_000);
       } finally {
-        child.kill();
+        await running.stop();
       }
       const system = JSON.stringify(
         requests[0]?.messages.find((message) => message.role === "system")?.content ?? "",

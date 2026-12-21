@@ -322,11 +322,11 @@ OMO and OMP install `latest` by default (`OMO_INSTALL_SPEC`, `OMP_INSTALL_SPEC`)
 
 ### 11.2 Oh My Pi
 
-- **Source.** `can1357/oh-my-pi`, npm `@oh-my-pi/pi-coding-agent` (bin `omp`, which npm maps to `dist/cli.js`; the CI job falls back to `dist/omp.js`), run on Bun from `@oven/bun-*`.
+- **Source.** `can1357/oh-my-pi`, npm `@oh-my-pi/pi-coding-agent` (bin `omp`, which npm maps to `dist/cli.js`), run on Bun from `@oven/bun-*`, or the corresponding standalone `omp-linux-musl-*` release asset.
 - **Cox uses.** Installation and launch (`packages/provider-omp/src/server/installation.ts`, `configuration.ts`), the RPC framing and session handling (`framing.ts`, `session.ts`, `runtime.ts`), commands, compaction, subagents, todos, usage and Cox's extension (`extension.ts`).
 - **Never take.** Nothing beyond AGENTS.md scope; the code is MIT, but Cox drives the CLI rather than embedding it, so port behavior into the provider, not OMP modules.
 - **Pins.** `OMP_MINIMUM_VERSION`, `OMP_INSTALL_SPEC` (`compatibility.ts`), `OMP_BUN_VERSION` (`configuration.ts`), and the `native-omp` matrix: the minimum, one tested newer version and the Bun package version. Move the tested version to the round's head when it passes.
-- **Checks.** `pnpm --filter @t3tools/provider-omp test`; the `native-omp` job for both matrix versions with `COX_OMP_NPM_TEST_LAUNCHER` and `COX_OMP_BUN_PATH` set as in CI.
+- **Checks.** `pnpm --filter @t3tools/provider-omp test`; the `native-omp` job for both matrix versions with `COX_OMP_NPM_TEST_LAUNCHER` and `COX_OMP_BUN_PATH` set as in CI, or only `COX_OMP_STANDALONE_TEST_LAUNCHER` for a checksum-verified musl release. Set `COX_OMP_NATIVE_EXPECTED_VERSION` in either case. Compare the [command inventory](upstream-audit-2026-12-21-omp/README.md) with `src/modes/rpc/wire/commands.ts` and check session versus global scope before exposing new controls.
 
 ### 11.3 Pi
 

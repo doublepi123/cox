@@ -29,6 +29,11 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "vite-plus/test";
 import { OmpAdapterDriver } from "./adapter.ts";
+import {
+  assertExpectedOmpVersion,
+  nativeOmpLauncher,
+  ompNativeEnvironment,
+} from "./ompNativeTestkit.ts";
 import { checkOmpProviderStatus } from "./status.ts";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { isSupportedOmpVersion } from "./compatibility.ts";
@@ -39,15 +44,15 @@ const ModelRequest = Schema.Struct({
 });
 const decodeModelRequest = Schema.decodeUnknownSync(ModelRequest);
 
-it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
+it.skipIf(!nativeOmpLauncher)(
   "completes native tools, permissions, history branches and atomic stop through the OMP adapter",
   async () => {
     const { createServer } = await import("node:http");
-    const launcher = process.env.COX_OMP_NPM_TEST_LAUNCHER;
-    const bun = process.env.COX_OMP_BUN_PATH;
-    assert(launcher && bun, "Both native launcher and Bun must be configured");
+    const launcher = nativeOmpLauncher;
+    assert(launcher);
     const requests: string[] = [];
     const issued = new Set<string>();
+    const path = await Effect.runPromise(Path.Path.pipe(Effect.provide(NodeServices.layer)));
     let workspace = "";
     const held = Promise.withResolvers<void>();
     const server = createServer((request, response) => {
@@ -94,9 +99,12 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
         const key = marker === "QA_TODO" && issued.has(marker) ? `${marker}_DONE` : marker;
         const tool =
           marker === "QA_READ"
-            ? { name: "read", args: { path: `${workspace}/fixture.txt` } }
+            ? { name: "read", args: { path: path.join(workspace, "fixture.txt") } }
             : marker === "QA_ALLOW" || marker === "QA_DENY"
-              ? { name: "write", args: { path: `${workspace}/${marker}.txt`, content: marker } }
+              ? {
+                  name: "write",
+                  args: { path: path.join(workspace, `${marker}.txt`), content: marker },
+                }
               : marker === "QA_TODO"
                 ? {
                     name: "todo",
@@ -156,7 +164,6 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
       await Effect.runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
           const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "omp-native-fixture-" });
           const agent = path.join(temporary, "agent");
           workspace = path.join(temporary, "workspace");
@@ -191,22 +198,7 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
               },
             }),
           );
-          const environment = {
-            HOME: temporary,
-            USERPROFILE: temporary,
-            TMPDIR: temporary,
-            PATH: `${path.dirname(bun)}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
-            PI_CONFIG_DIR: agent,
-            XDG_CONFIG_HOME: temporary,
-            XDG_DATA_HOME: temporary,
-            XDG_CACHE_HOME: path.join(temporary, "cache"),
-            BUN_INSTALL_CACHE_DIR: path.join(temporary, "bun-install"),
-            BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(temporary, "bun-cache"),
-            NODE_COMPILE_CACHE: path.join(temporary, "node-cache"),
-            CI: "1",
-            GIT_CONFIG_NOSYSTEM: "1",
-            GIT_CONFIG_GLOBAL: path.join(temporary, "gitconfig"),
-          };
+          const environment = ompNativeEnvironment(temporary, agent);
           const instanceId = ProviderInstanceId.make("omp-native");
           const config = {
             ...OmpAdapterDriver.defaultConfig(),
@@ -216,21 +208,23 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
             launchArgs:
               "--no-extensions --no-skills --no-rules --no-context-files --no-title --no-lsp --no-pty --no-judge --no-spotlight --no-prewalk --tools read,write,todo,task,ask",
           };
-          const probeEnvironment = { ...environment, PI_CODING_AGENT_DIR: agent };
-          const inventory = yield* checkOmpProviderStatus(config, probeEnvironment, workspace);
+          const inventory = yield* checkOmpProviderStatus(config, environment, workspace);
           assert(
             inventory?.installed &&
               inventory.models.some((model) => model.slug === "fixture/fixture"),
           );
           assert(typeof inventory.version === "string" && isSupportedOmpVersion(inventory.version));
-          for (const binaryPath of [path.join(temporary, "missing-omp"), bun]) {
+          assertExpectedOmpVersion(inventory.version);
+          // Both Bun and Alpine's Git report versions below OMP's supported minimum.
+          const wrongBinary = process.env.COX_OMP_BUN_PATH || "git";
+          for (const binaryPath of [path.join(temporary, "missing-omp"), wrongBinary]) {
             const unavailable = yield* checkOmpProviderStatus(
               { ...config, binaryPath },
-              probeEnvironment,
+              environment,
               workspace,
             );
             assert.equal(unavailable?.status, "error");
-            assert.equal(unavailable?.installed, binaryPath === bun);
+            assert.equal(unavailable?.installed, binaryPath === wrongBinary);
           }
           const adapter = yield* OmpAdapterDriver.create({
             instanceId,
@@ -240,7 +234,22 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
             config,
           }).pipe(Effect.provideService(HostProcess.Environment, environment));
           const threadId = ThreadId.make("omp-native-thread");
-          const modelSelection = { instanceId, model: "fixture/fixture" };
+          const modern = compareSemverVersions(inventory.version, "19.8.6") >= 0;
+          const modelSelection = {
+            instanceId,
+            model: "fixture/fixture",
+            options: [
+              { id: "ompSessionCompaction", value: "off" },
+              ...(modern ? [{ id: "ompSessionLongContext", value: "on" }] : []),
+            ],
+          };
+          const capabilities = yield* adapter.getCapabilities();
+          const transition = yield* adapter.planSelectionTransition({
+            current: { instanceId, model: modelSelection.model },
+            target: modelSelection,
+            sessionCapabilities: capabilities,
+          });
+          assert.equal(transition.type, "restart_session");
           const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
             runtimeMode: "approval-required",
             interactionMode: "default",
@@ -345,6 +354,18 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
             });
           yield* start("QA_READ");
           yield* settle();
+          if (modern) {
+            assert(
+              runtime.providerSession.extensionStatuses?.some(
+                (entry) => entry.key === "omp-native:long-context",
+              ),
+            );
+            assert(
+              !(yield* fs.readFileString(path.join(agent, "config.yml"))).includes(
+                "extendedContext",
+              ),
+            );
+          }
           assert(
             requests.some((body) => body.includes("NATIVE_READ_CONTENT")),
             "Native read result reached model",

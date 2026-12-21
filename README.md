@@ -273,7 +273,66 @@ Cox uses Oh My Pi's native RPC interface for streaming, tools, approvals and ses
 continuation. Installing or refreshing the provider only checks runtime and model metadata;
 it does not start an agent turn.
 
+#### Choose models and defaults
+
+- For a bound instance, open **Oh My Pi behavior → Configure with OMP recommendations**.
+  Preview the picks against your available models, edit them, then choose **Apply Oh My Pi
+  settings**. Automatic matching fills unset `smol`, `slow` and `judge` roles. You can turn
+  it off. Explicit choices take precedence over automatic picks; a project's `.omp/config.yml`
+  can override the automatic defaults. Auxiliary models can incur their own charges.
+- Choose the **Advisor** role before enabling reviews. Use role fallbacks for retries,
+  presets for reusable assignments, and the task settings for per-agent overrides,
+  concurrency, nesting and worktree isolation. Unset behavior settings inherit OMP's config.
+  Cox-managed behavior overrides apply only to OMP launched by Cox.
+- To sign in with OMP itself, use its terminal login flow with the same agent directory.
+  An installed binary does not imply a working model. If discovery cannot list your models,
+  check the agent directory, credentials, model binding and launch arguments, then refresh.
+
+#### Work in a thread
+
+Use the model picker's options to choose **Inherit**, **On** or **Off** for **Advisor**,
+**Long context** and **Automatic compaction**. These choices apply to this conversation,
+not future chats. Cox shows only options it can check on your OMP version. Use 19.8.6 for
+all three, native Plan mode, local handoff and `/btw` injection.
+
+- **Orchestrate** and **Workflowz** above the message box toggle independently for the next
+  message. A check mark means selected. Click again to cancel. The keywords go only to OMP
+  when you send; neither the draft nor the Cox message text changes. OMP requires magic
+  keywords to be enabled, with `task` available for
+  Orchestrate and both `task` and `eval` available for Workflowz. These are OMP prompts, not
+  Cox Workflow runs.
+- Advisor reviews turns using an additional model. Long context allows larger windows where
+  supported and can change pricing. Both can cost more. The status above the composer shows
+  what is active; an enabled advisor without a model cannot review.
+- The next send applies the choice. Changing long context or automatic compaction, or returning
+  Advisor to **Inherit**, reopens the same conversation in a new OMP process. Let background
+  work finish first. The picker does not change your global config. Typing OMP's own
+  `/extended-context` command **does** change its global setting. If OMP cannot confirm a
+  requested setting, Cox stops before sending the prompt; select **Inherit** or reopen the thread.
+- **Fast mode** depends on the active model. **Plan** asks OMP to propose a plan. Approve to
+  implement it, or enter feedback to refine it. `/compact` takes optional instructions.
+- Open a native subagent's details for its reported model, thinking strength, token and cost
+  breakdown, progress, tools, and outcome. Open its console to page through the transcript,
+  send guidance or stop just that child. Missing counters are not estimates.
+- Use `/btw` to ask a side question while work continues. Review the answer before sending
+  anything back to the main task. `/side` is a separate Cox conversation. The thread menu's
+  local handoff saves a brief without a model call; model-generated handoff uses a model and
+  requires an idle turn.
+- In an Ask form, review the prefilled answers before submitting. Leave a yes/no card blank
+  to skip it; select the same verdict again to clear it. OMP's form RPC cannot receive
+  per-card or option notes or inline answer images. Attachments in ordinary text answers
+  are sent as paths on the server, not image content.
+
+Cox cleans up unused, verified configuration snapshots older than seven days when it next
+prepares the instance, including after a reset. It skips active snapshots and shared data
+directories. See the [OMP 19.8.6 RPC inventory](docs/upstream-audit-2026-12-21-omp/README.md)
+for the distinction between native commands, Cox equivalents and unsupported features.
+
 ### OMO Native
+
+**Start a parallel workflow** selects OMO's `mass ulw` mode for the next message. Click again
+before sending to cancel. The shortcut stays out of the draft and Cox chat history. Like the
+Oh My Pi workflow buttons, it does not apply to slash commands.
 
 OMO Native is an independent, disabled-by-default provider. Enable it in **Settings →
 Providers** and use **Install** to install `omo-ai` 5.1.108 or newer into Cox's

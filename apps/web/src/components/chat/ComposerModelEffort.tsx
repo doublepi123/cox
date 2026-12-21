@@ -8,6 +8,7 @@ import {
   serviceTierSpeed,
 } from "@t3tools/client-runtime/model-traits";
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
+import { isOmpSessionOption } from "@t3tools/shared/model";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
@@ -274,11 +275,25 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   next.scrollIntoView({ block: "nearest" });
 }
 
+function SessionOptionsNote() {
+  const { t } = useTranslation();
+  return (
+    <p className="px-2 py-1.5 text-pretty text-muted-foreground text-xs">
+      {t(
+        "Session only. Advisor and long context may cost more. Changing long context or automatic compaction reopens this conversation in Oh My Pi.",
+      )}
+    </p>
+  );
+}
+
 function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" | "sheet" }) {
   const { t } = useTranslation();
   const traits = useTraitsSelection(props.traits);
   const sheet = props.layout === "sheet";
   const { effort, others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  const hasSessionOptions =
+    props.traits.provider === "omp" &&
+    others.some(({ descriptor }) => isOmpSessionOption(descriptor.id));
   if (traits.modelIsUnavailable) {
     return (
       <>
@@ -351,6 +366,7 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
       <>
         {effort ? renderSegments(effort) : null}
         {others.map(renderSegments)}
+        {hasSessionOptions ? <SessionOptionsNote /> : null}
       </>
     );
   }
@@ -424,6 +440,7 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
     <>
       {effort ? renderControl(effort) : null}
       {others.map((control, index) => renderControl(control, !effort && index === 0))}
+      {hasSessionOptions ? <SessionOptionsNote /> : null}
     </>
   );
 }
@@ -561,7 +578,12 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
   const picker = use(DockedPickerContext);
   if (picker.layout === "sheet") {
     return (
-      <div className="flex flex-col gap-3 px-4 pt-3 pb-1">
+      <div
+        className={cn(
+          "flex flex-col gap-3 px-4 pt-3 pb-1",
+          props.traits?.provider === "omp" && "max-h-[36dvh] overflow-y-auto overscroll-contain",
+        )}
+      >
         {props.traits ? <EffortLevels traits={props.traits} layout="sheet" /> : <NoEffortRow />}
       </div>
     );

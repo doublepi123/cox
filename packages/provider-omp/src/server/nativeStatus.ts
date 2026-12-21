@@ -57,8 +57,20 @@ export const readOmpNativeStatus = Effect.fn("OmpNativeStatus.read")(function* (
   if (state.extendedContextEnabled === true) {
     statuses.push({ key: `${OMP_NATIVE_STATUS_PREFIX}long-context`, text: "Long context" });
   }
+  if (state.slowModeEnabled === true) {
+    statuses.push({ key: `${OMP_NATIVE_STATUS_PREFIX}slow`, text: "Slow mode active" });
+  }
+  if (state.computerActive === true) {
+    statuses.push({ key: `${OMP_NATIVE_STATUS_PREFIX}computer`, text: "Computer use active" });
+  }
+  if (state.dictationAvailable === true) {
+    statuses.push({ key: `${OMP_NATIVE_STATUS_PREFIX}dictation`, text: "Dictation available" });
+  }
   const advisors = state.advisors;
   if (state.advisorEnabled === true && Array.isArray(advisors)) {
+    if (advisors.length === 0) {
+      statuses.push({ key: `${OMP_NATIVE_STATUS_PREFIX}advisor-empty`, text: "Advisor: no model" });
+    }
     for (const value of advisors.slice(0, MAX_ADVISORS)) {
       const advisor = record(value);
       const model = advisorModel(advisor);

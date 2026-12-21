@@ -43,6 +43,7 @@ import { configuredOmpLaunchArgs, ompEnvironment, OMP_VERSION } from "./configur
 import { supportsOmpPlanMode } from "./compatibility.ts";
 import { buildOmpLaunch } from "./extension.ts";
 import { makeOmpRpcConnection } from "./runtime.ts";
+import { ompSessionDescriptors } from "./sessionOptions.ts";
 
 const OMP_PRESENTATION = {
   displayName: "Oh My Pi",
@@ -102,16 +103,23 @@ function ompFastModeDescriptor(state: unknown): ProviderOptionDescriptor | undef
   });
 }
 
-function withOmpFastMode(
+function ompControls(state: unknown): ReadonlyArray<ProviderOptionDescriptor> {
+  const fast = ompFastModeDescriptor(state);
+  const session = ompSessionDescriptors(state);
+  return fast ? [fast, ...session] : session;
+}
+
+function withOmpControls(
   capabilities: ModelCapabilities,
-  descriptor: ProviderOptionDescriptor | undefined,
+  controls: ReadonlyArray<ProviderOptionDescriptor>,
 ): ModelCapabilities {
-  if (descriptor === undefined) return capabilities;
+  if (controls.length === 0) return capabilities;
   const existing = capabilities.optionDescriptors ?? [];
-  if (existing.some((candidate) => candidate.id === descriptor.id)) return capabilities;
+  const additional = controls.filter((option) => !existing.some((entry) => entry.id === option.id));
+  if (additional.length === 0) return capabilities;
   return createModelCapabilities({
     ...capabilities,
-    optionDescriptors: [...existing, descriptor],
+    optionDescriptors: [...existing, ...additional],
   });
 }
 
@@ -122,11 +130,20 @@ function ompModelsFromSettings(
     ServerProviderModel["capabilities"]
   > = OMP_DEFAULT_MODEL.capabilities ?? EMPTY_PI_MODEL_CAPABILITIES,
 ): ReadonlyArray<ServerProviderModel> {
-  return providerModelsFromSettings(
+  const models = providerModelsFromSettings(
     [{ ...OMP_DEFAULT_MODEL, capabilities: defaultModelCapabilities }, ...discovered],
     customModels ?? [],
-    EMPTY_PI_MODEL_CAPABILITIES,
+    defaultModelCapabilities,
   );
+  const controls = defaultModelCapabilities.optionDescriptors;
+  if (!customModels?.length || !controls?.length) return models;
+  return models.map((model) => {
+    const capabilities = withOmpControls(
+      model.capabilities ?? EMPTY_PI_MODEL_CAPABILITIES,
+      controls,
+    );
+    return capabilities === model.capabilities ? model : { ...model, capabilities };
+  });
 }
 
 export function parseOmpDiscoveredModels(
@@ -143,7 +160,7 @@ export function parseOmpDiscoveredModels(
   const activeModel = recordField(state, "model");
   const activeProvider = recordString(activeModel, "provider");
   const activeModelId = recordString(activeModel, "id");
-  const fastMode = ompFastModeDescriptor(state);
+  const controls = ompControls(state);
   const seen = new Set<string>();
   const parsed: Array<ServerProviderModel> = [];
   for (const model of models) {
@@ -172,14 +189,14 @@ export function parseOmpDiscoveredModels(
       name: recordString(model, "name") ?? slug,
       subProvider: provider,
       isCustom: false,
-      capabilities: withOmpFastMode(
+      capabilities: withOmpControls(
         piModelCapabilities(
           liveLevelMap === undefined
             ? model
             : { ...model, reasoning: true, thinkingLevelMap: liveLevelMap },
           isActive ? recordString(state, "thinkingLevel") : undefined,
         ),
-        fastMode,
+        controls,
       ),
     });
   }
@@ -252,10 +269,7 @@ const discoverOmpViaRpc = Effect.fn("OmpProviderStatus.discoverOmpViaRpc")(funct
   const activeModelId = recordString(activeModel, "id");
   return {
     models: discoveredModels,
-    defaultModelCapabilities: withOmpFastMode(
-      EMPTY_PI_MODEL_CAPABILITIES,
-      ompFastModeDescriptor(stateData),
-    ),
+    defaultModelCapabilities: withOmpControls(EMPTY_PI_MODEL_CAPABILITIES, ompControls(stateData)),
     slashCommands: withOmpBuiltinSlashCommands(slashCommands),
     skills,
     authenticated: discoveredModels.length > 0,

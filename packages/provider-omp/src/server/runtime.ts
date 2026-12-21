@@ -21,6 +21,7 @@ import {
   readOmpSubagentMessagePage,
   readOmpSubagents,
 } from "./subagents.ts";
+import { OmpSubagentMessages } from "./subagentExecution.ts";
 import { OmpTodoUpdates } from "./todo.ts";
 import { ompForkBeforeEntry } from "./session.ts";
 
@@ -119,7 +120,9 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
       if (action === "inspect") return readonly;
       return yield* denied("Invalid Oh My Pi subagent list response.");
     }
-    const agent = roster.find((candidate) => candidate.id === taskId);
+    const agent =
+      roster.find((candidate) => candidate.id === taskId) ??
+      (action === "inspect" ? agents.retainedTerminal(taskId) : undefined);
     if (agent === undefined) {
       if (action === "inspect") return readonly;
       return yield* denied("The Oh My Pi subagent is no longer listed by this session.");
@@ -130,6 +133,7 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
         | NonNullable<OrchestrationV2OmoSubagentConsoleResult["transcript"]>
         | undefined;
       let transcriptNextByte: number | undefined;
+      let messages = new OmpSubagentMessages();
       if (typeof agent.sessionFile === "string" && agent.sessionFile.length > 0) {
         const entries: NonNullable<typeof transcript>["entries"][number][] = [];
         let characters = 0;
@@ -146,12 +150,13 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
               timeoutMs,
             ),
           );
-          if (page === undefined)
+          if (page === undefined || page.sessionFile !== agent.sessionFile)
             return yield* denied("Invalid Oh My Pi subagent transcript response.");
           if (page.fromByte !== cursor) {
             if (!page.reset) break;
             entries.length = 0;
             characters = 0;
+            messages = new OmpSubagentMessages();
             cursor = page.fromByte;
           }
           const pageEntries: Array<{
@@ -168,6 +173,7 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
               typeof item.toolName === "string" ? item.toolName.slice(0, 256) : undefined;
             if (item.role === "toolResult" && !toolName?.trim()) continue;
             const text = ompSubagentMessageText(item);
+            if (!transcriptFromByte && item.role === "assistant") messages.addUsage(item.usage);
             const entryCharacters = text.length + (toolName?.length ?? 0);
             pageCharacters += entryCharacters;
             pageEntries.push({
@@ -205,9 +211,12 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
         }
         transcript = { entries, truncated };
       }
+      const usage = !transcriptFromByte && !transcript?.truncated ? messages.usage : undefined;
       return {
         canSend: active,
         canStop: active,
+        ...(usage?.totalTokens === undefined ? {} : { totalTokens: usage.totalTokens }),
+        ...(usage?.outputTokens === undefined ? {} : { outputTokens: usage.outputTokens }),
         ...(transcript === undefined ? {} : { transcript }),
         ...(transcriptNextByte === undefined ? {} : { transcriptNextByte }),
       };
@@ -483,11 +492,12 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
           continue;
         case "subagent_lifecycle":
         case "subagent_progress":
-        case "subagent_event":
-          agents.observe(event, yield* Clock.currentTimeMillis);
-          if (typeof todos.nativeThreadId === "string")
-            yield* Queue.offer(events, agents.snapshot(todos.nativeThreadId));
+        case "subagent_event": {
+          const changed = agents.observe(event, yield* Clock.currentTimeMillis);
+          if (changed !== undefined && typeof todos.nativeThreadId === "string")
+            yield* Queue.offer(events, agents.snapshot(todos.nativeThreadId, changed));
           continue;
+        }
         case "extension_ui_request":
           yield* Queue.offer(events, prompts.uiRequest(event));
           continue;

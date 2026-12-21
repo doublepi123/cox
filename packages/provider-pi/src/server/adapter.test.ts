@@ -2447,21 +2447,38 @@ describe("PiAdapterV2", () => {
         );
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
-  it.effect("preserves OMP native timestamps through the shared subagent consumer", () =>
+  it.effect("preserves OMP execution details and timestamps through completion", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
       const agents = new OmpSubagents();
-      for (const [status, milliseconds] of [
-        ["started", 1000],
-        ["completed", 2000],
-      ] as const)
-        agents.observe(
-          {
-            type: "subagent_lifecycle",
-            payload: { id: "native-time", agent: "worker", status, sessionFile: "/child-time" },
+      const child = { id: "native-time", agent: "worker", sessionFile: "/child-time" };
+      agents.observe(
+        { type: "subagent_lifecycle", payload: { ...child, status: "started" } },
+        1000,
+      );
+      agents.observe(
+        {
+          type: "subagent_progress",
+          payload: {
+            ...child,
+            progress: {
+              id: child.id,
+              status: "running",
+              resolvedModelIdentity: "provider/worker-model",
+              resolvedThinkingLevel: "high",
+              stage: "Checking files",
+              recentTools: [{ tool: "read", intent: "Inspect sources" }],
+              tokens: 120,
+              recentOutput: ["Checked the sources."],
+            },
           },
-          milliseconds,
-        );
+        },
+        1500,
+      );
+      agents.observe(
+        { type: "subagent_lifecycle", payload: { ...child, status: "completed" } },
+        2000,
+      );
       fake.setNativeSubagents(agents.snapshot(FAKE_SESSION_FILE));
       const { runtime, takeEvent } = yield* openRuntime(
         fake,
@@ -2493,6 +2510,16 @@ describe("PiAdapterV2", () => {
       assert.equal(DateTime.toEpochMillis(event.subagent.updatedAt), 2000);
       assert.equal(DateTime.toEpochMillis(event.subagent.completedAt), 2000);
       assert.equal(event.subagent.status, "completed");
+      assert.equal(event.subagent.model, "provider/worker-model");
+      assert.deepEqual(event.subagent.modelSelection?.options, [{ id: "thinking", value: "high" }]);
+      assert.equal(event.subagent.execution?.thinkingLevel, "high");
+      assert.equal(event.subagent.execution?.usage?.workTokens, 120);
+      assert.equal(
+        event.subagent.execution?.recentActivity?.[0]?.summary,
+        "read · Inspect sources",
+      );
+      assert.equal(event.subagent.progress, "Checking files");
+      assert.equal(event.subagent.result, "Checked the sources.");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -8238,6 +8265,7 @@ describe("PiAdapterV2", () => {
             allowCustomAnswer: false,
             initialSelections: ["B"],
             required: false,
+            ompFormField: "card",
             options: [{ label: "A" }, { label: "B" }],
           },
           {
@@ -8247,6 +8275,7 @@ describe("PiAdapterV2", () => {
             multiSelect: false,
             allowCustomAnswer: true,
             initialAnswer: "keep",
+            ompFormField: "text",
             options: [],
           },
           {
@@ -8256,6 +8285,7 @@ describe("PiAdapterV2", () => {
             multiSelect: true,
             allowCustomAnswer: true,
             initialSelections: ["A"],
+            ompFormField: "choice",
             options: [{ label: "A" }, { label: "B" }],
           },
         ],
@@ -8267,6 +8297,10 @@ describe("PiAdapterV2", () => {
       if (event.type !== "turn_item.updated" || event.turnItem.type !== "user_input_request")
         return assert.fail("expected question input");
       const questions = decodeUserInputQuestions(event.turnItem.questions);
+      assert.deepEqual(
+        questions.map((question) => question.ompFormField),
+        ["card", "text", "choice"],
+      );
       assert.deepEqual(
         questions.map((question) => ({
           id: question.id,
@@ -8317,6 +8351,49 @@ describe("PiAdapterV2", () => {
           multi: { selected: ["A"], text: "custom" },
         },
       });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("distinguishes OMP form expiry from cancelling an ordinary question", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      for (const id of ["form", "ordinary"]) {
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "question",
+          id,
+          timeout: 1_000,
+          questions: [
+            {
+              id: "notes",
+              header: "Notes",
+              question: "Notes?",
+              ...(id === "form" ? { ompFormField: "text", initialAnswer: "Keep" } : {}),
+            },
+          ],
+        });
+        yield* takeEvent(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "user_input_request" &&
+            event.turnItem.status === "waiting",
+        );
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.deepEqual(yield* fake.takeRequest("extension_ui_response"), {
+          type: "extension_ui_response",
+          id,
+          cancelled: true,
+          ...(id === "form" ? { timedOut: true } : {}),
+        });
+      }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

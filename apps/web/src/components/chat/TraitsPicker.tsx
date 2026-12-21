@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
@@ -22,6 +22,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
+  isOmpSessionOption,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { memo } from "react";
@@ -126,7 +127,7 @@ function getSelectedTraits(
   const modelIsUnavailable =
     (provider === "opencode" || provider === "codex") &&
     resolveSelectableModel(provider, model, models) === null;
-  const descriptors = modelIsUnavailable
+  const rawDescriptors = modelIsUnavailable
     ? buildUnavailableModelOptionDescriptors(
         planModeEnabled
           ? modelOptions
@@ -136,6 +137,21 @@ function getSelectedTraits(
         caps,
         selections: modelOptions,
       });
+  const descriptors =
+    provider === "omp"
+      ? rawDescriptors.map((descriptor) =>
+          descriptor.type === "select" && isOmpSessionOption(descriptor.id)
+            ? {
+                ...descriptor,
+                label: translateCurrent(descriptor.label),
+                options: descriptor.options.map((option) => ({
+                  ...option,
+                  label: translateCurrent(option.label),
+                })),
+              }
+            : descriptor,
+        )
+      : rawDescriptors;
   const selectDescriptors = descriptors.filter(
     (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
       descriptor.type === "select",
@@ -507,7 +523,7 @@ export const TraitsPicker = memo(function TraitsPicker({
   if (!traits.hasAnyControls) {
     return null;
   }
-  const { label: triggerLabel } = buildTraitsTriggerDisplay({
+  const { label } = buildTraitsTriggerDisplay({
     provider: props.provider,
     descriptors: traits.descriptors,
     primarySelectDescriptorId: traits.primarySelectDescriptor?.id ?? null,
@@ -518,6 +534,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         : null,
     reportedModelSelection: props.reportedModelSelection,
   });
+  const triggerLabel = label || translateCurrent("Session options");
   const isCodexStyle = props.provider === "codex";
 
   return (

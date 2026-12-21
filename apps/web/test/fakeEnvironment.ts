@@ -250,6 +250,7 @@ function run(threadId: ThreadId, id: RunId, ordinal: number, userMessageId: stri
 }
 
 export interface FakeThread {
+  readonly modelSelection?: OrchestrationV2ThreadShell["modelSelection"];
   readonly woke?: true;
   /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
   readonly deleted?: true;
@@ -461,8 +462,8 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     id: thread.id,
     projectId: PROJECT_ID,
     title: thread.title,
-    providerInstanceId: CODEX,
-    modelSelection: MODEL,
+    providerInstanceId: thread.modelSelection?.instanceId ?? CODEX,
+    modelSelection: thread.modelSelection ?? MODEL,
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",

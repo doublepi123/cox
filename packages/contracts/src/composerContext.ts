@@ -296,10 +296,19 @@ export const GuestMessageAttribution = Schema.Struct({
 });
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
+export const ComposerWorkflow = Schema.Literals([
+  "omo-parallel",
+  "omp-orchestrate",
+  "omp-workflowz",
+  "omp-both",
+]);
+export type ComposerWorkflow = typeof ComposerWorkflow.Type;
+
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
+  nativeWorkflow: Schema.optional(ComposerWorkflow),
   records: Schema.Array(Schema.Unknown)
     .check(
       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),

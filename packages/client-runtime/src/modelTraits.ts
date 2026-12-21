@@ -9,6 +9,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   isClaudeUltrathinkPrompt,
+  isOmpSessionOption,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
@@ -138,6 +139,13 @@ export function buildTraitsTriggerDisplay(input: {
   let ultracode = false;
   const labels: Array<string> = [];
   for (const descriptor of input.descriptors) {
+    if (input.provider === "omp" && isOmpSessionOption(descriptor.id)) {
+      const value = getProviderOptionCurrentValue(descriptor);
+      if (value === "on" || value === "off") {
+        labels.push(`${descriptor.label} ${getProviderOptionCurrentLabel(descriptor)}`);
+      }
+      continue;
+    }
     if (descriptor.id === "ultracode" && descriptor.type === "boolean") {
       ultracode = descriptor.currentValue === true;
       if (ultracode) labels.push(descriptor.label);

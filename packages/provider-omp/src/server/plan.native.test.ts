@@ -2,11 +2,17 @@
 import { strict as assert } from "node:assert";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { it } from "vite-plus/test";
 import { supportsOmpPlanMode } from "./compatibility.ts";
 import { buildOmpLaunch } from "./extension.ts";
-import { probeOmpVersion, startOmpRpc, type OmpRpcProcess } from "./ompNativeTestkit.ts";
+import {
+  nativeOmpLauncher,
+  ompNativeEnvironment,
+  probeOmpVersion,
+  startOmpRpc,
+  type OmpRpcProcess,
+} from "./ompNativeTestkit.ts";
 
 let nextRequestId = 0;
 
@@ -72,12 +78,11 @@ async function rpcRequest(
   });
 }
 
-it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
+it.skipIf(!nativeOmpLauncher)(
   "enables and disables native plan mode through RPC",
-  async () => {
-    const launcher = process.env.COX_OMP_NPM_TEST_LAUNCHER;
-    const bun = process.env.COX_OMP_BUN_PATH;
-    assert(launcher && bun, "Both native launcher and Bun must be configured");
+  async (context) => {
+    const launcher = nativeOmpLauncher;
+    assert(launcher);
     const home = await mkdtemp(join(tmpdir(), "omp-native-plan-"));
     let running: OmpRpcProcess | undefined;
     try {
@@ -114,20 +119,9 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
           },
         }),
       );
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        TMPDIR: home,
-        PATH: `${dirname(bun)}${delimiter}${process.env.PATH ?? ""}`,
-        PI_CODING_AGENT_DIR: agent,
-        XDG_CONFIG_HOME: home,
-        XDG_DATA_HOME: home,
-        XDG_CACHE_HOME: join(home, "cache"),
-        CI: "1",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
-      };
-      if (!supportsOmpPlanMode(await probeOmpVersion(launcher, environment))) return;
+      const environment = ompNativeEnvironment(home, agent);
+      const version = await probeOmpVersion(launcher, environment);
+      if (!supportsOmpPlanMode(version)) context.skip(`omp ${version} has no native plan mode`);
       const launch = buildOmpLaunch({
         launchArgs: [
           "--no-skills",
@@ -158,6 +152,15 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
       assert.equal(disabled.agentInvoked, false);
       const afterOff = await rpcRequest(running.child, { type: "get_state" });
       assert.equal(afterOff.planModeEnabled, false);
+      for (const enabled of [true, false]) {
+        const result = await rpcRequest(running.child, {
+          type: "prompt",
+          message: enabled ? "/advisor on" : "/advisor off",
+        });
+        assert.equal(result.agentInvoked, false);
+        const state = await rpcRequest(running.child, { type: "get_state" });
+        assert.equal(state.advisorEnabled, enabled);
+      }
     } finally {
       await running?.stop();
       await rm(home, { recursive: true, force: true });

@@ -808,6 +808,32 @@ describe("composerDraftStore context persistence", () => {
 
   beforeEach(resetComposerDraftStore);
 
+  it("scopes workflow choices to one draft, persists them independently of text and clears them on send", () => {
+    const store = useComposerDraftStore.getState();
+    const other = scopeThreadRef(threadRef.environmentId, ThreadId.make("another-draft"));
+    store.setNativeWorkflow(threadRef, "omp-both");
+    store.setPrompt(other, "Keep my draft");
+    store.setNativeWorkflow(other, "omo-parallel");
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    const restored = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(JSON.stringify(persisted)),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(restored.draftsByThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
+      prompt: "",
+      nativeWorkflow: "omp-both",
+    });
+    expect(restored.draftsByThreadKey[scopedThreadKey(other)]).toMatchObject({
+      prompt: "Keep my draft",
+      nativeWorkflow: "omo-parallel",
+    });
+    store.clearComposerContent(threadRef);
+    expect(store.getComposerDraft(threadRef)?.nativeWorkflow).toBeUndefined();
+    expect(store.getComposerDraft(other)?.nativeWorkflow).toBe("omo-parallel");
+    store.setNativeWorkflow(other, undefined);
+    expect(store.getComposerDraft(other)?.prompt).toBe("Keep my draft");
+  });
+
   it("preserves snapshots and inline positions through repeated persistence and hydration", () => {
     const terminal = {
       ...makeTerminalContext({ id: "checkout-console" }),
@@ -2327,6 +2353,35 @@ describe("composerDraftStore modelSelection", () => {
       expect(persisted.stickyModelSelectionByProvider?.[instanceId]).toEqual(selection);
     },
   );
+
+  it("keeps Oh My Pi session overrides out of new drafts while remembering effort", () => {
+    const store = useComposerDraftStore.getState();
+    const instanceId = ProviderInstanceId.make("omp-work");
+    const effort = { id: "thinking", value: "high" };
+    const options = [
+      effort,
+      { id: "ompSessionAdvisor", value: "on" },
+      { id: "ompSessionLongContext", value: "on" },
+      { id: "ompSessionCompaction", value: "off" },
+    ];
+    store.setProviderModelOptions(threadRef, ProviderDriverKind.make("omp"), options, {
+      instanceId,
+      model: "fixture/model",
+      persistSticky: true,
+    });
+    expect(
+      draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[instanceId]?.options,
+    ).toEqual(options);
+    expect(
+      useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[
+        "fixture/model"
+      ],
+    ).toEqual([effort]);
+    store.setStickyModelSelection(createModelSelection(instanceId, "fixture/model", options));
+    expect(
+      useComposerDraftStore.getState().stickyModelSelectionByProvider[instanceId]?.options,
+    ).toEqual([effort]);
+  });
 
   it("stores provider option changes on a selected custom instance", () => {
     const store = useComposerDraftStore.getState();

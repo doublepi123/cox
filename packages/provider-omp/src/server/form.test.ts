@@ -32,6 +32,8 @@ describe("OMP ask forms", () => {
         multiSelect: false,
         allowCustomAnswer: true,
         initialSelections: ["SQLite: one file, no new service"],
+        ompFormField: "choice",
+        required: false,
       },
       {
         id: "ttl_days",
@@ -41,6 +43,7 @@ describe("OMP ask forms", () => {
         multiSelect: false,
         allowCustomAnswer: true,
         initialAnswer: "30",
+        ompFormField: "input",
       },
     ]);
   });
@@ -133,13 +136,14 @@ describe("OMP ask forms", () => {
         id: "n_plus_one",
         header: "Question",
         question:
-          "Which findings should I fix?\n\n```\nflowchart LR\n  orders --> q1\n```\n\nN+1 queries in /orders",
+          "Which findings should I fix?\n\n```mermaid\nflowchart LR\n  orders --> q1\n```\n\nN+1 queries in /orders",
         options: [
           { label: "Fix", description: "Fix" },
           { label: "Ignore", description: "Ignore" },
         ],
         multiSelect: false,
         allowCustomAnswer: false,
+        ompFormField: "card",
         required: false,
       },
       {
@@ -152,6 +156,7 @@ describe("OMP ask forms", () => {
         ],
         multiSelect: false,
         allowCustomAnswer: false,
+        ompFormField: "card",
         required: false,
       },
     ]);
@@ -187,13 +192,65 @@ this</textarea></label>
     expect(form.questions[0]?.question).toContain("Local only");
     expect(form.questions[0]?.question).not.toContain("shots/local.png");
     expect(form.questions[0]).toMatchObject({ allowCustomAnswer: true });
-    expect(form.questions[0]).not.toHaveProperty("initialAnswer");
+    expect(form.questions[0]).toMatchObject({ initialAnswer: "", ompFormField: "text" });
     const dateForm = parseOmpForm(
       `<form><label>Due <input type="date" name="due" min="2026-01-01" max="2026-12-31"></label></form>`,
     );
     expect(dateForm.questions[0]?.question).toBe(
       "Due\n\nHint: date, min 2026-01-01, max 2026-12-31",
     );
+  });
+
+  it("seeds only the first enabled single-select default and allows unanswered controls", () => {
+    const form = parseOmpForm(`<form>
+      <select name="region"><option disabled>Pick one</option><option>EU</option><option>US</option></select>
+      <select name="empty"><option disabled selected>Unavailable</option></select>
+      <input name="store" type="radio" title="Local" value="a" checked>
+      <p>Remote needs a connection.</p>
+      <input name="store" type="radio" title="Remote" value="b" checked required>
+      <textarea name="release_notes">\r\n</textarea>
+    </form>`);
+    expect(form.questions).toMatchObject([
+      { initialSelections: ["EU"] },
+      { options: [], required: false },
+      {
+        initialSelections: ["Local"],
+        required: false,
+        question: "Remote needs a connection.\n\nHint: required",
+      },
+      { header: "release notes", initialAnswer: "", question: "release notes" },
+    ]);
+    expect(
+      ompFormData(form, { region: { selected: ["EU"] }, release_notes: { text: "  drafted\n" } }),
+    ).toEqual({
+      region: "EU",
+      release_notes: "  drafted\n",
+    });
+  });
+
+  it("preserves reserved and prototype-like field names without merging answers", () => {
+    const form = parseOmpForm(`<form>
+      <input name=" hidden "><input name="cox-omp-field-0"><input name="__proto__">
+    </form>`);
+    const data = ompFormData(
+      form,
+      Object.fromEntries(form.questions.map(({ id }, index) => [id, { text: String(index) }])),
+    );
+    expect(Object.entries(data)).toEqual([
+      [" hidden ", "0"],
+      ["cox-omp-field-0", "1"],
+      ["__proto__", "2"],
+    ]);
+  });
+
+  it("does not repeat checked values when Other or another checkbox has the same value", () => {
+    const form = parseOmpForm(`<form>
+      <label><input type="checkbox" name="tools" value="lint">Lint</label>
+      <label><input type="checkbox" name="tools" value="lint">Check style</label>
+    </form>`);
+    expect(
+      ompFormData(form, { tools: { selected: ["Lint", "Check style"], text: "lint" } }),
+    ).toEqual({ tools: ["lint"] });
   });
 
   it("asks a form without controls as one submit question", () => {
@@ -264,6 +321,50 @@ this</textarea></label>
         blank: { selected: ["Empty value"] },
       }),
     ).toEqual({ " spaced ": "y", blank: "  " });
+  });
+
+  it("keeps attachment paths in named text values and leaves verdicts strictly boolean", () => {
+    const frames = new OmpPromptFrames();
+    frames.uiRequest({
+      id: "text",
+      method: "form",
+      html: '<form><textarea name="notes"></textarea></form>',
+    });
+    const text = 'See this\n\nAttached image "shot.png": "/attachments/shot.png"';
+    expect(
+      frames.uiResponse({
+        type: "extension_ui_response",
+        id: "text",
+        answers: { notes: { text } },
+      }),
+    ).toEqual({ type: "extension_ui_response", id: "text", data: { notes: text } });
+    frames.uiRequest({
+      id: "deck",
+      method: "form",
+      html: '<form><booldeck><card name="fix">Apply?</card><card name="skip">Later?</card></booldeck></form>',
+    });
+    expect(
+      frames.uiResponse({
+        type: "extension_ui_response",
+        id: "deck",
+        answers: { fix: { selected: ["Yes"], text: "a note" }, skip: { text: "a note" } },
+        notes: ["not an RPC field"],
+        images: ["not an RPC field"],
+      }),
+    ).toEqual({ type: "extension_ui_response", id: "deck", data: { fix: true } });
+  });
+
+  it("marks host timeouts so OMP can submit its own defaults instead of cancelling", () => {
+    const frames = new OmpPromptFrames();
+    frames.uiRequest({ id: "expired", method: "form", html: STORE_FORM, timeout: 100 });
+    expect(
+      frames.uiResponse({
+        type: "extension_ui_response",
+        id: "expired",
+        cancelled: true,
+        timedOut: true,
+      }),
+    ).toEqual({ type: "extension_ui_response", id: "expired", cancelled: true, timedOut: true });
   });
 
   it("answers an RPC form request with submitted data", () => {

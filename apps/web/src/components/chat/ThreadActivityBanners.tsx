@@ -73,6 +73,10 @@ function ompNativeStatusText(
   if (kind === "plan") return translateUi("Plan mode");
   if (kind === "fast") return translateUi("Fast active");
   if (kind === "long-context") return translateUi("Long context");
+  if (kind === "slow") return translateUi("Slow mode active");
+  if (kind === "computer") return translateUi("Computer use active");
+  if (kind === "dictation") return translateUi("Dictation available");
+  if (kind === "advisor-empty") return translateUi("Advisor: no model");
   if (!kind.startsWith("advisor:")) return null;
   const rest = kind.slice("advisor:".length);
   const separator = rest.indexOf(":");

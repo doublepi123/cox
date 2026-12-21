@@ -1,4 +1,5 @@
 import { environmentFileAttachmentBytes } from "./composerAttachmentFiles";
+import { workflowForProvider } from "@t3tools/shared/composerContextReferences";
 import { readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { translateCurrent } from "../../i18n";
@@ -795,6 +796,15 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotationContextReference(directAnnotation.annotation),
         ])
       : promptRef.current;
+    const nativeWorkflow =
+      multipleModelSelections === null &&
+      !directAnnotation &&
+      !promptForSend.trimStart().startsWith("/")
+        ? workflowForProvider(
+            ctxSelectedProvider,
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.nativeWorkflow,
+          )
+        : undefined;
     const strandedThread = referencedThreadContexts({
       prompt: promptForSend,
       threadContexts: composerThreadContexts,
@@ -967,6 +977,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const followUpSent = await submitPlanFollowUp({
         text: followUp.text,
         context: buildMessageContext({
+          nativeWorkflow,
           terminalContexts: sendableComposerTerminalContexts,
           reviewComments: composerReviewComments,
           previewAnnotations: composerPreviewAnnotations,
@@ -993,7 +1004,13 @@ export function useComposerSend(input: ComposerSendInput) {
             promptRef.current = snapshot.prompt;
             composerTerminalContextsRef.current = [...snapshot.terminalContexts];
           },
-          writePrompt: (prompt) => setComposerDraftPrompt(composerDraftTarget, prompt),
+          writePrompt: (prompt) => {
+            setComposerDraftPrompt(composerDraftTarget, prompt);
+            if (nativeWorkflow)
+              useComposerDraftStore
+                .getState()
+                .setNativeWorkflow(composerDraftTarget, nativeWorkflow);
+          },
           writeTerminalContexts: (contexts) =>
             setComposerDraftTerminalContexts(composerDraftTarget, [...contexts]),
           writeReviewComments: (comments) =>
@@ -1172,6 +1189,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // rebinds them to the persisted id.
     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
       buildMessageContext({
+        nativeWorkflow,
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
@@ -1855,6 +1873,8 @@ export function useComposerSend(input: ComposerSendInput) {
         }
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (nativeWorkflow)
+          useComposerDraftStore.getState().setNativeWorkflow(composerDraftTarget, nativeWorkflow);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = messageTextForSend;
           composerImagesRef.current = retryComposerImages;

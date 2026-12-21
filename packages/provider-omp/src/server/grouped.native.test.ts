@@ -3,12 +3,13 @@ import { strict as assert } from "node:assert";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { it } from "vite-plus/test";
 import { OMP_EXTENSION_SOURCE, OMP_T3_MCP_EXTENSION_FILENAME } from "./extension.ts";
 import {
-  assertExpectedOmpVersion,
+  nativeOmpLauncher,
+  ompNativeEnvironment,
   probeOmpVersion,
   startOmpRpc,
   type OmpRpcProcess,
@@ -47,12 +48,11 @@ const STUB_BRIDGE = `export default async function coxBridge(omp) {
 }
 `;
 
-it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
+it.skipIf(!nativeOmpLauncher)(
   "runs grouped Cox tools through omp's mcp-cox command above the default discoverable threshold",
   async (context) => {
-    const launcher = process.env.COX_OMP_NPM_TEST_LAUNCHER;
-    const bun = process.env.COX_OMP_BUN_PATH;
-    assert(launcher && bun, "Both native launcher and Bun must be configured");
+    const launcher = nativeOmpLauncher;
+    assert(launcher);
     const home = await mkdtemp(join(tmpdir(), "omp-native-grouped-"));
     const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
     const server = createServer((request, response) => {
@@ -153,22 +153,8 @@ it.skipIf(!process.env.COX_OMP_NPM_TEST_LAUNCHER)(
           },
         }),
       );
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        TMPDIR: home,
-        PATH: `${dirname(bun)}${delimiter}${process.env.PATH ?? ""}`,
-        PI_CODING_AGENT_DIR: agent,
-        XDG_CONFIG_HOME: home,
-        XDG_DATA_HOME: home,
-        XDG_CACHE_HOME: join(home, "cache"),
-        CI: "1",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
-      };
+      const environment = ompNativeEnvironment(home, agent);
       const version = await probeOmpVersion(launcher, environment);
-      assert(version.length > 0, "omp --version must print a version");
-      assertExpectedOmpVersion(version);
       if (compareSemverVersions(version, "19.8.2") < 0) {
         context.skip(`requires omp 19.8.2 or newer; launcher reported ${version}`);
       }

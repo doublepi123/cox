@@ -1,4 +1,4 @@
-import { OmoWorkflowStarter } from "./OmoWorkflowStarter";
+import { ProviderWorkflowStarter } from "./ProviderWorkflowStarter";
 import { translateCurrent, useTranslation } from "../../i18n";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -620,7 +620,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canOperateThread,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
-    supportsQuestionAttachments,
+    supportsQuestionAttachments: serverSupportsQuestionAttachments,
     maxFileAttachmentBytes,
     routeKind,
     routeThreadRef,
@@ -746,7 +746,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
-  const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
+  const ompFormField = activePendingProgress
+    ? pendingUserInputs[0]?.questions[activePendingProgress.questionIndex]?.ompFormField
+    : undefined;
+  const supportsQuestionAttachments =
+    serverSupportsQuestionAttachments && (ompFormField === undefined || ompFormField === "text");
+  const isLiteralPendingAnswer =
+    ompFormField !== undefined ||
+    activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
@@ -947,7 +954,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (questionAttachmentTarget &&
     !supportsQuestionAttachments &&
     (composerImages.length > 0 || composerFiles.length > 0)
-      ? "Update this server to send files with question answers"
+      ? ompFormField !== undefined && ompFormField !== "text"
+        ? t("Remove attachments to submit this OMP field.")
+        : "Update this server to send files with question answers"
       : null) ??
     fileCapabilityBlockReason ??
     (supportsAttachmentUploads
@@ -966,6 +975,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           : null
       : null);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
+  const setNativeWorkflow = useComposerDraftStore((store) => store.setNativeWorkflow);
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
   const removeComposerDraftImage = useComposerDraftStore((store) => store.removeImage);
   const replaceComposerDraftImageFile = useComposerDraftStore((store) => store.replaceImageFile);
@@ -3950,15 +3960,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
               {composerAttachmentFileList}
 
-              {selectedProvider === "omo" &&
+              {(selectedProvider === "omo" || selectedProvider === "omp") &&
               multipleModelSelections === null &&
               canOperateThread &&
               !isComposerCollapsedMobile &&
               !isEditingQueuedMessage &&
               !isComposerApprovalState &&
               !activePendingProgress ? (
-                <div className="pb-1.5">
-                  <OmoWorkflowStarter onEditDraft={editPromptFromTraitsStable} />
+                <div className="flex flex-wrap gap-1.5 pb-1.5">
+                  <ProviderWorkflowStarter
+                    provider={selectedProvider === "omp" ? "omp" : "omo"}
+                    value={composerDraft.nativeWorkflow}
+                    disabled={prompt.trimStart().startsWith("/")}
+                    onChange={(value) => {
+                      setNativeWorkflow(composerDraftTarget, value);
+                      scheduleComposerFocus();
+                    }}
+                  />
                 </div>
               ) : null}
               <div className="relative">
@@ -4009,11 +4027,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           ? t("Send feedback to decline this request")
                           : t("Send a message to decline and redirect the agent")
                         : activePendingProgress
-                          ? isChoiceOnlyPendingQuestion
-                            ? t("Choose an option above")
-                            : t(
-                                "Type your own answer, or leave this blank to use the selected option",
-                              )
+                          ? ompFormField === "text" || ompFormField === "input"
+                            ? t("Type an answer or leave blank")
+                            : isChoiceOnlyPendingQuestion
+                              ? t("Choose an option above")
+                              : ompFormField === "choice" &&
+                                  activePendingProgress.activeQuestion?.multiSelect
+                                ? t("Add another answer alongside your selections")
+                                : t(
+                                    "Type your own answer, or leave this blank to use the selected option",
+                                  )
                           : showPlanFollowUpPrompt && activeProposedPlan
                             ? t(
                                 "Add feedback to refine the plan, or leave this blank to implement it",
@@ -4058,6 +4081,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-mobile-pending-actions="true"
                   className="flex min-h-11 items-center justify-end gap-2 pt-1.5 [&_button]:min-h-11"
                 >
+                  {composerAttachButton ? (
+                    <div className="me-auto">{composerAttachButton}</div>
+                  ) : null}
                   {canInterrupt ? (
                     <StopGenerationButton
                       className="me-auto size-8"
@@ -4105,7 +4131,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   showMobilePendingAnswerActions && "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {!showMobilePendingAnswerActions && composerAttachButton ? (
+                  <div className="me-2">{composerAttachButton}</div>
+                ) : null}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"

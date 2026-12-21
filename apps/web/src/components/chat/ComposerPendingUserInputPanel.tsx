@@ -112,7 +112,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const [collapsedQuestionId, setCollapsedQuestionId] = useState<string | null>(null);
   // Keep question identity stable for its shortcut listener.
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
-  const activeQuestion = progress.activeQuestion;
+  const activeQuestion = prompt.questions[progress.questionIndex];
   const customAnswerActive = progress.customAnswer.trim().length > 0;
   const customAnswerReplacesSelection = activeQuestion?.multiSelect !== true && customAnswerActive;
   // Read before later hooks to preserve the question's compiler cache.
@@ -154,10 +154,19 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       return;
     }
     if (!onToggleOption(questionId, optionValue)) return;
-    setOptimisticSingleSelect({ questionId, optionValue });
     if (autoAdvanceTimerRef.current !== null) {
       window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
     }
+    if (
+      activeQuestion?.ompFormField !== undefined &&
+      (progress.isLastQuestion ||
+        (activeQuestion.required === false && progress.selectedOptionValues.includes(optionValue)))
+    ) {
+      setOptimisticSingleSelect(null);
+      return;
+    }
+    setOptimisticSingleSelect({ questionId, optionValue });
     autoAdvanceTimerRef.current = window.setTimeout(() => {
       autoAdvanceTimerRef.current = null;
       const hadFocus = optionsRef.current?.contains(document.activeElement) ?? false;
@@ -314,6 +323,24 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 className="pt-2 text-foreground/85 text-start"
               />
             </div>
+            {activeQuestion.ompFormField ? (
+              <p className="mt-1 text-2xs text-muted-foreground">
+                {activeQuestion.ompFormField === "card"
+                  ? t(
+                      "Leave a card unselected to skip it. OMP cannot receive card notes or images here.",
+                    )
+                  : activeQuestion.ompFormField === "choice"
+                    ? t("OMP cannot receive option notes or images here.")
+                    : activeQuestion.ompFormField === "text"
+                      ? t(
+                          "OMP receives attachments as file paths in your answer, not as inline images.",
+                        )
+                      : t("OMP accepts only the field value here, without attachments.")}
+                {activeQuestion.required === false && progress.selectedOptionValues.length > 0
+                  ? ` ${t("Select the same option again to clear it.")}`
+                  : null}
+              </p>
+            ) : null}
             {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
             <div
               ref={optionsRef}

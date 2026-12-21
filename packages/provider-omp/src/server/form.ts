@@ -20,6 +20,7 @@ type FormField =
       readonly name: string;
       readonly multi: boolean;
       readonly select: boolean;
+      required: boolean;
       readonly options: ChoiceOption[];
       readonly legend: string;
       context: string[];
@@ -27,6 +28,7 @@ type FormField =
     }
   | {
       readonly kind: "text";
+      readonly freeText: boolean;
       readonly name: string;
       readonly value: string;
       readonly legend: string;
@@ -47,6 +49,7 @@ type FormField =
 
 export interface OmpFormQuestion {
   readonly id: string;
+  readonly ompFormField?: "card" | "choice" | "text" | "input";
   readonly header: string;
   readonly question: string;
   readonly options: ReadonlyArray<{ readonly label: string; readonly description: string }>;
@@ -251,8 +254,20 @@ function collapse(text: string): string {
 
 function markdownOf(element: FormElement): string {
   switch (element.tag) {
-    case "pre":
-      return `\`\`\`\n${textOf(element).replace(/^\n+|\n+$/g, "")}\n\`\`\``;
+    case "pre": {
+      const language = element.attributes.get("class")?.split(/\s+/).includes("mermaid")
+        ? "mermaid"
+        : "";
+      const source = textOf(element).replace(/^\n+|\n+$/g, "");
+      let size = 3;
+      for (const match of source.matchAll(/`{3,}/g)) size = Math.max(size, match[0].length + 1);
+      const fence = "`".repeat(size);
+      return `${fence}${language}\n${source}\n${fence}`;
+    }
+    case "svg": {
+      const title = find(element, "title");
+      return collapse(element.attributes.get("aria-label") ?? title?.children.join("") ?? "");
+    }
     case "ul":
     case "ol":
       return element.children
@@ -437,18 +452,9 @@ class FormBuilder {
         this.deck(element);
         return;
       case "pre":
+      case "svg":
         this.context.push(markdownOf(element));
         return;
-      case "svg": {
-        const title = element.children.find(
-          (child): child is FormElement => typeof child !== "string" && child.tag === "title",
-        );
-        this.addText(
-          element.attributes.get("aria-label") ??
-            (title === undefined ? "" : title.children.join("")),
-        );
-        return;
-      }
       case "ul":
       case "ol":
       case "table":
@@ -506,10 +512,11 @@ class FormBuilder {
     if (name.length === 0) return;
     if (control.tag === "input" && IGNORED_INPUTS.has(type)) return;
     const id = control.attributes.get("id");
+    const required = control.attributes.has("required");
     const label =
       wrappingLabel ||
       (id === undefined ? undefined : this.labelFor.get(id)) ||
-      collapse(control.attributes.get("aria-label") ?? "");
+      collapse(control.attributes.get("aria-label") ?? control.attributes.get("title") ?? "");
     if (control.tag === "input" && (type === "radio" || type === "checkbox")) {
       const key = `${type}\0${name}`;
       const option = {
@@ -521,6 +528,9 @@ class FormBuilder {
       const group = this.groups.get(key);
       if (group !== undefined) {
         group.options.push(option);
+        group.required ||= required;
+        if (group === this.fields.at(-1) && this.context.length > 0)
+          group.context.push(...this.takeContext());
         return;
       }
       if (this.names.has(name)) return;
@@ -530,6 +540,7 @@ class FormBuilder {
         name,
         multi: type === "checkbox",
         select: false,
+        required,
         options: [option],
         legend: this.legend,
         context: this.takeContext(),
@@ -563,6 +574,7 @@ class FormBuilder {
         name,
         multi: control.attributes.has("multiple"),
         select: true,
+        required,
         options,
         legend: this.legend,
         context: this.takeContext(),
@@ -570,11 +582,8 @@ class FormBuilder {
       });
       return;
     }
-    const inputType =
-      control.tag === "textarea"
-        ? "textarea"
-        : (control.attributes.get("type") ?? "text").toLowerCase();
-    const constraints: string[] = [];
+    const inputType = control.tag === "textarea" ? "textarea" : type;
+    const constraints: string[] = required ? ["required"] : [];
     if (inputType !== "text" && inputType !== "textarea") constraints.push(inputType);
     for (const [attribute, label] of [
       ["min", "min"],
@@ -589,14 +598,15 @@ class FormBuilder {
     }
     this.fields.push({
       kind: "text",
+      freeText: inputType === "text" || inputType === "textarea",
       name,
       value:
         control.tag === "textarea"
-          ? textOf(control).replace(/^\n/, "")
+          ? textOf(control).replace(/^\r?\n/, "")
           : (control.attributes.get("value") ?? ""),
       legend: this.legend,
       context: this.takeContext(),
-      label,
+      label: label || collapse(name.replace(/[_-]+/g, " ")),
       placeholder: collapse(control.attributes.get("placeholder") ?? ""),
       hint: constraints.join(", "),
     });
@@ -618,7 +628,9 @@ function truncate(text: string, length: number): string {
 function questionId(field: FormField, index: number): string {
   return field.name.length > 0 &&
     field.name.trim() === field.name &&
-    field.name !== SUBMIT_QUESTION_ID
+    field.name !== SUBMIT_QUESTION_ID &&
+    field.name !== "__proto__" &&
+    !field.name.startsWith("cox-omp-field-")
     ? field.name
     : `cox-omp-field-${index}`;
 }
@@ -633,7 +645,8 @@ function question(field: FormField, index: number): OmpFormQuestion {
     const hint = [field.hint, field.placeholder].filter((part) => part.length > 0).join("; ");
     if (hint.length > 0) parts.push(`Hint: ${hint}`);
   }
-  const body = parts.join("\n\n").trim() || header;
+  if (field.kind === "choice" && field.required) parts.push("Hint: required");
+  const body = parts.join("\n\n").trim() || collapse(field.name) || header;
   if (field.kind === "text")
     return {
       id,
@@ -642,7 +655,8 @@ function question(field: FormField, index: number): OmpFormQuestion {
       options: [],
       multiSelect: false,
       allowCustomAnswer: true,
-      ...(field.value.length > 0 ? { initialAnswer: field.value } : {}),
+      ompFormField: field.freeText ? "text" : "input",
+      initialAnswer: field.value,
     };
   if (field.kind === "card")
     return {
@@ -655,6 +669,7 @@ function question(field: FormField, index: number): OmpFormQuestion {
       ],
       multiSelect: false,
       allowCustomAnswer: false,
+      ompFormField: "card",
       required: false,
     };
   const used = new Set<string>();
@@ -665,18 +680,28 @@ function question(field: FormField, index: number): OmpFormQuestion {
     used.add(label);
     option.label = label;
   }
-  const initialSelections = field.options.flatMap((option) =>
-    option.checked && !option.disabled ? [option.label] : [],
+  const options = field.options.flatMap((option) =>
+    option.disabled ? [] : [{ label: option.label, description: option.label }],
   );
+  const initialSelections: string[] = [];
+  for (const option of field.options) {
+    if (!option.checked || option.disabled) continue;
+    initialSelections.push(option.label);
+    if (!field.multi) break;
+  }
+  if (field.select && !field.multi && options[0] && !field.options.some((option) => option.checked))
+    initialSelections.push(options[0].label);
   return {
     id,
     header,
     question: body,
-    options: field.options.flatMap((option) =>
-      option.disabled ? [] : [{ label: option.label, description: option.label }],
-    ),
+    options,
+    ompFormField: "choice",
     multiSelect: field.multi,
     allowCustomAnswer: hasOther(field),
+    ...(!field.multi && (!field.select || initialSelections.length === 0)
+      ? { required: false }
+      : {}),
     ...(initialSelections.length > 0 ? { initialSelections } : {}),
   };
 }
@@ -718,7 +743,7 @@ function answerParts(raw: unknown): {
 
 export function ompFormData(form: OmpForm, answers: unknown): Record<string, unknown> {
   const answered = typeof answers === "object" && answers !== null ? (answers as PiRpcRecord) : {};
-  const data: Record<string, unknown> = {};
+  const data: Record<string, unknown> = Object.create(null);
   for (const [index, field] of form.fields.entries()) {
     const { selected, text } = answerParts(answered[questionId(field, index)]);
     if (field.kind === "text") {
@@ -730,17 +755,20 @@ export function ompFormData(form: OmpForm, answers: unknown): Record<string, unk
       else if (selected[0] === field.no) data[field.name] = false;
       continue;
     }
-    const values = field.options.flatMap((option) =>
-      !option.disabled && selected.includes(option.label) ? [option.value] : [],
-    );
-    const other = hasOther(field) && text !== undefined ? text.trim() : "";
-    const custom = other.length > 0 ? other : undefined;
+    const other = text !== undefined && hasOther(field) ? text.trim() : "";
     if (field.multi && field.options.length > 1) {
-      const all = custom === undefined ? values : [...values, custom];
-      if (all.length > 0) data[field.name] = all;
+      const checked = new Set(selected);
+      const values = new Set<string>();
+      for (const option of field.options) {
+        if (!option.disabled && checked.has(option.label)) values.add(option.value);
+      }
+      if (other) values.add(other);
+      if (values.size > 0) data[field.name] = [...values];
       continue;
     }
-    const value = custom ?? values[0];
+    const value =
+      other ||
+      field.options.find((option) => !option.disabled && option.label === selected[0])?.value;
     if (value !== undefined) data[field.name] = value;
   }
   return data;

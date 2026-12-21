@@ -74,6 +74,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
         const projected = projectComposerContextForProvider({
           text: part.text,
           records: part.context?.records ?? [],
+          driver: input.session.driver,
+          nativeWorkflow: part.context?.nativeWorkflow,
         });
         const text = part === providerMessage ? projected : withCarriedSteerNote(part, projected);
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
