@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.2.100 — 2026-12-21
+
+- Phone chat: more room for the thread title, panel shortcuts in Tools, clearer inline code and a compact two-row composer. Activity uses plain expandable rows instead of stacked cards. Completed Oh My Pi background jobs stay with the work they describe; expand a job to read the original result. Errors and permission requests remain separate.
 - Oh My Pi's Orchestrate and Workflowz buttons and OMO's parallel workflow button now toggle for the next message. Only the provider receives the keywords; the composer and Cox chat keep your original text.
 - Oh My Pi: choose Advisor, long context and automatic compaction for one conversation without changing your global config. The composer also shows Slow mode, computer use, dictation availability and an advisor with no assigned model. Native subagent details show reported model, effort, usage, cost and recent tools.
 - Oh My Pi questions preserve defaults and typed text, let you clear a card verdict, and show what the form can send before submission. Unused configuration snapshots expire after seven days on unshared installations. See the [Oh My Pi guide](README.md#oh-my-pi).
