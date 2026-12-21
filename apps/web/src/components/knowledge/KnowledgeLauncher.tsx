@@ -1,6 +1,6 @@
 import type { ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import { BookOpenIcon, PinIcon } from "lucide-react";
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useTranslation } from "~/i18n";
@@ -96,8 +96,14 @@ export function KnowledgeLauncher({ environmentId, projectId, threadId }: Launch
   const mobile = useMediaQuery("max-md");
   const trigger = useRef<HTMLButtonElement>(null);
   const request = useKnowledgeRequest(({ request }) =>
-    request?.environmentId === environmentId && request.projectId === projectId ? request : null,
+    canRead && request?.environmentId === environmentId && request.projectId === projectId
+      ? request
+      : null,
   );
+  useEffect(() => {
+    if (!request) return;
+    return () => closeKnowledge(request);
+  }, [request]);
   if (!canRead) return null;
   const label = t("Project knowledge");
   const close = () => {

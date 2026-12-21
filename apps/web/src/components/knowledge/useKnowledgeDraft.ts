@@ -66,9 +66,8 @@ export function useKnowledgeDraft(
       });
     } catch (error) {
       setFailure(error instanceof Error ? error.message : t("Could not save changes."));
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   }
 
   function change(fields: Partial<Pick<Draft, "title" | "body" | "category" | "comments">>) {

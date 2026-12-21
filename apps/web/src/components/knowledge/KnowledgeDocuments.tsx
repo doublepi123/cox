@@ -72,7 +72,7 @@ function AddDocument({
     if (busy || saving) return;
     setBusy(true);
     setError(null);
-    try {
+    await (async () => {
       let fields: KnowledgeFields;
       if (file) {
         if (!/\.(md|txt)$/i.test(file.name) || file.size > 512_000) {
@@ -111,11 +111,11 @@ function AddDocument({
       const existing = new Set(data.entries.map((entry) => entry.id));
       const created = next.entries.find((entry) => entry.kind === kind && !existing.has(entry.id));
       if (created) onCreated(created);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not add entry."));
-    } finally {
-      setBusy(false);
-    }
+    })()
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : t("Could not add entry."));
+      })
+      .finally(() => setBusy(false));
   }
 
   return (
@@ -338,9 +338,8 @@ export function KnowledgeDocumentsView(
       await actions.launch(entry, "new", "tidy");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("Could not start a new thread."));
-    } finally {
-      setTidying(false);
     }
+    setTidying(false);
   }
 
   return (

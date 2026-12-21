@@ -109,6 +109,27 @@ function dependencyChoices(todos: readonly KnowledgeEntry[], planId: string | nu
   return siblings.filter((todo) => !excluded.has(todo.id));
 }
 
+function reorderTodos(
+  todos: readonly KnowledgeEntry[],
+  visibleIds: string[],
+  from: number,
+  to: number,
+) {
+  const reordered = arrayMove(visibleIds, from, to);
+  if (visibleIds.length === todos.length) return reordered;
+  const ids: string[] = [];
+  let index = 0;
+  for (const { id } of todos) {
+    if (id === visibleIds[index]) {
+      ids.push(reordered[index]!);
+      index++;
+    } else {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
 interface TodoContext {
   section: KnowledgeSectionProps;
   todos: readonly KnowledgeEntry[];
@@ -330,24 +351,33 @@ function TodoRow({
   const linked = todo.threadId ?? plan?.threadId;
   const source = todo.source;
   const [menuOpen, setMenuOpen] = useState(false);
-  const sortable = useSortable({ id: todo.id, disabled: !canWrite || editing || busy });
+  const {
+    node,
+    setNodeRef,
+    setActivatorNodeRef,
+    attributes,
+    listeners,
+    isDragging,
+    transform,
+    transition,
+  } = useSortable({ id: todo.id, disabled: !canWrite || editing || busy });
   const send = (destination: "current" | "new" | "worktree") => {
     void run(() => actions.launch(todo, destination));
   };
   useEffect(() => {
-    if (selected) sortable.node.current?.scrollIntoView({ block: "nearest" });
-  }, [selected, sortable.node]);
+    if (selected) node.current?.scrollIntoView({ block: "nearest" });
+  }, [selected, node]);
   return (
     <li
-      ref={sortable.setNodeRef}
+      ref={setNodeRef}
       className={cn(
         "relative min-w-0 py-2",
         selected && "rounded-md bg-muted/50 px-2",
-        sortable.isDragging && "z-10 rounded-md bg-popover shadow-md",
+        isDragging && "z-10 rounded-md bg-popover shadow-md",
       )}
       style={{
-        transform: CSS.Translate.toString(sortable.transform),
-        transition: sortable.transition,
+        transform: CSS.Translate.toString(transform),
+        transition,
       }}
       onContextMenu={(event) => {
         if (!canWrite || editing || busy) return;
@@ -362,9 +392,9 @@ function TodoRow({
           {canWrite && (
             <div className="grid shrink-0 touch-none place-items-center pointer-coarse:size-11">
               <Button
-                ref={sortable.setActivatorNodeRef}
-                {...sortable.attributes}
-                {...sortable.listeners}
+                ref={setActivatorNodeRef}
+                {...attributes}
+                {...listeners}
                 variant="ghost-muted"
                 size="icon-sm"
                 aria-label={t("Reorder {title}", { title: todo.title })}
@@ -577,13 +607,13 @@ export function KnowledgeTodosView({
     setError(null);
     try {
       await action();
-      return true;
     } catch (cause) {
+      setPending(false);
       setError(cause instanceof Error ? cause.message : t("Could not update todo."));
       return false;
-    } finally {
-      setPending(false);
     }
+    setPending(false);
+    return true;
   };
   const context = { section, todos, plans, busy, run };
   const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
@@ -645,10 +675,7 @@ export function KnowledgeTodosView({
               const from = visibleIds.indexOf(String(active.id));
               const to = visibleIds.indexOf(String(over.id));
               if (from < 0 || to < 0) return;
-              const reordered = arrayMove(visibleIds, from, to);
-              const slots = new Set(visibleIds);
-              let index = 0;
-              const ids = todos.map((todo) => (slots.has(todo.id) ? reordered[index++]! : todo.id));
+              const ids = reorderTodos(todos, visibleIds, from, to);
               void run(() => mutate({ type: "reorder", ids }, data.revision));
             }}
           >

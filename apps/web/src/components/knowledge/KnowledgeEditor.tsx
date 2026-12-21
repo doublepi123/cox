@@ -278,9 +278,8 @@ export function KnowledgeEditor({
       await operation();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("Could not complete this action."));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   return (

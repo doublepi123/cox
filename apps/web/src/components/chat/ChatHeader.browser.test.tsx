@@ -4,9 +4,12 @@ import {
   ProjectId,
   ThreadId,
   type DesktopComputerUseState,
+  type KnowledgeEntry,
+  type KnowledgeSnapshot,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import "~/index.css";
 
 const persisted = vi.hoisted(() => ({ title: "", openMenu: vi.fn() }));
 const openMenu = persisted.openMenu;
@@ -33,10 +36,10 @@ vi.mock("~/hooks/useThreadActionMenu", () => ({
 
 vi.mock("../knowledge/useProjectKnowledge", () => ({
   useKnowledgeReadPermission: (environmentId: string) => environmentId !== "guest",
-  useKnowledgePins: () => [{ id: "pin", title: "Release checklist" }],
+  useKnowledgePins: () => [pin],
   useProjectKnowledge: () => ({
-    data: null,
-    error: "Project unavailable",
+    data: knowledge,
+    error: null,
     loading: false,
     saving: false,
     canWrite: false,
@@ -46,7 +49,7 @@ vi.mock("../knowledge/useProjectKnowledge", () => ({
 }));
 
 import { act, render, stubGlobal } from "../../../test/render";
-import { openKnowledge } from "../knowledge/knowledgeEvents";
+import { openKnowledge, useKnowledgeRequest } from "../knowledge/knowledgeEvents";
 import { setLanguagePreference } from "../../i18n";
 import { ChatHeader } from "./ChatHeader";
 
@@ -66,6 +69,52 @@ const project: EnvironmentProject = {
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
 };
+
+const pin: KnowledgeEntry = {
+  id: "903204c2-a18c-4322-8232-88f9efb47701",
+  title: "Release checklist",
+  kind: "note",
+  body: "Verify backups.",
+  category: "",
+  createdAt: project.createdAt,
+  updatedAt: project.updatedAt,
+  author: "user",
+  comments: [],
+  source: null,
+  threadId: null,
+  personal: false,
+  shared: false,
+  done: false,
+  planId: null,
+  priority: "normal",
+  dependsOn: [],
+};
+const knowledge: KnowledgeSnapshot = {
+  entries: [pin],
+  pins: [{ entryId: pin.id, threadId: ThreadId.make("thread") }],
+  revision: "initial",
+  memoryEnabled: false,
+  toolsEnabled: true,
+  repositoryEnabled: false,
+};
+
+function knowledgeSession() {
+  const { innerWidth, innerHeight } = window;
+  return {
+    [Symbol.asyncDispose]() {
+      useKnowledgeRequest.setState({ request: null });
+      return page.viewport(innerWidth, innerHeight);
+    },
+  };
+}
+
+async function closePinnedNote() {
+  const sheet = page.getByRole("dialog", { name: "Project knowledge" });
+  await expect.element(sheet).toBeVisible();
+  await expect.element(sheet.getByRole("heading", { name: pin.title })).toBeVisible();
+  await sheet.getByRole("button", { name: "Close project knowledge" }).click();
+  await expect.element(sheet).not.toBeInTheDocument();
+}
 
 function header(
   title: string,
@@ -96,8 +145,7 @@ function header(
 
 it("opens project knowledge for a draft, but not for a guest or a different project", async () => {
   using _language = englishLanguage();
-  const { innerWidth, innerHeight } = window;
-  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await using _session = knowledgeSession();
   await page.viewport(1280, 800);
   const guest = { ...project, environmentId: EnvironmentId.make("guest") };
   await using screen = await render(header("Draft", false, guest, false));
@@ -114,43 +162,51 @@ it("opens project knowledge for a draft, but not for a guest or a different proj
   expect(sheet).not.toBeInTheDocument();
   await trigger.click();
   await expect.element(sheet).toBeVisible();
+  await expect
+    .element(sheet.getByRole("button", { name: "Close project knowledge" }))
+    .toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(sheet).not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();
+
+  await trigger.click();
+  await expect.element(sheet).toBeVisible();
+  await screen.rerender(header("Draft", false, guest, false));
+  await expect.element(sheet).not.toBeInTheDocument();
+  await screen.rerender(header("Draft", false, project, false));
+  await expect.element(trigger).toBeVisible();
+  expect(sheet).not.toBeInTheDocument();
 });
 
 it("opens knowledge from a link without title bar buttons on a compact phone", async () => {
   using _language = englishLanguage();
-  const { innerWidth, innerHeight } = window;
-  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await using _session = knowledgeSession();
   await page.viewport(390, 844);
   await using screen = await render(header("Release", false, project));
   expect(screen.getByRole("button", { name: "Project knowledge" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Pinned to this thread: 1" })).not.toBeInTheDocument();
   await act(() =>
-    openKnowledge({ environmentId: project.environmentId, projectId: project.id, entryId: "pin" }),
+    openKnowledge({ environmentId: project.environmentId, projectId: project.id, entryId: pin.id }),
   );
-  const sheet = page.getByRole("dialog", { name: "Project knowledge" });
-  await expect.element(sheet).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(sheet).not.toBeInTheDocument();
+  await closePinnedNote();
 });
 
 it("lists pinned titles on a noncompact phone and hides thread pins on a draft", async () => {
   using _language = englishLanguage();
-  const { innerWidth, innerHeight } = window;
+  await using _session = knowledgeSession();
   await page.viewport(641, 844);
-  try {
-    await using screen = await render(header("Release", false, project));
-    const pins = screen.getByRole("button", { name: "Pinned to this thread: 1" });
-    await pins.click();
-    await expect.element(page.getByRole("button", { name: "Release checklist" })).toBeVisible();
-    await screen.rerender(header("Draft", false, project, false));
-    await expect.element(pins).not.toBeInTheDocument();
-    await expect.element(page.getByText("Release checklist")).not.toBeInTheDocument();
-  } finally {
-    await page.viewport(innerWidth, innerHeight);
-  }
+  await using screen = await render(header("Release", false, project));
+  const pins = screen.getByRole("button", { name: "Pinned to this thread: 1" });
+  const entry = page.getByRole("button", { name: pin.title });
+  await pins.click();
+  await expect.element(entry).toBeVisible();
+  await entry.click();
+  await closePinnedNote();
+  await pins.click();
+  await expect.element(entry).toBeVisible();
+  await screen.rerender(header("Draft", false, project, false));
+  await expect.element(pins).not.toBeInTheDocument();
+  await expect.element(page.getByText(pin.title)).not.toBeInTheDocument();
 });
 
 it.each(["blur", "Enter"] as const)(

@@ -327,7 +327,14 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
   const { t } = useTranslation();
   const { data, error, loading, saving, canWrite, refresh, mutate } = props;
   const scope = JSON.stringify([environmentId, projectId]);
-  const deleting = useDeletions(({ pending }) => pending.find((item) => item.scope === scope));
+  const {
+    ids: deletingIds,
+    committing,
+    mount,
+    summary,
+    commit,
+    undo,
+  } = useDeletions(({ pending }) => pending.find((item) => item.scope === scope)) ?? {};
   const [search, setSearch] = useState<string | null>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -337,11 +344,11 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
   );
 
   const visible =
-    deleting && data
+    deletingIds && data
       ? {
           ...data,
-          entries: data.entries.filter((entry) => !deleting.ids.has(entry.id)),
-          pins: data.pins.filter((pin) => !deleting.ids.has(pin.entryId)),
+          entries: data.entries.filter((entry) => !deletingIds.has(entry.id)),
+          pins: data.pins.filter((pin) => !deletingIds.has(pin.entryId)),
         }
       : data;
   const labels = {
@@ -383,7 +390,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
       if (pinned) pins.push(pinned);
     }
   }
-  const disabled = !canWrite || saving || !!deleting;
+  const disabled = !canWrite || saving || !!deletingIds;
   const select = (id: string | null) => {
     if (id && id !== selected?.id) content.current?.focus({ preventScroll: true });
     setSelection({ kind: id ? (entries.get(id)?.kind ?? kind) : kind, id });
@@ -652,7 +659,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
               threadId={threadId}
               data={visible}
               canWrite={canWrite}
-              saving={saving || !!deleting}
+              saving={saving || !!deletingIds}
               query={query}
               kind={kind}
               selectedId={selected?.id ?? null}
@@ -669,18 +676,18 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
           </div>
         </>
       )}
-      {deleting && !deleting.committing && (
+      {deletingIds && !committing && (
         <div
-          ref={deleting.mount}
+          ref={mount}
           className="flex shrink-0 items-center gap-2 border-t bg-muted/60 px-3 py-2 text-xs"
         >
           <span role="status" className="min-w-0 flex-1 truncate">
-            {deleting.summary}
+            {summary}
           </span>
-          <Button size="sm" variant="ghost-muted" onClick={deleting.commit}>
+          <Button size="sm" variant="ghost-muted" onClick={commit}>
             {t("Delete now")}
           </Button>
-          <Button size="sm" variant="outline" onClick={deleting.undo}>
+          <Button size="sm" variant="outline" onClick={undo}>
             {t("Undo")}
           </Button>
         </div>
