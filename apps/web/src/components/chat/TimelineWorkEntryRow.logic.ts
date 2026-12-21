@@ -154,6 +154,7 @@ export function buildToolCallExpandedBody(
 }
 
 export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconName {
+  if (workEntry.sourceActivityKind === "task.completed") return "check";
   if (workEntry.structuredPayload?.type === "notification") {
     if (workEntry.structuredPayload.outcome === "failed") return "circle-alert";
     const source = workEntry.structuredPayload.source;

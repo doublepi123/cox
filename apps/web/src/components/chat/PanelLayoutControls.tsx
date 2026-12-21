@@ -1,7 +1,7 @@
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 import { useTranslation } from "../../i18n";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { PanelBottomIcon, PanelRightIcon, SquareMenuIcon } from "lucide-react";
+import { PanelBottomIcon, PanelRightIcon, SquareMenuIcon, WrenchIcon } from "lucide-react";
 import { Maximize2, Minimize2 } from "lucide";
 import { MorphIcon } from "~/components/MorphIcon";
 import { memo, useRef, type ReactNode } from "react";
@@ -9,7 +9,10 @@ import { memo, useRef, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
+import { useIsCompactPhoneViewport } from "../../mobile/mobileShellBridge";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { Button } from "../ui/button";
+import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
 
@@ -53,6 +56,60 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const closeFromPanelByPointer = useRef(false);
+  const compact = useIsCompactPhoneViewport();
+  const { t } = useTranslation();
+  if (compact && showThreadPanelControl && showTerminalControl && showRightPanelControl) {
+    return (
+      <Menu>
+        <MenuTrigger
+          aria-label={t("Tools")}
+          data-right-panel-toggle
+          render={<Button variant="ghost-muted" size="icon-xl" />}
+        >
+          <WrenchIcon aria-hidden className="size-4.5" />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuCheckboxItem
+            indicatorPlacement="end"
+            checked={threadPanelOpen}
+            onCheckedChange={onToggleThreadPanel}
+            closeOnClick
+          >
+            <span className="flex min-h-9 items-center gap-2">
+              <SquareMenuIcon aria-hidden />
+              {t("Thread details")}
+            </span>
+          </MenuCheckboxItem>
+          <MenuCheckboxItem
+            indicatorPlacement="end"
+            checked={terminalOpen}
+            disabled={!terminalAvailable}
+            onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+            onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+            onCheckedChange={onToggleTerminal}
+            closeOnClick
+          >
+            <span className="flex min-h-9 items-center gap-2">
+              <PanelBottomIcon aria-hidden />
+              {t("Terminal")}
+            </span>
+          </MenuCheckboxItem>
+          <MenuCheckboxItem
+            indicatorPlacement="end"
+            checked={rightPanelOpen}
+            disabled={!rightPanelAvailable}
+            onCheckedChange={onToggleRightPanel}
+            closeOnClick
+          >
+            <span className="flex min-h-9 items-center gap-2">
+              <PanelRightIcon aria-hidden />
+              {t("Right panel")}
+            </span>
+          </MenuCheckboxItem>
+        </MenuPopup>
+      </Menu>
+    );
+  }
   const threadPanelToggle = (
     <Toggle
       pressed={threadPanelOpen}

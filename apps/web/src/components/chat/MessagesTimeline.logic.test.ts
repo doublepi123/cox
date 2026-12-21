@@ -508,6 +508,79 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it.each(["failed (exit 1)", "cancelled", "merge failed", "completed"])(
+    "keeps background job errors visible while grouping benign OMP notices (%s)",
+    (status) => {
+      const fixture = makeStreamingTimelineFixture();
+      const source = fixture.visibleTurnItems[0]!;
+      const notice = (
+        id: string,
+        result: string,
+        level: "warning" | "info" = "info",
+      ): OrchestrationV2ProjectedTurnItem => ({
+        ...source,
+        sourceItemId: TurnItemId.make(id),
+        item: {
+          type: "system_notice",
+          id: TurnItemId.make(id),
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          threadId: fixture.threadId,
+          ordinal: 1,
+          startedAt: null,
+          updatedAt: DateTime.makeUnsafe(fixture.time(1)),
+          completedAt: DateTime.makeUnsafe(fixture.time(1)),
+          runId: fixture.runId,
+          status: "completed",
+          level,
+          message: `<system-notice>\nBackground job ${id} has completed.\nResume your work using the result below.\n<task-result id="${id}" status="${result}">\n</task-result>\n</system-notice>`,
+        },
+      });
+      const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          notice("Header", "completed"),
+          notice("Panel", status),
+          notice("Warning", "completed", "warning"),
+        ],
+        optimisticMessages: [],
+      });
+      const input = {
+        timelineEntries,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      };
+      const collapsed = deriveMessagesTimelineRows(input);
+      expect(
+        collapsed.some(
+          (row) =>
+            row.kind === "work" &&
+            row.groupedEntries.some((entry) => entry.label === "Background job finished: Warning"),
+        ),
+      ).toBe(true);
+      const rows = deriveMessagesTimelineRows({
+        ...input,
+        expandedRunIds: new Set([fixture.runId]),
+      });
+      const groups = rows.filter((row) => row.kind === "work-toggle");
+      const labels = rows.flatMap((row) =>
+        row.kind === "work" ? row.groupedEntries.map((entry) => entry.label) : [],
+      );
+      expect(labels).toContain("Background job finished: Warning");
+      if (status === "completed") {
+        expect(groups.map((row) => row.summary)).toEqual(["Background activity"]);
+        expect(labels).toEqual(["Background job finished: Warning"]);
+      } else {
+        expect(labels).toContain("Background job failed: Panel");
+        expect(groups).toHaveLength(0);
+      }
+    },
+  );
+
   it.each(["running", "completed", "superseded"] as const)(
     "keeps system notices visible as non-failing warnings through %s work",
     (state) => {

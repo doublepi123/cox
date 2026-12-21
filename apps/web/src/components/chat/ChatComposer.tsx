@@ -298,6 +298,7 @@ import {
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useIsCompactPhoneViewport } from "../../mobile/mobileShellBridge";
 import {
   useHasSoftwareKeyboard,
   useSoftwareKeyboardOpen,
@@ -1204,6 +1205,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
+  const compactPhone = useIsCompactPhoneViewport();
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const [, setIsComposerFocused] = useState(false);
@@ -3674,6 +3676,52 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : shortcutLabelForCommand(keybindings, "thread.stop", {
         context: { composerEmpty: true, turnRunning: true },
       });
+  // Keep wide plan and history actions in the footer so they don't squeeze the editor.
+  const inlinePhoneActions =
+    compactPhone && !composerFooterHasWideActions && props.resumeCompactionTokens === null;
+  const primaryActions = (
+    <ComposerFooterPrimaryActions
+      compact={isComposerPrimaryActionsCompact}
+      canOperateThread={canOperateThread}
+      activeContextWindow={settings.contextWindowMeterEnabled ? activeContextWindow : null}
+      reserveContextWindowMeter={reserveContextWindowMeter}
+      activeThreadModelDisplayName={activeThreadModelDisplayName}
+      pendingAction={pendingPrimaryAction}
+      isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
+      canInterrupt={canInterrupt}
+      followUpBehavior={followUpBehavior}
+      canSteer={canSteer}
+      alternateShortcutLabel={alternateSendShortcutLabel}
+      stopShortcutLabel={stopShortcutLabel}
+      showPlanFollowUpPrompt={pendingUserInputs.length === 0 && showPlanFollowUpPrompt}
+      promptHasText={prompt.trim().length > 0}
+      isSendBusy={isSendBusy}
+      isSendHeld={composerSendHeld}
+      sendDisabledReason={sendDisabledReason}
+      isEnvironmentUnavailable={
+        environmentUnavailable !== null || noProviderAvailable || projectSelectionRequired
+      }
+      isPreparingWorktree={isPreparingWorktree}
+      hasSendableContent={
+        composerSendState.hasSendableContent || preparingComposerImages.length > 0
+      }
+      canResume={showResumeAction}
+      preserveComposerFocusOnPointerDown={isMobileViewport}
+      isEditingQueuedMessage={isEditingQueuedMessage}
+      onSubmitMessage={handleSubmitMessageStable}
+      onDispatchMessage={handleDispatchMessageStable}
+      onResume={onResume}
+      onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
+      onInterrupt={handleInterruptPrimaryActionStable}
+      onImplementPlanInNewThread={handleImplementPlanInNewThreadPrimaryActionStable}
+      compactBeforeSendTokens={props.resumeCompactionTokens}
+      keepFullHistory={props.keepFullHistory}
+      onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+      compactDisabled={compactDisabled || noProviderAvailable || isSendBusy}
+      compactDisabledReason={resolvedCompactDisabledReason}
+      {...(compactCommandAvailable ? { onCompactContext: compactThreadContextStable } : {})}
+    />
+  );
   const composerForm = (
     <form
       ref={composerFormRef}
@@ -3967,7 +4015,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               !isEditingQueuedMessage &&
               !isComposerApprovalState &&
               !activePendingProgress ? (
-                <div className="flex flex-wrap gap-1.5 pb-1.5">
+                <div data-composer-workflows="" className="flex flex-wrap gap-1.5 pb-1.5">
                   <ProviderWorkflowStarter
                     provider={selectedProvider === "omp" ? "omp" : "omo"}
                     value={composerDraft.nativeWorkflow}
@@ -3979,7 +4027,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   />
                 </div>
               ) : null}
-              <div className="relative">
+              <div data-composer-entry="" className="relative">
+                {compactPhone && !showMobilePendingAnswerActions && composerAttachButton ? (
+                  <div data-composer-attach="">{composerAttachButton}</div>
+                ) : null}
                 {previewFile ? (
                   <ComposerFilePreviewDialog
                     file={previewFile}
@@ -4020,6 +4071,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCitationSubmitAndSend={submitCitationAndSendStable}
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     onPaste={onComposerPasteStable}
+                    containerClassName="in-data-compact-phone:min-w-0 in-data-compact-phone:flex-1"
                     placeholderClassName="max-sm:line-clamp-2"
                     placeholder={
                       isComposerApprovalState
@@ -4045,7 +4097,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? t("Choose a project above to start a thread")
                               : showProviderUnavailable
                                 ? t("Enable a provider in Settings to send a message")
-                                : (offeredPromptSuggestion ?? t(DEFAULT_COMPOSER_PLACEHOLDER))
+                                : (offeredPromptSuggestion ??
+                                  (compactPhone
+                                    ? t("Ask anything...")
+                                    : t(DEFAULT_COMPOSER_PLACEHOLDER)))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
@@ -4075,6 +4130,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />
                 </ComposerContextActionsContext>
+                {inlinePhoneActions ? (
+                  <div data-composer-entry-actions="">{primaryActions}</div>
+                ) : null}
               </div>
               {showMobilePendingAnswerActions ? (
                 <div
@@ -4131,7 +4189,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   showMobilePendingAnswerActions && "hidden sm:flex",
                 )}
               >
-                {!showMobilePendingAnswerActions && composerAttachButton ? (
+                {!compactPhone && !showMobilePendingAnswerActions && composerAttachButton ? (
                   <div className="me-2">{composerAttachButton}</div>
                 ) : null}
                 <div
@@ -4150,55 +4208,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerControls}
                   </div>
-                  <ComposerFooterPrimaryActions
-                    compact={isComposerPrimaryActionsCompact}
-                    canOperateThread={canOperateThread}
-                    activeContextWindow={
-                      settings.contextWindowMeterEnabled ? activeContextWindow : null
-                    }
-                    reserveContextWindowMeter={reserveContextWindowMeter}
-                    activeThreadModelDisplayName={activeThreadModelDisplayName}
-                    pendingAction={pendingPrimaryAction}
-                    isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
-                    canInterrupt={canInterrupt}
-                    followUpBehavior={followUpBehavior}
-                    canSteer={canSteer}
-                    alternateShortcutLabel={alternateSendShortcutLabel}
-                    stopShortcutLabel={stopShortcutLabel}
-                    showPlanFollowUpPrompt={
-                      pendingUserInputs.length === 0 && showPlanFollowUpPrompt
-                    }
-                    promptHasText={prompt.trim().length > 0}
-                    isSendBusy={isSendBusy}
-                    isSendHeld={composerSendHeld}
-                    sendDisabledReason={sendDisabledReason}
-                    isEnvironmentUnavailable={
-                      environmentUnavailable !== null ||
-                      noProviderAvailable ||
-                      projectSelectionRequired
-                    }
-                    isPreparingWorktree={isPreparingWorktree}
-                    hasSendableContent={
-                      composerSendState.hasSendableContent || preparingComposerImages.length > 0
-                    }
-                    canResume={showResumeAction}
-                    preserveComposerFocusOnPointerDown={isMobileViewport}
-                    isEditingQueuedMessage={isEditingQueuedMessage}
-                    onSubmitMessage={handleSubmitMessageStable}
-                    onDispatchMessage={handleDispatchMessageStable}
-                    onResume={onResume}
-                    onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
-                    onInterrupt={handleInterruptPrimaryActionStable}
-                    onImplementPlanInNewThread={handleImplementPlanInNewThreadPrimaryActionStable}
-                    compactBeforeSendTokens={props.resumeCompactionTokens}
-                    keepFullHistory={props.keepFullHistory}
-                    onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-                    compactDisabled={compactDisabled || noProviderAvailable || isSendBusy}
-                    compactDisabledReason={resolvedCompactDisabledReason}
-                    {...(compactCommandAvailable
-                      ? { onCompactContext: compactThreadContextStable }
-                      : {})}
-                  />
+                  {inlinePhoneActions ? null : primaryActions}
                 </div>
               </div>
             )}

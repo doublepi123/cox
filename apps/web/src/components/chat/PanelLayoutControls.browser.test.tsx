@@ -64,7 +64,24 @@ describe("panel layout controls", () => {
     }
   });
 
-  it.each([320, 390, 1280])("keeps controls separate and reachable at %ipx", async (width) => {
+  it.each([320, 640])("offers reachable panel actions in Tools at %ipx", async (width) => {
+    await page.viewport(width, 740);
+    await using screen = await render(<Controls />, { router: false });
+    const tools = screen.getByRole("button", { name: "Tools", exact: true });
+    await tools.click();
+    for (const name of ["Thread details", "Terminal", "Right panel"]) {
+      const item = page.getByRole("menuitemcheckbox", { name, exact: true });
+      await expect.element(item).toBeVisible();
+      const box = item.element().getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(width);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    await userEvent.keyboard("{Escape}");
+    await expect.element(tools).toHaveFocus();
+  });
+
+  it.each([641, 1280])("keeps controls separate and reachable at %ipx", async (width) => {
     await page.viewport(width, 740);
     await using screen = await render(<Controls />, { router: false });
     const names = ["Toggle thread details panel", "Toggle terminal drawer", "Toggle right panel"];
@@ -74,8 +91,8 @@ describe("panel layout controls", () => {
     for (const rectangle of rectangles) {
       expect(rectangle.left).toBeGreaterThanOrEqual(0);
       expect(rectangle.right).toBeLessThanOrEqual(width);
-      expect(rectangle.width).toBeGreaterThanOrEqual(width < 640 ? 44 : 28);
-      expect(rectangle.height).toBeGreaterThanOrEqual(width < 640 ? 44 : 28);
+      expect(rectangle.width).toBeGreaterThanOrEqual(28);
+      expect(rectangle.height).toBeGreaterThanOrEqual(28);
     }
     expect(rectangles[0]!.right).toBeLessThanOrEqual(rectangles[1]!.left);
     expect(rectangles[1]!.right).toBeLessThanOrEqual(rectangles[2]!.left);

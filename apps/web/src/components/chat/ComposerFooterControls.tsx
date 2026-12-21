@@ -95,7 +95,9 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
       {/* The compacted row (xs) keeps this icon-only, like the other controls there. */}
       <span
         data-composer-control-label
-        className={size === "xs" ? "sr-only" : "sr-only sm:not-sr-only"}
+        className={
+          size === "xs" ? "sr-only" : "sr-only in-data-compact-phone:not-sr-only sm:not-sr-only"
+        }
       >
         {props.interactionMode === "plan" ? t("Plan") : "Build"}
       </span>

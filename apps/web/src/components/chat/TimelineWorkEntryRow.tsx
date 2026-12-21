@@ -308,11 +308,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether a notice fits its row
   useLayoutEffect(() => {
     const label = labelRef.current;
-    if (!label || noticeMessage === null) return;
+    if (!label || noticeMessage === null || workEntry.label !== noticeMessage) return;
     const measure = () => setNoticeCutOff(label.scrollWidth > label.clientWidth);
     measure();
     return observeResize(label, measure);
-  }, [noticeMessage]);
+  }, [noticeMessage, workEntry.label]);
   const toggleExpanded = () => {
     const next = !expanded;
     if (groupView) groupView.onToggleEntry(!next);
@@ -453,7 +453,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     (noticeLevel === undefined && workEntry.sourceActivityKind === "runtime.warning");
   const showFailedIndicator =
     !showWarningIndicator &&
-    (noticeLevel === "error" || workEntryDisplayIndicatesToolFailure(workEntry));
+    (noticeLevel === "error" ||
+      workEntry.sourceActivityKind === "runtime.error" ||
+      workEntryDisplayIndicatesToolFailure(workEntry));
   const showDestructiveRowStyle =
     !showWarningIndicator &&
     showFailedIndicator &&
@@ -562,7 +564,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         workEntry.projectedItem.item.type === "dynamic_tool" &&
         workEntry.projectedItem.item.output != null));
   const canExpandProjectedItem =
-    (noticeMessage === null || noticeCutOff) &&
+    (noticeMessage === null || noticeMessage !== previewText || noticeCutOff) &&
     (plainOutput !== undefined
       ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
       : workEntry.projectedItem === undefined

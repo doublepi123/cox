@@ -472,6 +472,45 @@ export function providerErrorPresentation(
   };
 }
 
+function systemNoticePresentation(
+  item: Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
+) {
+  const text = item.message.trim();
+  const ordinary = { label: item.message, sourceActivityKind: "runtime.warning" };
+  if (!text.startsWith("<system-notice>")) return ordinary;
+  const body = text.slice("<system-notice>".length).trimStart();
+  const header = body
+    .split(/\r?\n/, 1)[0]!
+    .replace(/<\/system-notice>\s*$/, "")
+    .trim();
+  const single = /^Background job ([\w.-]+)(?: \(.*\))? has completed\.$/.exec(header);
+  const batch = /^(\d+) background jobs have completed\./.exec(header);
+  if (!single && !batch) return { ...ordinary, label: header || translateCurrent("System notice") };
+  const failed =
+    item.level === "error" ||
+    item.status === "failed" ||
+    /<task-result\b[^>]*\bstatus="(?!completed")[^"]+"/.test(body) ||
+    /^(?:\[exit code |Process exited with code |Command failed with exit code )[1-9]/m.test(body);
+  const label = single
+    ? translateCurrent(
+        failed ? "Background job failed: {name}" : "Background job finished: {name}",
+        { name: single[1]! },
+      )
+    : translateCurrent(
+        failed ? "Background jobs finished with errors" : "{count} background jobs finished",
+        { count: batch![1]! },
+      );
+  if (
+    item.level === "warning" ||
+    item.level === "error" ||
+    item.mcpSignIn ||
+    item.status !== "completed"
+  ) {
+    return { ...ordinary, label };
+  }
+  return { label, sourceActivityKind: failed ? "runtime.error" : "task.completed" };
+}
+
 function projectedWorkEntry(row: OrchestrationV2ProjectedTurnItem, locale?: string): WorkLogEntry {
   const { item } = row;
   const title = item.title?.trim() || null;
@@ -554,11 +593,7 @@ function projectedWorkEntry(row: OrchestrationV2ProjectedTurnItem, locale?: stri
         toolData: item,
       };
     case "system_notice":
-      return {
-        ...common,
-        label: item.message,
-        sourceActivityKind: "runtime.warning",
-      };
+      return { ...common, ...systemNoticePresentation(item) };
     case "error": {
       const presentation = providerErrorPresentation(item);
       return {

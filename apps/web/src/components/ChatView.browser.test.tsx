@@ -14,7 +14,9 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
+import { setLanguagePreference } from "~/i18n";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
@@ -38,6 +40,7 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
+  assistantItem,
   dispatchedCommands,
   installFakeEnvironment,
   runningRun,
@@ -897,7 +900,45 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(permissions).not.toBeInTheDocument();
 });
 
+it("keeps a long phone title clear of navigation and opens thread details from Tools", async () => {
+  await using _viewport = await withTestViewport(320, 740);
+  using _styles = withAppStyles();
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const thread = {
+    ...threadWithHistory("phone-header", 1),
+    title: "Review the release notes for the new mobile application",
+  };
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await mountThread(thread.id);
+  const title = page.getByRole("button", { name: `Thread actions for ${thread.title}` });
+  await expect.element(title).toBeVisible();
+  const sidebar = page.getByRole("button", { name: "Toggle main sidebar" });
+  const branch = page.getByRole("button", { name: "Branch / Worktree" });
+  const tools = page.getByRole("button", { name: "Tools", exact: true });
+  await expect.element(tools).toBeVisible();
+  let previousRight = 0;
+  for (const control of [sidebar, title, branch, tools]) {
+    const box = control.element().getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(previousRight);
+    expect(box.width).toBeGreaterThanOrEqual(control === title ? 150 : 44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    previousRight = box.right;
+  }
+  expect(previousRight).toBeLessThanOrEqual(window.innerWidth);
+  await tools.click();
+  const details = page.getByRole("menuitemcheckbox", { name: "Thread details" });
+  await expect.element(details).toBeVisible();
+  await details.click();
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  const panel = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(panel).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(panel).not.toBeInTheDocument();
+});
+
 it("opens the focused composer control and closes the existing branch popup", async () => {
+  await using _viewport = await withTestViewport(1024, 768);
   using _drafts = isolateComposerDrafts();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   returningUserSettings();
@@ -930,6 +971,7 @@ it("opens the focused composer control and closes the existing branch popup", as
 });
 
 it("a new thread on a branch with changes opens them from thread details", async () => {
+  await using _viewport = await withTestViewport(390, 844);
   using _drafts = isolateComposerDrafts();
   returningUserSettings();
   const draftId = DraftId.make("draft-43905");
@@ -946,7 +988,8 @@ it("a new thread on a branch with changes opens them from thread details", async
   await using _app = await render(<AppRoot router={router} />, {
     router: false,
   });
-  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Thread details" }).click();
   const changesRow = page.getByRole("button", { name: /^Changes\s*vs main\s*\+150/ });
   // The row already shows the branch's totals, so it has to open them.
   await expect.element(changesRow).toBeEnabled();
@@ -1188,6 +1231,117 @@ it.each([
         .toHaveAttribute("aria-pressed", "false");
   },
 );
+
+it("keeps phone composer actions usable when a draft wraps on a narrow screen", async () => {
+  await using _viewport = await withTestViewport(390, 844);
+  using _styles = withAppStyles();
+  using _drafts = isolateComposerDrafts();
+  const thread = threadWithHistory("phone-composer", 2);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    planModeEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await using _app = await mountThread(thread.id);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  const mode = page.getByRole("button", { name: /Click to enter plan mode/ });
+  await mode.click();
+  await page.getByRole("button", { name: /Click to return to normal build mode/ }).click();
+  await userEvent.click(editor);
+  const text = "Please review the changes to the responsive controls in this project.";
+  await userEvent.keyboard(text);
+  await page.viewport(320, 620);
+  const send = page.getByRole("button", { name: "Submit message" });
+  await expect.element(send).toBeEnabled();
+  await expect.element(mode).toBeVisible();
+  const editorBounds = editor.element().getBoundingClientRect();
+  const sendBounds = send.element().getBoundingClientRect();
+  expect(editorBounds.right).toBeLessThanOrEqual(sendBounds.left);
+  expect(sendBounds.right).toBeLessThanOrEqual(window.innerWidth);
+  expect(mode.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(sendBounds.bottom);
+  await send.click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text }),
+    ),
+  );
+});
+
+it("keeps a phone's live command and original background results in one accessible activity group", async () => {
+  await using _viewport = await withTestViewport(390, 844);
+  using _styles = withAppStyles();
+  using _drafts = isolateComposerDrafts();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    toolCallVisibility: "showAll",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  setLanguagePreference("zh");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const thread = threadWithHistory("phone-live", 1);
+  const run = thread.runs[0]!;
+  const user = thread.items[0]!;
+  if (user.type !== "user_message") throw new Error("Expected a user message");
+  const base = assistantItem(
+    thread.id,
+    run.id,
+    "updates",
+    1,
+    "正在检查 `OMP` 的兼容性。\n\n我会先核对命令，再验证每个版本的会话控制。\n\n- 对照 `get_state` 返回值\n- 检查子代理的任务记录",
+  );
+  const notice = (name: string, ordinal: number) => ({
+    ...base,
+    type: "system_notice" as const,
+    id: TurnItemId.make(name),
+    ordinal,
+    level: "info" as const,
+    message: `<system-notice>\nBackground job ${name} has completed.\nResume your work using the result below.\n${name} passed.\n</system-notice>`,
+  });
+  using _environment = installFakeEnvironment([
+    {
+      ...withSteerableTurn(thread, run.id),
+      title: "Cox 对 OMP 的适配情况",
+      items: [
+        { ...user, text: "看看现在 Cox 对 OMP 的适配情况" },
+        base,
+        notice("Platforms", 2),
+        {
+          ...base,
+          type: "reasoning",
+          id: TurnItemId.make("review"),
+          ordinal: 3,
+          text: "检查独立安装包",
+        },
+        notice("SnapshotGC", 4),
+        {
+          ...base,
+          type: "command_execution",
+          id: TurnItemId.make("build"),
+          ordinal: 5,
+          status: "running",
+          completedAt: null,
+          input: "pnpm build",
+        },
+        notice("Forms", 6),
+      ],
+    },
+  ]);
+  await using _app = await mountThread(thread.id);
+  const toggle = page.getByRole("button", { name: /正在运行 pnpm/ });
+  await expect.element(toggle).toBeVisible();
+  await expect.element(toggle.getByText("5 步", { exact: true })).toBeVisible();
+  expect(document.body.textContent).not.toContain("<system-notice>");
+  await expect.element(page.getByText(/^已用时 /)).toBeVisible();
+  await toggle.click();
+  const job = page.getByRole("button", { name: "后台任务已结束 · Platforms" });
+  await expect.element(job).toBeVisible();
+  await job.click();
+  await expect.element(page.getByText(/Platforms passed\./)).toBeVisible();
+  await toggle.click();
+  await expect.element(job).not.toBeInTheDocument();
+});
 
 it("sends /computer only to a new isolated side chat", async () => {
   using _drafts = isolateComposerDrafts();

@@ -101,6 +101,10 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
+function standaloneNotice(entry: WorkLogEntry) {
+  return entry.itemType === "system_notice" && entry.sourceActivityKind !== "task.completed";
+}
+
 function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
     return entry.message.role === "assistant" ? (entry.message.runId ?? null) : null;
@@ -178,6 +182,17 @@ function workEntryFileLabel(entry: WorkLogEntry, label: string | undefined) {
   return undefined;
 }
 
+function commandGroupLabel(entries: ReadonlyArray<WorkLogEntry>): string {
+  let count = 0;
+  for (const entry of entries) {
+    if (entry.itemType === "command_execution") count++;
+    else if (entry.itemType !== "reasoning") return summarizeToolGroup(entries).summary;
+  }
+  return count === 1
+    ? translateCurrent("Ran 1 command")
+    : translateCurrent("Ran {count} commands", { count });
+}
+
 function commandDescriptionLabel(entry: WorkLogEntry) {
   const description = workEntryCommandDescription(entry);
   if (!description) return undefined;
@@ -206,7 +221,7 @@ export function workEntryDisplayLabel(entry: WorkLogEntry, workspaceRoot: string
     entry,
     liveActivityToolStatus(entry.toolLifecycleStatus, false),
   );
-  if (commandless) return commandless;
+  if (commandless) return translateCurrent(commandless);
   const action = toolGroupAction(entry);
   if (action === "code-search" || action === "search") {
     const searchLabel =
@@ -239,7 +254,7 @@ export function workEntryDisplayLabel(entry: WorkLogEntry, workspaceRoot: string
       : `${path} +${entry.changedFiles!.length - 1} more`;
   }
   if (action === "read" && !entry.viewedImagePath) {
-    return "Read file";
+    return translateCurrent("Read file");
   }
   const heading = normalizeCompactToolLabel(entry.toolTitle || entry.label);
   return `${heading.charAt(0).toUpperCase()}${heading.slice(1)}`;
@@ -295,7 +310,7 @@ export function liveWorkEntryLabel(
   if (entry.itemType === "reasoning") {
     return (
       entry.detail?.trim().replace(/\s+/g, " ") ||
-      (status === "inProgress" ? "Thinking" : "Thought")
+      translateCurrent(status === "inProgress" ? "Thinking" : "Thought")
     );
   }
   const [changedPath] = entry.changedFiles ?? [];
@@ -314,20 +329,21 @@ export function liveWorkEntryLabel(
   const command = entry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
-    if (!program) return genericCommandStatusLabel(status);
-    const verb =
+    if (!program) return translateCurrent(genericCommandStatusLabel(status));
+    const key =
       status === "inProgress"
-        ? "Running"
+        ? "Running {program}"
         : status === "failed"
-          ? "Failed"
+          ? "Failed {program}"
           : status === "declined"
-            ? "Declined"
+            ? "Declined {program}"
             : status === "stopped"
-              ? "Stopped"
-              : "Ran";
-    return `${verb} ${program}`;
+              ? "Stopped {program}"
+              : "Ran {program}";
+    return translateCurrent(key, { program });
   }
-  return commandlessCommandLabel(entry, status) ?? workEntryDisplayLabel(entry, workspaceRoot);
+  const generic = commandlessCommandLabel(entry, status);
+  return generic ? translateCurrent(generic) : workEntryDisplayLabel(entry, workspaceRoot);
 }
 
 export function workEntryIsVisibleInGroup(
@@ -961,7 +977,7 @@ function deriveSupersededAttemptFolds(
       entry.kind === "mcp-app" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
-      (entry.kind === "work" && entry.entry.itemType === "system_notice")
+      (entry.kind === "work" && standaloneNotice(entry.entry))
     ) {
       continue;
     }
@@ -1042,7 +1058,7 @@ function liveSubagentCardEntryIds(entries: ReadonlyArray<TimelineEntry>): Readon
 }
 
 function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
-  if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
+  if (entry.kind === "work" && standaloneNotice(entry.entry)) return null;
   if (entry.kind === "message" && entry.message.role === "assistant") {
     return entry.message.runId ?? runlessKey;
   }
@@ -2212,7 +2228,7 @@ export function deriveMessagesTimelineRows(input: {
         isHiddenDeferredTurnAnchor(entry.entry) ||
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
-        entry.entry.itemType === "system_notice" ||
+        standaloneNotice(entry.entry) ||
         isStandaloneNotification(entry.entry) ||
         entry.entry.itemType === "todo_list" ||
         entry.entry.questionAnswer !== undefined ||
@@ -2240,7 +2256,7 @@ export function deriveMessagesTimelineRows(input: {
   );
   const activeWorkAnchor = activeToolEntries[0];
   const latestVisibleToolEntry = visibleActiveToolEntries.findLast(
-    (entry) => entry.entry.itemType !== "notification",
+    (entry) => entry.entry.itemType !== "notification" && entry.entry.itemType !== "system_notice",
   );
   const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
     workEntryIsActiveTurnActivity(entry.entry),
@@ -2544,7 +2560,7 @@ export function deriveMessagesTimelineRows(input: {
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
         timelineEntry.entry.tone === "error" ||
         timelineEntry.entry.sourceActivityKind === "runtime.error" ||
-        timelineEntry.entry.itemType === "system_notice" ||
+        standaloneNotice(timelineEntry.entry) ||
         isStandaloneNotification(timelineEntry.entry) ||
         timelineEntry.entry.itemType === "todo_list" ||
         timelineEntry.entry.questionAnswer !== undefined
@@ -2573,7 +2589,7 @@ export function deriveMessagesTimelineRows(input: {
               nextEntry.entry.toolLifecycleStatus === "failed") ||
             nextEntry.entry.tone === "error" ||
             nextEntry.entry.sourceActivityKind === "runtime.error" ||
-            nextEntry.entry.itemType === "system_notice" ||
+            standaloneNotice(nextEntry.entry) ||
             isStandaloneNotification(nextEntry.entry) ||
             nextEntry.entry.itemType === "todo_list" ||
             nextEntry.entry.questionAnswer !== undefined ||
@@ -2627,7 +2643,8 @@ export function deriveMessagesTimelineRows(input: {
         } else if (
           visibleGroupedEntries.length === 1 &&
           (workLogEntryIsToolLike(visibleGroupedEntries[0]!) ||
-            visibleGroupedEntries[0]!.itemType === "notification")
+            visibleGroupedEntries[0]!.itemType === "notification" ||
+            visibleGroupedEntries[0]!.itemType === "system_notice")
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
           const displayLabel =
@@ -2645,7 +2662,16 @@ export function deriveMessagesTimelineRows(input: {
         } else {
           const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
-          const summaryKind = toolGroupSummaryKind(visibleGroupedEntries);
+          const activities = visibleGroupedEntries.some(
+            (entry) => entry.itemType === "system_notice",
+          )
+            ? visibleGroupedEntries.filter((entry) => entry.itemType !== "system_notice")
+            : visibleGroupedEntries;
+          const backgroundOnly =
+            activities.length === 0 ||
+            (activities !== visibleGroupedEntries &&
+              activities.every((entry) => entry.itemType === "reasoning"));
+          const summaryKind = backgroundOnly ? "update" : toolGroupSummaryKind(activities);
           const primarySourceEntry = visibleGroupedEntries.find(
             (entry) => entry.toolSource !== undefined,
           );
@@ -2674,10 +2700,15 @@ export function deriveMessagesTimelineRows(input: {
             groupId,
             hiddenCount: visibleGroupedEntries.length,
             expanded,
-            summary:
-              singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
+            summary: backgroundOnly
+              ? translateCurrent("Background activity")
+              : singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
                 ? singleEntry.label
-                : summarizeToolGroup(visibleGroupedEntries).summary,
+                : summaryKind === "reasoning"
+                  ? translateCurrent("Thought ({count} steps)", { count: activities.length })
+                  : summaryKind === "command" && !primarySourceEntry
+                    ? commandGroupLabel(activities)
+                    : summarizeToolGroup(activities).summary,
             summaryKind,
             ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
             ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),

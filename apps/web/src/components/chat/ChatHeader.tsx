@@ -34,7 +34,6 @@ import { Badge } from "../ui/badge";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects } from "../../state/entities";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
 
@@ -501,13 +500,13 @@ export const ChatHeader = memo(function ChatHeader({
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
-              render={<Badge variant="info" size="sm" />}
+              render={<Badge variant="info" size="sm" data-thread-origin="" />}
               side="top"
               label={
                 <>Started by an agent on {activeThreadLinkOrigin} through a linked environment.</>
               }
             >
-              From {activeThreadLinkOrigin}
+              <span className="in-data-compact-phone:truncate">From {activeThreadLinkOrigin}</span>
             </SharedTooltipTrigger>
           ) : null}
           <MobileBranchOverflowTrigger />
