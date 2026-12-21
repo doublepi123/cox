@@ -173,6 +173,7 @@ export const en = {
   "Stop browser": "Stop browser",
   "Memory recall": "Memory recall",
   "Start a parallel workflow": "Start a parallel workflow",
+  "Parallel workflow": "Parallel workflow",
   "Coordinate subagents with Oh My Pi's task tool for this message":
     "Coordinate subagents with Oh My Pi's task tool for this message",
   "Use Oh My Pi's task and eval tools for this message":

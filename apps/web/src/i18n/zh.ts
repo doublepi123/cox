@@ -164,6 +164,7 @@ export const zh = {
   "Stop browser": "停止浏览器",
   "Memory recall": "记忆召回",
   "Start a parallel workflow": "启动并行工作流",
+  "Parallel workflow": "并行工作流",
   "Coordinate subagents with Oh My Pi's task tool for this message":
     "本条消息使用 Oh My Pi 的 task 工具编排子代理",
   "Use Oh My Pi's task and eval tools for this message":

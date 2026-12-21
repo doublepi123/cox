@@ -2712,6 +2712,28 @@ describe("MessagesTimeline attachments", () => {
     },
   );
 
+  it("shows the native workflow a message was sent with", async () => {
+    await using screen = await renderTimeline([
+      message(
+        "Plan the release",
+        { context: { version: 1, nativeWorkflow: "omp-both", records: [] } },
+        "both",
+      ),
+      message(
+        "Review it",
+        { context: { version: 1, nativeWorkflow: "omp-workflowz", records: [] } },
+        "workflowz",
+      ),
+      message("Plain message", {}, "plain"),
+    ]);
+    const markers = document.querySelectorAll("[data-user-message-workflow]");
+    expect(Array.from(markers, (marker) => marker.textContent)).toEqual([
+      "OrchestrateWorkflowz",
+      "Workflowz",
+    ]);
+    await expect.element(screen.getByText("Plain message")).toBeVisible();
+  });
+
   it("reads a right-to-left annotation page title and comment in order", async () => {
     const rtl = {
       ...annotation,

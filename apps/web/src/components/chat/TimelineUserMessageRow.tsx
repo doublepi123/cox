@@ -5,6 +5,7 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { findRevealRef } from "./markdownFindContext";
 import {
+  type ComposerWorkflow,
   type EnvironmentId,
   type MessageId,
   type ScheduledTaskId,
@@ -39,8 +40,10 @@ import {
   EyeIcon,
   type LucideIcon,
   MessagesSquareIcon,
+  NetworkIcon,
   Redo2Icon,
   PencilIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { Link as LinkIconNode } from "lucide";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -985,6 +988,9 @@ function UserTimelineRow({
           unread={row.projectedItem?.item.status === "pending"}
         />
       ) : null}
+      {row.message.context?.nativeWorkflow && !folded ? (
+        <UserMessageWorkflowMarker workflow={row.message.context.nativeWorkflow} />
+      ) : null}
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
@@ -1229,6 +1235,34 @@ function UserMessageIntentMarker({
       <Redo2Icon aria-hidden="true" className="size-3" />
       {t(unread ? "Steer · waiting to be read" : "Steer")}
     </SharedTooltipTrigger>
+  );
+}
+
+function UserMessageWorkflowMarker({ workflow }: { readonly workflow: ComposerWorkflow }) {
+  const { t } = useTranslation();
+  const marks =
+    workflow === "omo-parallel"
+      ? [{ id: workflow, icon: WorkflowIcon, label: t("Parallel workflow") }]
+      : [
+          ...(workflow === "omp-workflowz"
+            ? []
+            : [{ id: "omp-orchestrate", icon: NetworkIcon, label: "Orchestrate" }]),
+          ...(workflow === "omp-orchestrate"
+            ? []
+            : [{ id: "omp-workflowz", icon: WorkflowIcon, label: "Workflowz" }]),
+        ];
+  return (
+    <div
+      className="me-1 flex items-center justify-end gap-2 text-xs leading-none text-muted-foreground"
+      data-user-message-workflow={workflow}
+    >
+      {marks.map(({ id, icon: Icon, label }) => (
+        <span key={id} className="inline-flex items-center gap-1">
+          <Icon aria-hidden="true" className="size-3" />
+          {label}
+        </span>
+      ))}
+    </div>
   );
 }
 
