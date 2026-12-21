@@ -760,6 +760,82 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it("projects OMP compaction outcomes from turn items without treating summaries as labels", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const [, , , prompt, , assistant] = fixture.visibleTurnItems;
+    if (prompt?.item.type !== "user_message" || assistant?.item.type !== "assistant_message")
+      throw new Error("Expected live fixture items");
+    const compaction = {
+      ...assistant.item,
+      type: "compaction" as const,
+      driver: ProviderDriverKind.make("omp"),
+      status: "completed" as const,
+      title: "Context compacted · Shake",
+      summary: "Private session summary",
+      beforeTokenCount: 244_186,
+      afterTokenCount: 195_359,
+    };
+    const project = (
+      overrides: Partial<Extract<OrchestrationV2TurnItem, { type: "compaction" }>>,
+      isWorking = false,
+    ) => {
+      const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [prompt, { ...assistant, item: { ...compaction, ...overrides } }],
+        optimisticMessages: [],
+      });
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries,
+        isWorking,
+        runningRunId: isWorking ? fixture.runId : null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).filter((row) => row.kind === "context-compaction");
+      expect(rows).toHaveLength(1);
+      expect(timelineEntries.at(-1)).toMatchObject({
+        kind: "work",
+        entry: { label: rows[0]!.label },
+      });
+      return rows[0]!;
+    };
+    const live = project({}, true);
+    expect(live).toMatchObject({
+      active: false,
+      title: "Context compacted · Shake",
+      label: "Context compacted · Shake 244.2K → 195.4K tokens (-20%)",
+      tokenCounts: { before: "244.2K", after: "195.4K", saved: "20%" },
+    });
+    expect(project({})).toEqual(live);
+    for (const title of [
+      "Context compacted · Spotlight",
+      "Context compaction skipped",
+      "Context compaction fallback",
+    ]) {
+      const row = project({ title, afterTokenCount: undefined });
+      expect(row).toMatchObject({ title, label: title, tokenCounts: null });
+      expect(row.failed).toBeUndefined();
+      expect(row.failure).toBeUndefined();
+    }
+    expect(project({ status: "failed", summary: "  Out of memory  " })).toMatchObject({
+      label: "Context compaction failed",
+      failed: true,
+      failure: "Out of memory",
+      tokenCounts: null,
+    });
+    const stopped = project({ status: "cancelled" });
+    expect(stopped).toMatchObject({ label: "Context compaction stopped", tokenCounts: null });
+    expect(stopped.failed).toBeUndefined();
+    expect(stopped.failure).toBeUndefined();
+    expect(project({ driver: ProviderDriverKind.make("pi") }).label).toBe(
+      "Context compacted 244K → 195K tokens",
+    );
+    expect(project({ title: "Unrecognized title", beforeTokenCount: undefined }).label).toBe(
+      "Context compacted",
+    );
+    expect(project({ beforeTokenCount: 0, afterTokenCount: 0 }).label).toBe(
+      "Context compacted · Shake 0 → 0 tokens",
+    );
+  });
+
   it("shows each compaction trigger as one live status, then a reasoned token divider", () => {
     const fixture = makeStreamingTimelineFixture();
     const [history0, history1, history2, liveUser, , liveAssistant] = fixture.visibleTurnItems;

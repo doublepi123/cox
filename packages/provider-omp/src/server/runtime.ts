@@ -14,7 +14,7 @@ import {
 } from "@t3tools/provider-pi/server";
 import { OmpFrameDecoder, OmpPromptFrames, ompRecord } from "./framing.ts";
 import { ompBtwEnrichedRecords, ompBtwFrame } from "./btw.ts";
-import { ompCompactionEvent } from "./compaction.ts";
+import { ompCompactionEvent, OmpCompactionFrames } from "./compaction.ts";
 import {
   OmpSubagents,
   ompSubagentMessageText,
@@ -40,6 +40,7 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
   const agents = new OmpSubagents();
   const todos = new OmpTodoUpdates();
   const prompts = new OmpPromptFrames();
+  const compactions = new OmpCompactionFrames();
   let stopped = false;
   let localHandoffSupported: boolean | undefined;
   let btwInjectSupportedValue: boolean | undefined;
@@ -56,6 +57,7 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
     todos.reset();
     agents.reset();
     prompts.reset();
+    compactions.reset();
     stopped = false;
     localHandoffSupported = undefined;
   };
@@ -470,7 +472,11 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
   });
   yield* Effect.gen(function* () {
     while (true) {
-      const event = ompCompactionEvent(yield* Queue.take(connection.events));
+      const record = yield* Queue.take(connection.events);
+      const next = compactions.mayRetryOverflow(record)
+        ? yield* Queue.peek(connection.events).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+      const event = ompCompactionEvent(record, compactions, next);
       switch (event.type) {
         case "ready":
           yield* Deferred.succeed(ready, undefined);

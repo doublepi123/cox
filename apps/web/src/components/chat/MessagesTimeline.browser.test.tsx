@@ -3770,6 +3770,134 @@ it("renders automatic compaction as one live divider that finishes with its reas
   expect(container.textContent).not.toContain("Compacting before");
 });
 
+it("shows the same Shake result when OMP finishes live and when the thread reopens", async () => {
+  setup();
+  const fixture = makeStreamingTimelineFixture();
+  const prompt = fixture.visibleTurnItems[3]!;
+  const assistant = fixture.visibleTurnItems[5]!;
+  if (assistant.item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+  const item = {
+    ...assistant.item,
+    type: "compaction" as const,
+    driver: ProviderDriverKind.make("omp"),
+    beforeTokenCount: 244_186,
+  };
+  const props = baseProps();
+  const ui = (phase: "running" | "finished" | "reopened") => {
+    const running = phase === "running";
+    const live = phase !== "reopened";
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        prompt,
+        {
+          ...assistant,
+          item: running
+            ? item
+            : {
+                ...item,
+                status: "completed",
+                title: "Context compacted · Shake",
+                summary: "Private session summary",
+                afterTokenCount: 195_359,
+                completedAt: DateTime.makeUnsafe(fixture.time(8)),
+              },
+        },
+      ],
+      optimisticMessages: [],
+    });
+    return (
+      <MessagesTimeline
+        {...(live ? props : baseProps())}
+        timelineEntries={timelineEntries}
+        isWorking={live}
+        isCompacting={running}
+        latestRun={{
+          runId: fixture.runId,
+          status: live ? "running" : "completed",
+          startedAt: fixture.time(5),
+          completedAt: live ? null : fixture.time(9),
+        }}
+      />
+    );
+  };
+  const result = async (container: HTMLElement) => {
+    const divider = page.elementLocator(container).getByRole("separator", {
+      name: "Context compacted · Shake 244.2K → 195.4K tokens (-20%)",
+      exact: true,
+    });
+    await expect.element(divider).toBeVisible();
+    const text = divider.element().textContent!;
+    expect(text.match(/Shake/g)).toHaveLength(1);
+    expect(text).toContain("244.2K");
+    expect(text).toContain("195.4K");
+    expect(text).toContain("(-20%)");
+    expect(divider.element().querySelector(".text-destructive")).toBeNull();
+    expect(container.textContent).not.toContain("Private session summary");
+    expect(container.querySelectorAll('[role="separator"]')).toHaveLength(1);
+    return text;
+  };
+  let liveResult: string;
+  {
+    await using screen = await renderElement(ui("running"));
+    await expect
+      .element(screen.getByRole("separator", { name: "Compacting context" }))
+      .toBeVisible();
+    await screen.rerender(ui("finished"));
+    liveResult = await result(screen.container);
+  }
+  await using reopened = await renderElement(ui("reopened"));
+  expect(await result(reopened.container)).toBe(liveResult);
+});
+
+it("renders only genuine OMP compaction errors in red with their reason", async () => {
+  setup();
+  const fixture = makeStreamingTimelineFixture();
+  const assistant = fixture.visibleTurnItems[5]!;
+  if (assistant.item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+  const item = assistant.item;
+  const cases = [
+    ["completed", "Context compaction skipped", "Context compaction skipped"],
+    ["completed", "Context compaction fallback", "Context compaction fallback"],
+    ["completed", "Context compacted · Spotlight", "Context compacted · Spotlight"],
+    ["cancelled", null, "Context compaction stopped"],
+    ["failed", null, "Context compaction failed: Insufficient memory"],
+  ] as const;
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: cases.map(([status, title], index) => {
+      const id = TurnItemId.make(`omp-compaction-${index}`);
+      return {
+        ...assistant,
+        position: index,
+        sourceItemId: id,
+        item: {
+          ...item,
+          id,
+          ordinal: index,
+          type: "compaction" as const,
+          driver: ProviderDriverKind.make("omp"),
+          status,
+          title,
+          summary: status === "failed" ? "Insufficient memory" : "Private session summary",
+        },
+      };
+    }),
+    optimisticMessages: [],
+  });
+  await using screen = await renderTimeline(entries);
+  for (const [status, , name] of cases) {
+    const divider = screen.getByRole("separator", { name, exact: true });
+    await expect.element(divider).toBeVisible();
+    const error = divider.element().querySelector("span.text-destructive");
+    if (status === "failed") {
+      expect(error?.textContent).toContain("Context compaction failed · Insufficient memory");
+    } else {
+      expect(error).toBeNull();
+      expect(divider.element().textContent).toBe(name);
+    }
+  }
+  expect(screen.text()).not.toContain("Private session summary");
+});
+
 function TimelineChangedFilesCard() {
   const [expanded, setExpanded] = useState(true);
   return (

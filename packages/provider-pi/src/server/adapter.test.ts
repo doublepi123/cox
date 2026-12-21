@@ -8775,6 +8775,98 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("uses the OMP runtime title and token counts only for completed compactions", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const titles: Array<unknown> = [];
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        {
+          ...ompRuntime,
+          compactionTitle: (event) => {
+            const title = event["coxCompactionTitle"];
+            titles.push(title);
+            return typeof title === "string" ? title : undefined;
+          },
+        },
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, thread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      const title = "Context compacted · Shake";
+      yield* fake.emit({ type: "compaction_start", reason: "idle" });
+      yield* fake.emit({
+        type: "compaction_end",
+        coxCompactionTitle: title,
+        result: { tokensBefore: 244_186, estimatedTokensAfter: 195_359 },
+      });
+      const completed = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "compaction" &&
+          event.turnItem.status !== "running",
+      );
+      assert.isTrue(
+        completed.type === "turn_item.updated" &&
+          completed.turnItem.type === "compaction" &&
+          completed.turnItem.status === "completed" &&
+          completed.turnItem.title === title &&
+          completed.turnItem.beforeTokenCount === 244_186 &&
+          completed.turnItem.afterTokenCount === 195_359,
+      );
+      for (const aborted of [true, false]) {
+        yield* fake.emit({ type: "compaction_end", result: null, aborted });
+        const item = yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
+        );
+        assert.isTrue(
+          item.type === "turn_item.updated" &&
+            item.turnItem.type === "compaction" &&
+            item.turnItem.status === (aborted ? "cancelled" : "failed"),
+        );
+      }
+      assert.deepEqual(titles, [title]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps explicit and fallback Pi compaction failures when the result is null", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, thread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      for (const errorMessage of ["Summary rejected", undefined]) {
+        yield* fake.emit({ type: "compaction_end", result: null, aborted: false, errorMessage });
+        const failed = yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
+        );
+        assert.isTrue(
+          failed.type === "turn_item.updated" &&
+            failed.turnItem.type === "compaction" &&
+            failed.turnItem.status === "failed" &&
+            failed.turnItem.title === "Context compaction failed" &&
+            failed.turnItem.summary === (errorMessage ?? "Pi context compaction failed."),
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("uses distinct compaction IDs for first turns in separate threads", () =>
     Effect.gen(function* () {
       const firstFake = yield* makeFakePi;

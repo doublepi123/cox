@@ -137,6 +137,8 @@ export const createOmpAdapterV2 = (
             : connectWithCommandUpdates(connect, onCommandsUpdated),
         materializeExtension: materializeOmpExtension,
         buildLaunch,
+        compactionTitle: (event) =>
+          typeof event["coxCompactionTitle"] === "string" ? event["coxCompactionTitle"] : undefined,
         applyRuntimePolicy: applyOmpRuntimePolicy,
         plan: ompPlanRuntime,
         applySelectionOptions: applyOmpSelectionOptions,

@@ -2120,10 +2120,6 @@ function ContextCompactionTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "context-compaction" }>;
 }) {
-  const label =
-    row.title && row.label.startsWith("Context compacted")
-      ? row.title + row.label.slice("Context compacted".length)
-      : row.label;
   const Icon = row.failed ? CircleAlertIcon : Minimize2Icon;
   const content = (
     <>
@@ -2134,10 +2130,11 @@ function ContextCompactionTimelineRow({
             ({row.tokenCounts.before}
             <ArrowRightIcon aria-hidden="true" className="mx-0.5 inline size-3 align-[-0.125em]" />
             {row.tokenCounts.after} tokens)
+            {row.tokenCounts.saved ? ` (-${row.tokenCounts.saved})` : null}
           </span>
         </>
       ) : (
-        label
+        row.label
       )}
       {row.failure ? (
         <span className="opacity-80">
@@ -2169,7 +2166,7 @@ function ContextCompactionTimelineRow({
   return (
     <div
       role="separator"
-      aria-label={row.failure ? `${label}: ${row.failure}` : label}
+      aria-label={row.failure ? `${row.label}: ${row.failure}` : row.label}
       className="py-1"
     >
       <div

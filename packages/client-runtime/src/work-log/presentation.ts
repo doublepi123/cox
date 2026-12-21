@@ -20,7 +20,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { formatTokens } from "@t3tools/shared/usageFormat";
+import { formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -59,23 +59,72 @@ export function toolItemForDisplay(item: OrchestrationV2TurnItem): Orchestration
 
 type CompactionLabelItem = Pick<
   Extract<OrchestrationV2TurnItem, { type: "compaction" }>,
-  "status" | "beforeTokenCount" | "afterTokenCount"
+  "status" | "driver" | "title" | "beforeTokenCount" | "afterTokenCount"
 >;
+
+const compactionFormatters = new Map<string, Intl.NumberFormat>();
+
+function formatCompactionTokens(value: number, locale = "en-US"): string {
+  let formatter = compactionFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+    compactionFormatters.set(locale, formatter);
+  }
+  return formatter.format(value);
+}
+
+export interface ContextCompactionTokenCounts {
+  readonly before: string;
+  readonly after: string;
+  readonly saved?: string;
+}
 
 export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
   locale?: string,
-): { readonly before: string; readonly after: string } | null {
-  if (
-    item.status === "running" ||
-    item.beforeTokenCount === undefined ||
-    item.afterTokenCount === undefined
-  ) {
-    return null;
-  }
+): ContextCompactionTokenCounts | null {
+  const { beforeTokenCount: before, afterTokenCount: after } = item;
+  if (item.status !== "completed" || before === undefined || after === undefined) return null;
+  const omp = item.driver === "omp";
+  const format = omp ? formatCompactionTokens : formatTokens;
   return {
-    before: formatTokens(item.beforeTokenCount, locale),
-    after: formatTokens(item.afterTokenCount, locale),
+    before: format(before, locale),
+    after: format(after, locale),
+    ...(omp && before > after
+      ? { saved: formatPercent((before - after) / before, 0, locale) }
+      : {}),
+  };
+}
+
+function completedCompactionTitle(item: CompactionLabelItem, idleTitle?: string) {
+  if (item.driver === "omp" && item.status === "completed") {
+    switch (item.title) {
+      case "Context compaction skipped":
+      case "Context compaction fallback":
+        return item.title;
+      case "Context compacted · Shake":
+      case "Context compacted · Spotlight":
+        return idleTitle ? item.title.replace("Context compacted", idleTitle) : item.title;
+    }
+  }
+  return idleTitle;
+}
+
+export function completedContextCompaction(
+  item: CompactionLabelItem,
+  locale?: string,
+  idleTitle?: string,
+) {
+  const title = completedCompactionTitle(item, idleTitle);
+  const tokenCounts = contextCompactionTokenCounts(item, locale);
+  const heading = title ?? "Context compacted";
+  const saved = tokenCounts?.saved ? ` (-${tokenCounts.saved})` : "";
+  return {
+    ...(title ? { title } : {}),
+    tokenCounts,
+    label: tokenCounts
+      ? `${heading} ${tokenCounts.before} → ${tokenCounts.after} tokens${saved}`
+      : heading,
   };
 }
 
@@ -84,10 +133,7 @@ export function contextCompactionLabel(item: CompactionLabelItem, locale?: strin
   if (item.status === "cancelled" || item.status === "interrupted")
     return "Context compaction stopped";
   if (isOrchestrationV2WorkActive(item.status)) return "Compacting context";
-  const tokens = contextCompactionTokenCounts(item, locale);
-  return tokens
-    ? `Context compacted ${tokens.before} → ${tokens.after} tokens`
-    : "Context compacted";
+  return completedContextCompaction(item, locale).label;
 }
 
 export interface WorkLogPresentationEntry {

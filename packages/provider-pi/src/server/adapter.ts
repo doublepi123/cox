@@ -331,6 +331,7 @@ export interface PiAdapterV2Options {
     readonly connect: typeof makePiRpcConnection;
     readonly materializeExtension: typeof materializePiT3McpExtension;
     readonly buildLaunch: typeof buildPiRpcLaunch;
+    readonly compactionTitle?: (event: PiRpcRecord) => string | undefined;
     readonly sessionLaunchArgs?: (
       args: ReadonlyArray<string>,
       selection: ModelSelection,
@@ -2034,6 +2035,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         compaction: PiCompactionState,
         status: PiCompactionStatus,
         details: {
+          readonly title?: string;
           readonly summary?: string;
           readonly beforeTokenCount?: number;
           readonly afterTokenCount?: number;
@@ -4001,12 +4003,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             // Clear overflow failures only when compaction will retry; ordinary compaction must retain exhausted retries.
             if (event["willRetry"] === true) turn.failure = null;
-            turn.latestCompactionAfterTokens =
-              nonNegativeInteger(result, "estimatedTokensAfter") ?? null;
+            const title = options.runtime?.compactionTitle?.(event);
             const summary = recordString(result, "summary");
             const beforeTokenCount = nonNegativeInteger(result, "tokensBefore");
             const afterTokenCount = nonNegativeInteger(result, "estimatedTokensAfter");
+            turn.latestCompactionAfterTokens = afterTokenCount ?? null;
             yield* emitCompaction(turn, compaction, "completed", {
+              ...(title === undefined ? {} : { title }),
               ...(summary === undefined ? {} : { summary }),
               ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
               ...(afterTokenCount === undefined ? {} : { afterTokenCount }),

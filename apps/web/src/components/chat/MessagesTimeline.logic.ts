@@ -44,7 +44,8 @@ import {
   toolGroupAction,
   workEntryFileAction,
   toolGroupSummaryKind,
-  contextCompactionTokenCounts,
+  completedContextCompaction,
+  type ContextCompactionTokenCounts,
   workEntriesViewedImages,
   type ViewedImage,
   type ToolGroupSummaryKind,
@@ -723,9 +724,8 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       label: string;
-      tokenCounts: ReturnType<typeof contextCompactionTokenCounts>;
+      tokenCounts: ContextCompactionTokenCounts | null;
       active: boolean;
-      /** Replaces "Context compacted" when Cox compacted without being asked. */
       title?: string;
       failed?: true;
       /** The provider's reason, when a failed compaction gave one. */
@@ -2521,7 +2521,6 @@ export function deriveMessagesTimelineRows(input: {
         continue;
       const compaction = timelineEntry.entry.structuredPayload;
       const compactionRunId = timelineEntry.entry.runId;
-      const title = compactionTitle(compactionRunId, timelineEntry.id);
       const reason = compactionRunId == null ? undefined : compactionRuns.get(compactionRunId);
       const failed = compaction?.type === "compaction" && compaction.status === "failed";
       const failure = failed ? compaction.summary?.trim() || undefined : undefined;
@@ -2529,15 +2528,19 @@ export function deriveMessagesTimelineRows(input: {
         kind: "context-compaction",
         id: timelineEntry.id,
         historyEndOrdinal: timelineEntryHistoryOrdinal(timelineEntry),
-        ...(title ? { title } : {}),
         ...(failed ? { failed: true } : {}),
         ...(failure ? { failure } : {}),
         createdAt: timelineEntry.createdAt,
-        label: active && reason ? IDLE_COMPACTING_LABELS[reason] : timelineEntry.entry.label,
-        tokenCounts:
-          compaction?.type === "compaction"
-            ? contextCompactionTokenCounts(compaction, input.locale)
-            : null,
+        ...(compaction?.type === "compaction" && compaction.status === "completed"
+          ? completedContextCompaction(
+              compaction,
+              input.locale,
+              compactionTitle(compactionRunId, timelineEntry.id),
+            )
+          : {
+              label: active && reason ? IDLE_COMPACTING_LABELS[reason] : timelineEntry.entry.label,
+              tokenCounts: null,
+            }),
         active,
       });
       continue;

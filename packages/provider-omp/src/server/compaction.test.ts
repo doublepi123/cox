@@ -94,7 +94,33 @@ const harness = Effect.fnUntraced(function* () {
       collected.push(event);
     }
   });
-  return { connection, emit, drainUntilSentinel };
+  const compactionEnds = Effect.fnUntraced(function* (...records: PiRpcRecord[]) {
+    for (const record of records) yield* emit(record);
+    yield* emit({ type: "agent_start" });
+    return (yield* drainUntilSentinel()).filter((event) => event.type === "compaction_end");
+  });
+  return { connection, emit, drainUntilSentinel, compactionEnds };
+});
+
+const autoStart = (action: string, reason = "idle") => ({
+  type: "auto_compaction_start",
+  reason,
+  action,
+});
+const autoEnd = (action: string) => ({
+  type: "auto_compaction_end",
+  action,
+  aborted: false,
+  skipped: false,
+  willRetry: false,
+});
+const coldResumeMarker = (tokensBefore: number, tokensFreed: number, tokensAfter: number) => ({
+  type: "message_start",
+  message: {
+    role: "custom",
+    customType: "idle-compaction-marker",
+    details: { method: "shake", trigger: "cold-resume", tokensBefore, tokensFreed, tokensAfter },
+  },
 });
 
 describe("OMP compaction wire normalization", () => {
@@ -118,6 +144,179 @@ describe("OMP compaction wire normalization", () => {
       expect(compactionStarts[1]).toMatchObject({ reason: "threshold", action: "shake" });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("reports each cold-resume Shake with its own token counts", () =>
+    Effect.gen(function* () {
+      const fake = yield* harness();
+      const ends = yield* fake.compactionEnds(
+        autoStart("shake"),
+        coldResumeMarker(234673, 108900, 125773),
+        autoEnd("shake"),
+        autoStart("shake"),
+        coldResumeMarker(244186, 48827, 195359),
+        autoEnd("shake"),
+      );
+      expect(ends).toMatchObject([
+        {
+          action: "shake",
+          coxCompactionTitle: "Context compacted · Shake",
+          result: { tokensBefore: 234673, estimatedTokensAfter: 125773 },
+        },
+        {
+          action: "shake",
+          coxCompactionTitle: "Context compacted · Shake",
+          result: { tokensBefore: 244186, estimatedTokensAfter: 195359 },
+        },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "completes resultless Shake and Spotlight without borrowing stale or mismatched counts",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* harness();
+        const ends = yield* fake.compactionEnds(
+          autoStart("shake"),
+          coldResumeMarker(244186, 48827, 195359),
+          autoEnd("shake"),
+          autoStart("shake"),
+          { ...autoEnd("shake"), result: null },
+          autoStart("spotlight"),
+          coldResumeMarker(234673, 108900, 125773),
+          autoEnd("spotlight"),
+          autoStart("shake"),
+          autoEnd("shake"),
+          autoStart("spotlight"),
+          { ...autoEnd("spotlight"), result: null },
+        );
+        expect(ends.map((event) => event.coxCompactionTitle)).toEqual([
+          "Context compacted · Shake",
+          "Context compacted · Shake",
+          "Context compacted · Spotlight",
+          "Context compacted · Shake",
+          "Context compacted · Spotlight",
+        ]);
+        for (const end of ends.slice(1)) {
+          assert.isObject(end.result);
+          expect(end.result).not.toHaveProperty("tokensBefore");
+          expect(end.result).not.toHaveProperty("estimatedTokensAfter");
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "does not synthesize success for cancellation, explicit errors or unknown actions",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* harness();
+        const ends = yield* fake.compactionEnds(
+          autoStart("shake"),
+          { ...autoEnd("shake"), skipped: true, aborted: true },
+          autoStart("spotlight"),
+          { ...autoEnd("spotlight"), errorMessage: "Spotlight unavailable" },
+          autoStart("shake"),
+          { ...autoEnd("shake"), skipped: true, errorMessage: "Shake failed" },
+          autoStart("future-method"),
+          autoEnd("future-method"),
+        );
+        expect(ends).toMatchObject([
+          { aborted: true, skipped: true },
+          { aborted: false, errorMessage: "Spotlight unavailable" },
+          { aborted: false, errorMessage: "Shake failed" },
+          { action: "future-method", aborted: false },
+        ]);
+        for (const end of ends) {
+          assert.isUndefined(end.result);
+          assert.isUndefined(end.coxCompactionTitle);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "distinguishes intermediate fallback from the next method's success or final failure",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* harness();
+        const ends = yield* fake.compactionEnds(
+          autoStart("context-full", "threshold"),
+          {
+            ...autoEnd("context-full"),
+            errorMessage:
+              "Auto-compaction failed: bad summary; trying the next preferred compaction method.",
+          },
+          autoStart("shake", "threshold"),
+          autoEnd("shake"),
+          autoStart("smolscan", "threshold"),
+          {
+            ...autoEnd("smolscan"),
+            errorMessage: "Auto-smolscan failed (oops); trying the next method.",
+          },
+          autoStart("context-full", "threshold"),
+          { ...autoEnd("context-full"), errorMessage: "Auto-compaction failed: bad summary" },
+        );
+        expect(ends).toMatchObject([
+          {
+            coxCompactionTitle: "Context compaction fallback",
+            willRetry: false,
+            result: expect.any(Object),
+          },
+          { coxCompactionTitle: "Context compacted · Shake", result: expect.any(Object) },
+          {
+            coxCompactionTitle: "Context compaction fallback",
+            willRetry: false,
+            result: expect.any(Object),
+          },
+          { aborted: false, willRetry: false, errorMessage: "Auto-compaction failed: bad summary" },
+        ]);
+        assert.isUndefined(ends[3]?.result);
+        assert.isUndefined(ends[3]?.coxCompactionTitle);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  for (const [action, nextAction, nextTitle] of [
+    ["shake", "spotlight", "Context compacted · Spotlight"],
+    ["spotlight", "shake", "Context compacted · Shake"],
+  ] as const) {
+    it.effect(
+      `treats an overflow ${action} error as fallback only before another overflow method`,
+      () =>
+        Effect.gen(function* () {
+          const fake = yield* harness();
+          const start = autoStart(action, "overflow");
+          const errorMessage = `${action} failed: context too large`;
+          const failure = { ...autoEnd(action), errorMessage };
+          yield* fake.emit(start);
+          yield* fake.emit(failure);
+          yield* fake.emit(autoStart(nextAction, "overflow"));
+          yield* fake.emit(autoEnd(nextAction));
+          yield* fake.emit({ type: "agent_start" });
+          expect(yield* fake.drainUntilSentinel()).toMatchObject([
+            { type: "compaction_start", action, reason: "overflow" },
+            {
+              type: "compaction_end",
+              action,
+              coxCompactionTitle: "Context compaction fallback",
+              result: { summary: errorMessage },
+            },
+            { type: "compaction_start", action: nextAction, reason: "overflow" },
+            {
+              type: "compaction_end",
+              action: nextAction,
+              coxCompactionTitle: nextTitle,
+              result: expect.any(Object),
+            },
+          ]);
+
+          const terminal = yield* fake.compactionEnds(start, failure);
+          expect(terminal).toMatchObject([
+            { action, errorMessage, aborted: false, willRetry: false },
+          ]);
+          assert.isUndefined(terminal[0]?.result);
+          assert.isUndefined(terminal[0]?.coxCompactionTitle);
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  }
 
   it.effect("preserves success, cancellation and failure outcomes on compaction ends", () =>
     Effect.gen(function* () {
@@ -213,6 +412,7 @@ describe("OMP compaction wire normalization", () => {
       expect(ends[0]).toMatchObject({
         aborted: false,
         skipped: true,
+        coxCompactionTitle: "Context compaction skipped",
         errorMessage: "Nothing to compact (session too small or already rolled over)",
         result: { summary: "Nothing to compact (session too small or already rolled over)" },
       });
@@ -220,6 +420,7 @@ describe("OMP compaction wire normalization", () => {
         aborted: false,
         skipped: true,
         willRetry: false,
+        coxCompactionTitle: "Context compaction skipped",
         result: { summary: expect.any(String) },
       });
       const autoSkip = ends[1];
@@ -227,9 +428,17 @@ describe("OMP compaction wire normalization", () => {
       const autoSkipSummary = ompRecord(autoSkip.result).summary;
       assert(typeof autoSkipSummary === "string");
       expect(autoSkipSummary.length).toBeGreaterThan(0);
+      assert.isUndefined(ends[2]?.coxCompactionTitle);
       expect(ends[2]?.result).toMatchObject({
         summary: "Real compaction wins over a stray skipped flag",
       });
+      const skippedShake = yield* fake.compactionEnds(autoStart("shake"), {
+        ...autoEnd("shake"),
+        skipped: true,
+      });
+      expect(skippedShake).toMatchObject([
+        { coxCompactionTitle: "Context compaction skipped", result: expect.any(Object) },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
