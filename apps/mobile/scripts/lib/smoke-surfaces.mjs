@@ -9,11 +9,10 @@ export const visible = (locator) => locator.waitFor({ state: "visible", timeout:
 export const threadsButton = (page) =>
   page.getByRole("button", { name: "Toggle main sidebar", exact: true });
 
-export const changesButton = (page) =>
-  page.getByRole("button", { name: "Toggle right panel", exact: true });
-
-export const terminalButton = (page) =>
-  page.getByRole("button", { name: "Toggle terminal drawer", exact: true });
+async function toggleTool(page, name) {
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+}
 
 export async function serverSwitcher(page) {
   const sheet = mobileSidebar(page);
@@ -77,7 +76,7 @@ export async function signIn(workspace, server) {
 
 export async function exerciseDiff(page, shot) {
   await closeMobileSidebar(page);
-  await changesButton(page).click();
+  await toggleTool(page, "Right panel");
   const sheet = page.getByRole("dialog");
   await visible(sheet);
   const expand = sheet.getByRole("button", { name: "Expand hello.ts", exact: true });
@@ -100,7 +99,7 @@ export async function exerciseDiff(page, shot) {
 
 export async function exerciseTerminal(page, server, shot) {
   await closeMobileSidebar(page);
-  await terminalButton(page).click();
+  await toggleTool(page, "Terminal");
   const drawer = page.locator("[data-thread-terminal-drawer]");
   await visible(drawer.locator("canvas"));
   const input = drawer.locator("textarea[data-workspace-focus-default]");
@@ -135,7 +134,7 @@ export async function exerciseTerminal(page, server, shot) {
   assert.equal(await ctrl.getAttribute("aria-pressed"), "true");
   await assertPhoneLayout(page);
   await shot(page, "server-a-terminal.png");
-  await terminalButton(page).click();
+  await toggleTool(page, "Terminal");
   await drawer.waitFor({ state: "hidden" });
 }
 
