@@ -223,6 +223,7 @@ export class OmpSubagents {
             taskRef: agent.id,
             childSessionId: agent.sessionFile,
             agent: agent.agent,
+            ...(agent.description?.trim() ? { description: agent.description.trim() } : {}),
             task: agent.task ?? agent.description ?? agent.id,
             status: agent.status === "aborted" ? "cancelled" : agent.status,
             finished,

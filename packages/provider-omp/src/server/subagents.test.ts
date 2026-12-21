@@ -65,6 +65,25 @@ describe("OMP native subagents", () => {
     expect(JSON.stringify(fallback)).not.toContain("thinkingLevel");
   });
 
+  it("reports the task description", () => {
+    const agents = new OmpSubagents();
+    agents.observe(
+      {
+        type: "subagent_lifecycle",
+        payload: {
+          id: "KnowledgeRpc",
+          agent: "task",
+          description: " Define knowledge RPC ",
+          status: "started",
+        },
+      },
+      1,
+    );
+    expect(agents.snapshot("/parent").details).toMatchObject({
+      results: [{ agent: "task", description: "Define knowledge RPC" }],
+    });
+  });
+
   it.effect(
     "uses session entries and assistant messages without charging live messages twice",
     () =>

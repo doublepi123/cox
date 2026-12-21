@@ -2423,6 +2423,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const agent = recordString(result, "agent");
           const task = recordString(result, "task");
           if (agent === undefined || task === undefined) continue;
+          const description = recordString(result, "description")?.trim();
+          const title = description
+            ? agent === "task"
+              ? description
+              : `${agent} · ${description}`
+            : agent;
           const nativeTaskId =
             recordString(result, "nativeTaskId") ??
             `${toolCallId}:subagent:${recordNumber(result, "step") ?? index}`;
@@ -2540,7 +2546,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             childThreadId: null,
             nativeTaskRef: providerRef(recordString(result, "taskRef") ?? nativeTaskId),
             prompt: task,
-            title: agent,
+            title,
             model,
             ...(model === null || execution?.thinkingLevel === undefined
               ? {}
@@ -2595,7 +2601,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const turnItem: Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }> = {
             ...itemBase,
             status,
-            title: agent,
+            title,
             completedAt,
             updatedAt,
             type: "subagent",

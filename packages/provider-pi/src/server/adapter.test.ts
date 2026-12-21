@@ -6128,6 +6128,7 @@ describe("PiAdapterV2", () => {
             results: [
               {
                 agent: "scout",
+                description: "Map the repository",
                 task: "map the repo",
                 exitCode: 0,
                 stopReason: "stop",
@@ -6145,6 +6146,7 @@ describe("PiAdapterV2", () => {
       );
       assert.isTrue(
         doneCard.type === "subagent.updated" &&
+          doneCard.subagent.title === "scout · Map the repository" &&
           doneCard.subagent.result === "repo has one file" &&
           doneCard.subagent.childThreadId === null,
       );
