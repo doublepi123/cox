@@ -100,15 +100,65 @@ describe("turnFoldReplies", () => {
       ).toEqual(["answer"]);
     });
 
-    it("keeps a long answer when one tool call separates them", () => {
-      const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
+    it("keeps a long report before a short sign-off, including OMP todo and shell cleanup", () => {
+      const report = { ...answer, text: "开发单共涉及 11 个仓库。".repeat(1_200).slice(0, 14_083) };
+      const signoff = {
+        kind: "assistant",
+        id: "done",
+        text: "已完成全部 11 仓的静态审阅，完整分层结论见上条报告。".repeat(5).slice(0, 131),
+      } as const;
+      const cleanup = [
+        turnItemFoldReplyEntry({ type: "dynamic_tool", toolName: "todo" }),
+        turnItemFoldReplyEntry({ type: "command_execution" }),
+      ];
+      for (const work of [[], cleanup]) {
+        expect([...selectRetainedTurnFoldAssistantIds([report, ...work, signoff])]).toEqual([
+          "answer",
+        ]);
+      }
+    });
+
+    it("ignores repeated housekeeping and commentary without losing the preceding answer", () => {
+      expect(
+        retained(
+          answer,
+          watch,
+          { kind: "work", toolName: "TodoWrite" },
+          { kind: "work", toolName: "omp.todo" },
+          { kind: "reasoning" },
+          { ...answer, id: "progress", phase: "commentary" },
+          { kind: "work", toolName: "task_update" },
+          { kind: "work", toolName: "close_agent" },
+          { kind: "work", toolName: "preview_close" },
+        ),
+      ).toEqual(["answer"]);
+    });
+
+    it("requires report structure across multiple ordinary tools, not just a long progress note", () => {
+      const report = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
+      const plain = { ...answer, text: answer.text.repeat(3) };
       const edit = { kind: "work" } as const;
-      expect(retained(longAnswer, edit)).toEqual(["answer"]);
-      // Server paging sees a long reply as this placeholder and must agree.
-      expect(retained({ ...answer, text: "x".repeat(400) }, edit)).toEqual(["answer"]);
-      expect(retained(longAnswer, edit, edit)).toEqual([]);
+      expect(retained(plain, edit)).toEqual(["answer"]);
+      expect(retained(plain, edit, edit)).toEqual([]);
+      expect(retained(report, edit, edit, edit)).toEqual(["answer"]);
+      expect(retained({ ...report, phase: "commentary" }, edit, edit)).toEqual([]);
+      expect(retained({ ...plain, text: `Let me check the diff. ${plain.text}` }, edit)).toEqual(
+        [],
+      );
       expect(retained(answer, edit)).toEqual([]);
     });
+
+    it("keeps explicit final answers across further work and a full terminal answer", () => {
+      expect([
+        ...selectRetainedTurnFoldAssistantIds([
+          { ...answer, phase: "final_answer", text: "P0: stale cache." },
+          { kind: "work" },
+          { kind: "work" },
+          { ...answer, id: "final", phase: "final_answer", text: `## Review\n${answer.text}` },
+        ]),
+      ]).toEqual(["answer"]);
+    });
+
     it("leaves the answer folded when the sign-off is not what hid it", () => {
       const cases: Record<string, TurnFoldReplyEntry[]> = {
         "real work ran in between": [answer, { kind: "work" }],
@@ -116,7 +166,6 @@ describe("turnFoldReplies", () => {
           answer,
           { kind: "work", toolName: "mcp__t3-code__delegate_task" },
         ],
-        "too many housekeeping tools ran in between": [answer, watch, watch, watch, watch, watch],
         "the provider tagged it as commentary": [{ ...answer, phase: "commentary" }, watch],
         "it is a progress note": [
           {

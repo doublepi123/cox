@@ -3305,6 +3305,27 @@ describe("v2 run and attempt history", () => {
       expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
     });
 
+    it("keeps the review but not intermediate progress or cleanup in a settled turn", () => {
+      const entries = [
+        message("user-1", "user", "Review the repositories", 0),
+        message("progress", "assistant", "Checking the changes.", 1),
+        tool("search", 2),
+        tool("read", 3),
+        message("review", "assistant", summary.repeat(3), 4),
+        tool("tasks", 5, "todo"),
+        tool("cleanup", 6),
+        message("signoff", "assistant", "Done. See the review above.", 7),
+      ];
+      expect(rowIds(entries)).toEqual(["user-1", "turn-fold:turn-1", "review", "signoff"]);
+      expect(rowIds(entries, "zen")).toEqual(["user-1", "review", "signoff"]);
+      expect(rowIds(entries, "hideAll")).toEqual([
+        "user-1",
+        "turn-fold:turn-1",
+        "review",
+        "signoff",
+      ]);
+    });
+
     it("counts subagents, result cards, and hidden tools as real work", () => {
       const turn = (...work: TimelineEntry[]) => [
         message("user-1", "user", "Review the diff", 0),

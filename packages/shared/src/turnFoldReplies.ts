@@ -36,10 +36,7 @@ const INTERACTIVE_PAUSE_TOOL_RE =
   /(?:^|[\s._:/-])(?:askuserquestion|ask_question|request_secret)$/i;
 // Tools an agent calls to wait or tidy up after it has already answered.
 const HOUSEKEEPING_TOOL_RE =
-  /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
-const MAX_HOUSEKEEPING_TOOLS = 4;
-// A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
-const MAX_WORK_AFTER_LONG_ANSWER = 1;
+  /(?:^|[\s._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|task_?update|todo(?:_?write)?|update_plan|close_agent|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MIN_ANSWER_LENGTH = 180;
 // Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
 // and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390). Server paging bounds longer
@@ -56,13 +53,13 @@ function isShortInterimNarration(text: string): boolean {
   );
 }
 
+function hasAnswerStructure(text: string): boolean {
+  return RICH_STRUCTURE_RE.test(text) || (text.match(LIST_ITEM_RE)?.length ?? 0) >= 2;
+}
+
 /** A short sign-off with no headings, code, tables, or real list. */
 function isThinReply(text: string): boolean {
-  return (
-    text.length <= 260 &&
-    !RICH_STRUCTURE_RE.test(text) &&
-    (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
-  );
+  return text.length <= 260 && !hasAnswerStructure(text);
 }
 
 const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
@@ -149,17 +146,23 @@ function replyBefore(
 }
 
 /**
- * Replies a collapsed turn keeps visible besides its last one: mid-turn async
- * notifications, the reply before an answered question, the reply a steer
+ * Replies a collapsed turn keeps visible besides its last one: explicit final
+ * answers, async notifications, the reply before an answered question, the reply a steer
  * responded to, and the answer a short sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
 ): ReadonlySet<string> {
   const retained = new Set<string>();
+  const terminalIndex = findTerminalTurnFoldAssistantIndex(entries);
   for (const [index, entry] of entries.entries()) {
-    if (isAsyncAssistantReply(entry)) {
-      retained.add(entry.id);
+    if (entry.kind === "assistant") {
+      if (
+        index !== terminalIndex &&
+        (entry.delivery === "async" || entry.phase === "final_answer")
+      ) {
+        retained.add(entry.id);
+      }
       continue;
     }
     if (entry.kind === "question-answer") {
@@ -189,30 +192,34 @@ export function selectRetainedTurnFoldAssistantIds(
     }
   }
 
-  const terminalIndex = findTerminalTurnFoldAssistantIndex(entries);
   const terminal = entries[terminalIndex];
   if (terminal?.kind !== "assistant") return retained;
   const terminalText = terminal.text.trim();
   if (!isThinReply(terminalText)) return retained;
-  let housekeepingTools = 0;
   let workItems = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
     if (skipped.kind === "assistant") {
-      return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
-    }
-    if (toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) {
-      housekeepingTools += 1;
-      return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
+      return (
+        isAsyncAssistantReply(skipped) ||
+        skipped.phase === "commentary" ||
+        skipped.text.trim().length < MIN_ANSWER_LENGTH
+      );
     }
     if (skipped.kind !== "work") return false;
-    workItems += 1;
-    return workItems <= MAX_WORK_AFTER_LONG_ANSWER;
+    if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) workItems += 1;
+    return true;
   });
   if (reply === null || reply.phase !== undefined) return retained;
   const text = reply.text.trim();
-  if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return retained;
-  if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
-    retained.add(reply.id);
+  if (text.length < terminalText.length * 1.5 || isShortInterimNarration(text)) return retained;
+  if (text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) {
+    if (workItems > 0) return retained;
+  } else {
+    const prefix = text.slice(0, TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS - 1);
+    if ((workItems > 1 || looksLikeInterimNarration(prefix)) && !hasAnswerStructure(prefix)) {
+      return retained;
+    }
   }
+  retained.add(reply.id);
   return retained;
 }

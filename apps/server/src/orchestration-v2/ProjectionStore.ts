@@ -2730,7 +2730,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ORDER BY ordinal DESC LIMIT 1
       `.pipe(Effect.map((rows) => rows[0]?.run_id ?? null));
 
-    const TURN_FOLD_LONG_TEXT_SENTINEL = "x".repeat(TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS);
     const boundAssistantFoldTextSql = (rawExpr: Statement.Fragment) => sql`
       CASE
         WHEN ${rawExpr} IS NULL THEN NULL
@@ -2739,7 +2738,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHEN trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE}) = '' THEN ' '
         WHEN length(trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE})) <= ${TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS}
           THEN trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE})
-        ELSE ${TURN_FOLD_LONG_TEXT_SENTINEL}
+        ELSE substr(trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE}), 1, ${TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS - 1}) || '…'
       END
     `;
 

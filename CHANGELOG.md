@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Chat keeps a report visible alongside a short closing message when the agent updates tasks or cleans up afterward, including when you reopen the conversation.
+
 ## 0.2.100 — 2026-12-21
 
 - Phone chat: more room for the thread title, panel shortcuts in Tools, clearer inline code and a compact two-row composer. Activity uses plain expandable rows instead of stacked cards. Completed Oh My Pi background jobs stay with the work they describe; expand a job to read the original result. Errors and permission requests remain separate.

@@ -15606,6 +15606,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           );
           if (firstFoldedReplyId === null) firstFoldedReplyId = reply.itemId;
         }
+        const reportText = `## Findings\n\n${"The cache is stale. ".repeat(750)}`;
+        const report = yield* addAssistant(longRepliesThread, runLong, nodeLong, ord++, reportText);
+        yield* addWork(longRepliesThread, runLong, nodeLong, ord++, "todo");
+        yield* addWork(longRepliesThread, runLong, nodeLong, ord++);
+        yield* addWork(longRepliesThread, runLong, nodeLong, ord++);
         const finalLongReply = yield* addAssistant(
           longRepliesThread,
           runLong,
@@ -15625,6 +15630,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isTrue(longVisibleIds.has(`item:${longRepliesThread}:cmd:${anchorOrd}`));
         assert.isTrue(longVisibleIds.has(String(attachedReply.itemId)));
         assert.isTrue(longVisibleIds.has(String(asyncReply.itemId)));
+        assert.isTrue(longVisibleIds.has(String(report.itemId)));
         assert.isTrue(longVisibleIds.has(String(finalLongReply.itemId)));
         assert.isFalse(longVisibleIds.has(String(firstFoldedReplyId!)));
         const longAnchor = longSnap.projection.visibleTurnItems.find(
@@ -15632,6 +15638,25 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isDefined(longAnchor?.item.deferredWork);
         assert.isTrue(longAnchor!.item.deferredWork!.deferredTurn);
+        const older = yield* store.getThreadHistoryPage(
+          longRepliesThread,
+          encodeThreadHistoryCursor({
+            snapshotSequence: 0,
+            sourceThreadId: longRepliesThread,
+            sourceItemId: finalLongReply.itemId,
+            position: ord - 2,
+            ordinal: ord - 1,
+          }),
+          undefined,
+          false,
+          "deferred-turns",
+        );
+        const pagedReport = older.items.find((row) => row.sourceItemId === report.itemId)?.item;
+        assert.equal(
+          pagedReport?.type === "assistant_message" ? pagedReport.text : null,
+          reportText,
+        );
+        assert.isFalse(older.items.some((row) => row.sourceItemId === firstFoldedReplyId));
 
         // 2. Anchored snapshot classifies against full-run metadata while keeping its row cutoff:
         // a substantive answer before a trailing housekeeping tool + thin sign-off is retained

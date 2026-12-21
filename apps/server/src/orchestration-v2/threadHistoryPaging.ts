@@ -431,14 +431,12 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
     let terminalBlankFallbackIndex = -1;
     const replyEntries: TurnFoldReplyEntry[] = [];
     const replyEntryRowIndex: number[] = [];
-    const finalAnswerIds: string[] = [];
     for (let index = 0; index < runRows.length; index += 1) {
       const row = runRows[index]!;
       const { item } = row;
       indexByRow.set(row, index);
       if (item.type === "assistant_message") {
         if (item.streaming === true) hasStreamingAssistant = true;
-        if (item.phase === "final_answer") finalAnswerIds.push(String(row.sourceItemId));
         if (!isWithdrawnAssistantItem(item)) {
           if (item.delivery === "async") {
             if (!isBlankSettledAssistantItem(item)) hasNonBlankAsyncAssistant = true;
@@ -470,7 +468,6 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
     if (hasTerminalAssistant) {
       retainedAssistantIds.add(String(runRows[terminalAssistantIndex]!.sourceItemId));
     }
-    for (const id of finalAnswerIds) retainedAssistantIds.add(id);
     for (const id of selectTurnFoldSteerAnswerIds(replyEntries, { includeConfirmingReply: true })) {
       retainedAssistantIds.add(id);
     }

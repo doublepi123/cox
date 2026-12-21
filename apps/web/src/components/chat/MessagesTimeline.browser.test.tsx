@@ -1254,6 +1254,53 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("keeps the report and sign-off visible when OMP cleanup settles and on reopen", async () => {
+    setup();
+    const runId = RunId.make("run-1");
+    const assistant = { role: "assistant", runId } as const;
+    const progress = "Checking the remaining repositories.";
+    const signoff = "Cleanup complete. See the report above.";
+    const entries = [
+      message("Review the repositories", { runId }),
+      message(progress, assistant, "progress"),
+      work("review", { runId, tone: "tool", itemType: "command_execution", label: "Review" }),
+      message(
+        `## Review findings\n\n${"A stale cache blocks release. ".repeat(18)}`,
+        assistant,
+        "report",
+      ),
+      work("todo", {
+        runId,
+        tone: "tool",
+        itemType: "dynamic_tool",
+        label: "Update tasks",
+        projectedItem: v2Item("dynamic_tool", { toolName: "todo" }),
+      }),
+      work("cleanup", { runId, tone: "tool", itemType: "command_execution", label: "Cleanup" }),
+      message(signoff, assistant, "done"),
+    ];
+    const props = baseProps();
+    await using screen = await renderTimeline(entries, {
+      ...props,
+      isWorking: true,
+      runningRunId: runId,
+    });
+    await expect.element(screen.getByText(progress)).toBeVisible();
+    const expectReport = async () => {
+      await expect.element(screen.getByRole("heading", { name: "Review findings" })).toBeVisible();
+      await expect.element(screen.getByText(signoff)).toBeVisible();
+      await expect.element(screen.getByText(progress)).not.toBeInTheDocument();
+      expect(screen.container.querySelector('[data-timeline-row-kind="work-toggle"]')).toBeNull();
+    };
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={entries} />);
+    await expectReport();
+    const reopened = baseProps();
+    await screen.rerender(
+      <MessagesTimeline key={reopened.routeThreadKey} {...reopened} timelineEntries={entries} />,
+    );
+    await expectReport();
+  });
+
   it("wraps long history errors inside the chat lane without horizontal timeline overflow", async () => {
     setup();
     const props = baseProps();
