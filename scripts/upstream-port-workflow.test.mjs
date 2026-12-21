@@ -220,6 +220,34 @@ function updatedNames(scenario) {
   );
 }
 
+function capabilitiesFor(name, scenario) {
+  if (scenario.capabilities && Object.hasOwn(scenario.capabilities, name))
+    return scenario.capabilities[name];
+  if (name === "omp") {
+    return [
+      {
+        id: "omp-command-metadata",
+        kind: "rpc",
+        sinceVersion: "19.9.0",
+        decision: "not-applicable",
+        reason: "命令元数据由 commands.ts 处理",
+      },
+    ];
+  }
+  if (name === "dsh") {
+    return [
+      {
+        id: "dsh-acp-capabilities",
+        kind: "acp",
+        sinceVersion: "0.3.0-rc.4",
+        decision: "adopt",
+        reason: "ACP 新能力",
+      },
+    ];
+  }
+  return undefined;
+}
+
 function buildCheck(name, root, scenario) {
   const sourceResults = SOURCE_DEFS[name].map((def) => {
     const updated = sourceUpdated(name, def.source, scenario);
@@ -279,10 +307,12 @@ function buildCheck(name, root, scenario) {
     const tags = sourceResults.find((entry) => entry.source.startsWith("tags "));
     if (tags) sourceResults.push({ ...tags, source: tags.source.replace(/^tags /, "git-tags ") });
   }
+  const capabilities = capabilitiesFor(name, scenario);
   return {
     upstream: name,
     ok: true,
     sourceResults,
+    ...(capabilities ? { capabilities } : {}),
     recommendation:
       name === "dsh" && scenario.dshRecommendation ? scenario.dshRecommendation : "follow",
     summary: `${name} 检查摘要`,
@@ -535,10 +565,21 @@ async function respond(options, prompt, state, scenario) {
         recordPlan: "按手册更新台账与记录",
         licenseBoundary: name === "omo" ? "SUL：只取行为和数据" : "保持许可与署名",
         checks: ["node scripts/upstream-port.ts verify"],
+        adoptions:
+          scenario.scopeAdoptions?.[name] ??
+          (state.checks[name]?.capabilities ?? [])
+            .filter((cap) => cap.decision === "adopt")
+            .map((cap) => cap.id),
       }));
     const skipped = updated
       .filter((name) => !requested.includes(name))
-      .map((name) => ({ upstream: name, reason: "本轮暂不跟进" }));
+      .map((name) => ({
+        upstream: name,
+        reason: "本轮暂不跟进",
+        ...(scenario.scopeSkippedAdoptions?.[name]
+          ? { adoptions: scenario.scopeSkippedAdoptions[name] }
+          : {}),
+      }));
     state.selected = selected.map((entry) => entry.upstream);
     return {
       report: `本轮范围判断：选择 ${state.selected.join("、") || "无"}。`,
@@ -3021,5 +3062,327 @@ test("发版恢复提示要求具体证据、逐步状态与完整已发布零�
     "record state before/after each public step, publicActions",
   ]) {
     assert.ok(prompt.includes(phrase), phrase);
+  }
+});
+
+test("OMP/DSH 检查结果带结构化 capabilities 并拒绝非法条目", async () => {
+  const roleChains = [
+    {
+      id: "role-chains",
+      kind: "data",
+      sinceVersion: "19.9.0",
+      decision: "adopt",
+      reason: "角色链变化需刷新 omp-role-chains",
+    },
+  ];
+  const run = await runWorkflow({
+    updates: ["omo", "omp"],
+    capabilities: { omp: roleChains },
+    scopeSelect: ["omo", "omp"],
+    mergeAnswers: [null],
+  });
+  assert.equal(run.result.status, "merge-not-approved");
+  const ompCheck = run.result.checks.find((entry) => entry.upstream === "omp");
+  assert.equal(ompCheck.capabilities[0].id, "role-chains");
+  assert.equal(ompCheck.capabilities[0].decision, "adopt");
+  assert.match(ompCheck.capabilities[0].reason, /omp-role-chains/);
+  const dsh = await runWorkflow({
+    updates: ["dsh"],
+    scopeSelect: ["dsh"],
+    mergeAnswers: [null],
+  });
+  const dshCheck = dsh.result.checks.find((entry) => entry.upstream === "dsh");
+  assert.deepEqual(dshCheck.capabilities, [
+    {
+      id: "dsh-acp-capabilities",
+      kind: "acp",
+      sinceVersion: "0.3.0-rc.4",
+      decision: "adopt",
+      reason: "ACP 新能力",
+    },
+  ]);
+  const ompPrompt = byId(run, "check-omp").prompt;
+  assert.match(ompPrompt, /capabilities/);
+  assert.match(ompPrompt, /RpcSessionState/);
+  assert.match(ompPrompt, /roleDefaults/);
+  assert.match(ompPrompt, /role-chains/);
+  const dshPrompt = byId(run, "check-dsh").prompt;
+  assert.match(dshPrompt, /ACP capabilities/);
+  assert.match(dshPrompt, /slash commands/);
+  const schema = byId(run, "check-omp").options.schema.properties.capabilities;
+  assert.ok(schema);
+  assert.equal(byId(run, "check-omo").options.schema.properties.capabilities, undefined);
+
+  const cases = [
+    {
+      label: "missing",
+      capabilities: undefined,
+      reason: /缺少 capabilities/,
+    },
+    {
+      label: "badKind",
+      capabilities: [
+        { id: "x", kind: "bogus", sinceVersion: "1.0.0", decision: "adopt", reason: "r" },
+      ],
+      reason: /capabilities/,
+    },
+    {
+      label: "badDecision",
+      capabilities: [
+        { id: "x", kind: "rpc", sinceVersion: "1.0.0", decision: "maybe", reason: "r" },
+      ],
+      reason: /capabilities/,
+    },
+    {
+      label: "missingField",
+      capabilities: [{ id: "x", kind: "rpc", sinceVersion: "1.0.0", decision: "adopt" }],
+      reason: /capabilities/,
+    },
+    {
+      label: "duplicate",
+      capabilities: [
+        { id: "x", kind: "rpc", sinceVersion: "1.0.0", decision: "adopt", reason: "r" },
+        { id: "x", kind: "rpc", sinceVersion: "1.0.0", decision: "defer", reason: "r" },
+      ],
+      reason: /非法或重复/,
+    },
+  ];
+  for (const item of cases) {
+    const bad = await runWorkflow({
+      updates: ["omp"],
+      capabilities: { omp: item.capabilities },
+    });
+    assert.equal(bad.result.status, "stopped", item.label);
+    assert.equal(bad.result.stage, "check", item.label);
+    assert.match(bad.result.reason, item.reason, item.label);
+  }
+});
+
+test("OMP 角色链变化强制 adopt 并刷新数据与匹配器测试；采纳/延期要求写入提示", async () => {
+  const capabilities = [
+    {
+      id: "role-chains",
+      kind: "data",
+      sinceVersion: "19.9.0",
+      decision: "defer",
+      reason: "检测到角色链变化",
+    },
+    {
+      id: "new-setting",
+      kind: "setting",
+      sinceVersion: "19.9.0",
+      decision: "adopt",
+      reason: "可采用的新设置",
+    },
+    {
+      id: "later-flag",
+      kind: "flag",
+      sinceVersion: "19.9.0",
+      decision: "defer",
+      reason: "以后再处理",
+    },
+  ];
+  const forced = await runWorkflow({
+    updates: ["omp"],
+    capabilities: { omp: capabilities },
+    scopeSelect: ["omp"],
+    scopeAdoptions: { omp: ["new-setting"] },
+  });
+  assert.equal(forced.result.status, "stopped");
+  assert.equal(forced.result.stage, "scope");
+  assert.match(forced.result.reason, /角色链.*omp-role-chains/);
+
+  const skipped = await runWorkflow({
+    updates: ["omo", "omp"],
+    capabilities: { omp: capabilities },
+    scopeSelect: ["omo"],
+  });
+  assert.equal(skipped.result.status, "stopped");
+  assert.equal(skipped.result.stage, "scope");
+  assert.match(skipped.result.reason, /角色链变化必须选择 omp/);
+
+  const run = await runWorkflow({
+    updates: ["omp"],
+    capabilities: { omp: capabilities },
+    scopeSelect: ["omp"],
+    scopeAdoptions: { omp: ["role-chains"] },
+    mergeAnswers: [null],
+  });
+  assert.equal(run.result.status, "merge-not-approved");
+  const ompCheck = run.result.checks.find((entry) => entry.upstream === "omp");
+  assert.equal(ompCheck.capabilities.find((entry) => entry.id === "role-chains").decision, "adopt");
+  const normalized = run.result.scope.selected[0].capabilities;
+  assert.equal(normalized.find((entry) => entry.id === "role-chains").decision, "adopt");
+  assert.equal(normalized.find((entry) => entry.id === "new-setting").decision, "defer");
+  assert.match(normalized.find((entry) => entry.id === "new-setting").reason, /未采纳转开放项/);
+  for (const id of ["impl-omp", "review-omp-r0"]) {
+    const prompt = byId(run, id).prompt;
+    for (const phrase of [
+      "ompRoles.ts",
+      "omp-role-chains",
+      "matcher",
+      "docs/upstreams.json",
+      "version gate",
+      "tests",
+      "open items",
+      "later-flag",
+    ]) {
+      assert.ok(prompt.includes(phrase), `${id} missing ${phrase}`);
+    }
+  }
+});
+
+test("范围只能为已选上游选择 adopt 能力", async () => {
+  const cross = await runWorkflow({
+    updates: ["omo", "omp"],
+    scopeSelect: ["omo"],
+    scopeAdoptions: { omo: ["role-chains"] },
+  });
+  assert.equal(cross.result.status, "stopped");
+  assert.equal(cross.result.stage, "scope");
+  assert.match(cross.result.reason, /omo 只能采纳 adopt 能力 role-chains/);
+
+  const skipped = await runWorkflow({
+    updates: ["omo", "omp"],
+    scopeSelect: ["omo"],
+    scopeSkippedAdoptions: { omp: ["role-chains"] },
+  });
+  assert.equal(skipped.result.status, "stopped");
+  assert.equal(skipped.result.stage, "scope");
+  assert.match(skipped.result.reason, /skipped omp 不能选择能力采纳/);
+
+  const nonAdopt = await runWorkflow({
+    updates: ["omp"],
+    capabilities: {
+      omp: [
+        {
+          id: "role-chains",
+          kind: "data",
+          sinceVersion: "19.9.0",
+          decision: "adopt",
+          reason: "角色链",
+        },
+        {
+          id: "later-flag",
+          kind: "flag",
+          sinceVersion: "19.9.0",
+          decision: "defer",
+          reason: "以后再处理",
+        },
+      ],
+    },
+    scopeSelect: ["omp"],
+    scopeAdoptions: { omp: ["role-chains", "later-flag"] },
+  });
+  assert.equal(nonAdopt.result.status, "stopped");
+  assert.equal(nonAdopt.result.stage, "scope");
+  assert.match(nonAdopt.result.reason, /只能采纳 adopt 能力 later-flag/);
+});
+
+test("DSH 能力未确认兼容时禁止采纳，仅降为 defer 开放项", async () => {
+  const blocked = await runWorkflow({
+    updates: ["omo", "dsh"],
+    scopeSelect: ["omo", "dsh"],
+    dshCompatibility: { node: "unverified", peer: "compatible", provider: "compatible" },
+    mergeAnswers: [null],
+  });
+  assert.equal(blocked.result.status, "merge-not-approved");
+  assert.ok(byId(blocked, "impl-omo"));
+  assert.equal(
+    blocked.calls.some((call) => call.id === "impl-dsh"),
+    false,
+  );
+  const dshCheck = blocked.result.checks.find((entry) => entry.upstream === "dsh");
+  assert.equal(dshCheck.capabilities[0].decision, "defer");
+  assert.match(dshCheck.capabilities[0].reason, /未确认兼容/);
+  assert.ok(blocked.result.tracking.some((entry) => entry.upstream === "dsh"));
+  assert.equal(
+    blocked.result.tracking.find((entry) => entry.upstream === "dsh").reason.includes("仅跟踪"),
+    true,
+  );
+
+  const allowed = await runWorkflow({
+    updates: ["dsh"],
+    scopeSelect: ["dsh"],
+    mergeAnswers: [null],
+  });
+  assert.equal(allowed.result.status, "merge-not-approved");
+  const dshAllowedCheck = allowed.result.checks.find((entry) => entry.upstream === "dsh");
+  assert.equal(dshAllowedCheck.capabilities[0].decision, "adopt");
+  const prompt = byId(allowed, "impl-dsh").prompt;
+  assert.ok(prompt.includes("docs/upstreams.json"));
+  assert.ok(prompt.includes("version gate"));
+  assert.ok(prompt.includes("dsh-acp-capabilities"));
+});
+
+test("upstream-watch 单列 OMP/DSH 适配机会且不混入兼容性与版本计数", async () => {
+  const ompResult = {
+    upstream: "omp",
+    pinned: "19.8.6",
+    reviewBase: "19.8.6",
+    latest: "19.8.7",
+    newCount: 1,
+    newSinceLastCheck: 0,
+    changes: [],
+    risk: "low",
+    recommendation: "wait",
+    reason: "原因",
+    sourcesRead: ["source"],
+    problems: "",
+    adaptations: [
+      {
+        id: "new-plan",
+        kind: "rpc",
+        sinceVersion: "19.8.7",
+        summary: "新的计划命令",
+      },
+    ],
+  };
+  const dshResult = dshCheckResult({
+    recommendation: "follow",
+    compatibility: { node: "incompatible", peer: "compatible", provider: "compatible" },
+    adaptations: [
+      {
+        id: "dsh-slash",
+        kind: "acp",
+        sinceVersion: "0.3.0-rc.4",
+        summary: "新的斜杠命令",
+      },
+    ],
+  });
+  const run = await runWatch({
+    checkResults: { omp: ompResult, dsh: dshResult },
+    reviewVerdicts: { dsh: "follow", omp: "wait", omo: "follow" },
+    args: { askNext: true },
+  });
+  const omp = run.result.recommendations.find((entry) => entry.upstream === "omp");
+  const dsh = run.result.recommendations.find((entry) => entry.upstream === "dsh");
+  assert.equal(omp.adaptations[0].id, "new-plan");
+  assert.equal(dsh.adaptations[0].id, "dsh-slash");
+  assert.equal(dsh.adaptations[0].kind, "acp");
+  assert.equal(dsh.recommendation, "wait");
+  assert.equal(dsh.sources[0].newCount, 9);
+  assert.equal(dsh.sources[1].newCount, 3);
+  assert.equal(dsh.compatibility.node, "incompatible");
+  assert.equal(
+    dsh.adaptations.some((item) => "newCount" in item),
+    false,
+  );
+  assert.match(run.result.report, /可借鉴的新能力/);
+  assert.match(run.result.report, /new-plan/);
+  assert.match(run.result.report, /dsh-slash/);
+  assert.match(run.asks[0].question, /npm 版本 9 个新版本/);
+  assert.match(run.asks[0].question, /acp-plus 提交 3 个新提交/);
+  assert.equal(run.asks[0].question.includes("12 个"), false);
+  assert.equal(
+    run.asks[0].choices.some((choice) => choice.includes("DSH")),
+    false,
+  );
+  const checkCalls = run.calls.filter((call) => call.options.schema?.required?.includes("pinned"));
+  for (const name of ["omp", "dsh"]) {
+    const call = checkCalls.find((entry) => entry.prompt.includes(`Upstream: ${name}.`));
+    assert.ok(call);
+    assert.match(call.prompt, /adaptations/);
+    assert.match(call.prompt, /keep them separate/i);
   }
 });
