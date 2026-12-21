@@ -1,0 +1,136 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  createProjectKnowledgeAtoms,
+  knowledgePins,
+} from "@t3tools/client-runtime/state/project-knowledge";
+import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthFilesystemReadScope,
+  type EnvironmentId,
+  type KnowledgeChange,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { useCallback, useContext, useEffect, useMemo } from "react";
+import type { KnowledgeExecution } from "~/composerDraftStore";
+import { connectionAtomRuntime } from "~/connection/runtime";
+import { isGuestPage } from "~/guestPage";
+import { translateCurrent, useTranslation } from "~/i18n";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  formatEnvironmentQueryError,
+  useEnvironmentQuery,
+  useEnvironmentQuerySelector,
+} from "~/state/query";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { toastManager } from "../ui/toast";
+import { knowledgeExecutionChange } from "./knowledgeActions.logic";
+
+const knowledge = createProjectKnowledgeAtoms(connectionAtomRuntime);
+
+export async function linkKnowledgeExecution(execution: KnowledgeExecution) {
+  const { environmentId, projectId, threadId, entries } = execution;
+  if (
+    isGuestPage() ||
+    !readEnvironmentScope(environmentId, AuthFilesystemReadScope) ||
+    !appAtomRegistry.get(knowledge.writePermission(environmentId))
+  ) {
+    return;
+  }
+  try {
+    let snapshot = await knowledge.refresh(appAtomRegistry, environmentId, projectId);
+    for (const original of entries) {
+      const change = knowledgeExecutionChange(original, snapshot.entries, threadId);
+      if (!change) continue;
+      snapshot = await knowledge.mutate(
+        appAtomRegistry,
+        environmentId,
+        projectId,
+        change,
+        snapshot.revision,
+      );
+    }
+  } catch (error) {
+    toastManager.add({
+      type: "warning",
+      title: translateCurrent("Could not link the execution thread."),
+      ...(error instanceof Error ? { description: error.message } : {}),
+    });
+  }
+}
+
+export function useKnowledgeReadPermission(environmentId: EnvironmentId) {
+  return useEnvironmentScope(isGuestPage() ? null : environmentId, AuthFilesystemReadScope);
+}
+
+export function useKnowledgePins(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  threadId: ThreadId | null,
+) {
+  const canRead = useKnowledgeReadPermission(environmentId);
+  const data = useEnvironmentQuerySelector(
+    canRead && threadId ? knowledge.query(environmentId, projectId) : null,
+    selectEnvironmentQueryData,
+  );
+  return useMemo(() => (data && threadId ? knowledgePins(data, threadId) : []), [data, threadId]);
+}
+
+export function useProjectKnowledge(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  live = false,
+) {
+  const { t } = useTranslation();
+  const registry = useContext(RegistryContext);
+  const canRead = useKnowledgeReadPermission(environmentId);
+  const canWrite = useAtomValue(knowledge.writePermission(environmentId));
+  const query = knowledge.query(environmentId, projectId);
+  const view = useEnvironmentQuery(canRead ? query : null);
+  const mutation = knowledge.mutation(environmentId, projectId);
+  const state = useAtomValue(mutation);
+  const data = canRead ? (state.saved ?? view.data) : null;
+  const refresh = useCallback(() => {
+    if (!canRead) return;
+    const current = registry.get(mutation);
+    if (current.error) registry.set(mutation, { ...current, error: null });
+    registry.refresh(query);
+  }, [canRead, mutation, query, registry]);
+
+  useEffect(() => {
+    if (!live || !canRead) return;
+    const poll = () => {
+      if (document.hidden || registry.get(mutation).saving || registry.get(query).waiting) return;
+      registry.refresh(query);
+    };
+    const timer = window.setInterval(poll, 5_000);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [canRead, live, mutation, query, registry]);
+
+  const revision = data?.revision;
+  const mutate = useCallback(
+    async (change: KnowledgeChange, expected = revision) => {
+      if (expected === undefined) throw new Error(t("Project knowledge is not loaded."));
+      return knowledge.mutate(registry, environmentId, projectId, change, expected);
+    },
+    [environmentId, projectId, registry, revision, t],
+  );
+
+  return {
+    data,
+    error: !canRead
+      ? t("You do not have permission to read project knowledge.")
+      : state.error
+        ? formatEnvironmentQueryError(state.error)
+        : view.error,
+    loading: canRead && !data && !view.error,
+    saving: state.saving,
+    canWrite: canRead && canWrite,
+    refresh,
+    mutate,
+  };
+}

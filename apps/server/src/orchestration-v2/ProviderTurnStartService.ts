@@ -95,6 +95,7 @@ import {
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { loadKnowledgeContext } from "./knowledgeContext.ts";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -411,6 +412,7 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
+    const config = yield* ServerConfig.ServerConfig;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -1774,7 +1776,17 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds,
           });
-      const restartNote = [
+      const turnContext = [
+        slashCommand ||
+        attempt.reason === "steering_restart" ||
+        providerThread.appThreadId !== threadId ||
+        projection.thread.id !== threadId
+          ? ""
+          : yield* loadKnowledgeContext(
+              { thread: projection.thread, run, message, promptText },
+              projects,
+              config.stateDir,
+            ),
         !compactionMessageIds.has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE
@@ -1948,7 +1960,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: withInlineContext(turnContext, userText),
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -2970,7 +2982,7 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3183,7 +3195,7 @@ export const layer: Layer.Layer<
         retryHandoff.handoffs.length === 0 &&
         pendingAttachments(retryHandoff).length === 0 &&
         sideChatHandoffForThread(providerThread) === undefined &&
-        restartNote === "" &&
+        turnContext === "" &&
         !noteContinuation
           ? session
           : makeDeliverySession(session, startWithHandoffs);

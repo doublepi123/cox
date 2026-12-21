@@ -28,6 +28,7 @@ import { useEnvironments } from "../../state/environments";
 import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectKnowledgeSettings } from "../knowledge/ProjectKnowledgeSettings";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -571,6 +572,9 @@ function ProjectDetail({
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
+        <ProjectKnowledgeSettings
+          members={group.memberProjects.filter((member) => editableIds.has(member.environmentId))}
+        />
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />
         {hasMultipleCheckouts ? checkoutChoices : null}

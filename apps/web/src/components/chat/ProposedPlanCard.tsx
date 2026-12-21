@@ -19,6 +19,7 @@ import {
   normalizePlanMarkdownForExport,
 } from "../../proposedPlan";
 import ChatMarkdown from "../ChatMarkdown";
+import { SaveKnowledgeButton } from "../knowledge/SaveKnowledgeButton";
 import { EllipsisIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -89,7 +90,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       );
     },
   });
-  const title = proposedPlanTitle(planMarkdown) ?? "Proposed plan";
+  const title = proposedPlanTitle(planMarkdown) ?? t("Proposed plan");
   const canCollapse = planMarkdown.length > 900 || planMarkdown.split(/\r\n?|\n/, 21).length > 20;
   const displayedPlanMarkdown = stripDisplayedPlanMarkdown(planMarkdown);
   const collapsedPreview = canCollapse
@@ -207,6 +208,14 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               {isCopied ? "Copied!" : "Copy to clipboard"}
             </MenuItem>
             <MenuItem onClick={handleDownload}>{t("Download as markdown")}</MenuItem>
+            {citationSource ? (
+              <SaveKnowledgeButton
+                variant="plan"
+                messageId={citationSource.messageId}
+                title={title}
+                body={planMarkdown}
+              />
+            ) : null}
             <MenuItem
               onClick={openSaveDialog}
               disabled={!canWriteFiles || !workspaceRoot || isSavingToWorkspace}

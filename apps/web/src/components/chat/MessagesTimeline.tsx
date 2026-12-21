@@ -90,6 +90,7 @@ import {
   rememberTimelinePosition,
 } from "./timelineScrollAnchoring";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
+import { SaveKnowledgeProvider } from "../knowledge/SaveKnowledgeButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import type { ShortcutMatchContext } from "~/keybindings";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
@@ -375,11 +376,19 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   const findOpen = find?.findOpen ?? props.findOpen;
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <ConversationTimeline
-        {...props}
-        {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-      />
+      <SaveKnowledgeProvider
+        threadRef={
+          props.turnItemSource
+            ? null
+            : parseScopedThreadKey(props.displayThreadKey ?? props.routeThreadKey)
+        }
+      >
+        <ConversationTimeline
+          {...props}
+          {...find}
+          liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+        />
+      </SaveKnowledgeProvider>
     </McpServerIconsProvider>
   );
 }
@@ -1785,6 +1794,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           >
             {onCiteAssistantText && citationThreadRef ? (
               <AssistantSelectionToolbar
+                key={listIdentityKey}
                 isWorking={isWorking}
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}

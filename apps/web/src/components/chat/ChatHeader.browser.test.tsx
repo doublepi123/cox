@@ -1,4 +1,10 @@
-import { EnvironmentId, ThreadId, type DesktopComputerUseState } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type DesktopComputerUseState,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -25,7 +31,22 @@ vi.mock("~/hooks/useThreadActionMenu", () => ({
   }),
 }));
 
-import { render, stubGlobal } from "../../../test/render";
+vi.mock("../knowledge/useProjectKnowledge", () => ({
+  useKnowledgeReadPermission: (environmentId: string) => environmentId !== "guest",
+  useKnowledgePins: () => [{ id: "pin", title: "Release checklist" }],
+  useProjectKnowledge: () => ({
+    data: null,
+    error: "Project unavailable",
+    loading: false,
+    saving: false,
+    canWrite: false,
+    refresh: vi.fn(),
+    mutate: vi.fn(),
+  }),
+}));
+
+import { act, render, stubGlobal } from "../../../test/render";
+import { openKnowledge } from "../knowledge/knowledgeEvents";
 import { setLanguagePreference } from "../../i18n";
 import { ChatHeader } from "./ChatHeader";
 
@@ -34,15 +55,34 @@ function englishLanguage() {
   return { [Symbol.dispose]: () => setLanguagePreference("system") };
 }
 
-function header(title: string, computerControlAgentSupported = false) {
+const project: EnvironmentProject = {
+  environmentId: EnvironmentId.make("environment"),
+  id: ProjectId.make("project"),
+  title: "Example",
+  workspaceRoot: "/work/example",
+  scripts: [],
+  defaultModelSelection: null,
+  projectIcon: { kind: "monogram", text: "EX", color: "blue" },
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+
+function header(
+  title: string,
+  computerControlAgentSupported = false,
+  activeProject: EnvironmentProject | null = null,
+  isServerThread = true,
+) {
   return (
     <>
       <ChatHeader
-        activeThreadEnvironmentId={EnvironmentId.make("environment")}
+        activeThreadEnvironmentId={
+          activeProject?.environmentId ?? EnvironmentId.make("environment")
+        }
         activeThreadId={ThreadId.make("thread")}
         activeThreadTitle={title}
-        isServerThread
-        activeProject={null}
+        isServerThread={isServerThread}
+        activeProject={activeProject}
         parentThreadLink={null}
         onOpenThread={() => {}}
         rightPanelOpen={false}
@@ -53,6 +93,65 @@ function header(title: string, computerControlAgentSupported = false) {
     </>
   );
 }
+
+it("opens project knowledge for a draft, but not for a guest or a different project", async () => {
+  using _language = englishLanguage();
+  const { innerWidth, innerHeight } = window;
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await page.viewport(1280, 800);
+  const guest = { ...project, environmentId: EnvironmentId.make("guest") };
+  await using screen = await render(header("Draft", false, guest, false));
+  const trigger = screen.getByRole("button", { name: "Project knowledge" });
+  const sheet = page.getByRole("dialog", { name: "Project knowledge" });
+  expect(trigger).not.toBeInTheDocument();
+  await screen.rerender(header("Draft", false, project, false));
+  await expect.element(trigger).toBeVisible();
+  await act(() => openKnowledge({ environmentId: guest.environmentId, projectId: project.id }));
+  expect(sheet).not.toBeInTheDocument();
+  await act(() =>
+    openKnowledge({ environmentId: project.environmentId, projectId: ProjectId.make("other") }),
+  );
+  expect(sheet).not.toBeInTheDocument();
+  await trigger.click();
+  await expect.element(sheet).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(sheet).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+});
+
+it("opens knowledge from a link without title bar buttons on a compact phone", async () => {
+  using _language = englishLanguage();
+  const { innerWidth, innerHeight } = window;
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await page.viewport(390, 844);
+  await using screen = await render(header("Release", false, project));
+  expect(screen.getByRole("button", { name: "Project knowledge" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Pinned to this thread: 1" })).not.toBeInTheDocument();
+  await act(() =>
+    openKnowledge({ environmentId: project.environmentId, projectId: project.id, entryId: "pin" }),
+  );
+  const sheet = page.getByRole("dialog", { name: "Project knowledge" });
+  await expect.element(sheet).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(sheet).not.toBeInTheDocument();
+});
+
+it("lists pinned titles on a noncompact phone and hides thread pins on a draft", async () => {
+  using _language = englishLanguage();
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(641, 844);
+  try {
+    await using screen = await render(header("Release", false, project));
+    const pins = screen.getByRole("button", { name: "Pinned to this thread: 1" });
+    await pins.click();
+    await expect.element(page.getByRole("button", { name: "Release checklist" })).toBeVisible();
+    await screen.rerender(header("Draft", false, project, false));
+    await expect.element(pins).not.toBeInTheDocument();
+    await expect.element(page.getByText("Release checklist")).not.toBeInTheDocument();
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
+});
 
 it.each(["blur", "Enter"] as const)(
   "preserves a concurrent title update when an untouched rename ends with %s",

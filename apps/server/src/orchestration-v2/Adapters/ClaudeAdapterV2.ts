@@ -2324,6 +2324,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__cox__cox_worktree_list",
   "mcp__cox__cox_project_list",
   "mcp__cox__cox_project_read",
+  "mcp__cox__cox_project_knowledge_read",
   "mcp__cox__cox_thread_search",
   "mcp__cox__cox_preview_list",
   "mcp__cox__cox_environment_read",

@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
@@ -132,6 +133,59 @@ describe("RPC scope middleware", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+it.effect("denies project knowledge to thread operators and prevents read-only edits", () =>
+  Effect.gen(function* () {
+    const read = WS_METHODS.projectsKnowledgeRead;
+    const write = WS_METHODS.projectsKnowledgeWrite;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (method): method is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof read | typeof write> =>
+          method !== read && method !== write,
+      ),
+    );
+    const projectId = ProjectId.make("project-1");
+    const snapshot = {
+      revision: "initial",
+      entries: [],
+      pins: [],
+      memoryEnabled: false,
+      repositoryEnabled: false,
+      toolsEnabled: true,
+    };
+    const clientFor = (canRead: boolean) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(read, () => Effect.succeed(snapshot)),
+            group.toLayerHandler(write, () => Effect.succeed(snapshot)),
+            RpcAuthorization.layer([
+              AuthOrchestrationReadScope,
+              AuthOrchestrationOperateScope,
+              ...(canRead ? [AuthFilesystemReadScope] : []),
+            ]),
+          ),
+        ),
+      );
+    const threadClient = yield* clientFor(false);
+    expect(yield* threadClient[read]({ projectId }).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthFilesystemReadScope,
+    });
+    const reader = yield* clientFor(true);
+    expect(yield* reader[read]({ projectId })).toEqual(snapshot);
+    expect(
+      yield* reader[write]({
+        projectId,
+        revision: snapshot.revision,
+        change: { type: "settings", memoryEnabled: true },
+      }).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthFilesystemWriteScope,
+    });
+  }).pipe(Effect.scoped),
+);
 
 describe("settings mutation authorization", () => {
   const group = WsRpcGroup.omit(

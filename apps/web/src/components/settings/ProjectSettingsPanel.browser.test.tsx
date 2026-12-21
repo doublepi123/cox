@@ -346,6 +346,18 @@ describe("project organization", () => {
 });
 
 describe("project settings permissions", () => {
+  it("offers knowledge management only for checkouts with project access", async () => {
+    setup();
+    await grant(remoteId, AsyncResult.success(session([])));
+    await using _screen = await mountPanel();
+    const manage = (name: RegExp) => page.getByRole("button", { name });
+    await expect.element(manage(/Manage knowledge for .*\/work\/primary/)).toBeVisible();
+    await expect.element(manage(/Manage knowledge for .*\/work\/remote/)).not.toBeInTheDocument();
+
+    await grant(primaryId, AsyncResult.success(session([])));
+    await expect.element(manage(/Manage knowledge for/)).not.toBeInTheDocument();
+  });
+
   it("disables shared edits when any member lacks project access", async () => {
     setup();
     await grant(remoteId, AsyncResult.success(session([AuthSettingsWriteScope])));

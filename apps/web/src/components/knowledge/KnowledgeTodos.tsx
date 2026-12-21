@@ -1,0 +1,673 @@
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import type { KnowledgeEntry } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import {
+  EllipsisIcon,
+  FileTextIcon,
+  GripVerticalIcon,
+  LockKeyholeIcon,
+  MessageSquareIcon,
+  SendIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
+import { useTranslation } from "~/i18n";
+import { cn } from "~/lib/utils";
+import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Textarea } from "../ui/textarea";
+import type { KnowledgeSectionProps } from "./KnowledgePanel";
+import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
+
+const Draft = Schema.Struct({
+  version: Schema.Number,
+  title: Schema.String,
+  body: Schema.String,
+  priority: Schema.Literals(["normal", "high", "low"]),
+  planId: Schema.NullOr(Schema.String),
+  dependsOn: Schema.Array(Schema.String),
+  updatedAt: Schema.String,
+});
+const StoredDraft = Schema.NullOr(Draft);
+type TodoDraft = Omit<typeof Draft.Type, "version">;
+type RunAction = (action: () => Promise<unknown>) => Promise<boolean>;
+type TodoFilter = "all" | "ready" | "blocked" | "done";
+
+function Picker<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Select<T>
+      items={options}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={label} fill>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectPopup>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            <span className="truncate">{option.label}</span>
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
+
+function dependencyChoices(todos: readonly KnowledgeEntry[], planId: string | null, id?: string) {
+  if (!planId) return [];
+  const siblings = todos.filter((todo) => todo.planId === planId);
+  if (!id) return siblings;
+  const children = new Map<string, string[]>();
+  for (const todo of siblings) {
+    for (const parent of todo.dependsOn) {
+      const list = children.get(parent);
+      if (list) list.push(todo.id);
+      else children.set(parent, [todo.id]);
+    }
+  }
+  const excluded = new Set([id]);
+  for (const parent of excluded) {
+    for (const child of children.get(parent) ?? []) excluded.add(child);
+  }
+  return siblings.filter((todo) => !excluded.has(todo.id));
+}
+
+interface TodoContext {
+  section: KnowledgeSectionProps;
+  todos: readonly KnowledgeEntry[];
+  plans: ReadonlyMap<string, KnowledgeEntry>;
+  busy: boolean;
+  run: RunAction;
+}
+
+function TodoEditor({ context, entry }: { context: TodoContext; entry?: KnowledgeEntry }) {
+  const { t } = useTranslation();
+  const { section, todos, plans, busy, run } = context;
+  const key = `cox.knowledge.todo.${JSON.stringify([section.environmentId, section.projectId, entry?.id ?? null])}`;
+  const [stored, setStored] = useLocalStorage(key, null, StoredDraft);
+  const draft: TodoDraft = stored ??
+    entry ?? {
+      title: "",
+      body: "",
+      priority: "normal",
+      planId: null,
+      dependsOn: [],
+      updatedAt: "",
+    };
+  const [expanded, setExpanded] = useState(
+    Boolean(entry || draft.body || draft.planId || draft.priority !== "normal"),
+  );
+  const titleRef = useRef<HTMLInputElement>(null);
+  const entryId = entry?.id;
+  useEffect(() => {
+    if (entryId) titleRef.current?.focus();
+  }, [entryId]);
+  const update = (change: Partial<TodoDraft>) => {
+    const next = { ...draft, ...change, version: (stored?.version ?? 0) + 1 };
+    writeLocalStorageValue(key, next, null, StoredDraft, { keepRejected: true });
+  };
+  const cancel = () => {
+    setStored((latest) => (latest?.version === stored?.version ? null : latest));
+    if (entry) section.select(null);
+    else setExpanded(false);
+  };
+  const choices = useMemo(
+    () => dependencyChoices(todos, draft.planId, entry?.id),
+    [todos, draft.planId, entry?.id],
+  );
+  const dependencies = draft.dependsOn.length ? new Set(draft.dependsOn) : null;
+  const stale = entry && draft.updatedAt !== entry.updatedAt;
+  const title = draft.title.trim();
+  const submit = async () => {
+    if (!title || busy) return;
+    const planId = draft.planId && plans.has(draft.planId) ? draft.planId : null;
+    const fields = {
+      kind: "todo" as const,
+      title,
+      body: draft.body,
+      priority: draft.priority,
+      planId,
+      dependsOn: dependencies
+        ? choices.filter((todo) => dependencies.has(todo.id)).map((todo) => todo.id)
+        : [],
+    };
+    const saved = await run(() =>
+      section.mutate(
+        entry ? { type: "update", id: entry.id, fields } : { type: "create", fields },
+        section.data.revision,
+      ),
+    );
+    if (saved) {
+      cancel();
+      if (!entry) titleRef.current?.focus();
+    }
+  };
+  return (
+    <div
+      className="min-w-0 space-y-2"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+          return;
+        if (event.defaultPrevented || (!entry && !expanded)) return;
+        event.stopPropagation();
+        event.preventDefault();
+        if (!busy) {
+          if (entry) cancel();
+          else setExpanded(false);
+        }
+      }}
+    >
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Input
+            ref={titleRef}
+            aria-label={entry ? t("Edit todo") : t("Add todo")}
+            placeholder={t("Add todo")}
+            maxLength={240}
+            value={draft.title}
+            readOnly={busy}
+            onChange={(event) => update({ title: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
+                return;
+              event.preventDefault();
+              if (!stale) void submit();
+            }}
+          />
+        </div>
+        {!entry && (
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-expanded={expanded}
+            aria-label={t("Todo details")}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <SlidersHorizontalIcon />
+          </Button>
+        )}
+        <Button size="sm" disabled={busy || !title} onClick={() => void submit()}>
+          {stale ? t("Overwrite") : entry ? t("Save") : t("Add")}
+        </Button>
+      </div>
+      {stale && (
+        <p role="alert" className="text-xs text-warning-foreground">
+          {t("This todo changed while you were editing. Cancel to see the latest version.")}
+        </p>
+      )}
+      {expanded && (
+        <>
+          <Textarea
+            size="sm"
+            aria-label={t("Description")}
+            placeholder={t("Description")}
+            maxLength={128000}
+            value={draft.body}
+            readOnly={busy}
+            onChange={(event) => update({ body: event.target.value })}
+          />
+          <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 text-xs text-muted-foreground">
+            <div className="space-y-1">
+              <span>{t("Priority")}</span>
+              <Picker<KnowledgeEntry["priority"]>
+                label={t("Priority")}
+                value={draft.priority}
+                options={[
+                  { value: "high", label: t("High") },
+                  { value: "normal", label: t("Normal") },
+                  { value: "low", label: t("Low") },
+                ]}
+                disabled={busy}
+                onChange={(priority) => update({ priority })}
+              />
+            </div>
+            <div className="space-y-1">
+              <span>{t("Plan")}</span>
+              <Picker
+                label={t("Plan")}
+                value={draft.planId && plans.has(draft.planId) ? draft.planId : ""}
+                options={[
+                  { value: "", label: t("No plan") },
+                  ...Array.from(plans.values(), (plan) => ({ value: plan.id, label: plan.title })),
+                ]}
+                disabled={busy}
+                onChange={(planId) => {
+                  if (planId !== draft.planId) update({ planId: planId || null, dependsOn: [] });
+                }}
+              />
+            </div>
+          </div>
+          {choices.length > 0 && (
+            <fieldset className="min-w-0 text-sm">
+              <legend className="mb-1 text-xs text-muted-foreground">{t("Depends on")}</legend>
+              <div className="max-h-36 overflow-y-auto">
+                {choices.map((todo) => (
+                  <label key={todo.id} className="flex items-center gap-2 py-1 wrap-anywhere">
+                    <Checkbox
+                      aria-label={todo.title}
+                      disabled={busy}
+                      checked={dependencies?.has(todo.id) ?? false}
+                      onCheckedChange={(checked) =>
+                        update({
+                          dependsOn: checked
+                            ? [...draft.dependsOn, todo.id]
+                            : draft.dependsOn.filter((id) => id !== todo.id),
+                        })
+                      }
+                    />
+                    {todo.title}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+          <div className="flex justify-end">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>
+              {entry ? t("Cancel") : t("Discard draft")}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function TodoRow({
+  todo,
+  blockers,
+  context,
+  actions,
+}: {
+  todo: KnowledgeEntry;
+  blockers: string[];
+  context: TodoContext;
+  actions: KnowledgeActions;
+}) {
+  const { t } = useTranslation();
+  const { section, plans, busy, run, todos } = context;
+  const { canWrite, select, remove, openEntry, mutate, data } = section;
+  const selected = section.selectedId === todo.id;
+  const editing = selected && canWrite;
+  const blocked = !todo.done && blockers.length > 0;
+  const plan = todo.planId ? plans.get(todo.planId) : null;
+  const linked = todo.threadId ?? plan?.threadId;
+  const source = todo.source;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const sortable = useSortable({ id: todo.id, disabled: !canWrite || editing || busy });
+  const send = (destination: "current" | "new" | "worktree") => {
+    void run(() => actions.launch(todo, destination));
+  };
+  useEffect(() => {
+    if (selected) sortable.node.current?.scrollIntoView({ block: "nearest" });
+  }, [selected, sortable.node]);
+  return (
+    <li
+      ref={sortable.setNodeRef}
+      className={cn(
+        "relative min-w-0 py-2",
+        selected && "rounded-md bg-muted/50 px-2",
+        sortable.isDragging && "z-10 rounded-md bg-popover shadow-md",
+      )}
+      style={{
+        transform: CSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      onContextMenu={(event) => {
+        if (!canWrite || editing || busy) return;
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
+    >
+      {editing ? (
+        <TodoEditor context={context} entry={todo} />
+      ) : (
+        <div className="flex items-start gap-1">
+          {canWrite && (
+            <div className="grid shrink-0 touch-none place-items-center pointer-coarse:size-11">
+              <Button
+                ref={sortable.setActivatorNodeRef}
+                {...sortable.attributes}
+                {...sortable.listeners}
+                variant="ghost-muted"
+                size="icon-sm"
+                aria-label={t("Reorder {title}", { title: todo.title })}
+              >
+                <span className="grid size-full cursor-grab place-items-center active:cursor-grabbing">
+                  <GripVerticalIcon />
+                </span>
+              </Button>
+            </div>
+          )}
+          <div className="mt-1.5 flex shrink-0 pointer-coarse:mt-3">
+            <Checkbox
+              aria-label={todo.title}
+              checked={todo.done}
+              disabled={!canWrite || busy || blocked}
+              onCheckedChange={(done) => {
+                void run(() =>
+                  mutate(
+                    {
+                      type: "update",
+                      id: todo.id,
+                      fields: { kind: "todo", title: todo.title, done },
+                    },
+                    data.revision,
+                  ),
+                );
+              }}
+            />
+          </div>
+          <div className="min-w-0 flex-1 px-1.5">
+            <button
+              type="button"
+              disabled={!canWrite || busy}
+              onClick={() => select(todo.id)}
+              className={cn(
+                "min-h-7 w-full rounded-sm text-left text-sm wrap-anywhere enabled:cursor-pointer enabled:hover:underline focus-visible:outline-ring",
+                todo.done && "text-muted-foreground line-through",
+              )}
+            >
+              {todo.title}
+            </button>
+            {todo.body && (
+              <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">
+                {todo.body}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
+              {todo.priority !== "normal" && (
+                <span
+                  className={cn(todo.priority === "high" && "font-medium text-warning-foreground")}
+                >
+                  {todo.priority === "high" ? t("High") : t("Low")}
+                </span>
+              )}
+              {todo.category && <span>{todo.category}</span>}
+              {todo.author === "agent" && <span>{t("Agent")}</span>}
+              {blocked ? (
+                <span className="text-warning-foreground">
+                  <LockKeyholeIcon className="mr-1 inline size-3" />
+                  {t("Blocked by {todos}", { todos: blockers.join(", ") })}
+                </span>
+              ) : !todo.done ? (
+                <span>{t("Ready")}</span>
+              ) : null}
+              {plan && (
+                <button
+                  type="button"
+                  className="max-w-full cursor-pointer text-left text-foreground hover:underline"
+                  onClick={() => openEntry(plan.id)}
+                >
+                  <FileTextIcon className="mr-1 inline size-3" />
+                  {plan.title}
+                </button>
+              )}
+              {linked && (
+                <button
+                  type="button"
+                  className="cursor-pointer hover:underline"
+                  onClick={() => actions.openThread(linked)}
+                >
+                  <MessageSquareIcon className="mr-1 inline size-3" />
+                  {t("Linked thread")}
+                </button>
+              )}
+              {source && (
+                <button
+                  type="button"
+                  className="cursor-pointer hover:underline"
+                  onClick={() => actions.openThread(source.threadId, source.messageId)}
+                >
+                  {t("From chat")}
+                </button>
+              )}
+            </div>
+          </div>
+          {canWrite && (
+            <>
+              <Menu>
+                <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
+                  <MenuTrigger
+                    render={<Button size="icon-sm" variant="ghost-muted" />}
+                    aria-label={t("Send todo: {title}", { title: todo.title })}
+                    disabled={busy || blocked || todo.done}
+                  >
+                    <SendIcon />
+                  </MenuTrigger>
+                </div>
+                <MenuPopup align="end">
+                  <MenuItem onClick={() => send("current")}>{t("Send to current thread")}</MenuItem>
+                  <MenuItem onClick={() => send("new")}>{t("New thread")}</MenuItem>
+                  {actions.canWorktree && (
+                    <MenuItem onClick={() => send("worktree")}>{t("New worktree thread")}</MenuItem>
+                  )}
+                </MenuPopup>
+              </Menu>
+              <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+                <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
+                  <MenuTrigger
+                    render={<Button size="icon-sm" variant="ghost-muted" />}
+                    aria-label={t("Todo actions: {title}", { title: todo.title })}
+                    disabled={busy}
+                  >
+                    <EllipsisIcon />
+                  </MenuTrigger>
+                </div>
+                <MenuPopup align="end">
+                  <MenuItem onClick={() => select(todo.id)}>{t("Edit")}</MenuItem>
+                  <MenuSeparator />
+                  <MenuItem variant="destructive" onClick={() => remove(todo)}>
+                    {t("Delete")}
+                  </MenuItem>
+                  {todo.done && (
+                    <MenuItem
+                      variant="destructive"
+                      onClick={() => {
+                        for (const item of todos) if (item.done) remove(item);
+                      }}
+                    >
+                      {t("Clear completed")}
+                    </MenuItem>
+                  )}
+                </MenuPopup>
+              </Menu>
+            </>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+export function KnowledgeTodos(section: KnowledgeSectionProps) {
+  const actions = useKnowledgeActions(section);
+  return <KnowledgeTodosView section={section} actions={actions} />;
+}
+
+export function KnowledgeTodosView({
+  section,
+  actions,
+}: {
+  section: KnowledgeSectionProps;
+  actions: KnowledgeActions;
+}) {
+  const { t } = useTranslation();
+  const [filter, setFilter] = useState<TodoFilter>("all");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const { data, query, canWrite, saving, mutate } = section;
+  const { todos, plans, byId, blockers, completed } = useMemo(() => {
+    const todos = data.entries.filter((item) => item.kind === "todo");
+    const plans = new Map<string, KnowledgeEntry>();
+    for (const entry of data.entries) if (entry.kind === "plan") plans.set(entry.id, entry);
+    const byId = new Map(todos.map((item) => [item.id, item]));
+    const blockers = new Map<string, string[]>();
+    let completed = 0;
+    for (const todo of todos) {
+      if (todo.done) completed++;
+      if (!todo.dependsOn.length) continue;
+      const waiting = [];
+      for (const id of todo.dependsOn) {
+        const parent = byId.get(id);
+        if (!parent?.done || parent.planId !== todo.planId) waiting.push(parent?.title ?? id);
+      }
+      if (waiting.length) blockers.set(todo.id, waiting);
+    }
+    return { todos, plans, byId, blockers, completed };
+  }, [data.entries]);
+  const term = query.trim().toLowerCase();
+  const visible = useMemo(() => {
+    if (filter === "all" && !term) return todos;
+    return todos.filter((todo) => {
+      const status = todo.done ? "done" : blockers.has(todo.id) ? "blocked" : "ready";
+      return (
+        (filter === "all" || status === filter) &&
+        (!term ||
+          todo.title.toLowerCase().includes(term) ||
+          todo.body.toLowerCase().includes(term) ||
+          todo.category.toLowerCase().includes(term))
+      );
+    });
+  }, [todos, blockers, filter, term]);
+  const busy = pending || saving;
+  const run: RunAction = async (action) => {
+    if (!canWrite || busy) return false;
+    setPending(true);
+    setError(null);
+    try {
+      await action();
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("Could not update todo."));
+      return false;
+    } finally {
+      setPending(false);
+    }
+  };
+  const context = { section, todos, plans, busy, run };
+  const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
+  const title = (id: string | number) => byId.get(String(id))?.title ?? "";
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-3 py-2">
+      <div className="max-h-[50%] shrink-0 space-y-2 overflow-y-auto">
+        {canWrite && <TodoEditor context={context} />}
+        <div className="flex items-center justify-between gap-2">
+          <div className="w-36 max-w-full">
+            <Picker<TodoFilter>
+              label={t("Filter todos")}
+              value={filter}
+              options={[
+                { value: "all", label: t("All todos") },
+                { value: "ready", label: t("Ready") },
+                { value: "blocked", label: t("Blocked") },
+                { value: "done", label: t("Completed") },
+              ]}
+              onChange={setFilter}
+            />
+          </div>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {t("{done} of {total} completed", { done: completed, total: todos.length })}
+          </span>
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="text-xs wrap-anywhere text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {visible.length === 0 ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            {term || filter !== "all" ? t("No matching todos") : t("No todos yet")}
+          </p>
+        ) : (
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+            accessibility={{
+              screenReaderInstructions: {
+                draggable: t(
+                  "Press Space to pick up a todo, use the arrow keys to move it, then Space to drop or Escape to cancel.",
+                ),
+              },
+              announcements: {
+                onDragStart: ({ active }) => t("Picked up {title}", { title: title(active.id) }),
+                onDragOver: ({ over }) =>
+                  over ? t("Over {title}", { title: title(over.id) }) : undefined,
+                onDragEnd: ({ active }) => t("Dropped {title}", { title: title(active.id) }),
+                onDragCancel: () => t("Reorder canceled"),
+              },
+            }}
+            onDragEnd={({ active, over }) => {
+              if (!over || active.id === over.id) return;
+              const from = visibleIds.indexOf(String(active.id));
+              const to = visibleIds.indexOf(String(over.id));
+              if (from < 0 || to < 0) return;
+              const reordered = arrayMove(visibleIds, from, to);
+              const slots = new Set(visibleIds);
+              let index = 0;
+              const ids = todos.map((todo) => (slots.has(todo.id) ? reordered[index++]! : todo.id));
+              void run(() => mutate({ type: "reorder", ids }, data.revision));
+            }}
+          >
+            <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
+              <ul className="divide-y divide-border/60" aria-label={t("Todos")}>
+                {visible.map((todo) => (
+                  <TodoRow
+                    key={todo.id}
+                    todo={todo}
+                    context={context}
+                    blockers={blockers.get(todo.id) ?? []}
+                    actions={actions}
+                  />
+                ))}
+              </ul>
+            </SortableContext>
+          </DndContext>
+        )}
+      </div>
+    </div>
+  );
+}

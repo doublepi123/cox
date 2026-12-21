@@ -17,6 +17,7 @@ import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
 
 export interface PanelLayoutControlsProps {
+  compactMenuItems?: ReactNode;
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
@@ -37,6 +38,7 @@ export interface PanelLayoutControlsProps {
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
+  compactMenuItems,
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
@@ -106,6 +108,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               {t("Right panel")}
             </span>
           </MenuCheckboxItem>
+          {compactMenuItems}
         </MenuPopup>
       </Menu>
     );

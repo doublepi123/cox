@@ -14,6 +14,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   EnvironmentId,
+  KnowledgeEntry,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
@@ -427,8 +428,25 @@ const PersistedTerminalContextDraft = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
+const KnowledgeExecution = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  threadId: ThreadId,
+  entries: Schema.mutable(
+    Schema.Array(
+      Schema.Struct({
+        id: KnowledgeEntry.fields.id,
+        kind: Schema.Literals(["plan", "todo"]),
+        threadId: KnowledgeEntry.fields.threadId,
+      }),
+    ),
+  ),
+});
+export type KnowledgeExecution = typeof KnowledgeExecution.Type;
+const isKnowledgeExecution = Schema.is(KnowledgeExecution);
 const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
+  knowledgeExecution: Schema.optionalKey(KnowledgeExecution),
   nativeWorkflow: Schema.optionalKey(ComposerWorkflow),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
@@ -535,6 +553,7 @@ export type ComposerContextInsertionHandler = (
 const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler>();
 export interface ComposerThreadDraftState {
   prompt: string;
+  knowledgeExecution?: KnowledgeExecution | undefined;
   nativeWorkflow?: ComposerWorkflow | undefined;
   images: ComposerImageAttachment[];
   files: ComposerFileAttachment[];
@@ -688,7 +707,11 @@ interface ComposerDraftStoreState {
   finalizePromotedDraftThread: (threadRef: ComposerThreadTarget) => void;
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
-  setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
+  setPrompt: (
+    threadRef: ComposerThreadTarget,
+    prompt: string,
+    knowledgeExecution?: KnowledgeExecution,
+  ) => void;
   setNativeWorkflow: (target: ComposerThreadTarget, workflow: ComposerWorkflow | undefined) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
@@ -2207,6 +2230,9 @@ function normalizePersistedDraftsByThreadId(
       prompt,
       attachments,
       ...(nativeWorkflow ? { nativeWorkflow } : {}),
+      ...(prompt && isKnowledgeExecution(draftCandidate.knowledgeExecution)
+        ? { knowledgeExecution: draftCandidate.knowledgeExecution }
+        : {}),
       ...(files.length > 0 ? { files } : {}),
       ...(terminalContexts.length > 0 ? { terminalContexts } : {}),
       ...(previewAnnotations.length > 0 ? { previewAnnotations } : {}),
@@ -2347,6 +2373,7 @@ export function partializeComposerDraftStoreState(
     const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
       prompt: draft.prompt,
       ...(draft.nativeWorkflow ? { nativeWorkflow: draft.nativeWorkflow } : {}),
+      ...(draft.knowledgeExecution ? { knowledgeExecution: draft.knowledgeExecution } : {}),
       attachments,
       ...(draft.files.length > 0
         ? {
@@ -2666,6 +2693,9 @@ function toHydratedThreadDraft(
     })) ?? [];
   return {
     ...(persistedDraft.nativeWorkflow ? { nativeWorkflow: persistedDraft.nativeWorkflow } : {}),
+    ...(persistedDraft.knowledgeExecution
+      ? { knowledgeExecution: persistedDraft.knowledgeExecution }
+      : {}),
     prompt: ensureInlineContextReferences(persistedDraft.prompt, [
       ...(persistedDraft.reviewComments ?? []).map(reviewCommentContextReference),
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
@@ -3244,17 +3274,22 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey };
           });
         },
-        setPrompt: (threadRef, prompt) => {
+        setPrompt: (threadRef, prompt, knowledgeExecution) => {
           const current = get();
           const threadKey = resolveComposerDraftKey(current, threadRef);
-          if (!threadKey || (current.draftsByThreadKey[threadKey]?.prompt ?? "") === prompt) {
+          if (!threadKey) return;
+          const draft = current.draftsByThreadKey[threadKey];
+          if (
+            (draft?.prompt ?? "") === prompt &&
+            (!knowledgeExecution || draft?.knowledgeExecution === knowledgeExecution)
+          ) {
             return;
           }
           set((state) => {
-            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const nextDraft: ComposerThreadDraftState = {
-              ...existing,
+              ...(draft ?? createEmptyThreadDraft()),
               prompt,
+              knowledgeExecution,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -4469,6 +4504,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             nativeWorkflow: undefined,
+            knowledgeExecution: undefined,
             prompt: "",
             images: [],
             files: [],
@@ -4522,6 +4558,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...current,
               nativeWorkflow: undefined,
+              knowledgeExecution: undefined,
               prompt: ensureInlineContextReferences("", [
                 ...current.terminalContexts.map(terminalContextReference),
                 ...current.reviewComments.map(reviewCommentContextReference),
@@ -4601,6 +4638,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDestination: ComposerThreadDraftState = {
               ...destination,
               movedFromDraftKey: fromKey,
+              knowledgeExecution: undefined,
               prompt: movedPrompt,
               images: [...destination.images, ...movedImages],
               files: [...destination.files, ...movedFiles],
@@ -4618,6 +4656,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             // Moved images still use these blob URLs at the destination; do not revoke them.
             const nextSource: ComposerThreadDraftState = {
               ...source,
+              knowledgeExecution: undefined,
               prompt: ensureInlineContextReferences(
                 "",
                 source.terminalContexts.map(terminalContextReference),

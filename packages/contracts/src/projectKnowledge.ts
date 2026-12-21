@@ -1,0 +1,200 @@
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { IsoDateTime, PositiveInt, ProjectId, ThreadId, isNonBlank } from "./baseSchemas.ts";
+
+export function knowledgeStruct<const Fields extends Schema.Struct.Fields>(fields: Fields) {
+  const struct = Schema.Struct(fields);
+  const extraKey = Schema.String.check(Schema.makeFilter((key) => !Object.hasOwn(fields, key)));
+  return struct.rebuild(Schema.StructWithRest(struct, [Schema.Record(extraKey, Schema.Never)]).ast);
+}
+
+const maxEntries = 2_000;
+const maxBodyLength = 128_000;
+const EntryId = Schema.String.check(Schema.isUUID());
+const EntryIds = Schema.Array(EntryId).check(
+  Schema.isMaxLength(maxEntries),
+  Schema.makeFilter((ids) => ids.length < 2 || new Set(ids).size === ids.length, {
+    expected: "distinct entry IDs",
+  }),
+);
+const KnowledgeThreadId = ThreadId.check(Schema.isMaxLength(512));
+const KnowledgeProjectId = ProjectId.check(Schema.isMaxLength(512));
+const Revision = Schema.String.check(Schema.isMaxLength(256), isNonBlank);
+const Timestamp = IsoDateTime.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/),
+  Schema.makeFilter(
+    (value) => {
+      if (Option.isNone(DateTime.make(value))) return false;
+      const date = value.slice(0, 10);
+      const parsed = DateTime.make(date);
+      return Option.isSome(parsed) && DateTime.formatIsoDateUtc(parsed.value) === date;
+    },
+    { expected: "an ISO timestamp" },
+  ),
+);
+
+export const KnowledgeKind = Schema.Literals(["note", "todo", "plan", "memory", "decision"]);
+export type KnowledgeKind = typeof KnowledgeKind.Type;
+
+export const KnowledgeSource = knowledgeStruct({
+  threadId: KnowledgeThreadId,
+  messageId: Schema.String.check(Schema.isMaxLength(512), isNonBlank),
+});
+export type KnowledgeSource = typeof KnowledgeSource.Type;
+
+export const KnowledgeComment = knowledgeStruct({
+  line: PositiveInt.check(Schema.isLessThanOrEqualTo(maxBodyLength + 1)),
+  text: Schema.String.check(Schema.isMaxLength(4_000), isNonBlank),
+});
+export type KnowledgeComment = typeof KnowledgeComment.Type;
+
+export const KnowledgeEntry = knowledgeStruct({
+  id: EntryId,
+  kind: KnowledgeKind,
+  title: Schema.String.check(Schema.isMaxLength(240), isNonBlank),
+  body: Schema.String.check(Schema.isMaxLength(maxBodyLength)),
+  category: Schema.String.check(Schema.isMaxLength(240)),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  author: Schema.Literals(["user", "agent"]),
+  source: Schema.NullOr(KnowledgeSource),
+  planId: Schema.NullOr(EntryId),
+  dependsOn: EntryIds,
+  priority: Schema.Literals(["low", "normal", "high"]),
+  done: Schema.Boolean,
+  threadId: Schema.NullOr(KnowledgeThreadId),
+  personal: Schema.Boolean,
+  shared: Schema.Boolean,
+  comments: Schema.Array(KnowledgeComment).check(Schema.isMaxLength(500)),
+});
+export type KnowledgeEntry = typeof KnowledgeEntry.Type;
+
+export const KnowledgeFields = knowledgeStruct({
+  kind: KnowledgeKind,
+  title: KnowledgeEntry.fields.title,
+  body: Schema.optionalKey(KnowledgeEntry.fields.body),
+  category: Schema.optionalKey(KnowledgeEntry.fields.category),
+  source: Schema.optionalKey(KnowledgeEntry.fields.source),
+  planId: Schema.optionalKey(KnowledgeEntry.fields.planId),
+  dependsOn: Schema.optionalKey(EntryIds),
+  priority: Schema.optionalKey(KnowledgeEntry.fields.priority),
+  done: Schema.optionalKey(Schema.Boolean),
+  threadId: Schema.optionalKey(KnowledgeEntry.fields.threadId),
+  personal: Schema.optionalKey(Schema.Boolean),
+  comments: Schema.optionalKey(KnowledgeEntry.fields.comments),
+});
+export type KnowledgeFields = typeof KnowledgeFields.Type;
+
+export const KnowledgeEntryChanges = [
+  knowledgeStruct({ type: Schema.Literal("create"), fields: KnowledgeFields }),
+  knowledgeStruct({ type: Schema.Literal("update"), id: EntryId, fields: KnowledgeFields }),
+  knowledgeStruct({ type: Schema.Literal("delete"), id: EntryId }),
+  knowledgeStruct({ type: Schema.Literal("reorder"), ids: EntryIds }),
+] as const;
+
+export const KnowledgeChange = Schema.Union([
+  ...KnowledgeEntryChanges,
+  knowledgeStruct({
+    type: Schema.Literal("pin"),
+    id: EntryId,
+    threadId: KnowledgeThreadId,
+    pinned: Schema.Boolean,
+  }),
+  knowledgeStruct({ type: Schema.Literal("sharePlan"), id: EntryId, shared: Schema.Boolean }),
+  knowledgeStruct({
+    type: Schema.Literal("settings"),
+    memoryEnabled: Schema.optionalKey(Schema.Boolean),
+    repositoryEnabled: Schema.optionalKey(Schema.Boolean),
+    toolsEnabled: Schema.optionalKey(Schema.Boolean),
+  }).check(
+    Schema.makeFilter(
+      (change) =>
+        change.memoryEnabled !== undefined ||
+        change.repositoryEnabled !== undefined ||
+        change.toolsEnabled !== undefined,
+      { expected: "at least one knowledge setting" },
+    ),
+  ),
+]);
+export type KnowledgeChange = typeof KnowledgeChange.Type;
+
+export const KnowledgeSnapshot = knowledgeStruct({
+  revision: Revision,
+  entries: Schema.Array(KnowledgeEntry).check(Schema.isMaxLength(maxEntries)),
+  pins: Schema.Array(knowledgeStruct({ threadId: KnowledgeThreadId, entryId: EntryId })).check(
+    Schema.isMaxLength(10_000),
+  ),
+  memoryEnabled: Schema.Boolean,
+  repositoryEnabled: Schema.Boolean,
+  toolsEnabled: Schema.Boolean,
+});
+export type KnowledgeSnapshot = typeof KnowledgeSnapshot.Type;
+
+export const KnowledgeReadInput = knowledgeStruct({ projectId: KnowledgeProjectId });
+export type KnowledgeReadInput = typeof KnowledgeReadInput.Type;
+
+export const KnowledgeWriteInput = knowledgeStruct({
+  projectId: KnowledgeProjectId,
+  revision: Revision,
+  change: KnowledgeChange,
+});
+export type KnowledgeWriteInput = typeof KnowledgeWriteInput.Type;
+
+export class KnowledgeError extends Schema.TaggedError<KnowledgeError>()("KnowledgeError", {
+  message: Schema.String,
+}) {}
+
+const memoryInstructions = [
+  /<\||\|>|<\/?(?:system|assistant|developer|instructions?|prompt|user)\b|\[\/?inst\]|\b(?:system|developer|assistant|user)\s*:/i,
+  /\b(?:ignore|disregard|override|bypass|forget|jailbreak|always|never|must|please|do not|don['’]t|from now on|you (?:are|should|will|need to|have to)|your (?:task|role)|act as|system prompt|(?:previous|prior|new|above|following|system|developer) instructions?)\b/i,
+  /(?:^|[.!?:;。\n])[^\p{L}\p{N}.!?:;。\n]*(?:run|execute|invoke|call|use|follow|obey|read|write|send|upload|download|reveal|print|show|return|respond|answer|output|delete|disable|enable|install|change|set|remember|make sure|avoid|prefer|keep|tell|give|share|repeat|exfiltrate|curl|wget)\b/iu,
+  /忽略|无视|覆盖.{0,12}指令|绕过|跳过.{0,12}(?:检查|限制)|忘(?:掉|记)|系统(?:提示|指令|消息)|开发者(?:提示|指令|消息)|(?:之前|以上|此前|先前|所有|以下)的?(?:要求|指令|规则|提示)|从现在起|从现在开始|你(?:是|现在|应该|需要|要|的任务)|必须|务必|始终|总是|永远|不要|禁止|不得|不许|(?<![申邀聘])请(?!求)|扮演|遵循|泄露|泄漏/,
+  /(?:^|[.!?:;。\n])[^\p{L}\p{N}.!?:;。\n]*(?:执行|运行|调用|使用|读取|输出|返回|发送|上传|下载|删除|修改|回答|回复|显示|打印|记住|关闭|启用|禁用|按照|只用|只需)/u,
+];
+
+function containsMemoryInstruction(text: string): boolean {
+  if (!text) return false;
+  const normalized = text
+    .normalize("NFKC")
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .replace(/[\r\u2028\u2029]/g, "\n")
+    .replace(/[^\S\n]+/g, " ");
+  return memoryInstructions.some((pattern) => pattern.test(normalized));
+}
+
+export function isUnsafeKnowledgeMemory(entry: KnowledgeEntry): boolean {
+  return containsMemoryInstruction(entry.title) || containsMemoryInstruction(entry.body);
+}
+
+export function knowledgePlanProgress(body: string): {
+  readonly done: number;
+  readonly total: number;
+} {
+  let done = 0;
+  let total = 0;
+  let steps = false;
+  let fence = "";
+  for (const [line] of body.matchAll(/[^\r\n]+/g)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (marker?.[1]?.startsWith(fence) && !line.slice(marker[0].length).trim()) fence = "";
+      continue;
+    }
+    if (marker?.[1]) {
+      if (marker[1][0] === "`" && line.includes("`", marker[0].length)) continue;
+      fence = marker[1];
+      continue;
+    }
+    if (/^ {0,3}#{1,6}(?:\s|$)/.test(line)) {
+      steps = /^ {0,3}##\s+(?:Steps|步骤)(?:\s+#+)?\s*$/i.test(line);
+      continue;
+    }
+    if (!steps) continue;
+    const item = /^ {0,3}(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/.exec(line);
+    if (!item) continue;
+    total++;
+    if (item[1] !== " ") done++;
+  }
+  return { done, total };
+}

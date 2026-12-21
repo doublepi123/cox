@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import {
   WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
+  type KnowledgeSnapshot,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -910,6 +911,37 @@ it("keeps a long phone title clear of navigation and opens thread details from T
     title: "Review the release notes for the new mobile application",
   };
   using _environment = installFakeEnvironment([thread]);
+  const planId = "903204c2-a18c-4322-8232-88f9efb47702";
+  using _knowledge = answerRpc(WS_METHODS.projectsKnowledgeRead, () =>
+    Effect.succeed({
+      entries: [
+        {
+          id: planId,
+          kind: "plan",
+          title: "Release checklist",
+          body: "## Steps\n- [ ] Publish the release",
+          category: "",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+          author: "user",
+          source: null,
+          planId: null,
+          dependsOn: [],
+          priority: "normal",
+          done: false,
+          threadId: null,
+          personal: false,
+          shared: false,
+          comments: [],
+        },
+      ],
+      revision: "initial",
+      pins: [{ entryId: planId, threadId: thread.id }],
+      repositoryEnabled: false,
+      toolsEnabled: true,
+      memoryEnabled: false,
+    } satisfies KnowledgeSnapshot),
+  );
   await using _app = await mountThread(thread.id);
   const title = page.getByRole("button", { name: `Thread actions for ${thread.title}` });
   await expect.element(title).toBeVisible();
@@ -935,6 +967,22 @@ it("keeps a long phone title clear of navigation and opens thread details from T
   await expect.element(panel).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(panel).not.toBeInTheDocument();
+
+  const knowledge = page.getByRole("dialog", { name: "Project knowledge" });
+  await tools.click();
+  await page.getByRole("menuitem", { name: "Project knowledge" }).click();
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(knowledge).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(knowledge).not.toBeInTheDocument();
+
+  await tools.click();
+  await page.getByRole("menuitem", { name: "Release checklist" }).click();
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(knowledge).toBeVisible();
+  await expect.element(knowledge.getByRole("button", { name: "Implement" })).toBeVisible();
+  await knowledge.getByRole("button", { name: "Close project knowledge" }).click();
+  await expect.element(knowledge).not.toBeInTheDocument();
 });
 
 it("opens the focused composer control and closes the existing branch popup", async () => {

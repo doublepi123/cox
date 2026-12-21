@@ -10,7 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -59,6 +59,7 @@ import {
 } from "../../lib/desktopComputerUse";
 import { MobileBranchOverflowTrigger } from "../BranchToolbar";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { KnowledgeLauncher } from "../knowledge/KnowledgeLauncher";
 import { LinkedChromeButton } from "./LinkedChromeButton";
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -283,7 +284,7 @@ export const ChatHeader = memo(function ChatHeader({
     startRename();
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
-    if (renamingTitle !== null) return;
+    if (renamingTitle !== null || !event.currentTarget.contains(event.target as Node)) return;
     if (!isServerThread && onOpenProjectSettings === undefined) return;
     cancelPendingTitleMenu();
     event.preventDefault();
@@ -512,6 +513,19 @@ export const ChatHeader = memo(function ChatHeader({
           <MobileBranchOverflowTrigger />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {activeProject &&
+      !activeProject.isScratch &&
+      activeProject.environmentId === activeThreadEnvironmentId ? (
+        <KnowledgeLauncher
+          key={scopedProjectKey({
+            environmentId: activeThreadEnvironmentId,
+            projectId: activeProject.id,
+          })}
+          environmentId={activeThreadEnvironmentId}
+          projectId={activeProject.id}
+          threadId={isServerThread ? activeThreadId : null}
+        />
+      ) : null}
       {activeThreadEnvironmentId === primaryEnvironmentId && canOperateThread ? (
         <LinkedChromeButton key={activeThreadId} threadId={activeThreadId} />
       ) : null}

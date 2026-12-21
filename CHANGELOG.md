@@ -4,6 +4,7 @@
 
 - Oh My Pi: automatic Shake and Spotlight compaction no longer shows a false failure after an idle session. Chat shows token savings when available and distinguishes skipped attempts and fallbacks from errors.
 - Chat keeps a report visible alongside a short closing message when the agent updates tasks or cleans up afterward, including when you reopen the conversation.
+- [Project knowledge](README.md#project-knowledge): save notes and decisions, pin context to a thread, track todos and plans, and opt in to agent memory or repository sharing.
 
 ## 0.2.100 — 2026-12-21
 

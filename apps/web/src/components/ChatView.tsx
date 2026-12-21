@@ -346,6 +346,7 @@ import { providerSessionSupportsNativeSubagentConsole } from "./chat/nativeProvi
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { KnowledgeMenuItems } from "./knowledge/KnowledgeLauncher";
 import { useSideChat } from "./chat/useSideChat";
 import { useNativeSideQuestions } from "./chat/useNativeSideQuestions";
 import { NativeSideQuestionPanel } from "./chat/NativeSideQuestionPanel";
@@ -3945,6 +3946,17 @@ export default function ChatView(props: ChatViewProps) {
     <PanelLayoutControls
       {...panelToggleControlProps}
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      compactMenuItems={
+        activeProject &&
+        !activeProject.isScratch &&
+        activeProject.environmentId === activeThread.environmentId ? (
+          <KnowledgeMenuItems
+            environmentId={activeThread.environmentId}
+            projectId={activeProject.id}
+            threadId={isServerThread ? activeThread.id : null}
+          />
+        ) : null
+      }
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;

@@ -1,0 +1,247 @@
+import {
+  EnvironmentId,
+  type KnowledgeEntry,
+  type KnowledgeSnapshot,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { initializeI18n, LANGUAGE_STORAGE_KEY, setLanguagePreference } from "~/i18n";
+import "~/index.css";
+import { act, render } from "../../../test/render";
+import type { KnowledgeSectionProps } from "./KnowledgePanel";
+import { KnowledgeTodosView } from "./KnowledgeTodos";
+import type { KnowledgeActions } from "./useKnowledgeActions";
+
+const environmentId = EnvironmentId.make("knowledge-todos-browser-test");
+const threadId = ThreadId.make("todo-thread");
+const timestamp = "2026-01-01T00:00:00.000Z";
+
+function entry(id: string, changes: Partial<KnowledgeEntry> = {}): KnowledgeEntry {
+  return {
+    id,
+    kind: "todo",
+    title: id,
+    body: "",
+    category: "",
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    author: "user",
+    source: null,
+    planId: null,
+    dependsOn: [],
+    priority: "normal",
+    done: false,
+    threadId: null,
+    personal: false,
+    shared: false,
+    comments: [],
+    ...changes,
+  };
+}
+
+function setupTodos(entries: KnowledgeEntry[], query = "", selectedId: string | null = null) {
+  const data: KnowledgeSnapshot = {
+    revision: "initial",
+    entries,
+    pins: [],
+    memoryEnabled: false,
+    repositoryEnabled: false,
+    toolsEnabled: true,
+  };
+  const section = {
+    environmentId,
+    projectId: ProjectId.make("todo-project"),
+    threadId,
+    data,
+    canWrite: true,
+    saving: false,
+    query,
+    kind: "todo",
+    selectedId,
+    select: vi.fn(),
+    mutate: vi.fn<KnowledgeSectionProps["mutate"]>().mockResolvedValue(data),
+    remove: vi.fn(),
+    openEntry: vi.fn(),
+    onClose: vi.fn(),
+  } satisfies KnowledgeSectionProps;
+  const actions = {
+    launch: vi.fn<KnowledgeActions["launch"]>().mockResolvedValue(undefined),
+    openThread: vi.fn<KnowledgeActions["openThread"]>(),
+    canWorktree: false,
+  } satisfies KnowledgeActions;
+  const language = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  setLanguagePreference("en");
+  return {
+    section,
+    actions,
+    [Symbol.dispose]() {
+      for (const key of Object.keys(localStorage)) {
+        if (key.includes(environmentId)) localStorage.removeItem(key);
+      }
+      if (language === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+      else localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+      initializeI18n();
+    },
+  };
+}
+
+it("preserves a rejected draft across project switches and skips IME confirmation", async () => {
+  using todos = setupTodos([]);
+  const { section } = todos;
+  section.mutate.mockRejectedValueOnce(new Error("Project changed"));
+  await using screen = await render(<KnowledgeTodosView {...todos} />);
+  const input = screen.getByRole("textbox", { name: "Add todo" });
+  await input.fill("Ship fixes");
+  await act(() => {
+    input
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+      );
+  });
+  expect(section.mutate).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Project changed");
+  await screen.rerender(
+    <KnowledgeTodosView
+      {...todos}
+      key="other"
+      section={{ ...section, projectId: ProjectId.make("other") }}
+    />,
+  );
+  await expect.element(input).toHaveValue("");
+  await screen.rerender(<KnowledgeTodosView {...todos} key="original" />);
+  await expect.element(input).toHaveValue("Ship fixes");
+  await screen.getByRole("button", { name: "Add", exact: true }).click();
+  await expect.element(input).toHaveValue("");
+  expect(section.mutate).toHaveBeenLastCalledWith(
+    { type: "create", fields: expect.objectContaining({ title: "Ship fixes" }) },
+    "initial",
+  );
+});
+
+it("keeps an edit on remount and prevents Enter from overwriting a newer external version", async () => {
+  const original = entry("item", { title: "Old name" });
+  using todos = setupTodos([original], "", original.id);
+  const { section } = todos;
+  await using screen = await render(<KnowledgeTodosView {...todos} />);
+  const input = screen.getByRole("textbox", { name: "Edit todo" });
+  await input.fill("Draft name");
+  const latest = {
+    ...section.data,
+    entries: [{ ...original, title: "Agent name", updatedAt: "2026-01-02T00:00:00.000Z" }],
+    revision: "changed",
+  };
+  await screen.rerender(
+    <KnowledgeTodosView {...todos} key="reopen" section={{ ...section, data: latest }} />,
+  );
+  await expect.element(input).toHaveValue("Draft name");
+  await userEvent.keyboard("{Enter}");
+  expect(section.mutate).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(input).toHaveValue("Agent name");
+  expect(section.select).toHaveBeenCalledWith(null);
+});
+
+it("excludes transitive dependents and resets dependencies when moving to another plan", async () => {
+  const item = entry("write", { planId: "alpha", dependsOn: ["design"] });
+  using todos = setupTodos(
+    [
+      entry("alpha", { kind: "plan" }),
+      entry("beta", { kind: "plan" }),
+      entry("design", { planId: "alpha" }),
+      item,
+      entry("review", { planId: "alpha", dependsOn: ["write"] }),
+      entry("deploy", { planId: "alpha", dependsOn: ["review"] }),
+      entry("specify", { planId: "beta" }),
+    ],
+    "",
+    item.id,
+  );
+  await using screen = await render(<KnowledgeTodosView {...todos} />);
+  const group = screen.getByRole("group", { name: "Depends on" });
+  await expect.element(group.getByRole("checkbox", { name: "design" })).toBeChecked();
+  expect(group.getByRole("checkbox").elements()).toHaveLength(1);
+  await screen.getByRole("combobox", { name: "Plan" }).click();
+  await page.getByRole("option", { name: "beta" }).click();
+  await group.getByRole("checkbox", { name: "specify" }).click();
+  await screen.getByRole("combobox", { name: "Priority" }).click();
+  await page.getByRole("option", { name: "High" }).click();
+  await screen.getByRole("textbox", { name: "Edit todo" }).fill("Implement");
+  await userEvent.keyboard("{Enter}");
+  expect(todos.section.mutate).toHaveBeenCalledWith(
+    {
+      type: "update",
+      id: "write",
+      fields: expect.objectContaining({
+        title: "Implement",
+        planId: "beta",
+        dependsOn: ["specify"],
+        priority: "high",
+      }),
+    },
+    "initial",
+  );
+});
+
+it("keeps hidden rows in their slots when reordering search results by keyboard", async () => {
+  using todos = setupTodos(
+    [
+      entry("first", { category: "Release" }),
+      entry("hidden"),
+      entry("plan", { kind: "plan" }),
+      entry("second", { body: "release checklist" }),
+    ],
+    "RELEASE",
+  );
+  await using screen = await render(<KnowledgeTodosView {...todos} />);
+  const handle = screen.getByRole("button", { name: "Reorder first" });
+  await userEvent.click(handle);
+  await userEvent.keyboard("[Space]");
+  await expect.element(handle).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(page.getByText("Over second", { exact: true })).toBeInTheDocument();
+  await userEvent.keyboard("[Space]");
+  await expect
+    .poll(() => todos.section.mutate.mock.calls)
+    .toEqual([[{ type: "reorder", ids: ["second", "hidden", "first"] }, "initial"]]);
+});
+
+it("resolves blockers outside search results and enables handoff only after completion", async () => {
+  const plan = entry("release", { kind: "plan", threadId });
+  const design = entry("design", { planId: plan.id });
+  const task = entry("write", { planId: plan.id, dependsOn: [design.id] });
+  using todos = setupTodos([plan, design, task], "write");
+  const { section, actions } = todos;
+  await using screen = await render(<KnowledgeTodosView {...todos} />);
+  await expect.element(screen.getByText("Blocked by design")).toBeVisible();
+  const send = screen.getByRole("button", { name: "Send todo: write" });
+  await expect.element(send).toBeDisabled();
+  await screen.getByRole("button", { name: "release", exact: true }).click();
+  expect(section.openEntry).toHaveBeenCalledWith(plan.id);
+  await screen.getByRole("button", { name: "Linked thread" }).click();
+  expect(actions.openThread).toHaveBeenCalledWith(threadId);
+  const data = { ...section.data, entries: [plan, { ...design, done: true }, task] };
+  await screen.rerender(<KnowledgeTodosView {...todos} section={{ ...section, data }} />);
+  await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
+  await send.click();
+  expect(page.getByRole("menuitem", { name: "New worktree thread" }).elements()).toHaveLength(0);
+  await page.getByRole("menuitem", { name: "New thread", exact: true }).click();
+  expect(actions.launch).toHaveBeenCalledWith(task, "new");
+});
+
+it("clears all completed todos, including hidden ones, without removing plans or open todos", async () => {
+  const first = entry("first", { done: true });
+  const hidden = entry("hidden", { done: true });
+  using todos = setupTodos(
+    [first, hidden, entry("open"), entry("plan", { kind: "plan" })],
+    "first",
+  );
+  await using screen = await render(<KnowledgeTodosView {...todos} />);
+  await screen.getByRole("button", { name: "Todo actions: first" }).click();
+  await page.getByRole("menuitem", { name: "Clear completed" }).click();
+  expect(todos.section.remove.mock.calls).toEqual([[first], [hidden]]);
+});

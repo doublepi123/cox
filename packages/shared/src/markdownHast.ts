@@ -207,13 +207,22 @@ function normalizeLocalFileHref(href: string): string {
   }
 }
 
+const KNOWLEDGE_LINK_PREFIX = "cox:knowledge/";
+const KNOWLEDGE_ENTRY_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export function rehypeNormalizeLocalFileLinks() {
   return (tree: MarkdownImageHastNode) => {
     const visit = (node: MarkdownImageHastNode) => {
-      const href = node.properties?.href;
-      if (node.type === "element" && node.tagName === "a" && typeof href === "string") {
-        const normalized = normalizeLocalFileHref(normalizeHrefScheme(href));
-        if (normalized !== href) node.properties = { ...node.properties, href: normalized };
+      if (node.type === "element" && node.tagName === "a" && node.properties) {
+        const { href } = node.properties;
+        if ("dataKnowledgeEntry" in node.properties) delete node.properties.dataKnowledgeEntry;
+        if (typeof href === "string" && href.startsWith(KNOWLEDGE_LINK_PREFIX)) {
+          node.properties = { dataKnowledgeEntry: href.slice(KNOWLEDGE_LINK_PREFIX.length) };
+        } else if (typeof href === "string") {
+          const normalized = normalizeLocalFileHref(normalizeHrefScheme(href));
+          if (normalized !== href) node.properties = { ...node.properties, href: normalized };
+        }
       }
       node.children?.forEach(visit);
     };
@@ -237,7 +246,12 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
     // Spaces typed at the start of a user's line (keepLeadingWhitespace).
     span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],
     div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
-    a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink", "dataBareDrivePath"],
+    a: [
+      ...(defaultSchema.attributes?.a ?? []),
+      "dataPullRequestAutolink",
+      "dataBareDrivePath",
+      ["dataKnowledgeEntry", KNOWLEDGE_ENTRY_ID],
+    ],
     img: [
       ...(defaultSchema.attributes?.img ?? []),
       "dataDarkSrc",

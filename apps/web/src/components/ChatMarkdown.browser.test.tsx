@@ -1,6 +1,6 @@
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -40,11 +40,20 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   filesystemMetadata: vi.fn(),
 }));
 const threadWorktrees = vi.hoisted(() => new Map<ThreadId, string>());
+const threadProjects = vi.hoisted(() => new Map<ThreadId, ProjectId>());
+const openKnowledge = vi.hoisted(() => vi.fn());
+vi.mock(import("./knowledge/knowledgeEvents"), () => ({ openKnowledge }));
+vi.mock(import("./knowledge/useProjectKnowledge"), () => ({
+  useKnowledgeReadPermission: (environmentId: EnvironmentId) =>
+    environmentId !== "denied-knowledge",
+}));
 vi.mock("../state/entities", async (original) => {
   const actual = await original<typeof import("../state/entities")>();
   return {
     ...actual,
     readThreadShell: (ref: Parameters<typeof actual.readThreadShell>[0]) => {
+      const projectId = threadProjects.get(ref.threadId);
+      if (projectId !== undefined) return { projectId };
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref) : { worktreePath };
     },
@@ -227,6 +236,8 @@ function setup() {
   settingsOverrides.mathRenderingEnabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  threadProjects.clear();
+  openKnowledge.mockReset();
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
 }
@@ -436,6 +447,70 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     (anchor) => anchor.textContent,
   );
   expect(webLinks).toEqual(["Elsewhere"]);
+});
+
+describe("project knowledge links", () => {
+  const threadRef = {
+    environmentId: EnvironmentId.make("knowledge-env"),
+    threadId: ThreadId.make("knowledge-thread"),
+  };
+  const projectId = ProjectId.make("knowledge-project");
+  const entryId = "5dc8b032-054c-4370-8c82-9b359d4b0329";
+  const text = `[Saved plan](cox:knowledge/${entryId})`;
+
+  it("opens only on activation and resolves the thread's project at click time", async () => {
+    setup();
+    threadProjects.set(threadRef.threadId, ProjectId.make("previous-project"));
+    await using screen = await renderText(text, { threadRef });
+    const plan = screen.getByRole("button", { name: "Saved plan" });
+    await userEvent.hover(plan);
+    expect(openKnowledge).not.toHaveBeenCalled();
+    expect(screen.container.querySelector("[href]")).toBeNull();
+    threadProjects.set(threadRef.threadId, projectId);
+    await userEvent.click(plan);
+    expect(openKnowledge).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      projectId,
+      entryId,
+    });
+  });
+
+  it("keeps links inert without a thread or permission to read knowledge", async () => {
+    setup();
+    threadProjects.set(threadRef.threadId, projectId);
+    for (const props of [
+      { environmentId: threadRef.environmentId },
+      { threadRef: { ...threadRef, environmentId: EnvironmentId.make("denied-knowledge") } },
+    ]) {
+      await using screen = await renderText(text, props);
+      await userEvent.click(screen.getByText("Saved plan"));
+      expect(screen.container.querySelector("button, [href]")).toBeNull();
+      expect(openKnowledge).not.toHaveBeenCalled();
+    }
+  });
+
+  it("rejects invalid IDs, project overrides, alternate protocols and forged attributes", async () => {
+    setup();
+    threadProjects.set(threadRef.threadId, projectId);
+    const links = [
+      "cox:knowledge/not-an-id",
+      `cox:knowledge/other/${entryId}`,
+      `cox:knowledge/${entryId}?projectId=other`,
+      `cox:knowledge/${entryId}#other`,
+      `cox://knowledge/${entryId}`,
+      `other:knowledge/${entryId}`,
+    ];
+    await using screen = await renderText(
+      [
+        ...links.map((href, i) => `[Invalid ${i}](${href})`),
+        `<a data-knowledge-entry="${entryId}">Forged</a>`,
+      ].join("\n\n"),
+      { threadRef },
+    );
+    await expect.element(screen.getByText("Forged")).toBeVisible();
+    expect(screen.container.querySelector("button, [href]")).toBeNull();
+    expect(openKnowledge).not.toHaveBeenCalled();
+  });
 });
 
 it("keeps a relative workflow run link in the app instead of opening a new window", async () => {

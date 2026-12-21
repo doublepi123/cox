@@ -16,17 +16,22 @@ function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
 
 const SheetPortal = SheetPrimitive.Portal;
 
+type SheetLayer = "default" | "raised";
+
 function SheetBackdrop({
   className,
   instant = false,
+  layer,
   ...props
 }: SheetPrimitive.Backdrop.Props & {
   instant?: boolean;
+  layer?: SheetLayer;
 }) {
   return (
     <SheetPrimitive.Backdrop
       className={cn(
-        "fixed inset-0 z-(--z-sheet) bg-background/60 backdrop-blur-xs transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0",
+        "fixed inset-0 bg-background/60 backdrop-blur-xs transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0",
+        layer === "raised" ? "z-50" : "z-(--z-sheet)",
         instant &&
           "transition-none! data-ending-style:opacity-100! data-starting-style:opacity-100!",
         className,
@@ -39,17 +44,20 @@ function SheetBackdrop({
 
 function SheetViewport({
   className,
+  layer,
   side,
   variant = "default",
   ...props
 }: SheetPrimitive.Viewport.Props & {
+  layer?: SheetLayer;
   side?: "right" | "left" | "top" | "bottom";
   variant?: "default" | "inset" | "sidebar" | "right-panel";
 }) {
   return (
     <SheetPrimitive.Viewport
       className={cn(
-        "fixed inset-0 z-(--z-sheet) grid [-webkit-app-region:no-drag]",
+        "fixed inset-0 grid [-webkit-app-region:no-drag]",
+        layer === "raised" ? "z-50" : "z-(--z-sheet)",
         side === "bottom" && "grid grid-rows-[1fr_auto] pt-[max(3rem,var(--workspace-safe-top))]",
         side === "top" && "grid grid-rows-[auto_1fr] pb-[max(3rem,var(--workspace-safe-bottom))]",
         side === "left" && "flex justify-start",
@@ -71,6 +79,7 @@ function SheetPopup({
   transitionDurationMs,
   side = "right",
   variant = "default",
+  width = "default",
   style,
   ...props
 }: SheetPrimitive.Popup.Props & {
@@ -79,6 +88,7 @@ function SheetPopup({
   transitionDurationMs?: number;
   side?: "right" | "left" | "top" | "bottom";
   variant?: "default" | "inset" | "sidebar" | "right-panel";
+  width?: "default" | "wide";
 }) {
   const { t } = useTranslation();
   const transitionStyle =
@@ -86,11 +96,12 @@ function SheetPopup({
       ? undefined
       : ({ transitionDuration: `${transitionDurationMs}ms` } satisfies CSSProperties);
   const instant = transitionDurationMs === 0;
+  const layer = variant === "right-panel" && width === "wide" ? "raised" : "default";
 
   return (
     <SheetPortal keepMounted={keepMounted}>
-      <SheetBackdrop instant={instant} style={transitionStyle} />
-      <SheetViewport side={side} variant={variant}>
+      <SheetBackdrop instant={instant} layer={layer} style={transitionStyle} />
+      <SheetViewport layer={layer} side={side} variant={variant}>
         <SheetPrimitive.Popup
           className={cn(
             "relative flex max-h-full min-h-0 w-full min-w-0 flex-col bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 transition-[opacity,translate] duration-200 ease-in-out will-change-transform before:pointer-events-none before:absolute before:inset-0 before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:opacity-0 data-starting-style:opacity-0 max-sm:before:hidden dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
@@ -110,7 +121,11 @@ function SheetPopup({
             variant === "sidebar" &&
               "h-full max-h-full w-(--sidebar-width) max-w-none bg-sidebar surface-grain p-0 text-sidebar-foreground",
             variant === "right-panel" &&
-              "w-[min(42vw,28rem)] min-w-80 max-w-[28rem] max-[768px]:w-full max-[768px]:max-w-none max-[768px]:min-w-0 max-[768px]:border-s-0 max-[768px]:pt-safe max-[768px]:pr-safe max-[768px]:pb-safe wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]",
+              "max-[768px]:w-full max-[768px]:max-w-none max-[768px]:min-w-0 max-[768px]:border-s-0 max-[768px]:pt-safe max-[768px]:pr-safe max-[768px]:pb-safe wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]",
+            variant === "right-panel" &&
+              width === "default" &&
+              "w-[min(42vw,28rem)] min-w-80 max-w-[28rem]",
+            width === "wide" && "w-[min(92vw,64rem)] max-w-none max-[768px]:pl-safe",
             instant &&
               "transition-none! will-change-auto! data-ending-style:translate-x-0! data-starting-style:translate-x-0! data-ending-style:translate-y-0! data-starting-style:translate-y-0! data-ending-style:opacity-100! data-starting-style:opacity-100!",
             className,

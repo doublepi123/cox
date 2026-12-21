@@ -438,6 +438,12 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  KnowledgeError,
+  KnowledgeReadInput,
+  KnowledgeSnapshot,
+  KnowledgeWriteInput,
+} from "./projectKnowledge.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -446,6 +452,8 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsKnowledgeRead: "projects.knowledgeRead",
+  projectsKnowledgeWrite: "projects.knowledgeWrite",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -1386,6 +1394,20 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   payload: ProjectWriteFileInput,
   success: ProjectWriteFileResult,
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
+const KnowledgeRpcError = Schema.Union([KnowledgeError, EnvironmentAuthorizationError]);
+
+const WsProjectsKnowledgeReadRpc = Rpc.make(WS_METHODS.projectsKnowledgeRead, {
+  payload: KnowledgeReadInput,
+  success: KnowledgeSnapshot,
+  error: KnowledgeRpcError,
+});
+
+const WsProjectsKnowledgeWriteRpc = Rpc.make(WS_METHODS.projectsKnowledgeWrite, {
+  payload: KnowledgeWriteInput,
+  success: KnowledgeSnapshot,
+  error: KnowledgeRpcError,
 });
 
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
@@ -2401,6 +2423,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsKnowledgeReadRpc,
+  WsProjectsKnowledgeWriteRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,

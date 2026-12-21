@@ -5,6 +5,7 @@ import {
 import {
   AgentToolsListError,
   GitCommandError,
+  KnowledgeError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -272,6 +273,8 @@ import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
+import { resolveKnowledgeScope, validateKnowledgeChange } from "./project/KnowledgeAccess.ts";
+import { readKnowledge, writeKnowledge } from "./project/ProjectKnowledge.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
@@ -900,6 +903,11 @@ function projectFileFailureContext(
       return unexpectedCompatibilityError(error);
   }
 }
+
+const knowledgeStoreError = (cause: unknown) =>
+  new KnowledgeError({
+    message: cause instanceof Error ? cause.message : "Could not access project knowledge.",
+  });
 
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
@@ -1717,6 +1725,11 @@ export const layerWsRpc = (
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const projectService = yield* ProjectService.ProjectService;
+      const knowledgeContext = yield* Effect.context<
+        | ServerConfig.ServerConfig
+        | ProjectService.ProjectService
+        | ThreadManagementService.ThreadManagementService
+      >();
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
@@ -3710,6 +3723,23 @@ export const layerWsRpc = (
                 Effect.ignoreCause({ log: true }),
               ),
           }),
+        [WS_METHODS.projectsKnowledgeRead]: ({ projectId }) =>
+          Effect.gen(function* () {
+            const scope = yield* resolveKnowledgeScope(projectId);
+            return yield* Effect.tryPromise({
+              try: () => readKnowledge(scope),
+              catch: knowledgeStoreError,
+            });
+          }).pipe(Effect.provide(knowledgeContext)),
+        [WS_METHODS.projectsKnowledgeWrite]: ({ projectId, revision, change }) =>
+          Effect.gen(function* () {
+            const scope = yield* resolveKnowledgeScope(projectId);
+            yield* validateKnowledgeChange(scope.projectId, change);
+            return yield* Effect.tryPromise({
+              try: () => writeKnowledge(scope, revision, change, "user"),
+              catch: knowledgeStoreError,
+            });
+          }).pipe(Effect.provide(knowledgeContext)),
         [WS_METHODS.projectsEnsureScratch]: () =>
           managedFolders.ensureScratchProject.pipe(
             Effect.mapError(

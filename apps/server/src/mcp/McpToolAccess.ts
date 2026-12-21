@@ -1,7 +1,9 @@
 import {
   type EnvironmentId,
+  linkOriginIsFenced,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  type ProjectId,
   type ProviderInteractionMode,
   type RunId,
   type RuntimeMode,
@@ -22,6 +24,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
@@ -141,6 +144,43 @@ export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
+
+export const projectKnowledge = <P, A, E, R>(
+  mode: "read" | "write",
+  handle: (params: P, projectId: ProjectId) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      Effect.gen(function* () {
+        yield* requireThreadCaller;
+        const context = yield* orchestratingCaller;
+        const { caller, threads } = context;
+        if (!caller) return yield* unavailable();
+        if (mode === "write") {
+          yield* assertFullAccess(
+            context,
+            "Changing project knowledge needs full-access/default mode.",
+          );
+        }
+        const { projectId } = caller;
+        const { thread } = yield* threads
+          .getProjectThreadRecords({ projectId, threadId: caller.id }, [])
+          .pipe(Effect.mapError(unavailable));
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        if (
+          thread.guestShare != null ||
+          (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) ||
+          (yield* folders.isScratchProject(projectId))
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Project knowledge requires a private thread in a registered project.",
+          });
+        }
+        return yield* handle(params, projectId);
+      }),
+    undefined,
+  );
 
 export const actsAsCaller = <P, A, E, R>(
   handle: (params: P, activeRunId: RunId | null) => Effect.Effect<A, E, R>,

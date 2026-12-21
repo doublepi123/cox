@@ -74,6 +74,8 @@ import {
 import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
 import { type ChatMessage } from "../../types";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { knowledgeExecutionForSend } from "../knowledge/knowledgeActions.logic";
+import { linkKnowledgeExecution } from "../knowledge/useProjectKnowledge";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -796,14 +798,23 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotationContextReference(directAnnotation.annotation),
         ])
       : promptRef.current;
+    const composerDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const execution =
+      composerDraft?.knowledgeExecution &&
+      activeProject?.environmentId === environmentId &&
+      activeThread.environmentId === environmentId &&
+      activeProject.id === activeThread.projectId
+        ? knowledgeExecutionForSend(
+            composerDraft,
+            { environmentId, projectId: activeThread.projectId, threadId: activeThread.id },
+            promptForSend,
+          )
+        : undefined;
     const nativeWorkflow =
       multipleModelSelections === null &&
       !directAnnotation &&
       !promptForSend.trimStart().startsWith("/")
-        ? workflowForProvider(
-            ctxSelectedProvider,
-            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.nativeWorkflow,
-          )
+        ? workflowForProvider(ctxSelectedProvider, composerDraft?.nativeWorkflow)
         : undefined;
     const strandedThread = referencedThreadContexts({
       prompt: promptForSend,
@@ -986,6 +997,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
         interactionMode: followUp.interactionMode,
       });
+      if (followUpSent && execution) void linkKnowledgeExecution(execution);
       if (!followUpSent) {
         restorePlanFollowUpComposer({
           snapshot: {
@@ -1005,7 +1017,7 @@ export function useComposerSend(input: ComposerSendInput) {
             composerTerminalContextsRef.current = [...snapshot.terminalContexts];
           },
           writePrompt: (prompt) => {
-            setComposerDraftPrompt(composerDraftTarget, prompt);
+            setComposerDraftPrompt(composerDraftTarget, prompt, execution);
             if (nativeWorkflow)
               useComposerDraftStore
                 .getState()
@@ -1721,6 +1733,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (execution) void linkKnowledgeExecution(execution);
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
@@ -1872,6 +1885,7 @@ export function useComposerSend(input: ComposerSendInput) {
           );
         }
       } else {
+        if (execution) setComposerDraftPrompt(composerDraftTarget, messageTextForSend, execution);
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (nativeWorkflow)
           useComposerDraftStore.getState().setNativeWorkflow(composerDraftTarget, nativeWorkflow);

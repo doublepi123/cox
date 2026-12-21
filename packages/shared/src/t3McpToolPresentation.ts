@@ -374,6 +374,14 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   cox_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   cox_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
+  cox_project_knowledge_read: tool(
+    ["Read", "Reading", "Read", "project knowledge"],
+    "project-read",
+  ),
+  cox_project_knowledge_write: tool(
+    ["Update", "Updating", "Updated", "project knowledge"],
+    "project-update",
+  ),
   cox_project_create: tool(
     ["Register", "Registering", "Registered", "a project"],
     "project-create",

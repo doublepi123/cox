@@ -31,6 +31,7 @@ import {
   type SelectionPoint,
 } from "~/lib/selectionActions";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { SaveKnowledgeButton } from "../knowledge/SaveKnowledgeButton";
 import { Button } from "../ui/button";
 import { BackgroundThreadContext } from "./backgroundThread";
 
@@ -289,6 +290,15 @@ export function AssistantSelectionToolbar({
           {t("Ask in side chat")}
         </Button>
       ) : null}
+      <SaveKnowledgeButton
+        variant="selection"
+        messageId={selection.citation.messageId}
+        body={selection.citation.text}
+        onOpen={() => {
+          window.getSelection()?.removeAllRanges();
+          dismiss();
+        }}
+      />
     </div>,
     document.body,
   );

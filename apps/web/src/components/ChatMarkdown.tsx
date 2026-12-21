@@ -100,6 +100,8 @@ import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
+import { openKnowledge } from "./knowledge/knowledgeEvents";
+import { useKnowledgeReadPermission } from "./knowledge/useProjectKnowledge";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -1278,6 +1280,33 @@ function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
 function selectInlineCode(event: ReactMouseEvent<HTMLElement>) {
   window.getSelection()?.selectAllChildren(event.currentTarget);
 }
+function MarkdownKnowledgeLink({
+  threadRef,
+  entryId,
+  label,
+}: {
+  threadRef: ScopedThreadRef;
+  entryId: string;
+  label: string;
+}) {
+  const canRead = useKnowledgeReadPermission(threadRef.environmentId);
+  if (!canRead) return <span>{label}</span>;
+  return (
+    <button
+      type="button"
+      className="cursor-pointer text-start text-info-foreground hover:underline focus-visible:underline"
+      data-markdown-copy={`[${label.replace(/[\\[\]]/g, "\\$&")}](cox:knowledge/${entryId})`}
+      onClick={() => {
+        const projectId = readThreadShell(threadRef)?.projectId;
+        if (projectId)
+          openKnowledge({ environmentId: threadRef.environmentId, projectId, entryId });
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
 const CHAT_MARKDOWN_COMPONENTS = {
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
@@ -1430,6 +1459,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
       });
     };
     const text = use(ChatMarkdownTextContext);
+    const entryId = node?.properties.dataKnowledgeEntry;
+    if (typeof entryId === "string") {
+      const label = hastPlainTextDeep(node) || entryId;
+      return threadRef ? (
+        <MarkdownKnowledgeLink threadRef={threadRef} entryId={entryId} label={label} />
+      ) : (
+        <span>{label}</span>
+      );
+    }
     const citation = href ? parseAssistantCitationHref(href) : null;
     if (citation) return <AssistantCitationChip citation={citation} />;
     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;

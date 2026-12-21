@@ -1408,6 +1408,39 @@ describe("composerDraftStore project draft thread mapping", () => {
     upload.resolve();
   });
 
+  it("persists a knowledge launch with its prompt but never revives it by pasting the same text", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, localDraftId, { threadId, envMode: "worktree" });
+    const entry = {
+      id: "9a470c0c-7cf2-4215-8351-e646a2a8ee9e",
+      kind: "plan" as const,
+      threadId: null,
+    };
+    const execution = { ...projectRef, threadId, entries: [entry] };
+    const prompt = `Implement the plan (${entry.id})`;
+    const existing = scopeThreadRef(TEST_ENVIRONMENT_ID, otherThreadId);
+    store.setPrompt(localDraftId, prompt);
+    store.setPrompt(localDraftId, prompt, execution);
+    store.setPrompt(existing, prompt, { ...execution, threadId: otherThreadId });
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    const restored = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(JSON.stringify(persisted)),
+      useComposerDraftStore.getInitialState(),
+    );
+    useComposerDraftStore.setState(restored);
+    expect(store.getComposerDraft(localDraftId)?.knowledgeExecution).toEqual(execution);
+    expect(store.getComposerDraft(existing)?.knowledgeExecution).toEqual({
+      ...execution,
+      threadId: otherThreadId,
+    });
+    store.setPrompt(localDraftId, `Discuss the plan (${entry.id})`);
+    store.clearComposerContent(existing);
+    store.setPrompt(localDraftId, prompt);
+    store.setPrompt(existing, prompt);
+    expect(store.getComposerDraft(localDraftId)?.knowledgeExecution).toBeUndefined();
+    expect(store.getComposerDraft(existing)?.knowledgeExecution).toBeUndefined();
+  });
+
   it("retains a custom worktree name when other draft settings change and after hydration", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, localDraftId, { threadId, envMode: "worktree" });

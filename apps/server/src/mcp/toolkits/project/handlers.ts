@@ -2,6 +2,11 @@ import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-defin
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import {
   CommandId,
+  isUnsafeKnowledgeMemory,
+  type KnowledgeChange,
+  type KnowledgeEntry,
+  type KnowledgeSnapshot,
+  knowledgePlanProgress,
   MessageId,
   ThreadId,
   OrchestratorMcpFailure,
@@ -17,6 +22,11 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import {
+  resolveKnowledgeScope,
+  validateKnowledgeChange,
+} from "../../../project/KnowledgeAccess.ts";
+import { readKnowledge, writeKnowledge } from "../../../project/ProjectKnowledge.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -119,6 +129,38 @@ const withSavedProjectSettings = Effect.gen(function* () {
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
+
+const knowledgeFailure = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const knowledgeForCaller = Effect.fn("mcp.knowledgeForCaller")(function* (projectId: ProjectId) {
+  const scope = yield* resolveKnowledgeScope(projectId).pipe(
+    Effect.mapError((error) => knowledgeFailure(error.message)),
+  );
+  const snapshot = yield* Effect.tryPromise({
+    try: () => readKnowledge(scope),
+    catch: unavailable,
+  });
+  if (!snapshot.toolsEnabled) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Knowledge tools are disabled for this project.",
+    });
+  }
+  return { scope, snapshot };
+});
+
+const visibleEntry = (snapshot: KnowledgeSnapshot, entry: KnowledgeEntry) =>
+  entry.kind !== "memory" || (snapshot.memoryEnabled && !isUnsafeKnowledgeMemory(entry));
+
+const findEntry = (snapshot: KnowledgeSnapshot, id: string) => {
+  const entry = snapshot.entries.find((candidate) => candidate.id === id);
+  return entry && visibleEntry(snapshot, entry) ? entry : undefined;
+};
+
+type KnowledgeSummary = Omit<KnowledgeEntry, "body" | "comments" | "dependsOn"> & {
+  readonly progress?: { readonly done: number; readonly total: number };
+};
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
@@ -463,6 +505,105 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           message: "The project was not found.",
         });
       return (yield* withSavedProjectSettings)(result.value);
+    }),
+  ),
+  cox_project_knowledge_read: McpToolAccess.projectKnowledge("read", (input, projectId) =>
+    Effect.gen(function* () {
+      const { snapshot } = yield* knowledgeForCaller(projectId);
+      const { revision } = snapshot;
+      if (input.id !== undefined) {
+        const entry = findEntry(snapshot, input.id);
+        if (!entry) return yield* knowledgeFailure("Knowledge entry not found.");
+        return { revision, entries: [entry], nextCursor: null };
+      }
+      const query = input.query?.toLowerCase();
+      const completed = input.readyOnly ? new Set<string>() : null;
+      if (completed) {
+        for (const entry of snapshot.entries) {
+          if (entry.kind === "todo" && entry.done) completed.add(entry.id);
+        }
+      }
+      const entries: KnowledgeSummary[] = [];
+      const limit = input.limit ?? 20;
+      const cursor = input.cursor ?? 0;
+      let matched = 0;
+      for (const entry of snapshot.entries) {
+        if (input.kind !== undefined && input.kind !== entry.kind) continue;
+        if (input.planId !== undefined && input.planId !== entry.planId) continue;
+        if (
+          completed &&
+          (entry.kind !== "todo" || entry.done || !entry.dependsOn.every((id) => completed.has(id)))
+        ) {
+          continue;
+        }
+        if (!visibleEntry(snapshot, entry)) continue;
+        if (
+          query !== undefined &&
+          !entry.title.toLowerCase().includes(query) &&
+          !entry.category.toLowerCase().includes(query) &&
+          !entry.body.toLowerCase().includes(query) &&
+          !entry.comments.some((comment) => comment.text.toLowerCase().includes(query))
+        ) {
+          continue;
+        }
+        if (matched++ < cursor) continue;
+        if (entries.length === limit) return { revision, entries, nextCursor: cursor + limit };
+        const { body, comments: _comments, dependsOn: _dependsOn, ...summary } = entry;
+        entries.push(
+          entry.kind === "plan" ? { ...summary, progress: knowledgePlanProgress(body) } : summary,
+        );
+      }
+      return { revision, entries, nextCursor: null };
+    }),
+  ),
+  cox_project_knowledge_write: McpToolAccess.projectKnowledge("write", (input, projectId) =>
+    Effect.gen(function* () {
+      const { scope, snapshot } = yield* knowledgeForCaller(projectId);
+      if (input.revision !== snapshot.revision) {
+        return yield* knowledgeFailure("Project knowledge changed. Read it again before writing.");
+      }
+      const requested = input.change;
+      let change: KnowledgeChange;
+      if (requested.type === "create" || requested.type === "reorder") {
+        change = requested;
+      } else {
+        const entry = findEntry(snapshot, requested.id);
+        if (!entry) return yield* knowledgeFailure("Knowledge entry not found.");
+        if (requested.type === "linkPlan") {
+          if (entry.kind !== "plan") return yield* knowledgeFailure("Expected a plan id.");
+          change = {
+            type: "update",
+            id: entry.id,
+            fields: { kind: "plan", title: entry.title, threadId: requested.threadId },
+          };
+        } else {
+          change = requested;
+        }
+      }
+      if ("fields" in change && change.fields.kind === "memory" && !snapshot.memoryEnabled) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Memory is disabled for this project.",
+        });
+      }
+      yield* validateKnowledgeChange(projectId, change).pipe(
+        Effect.mapError((error) => knowledgeFailure(error.message)),
+      );
+      const updated = yield* Effect.tryPromise({
+        try: () => writeKnowledge(scope, input.revision, change, "agent"),
+        catch: (error) =>
+          error instanceof Error && !("code" in error)
+            ? knowledgeFailure(error.message)
+            : unavailable(),
+      });
+      const { revision } = updated;
+      if (change.type === "reorder") return { revision };
+      if (change.type !== "create") return { revision, id: change.id };
+      const previous = new Set<string>();
+      for (const entry of snapshot.entries) previous.add(entry.id);
+      const created = updated.entries.find((entry) => !previous.has(entry.id));
+      if (!created) return yield* unavailable();
+      return { revision, id: created.id };
     }),
   ),
   cox_project_create: McpToolAccess.writesEnvironment(({ workspaceRoot, ...input }) =>

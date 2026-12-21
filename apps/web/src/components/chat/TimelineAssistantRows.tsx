@@ -22,6 +22,7 @@ import {
 } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AnswerImageButton } from "./AnswerImageButton";
+import { SaveKnowledgeButton } from "../knowledge/SaveKnowledgeButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { omoHistoryAssistantEntryId } from "./omoHistory.logic";
@@ -218,14 +219,17 @@ function AssistantMessageMeta({
         streaming={copyStreaming}
       />
       {showCopyButton && !copyStreaming && message.text.trim() ? (
-        <AnswerImageButton
-          messageId={message.id}
-          text={message.text}
-          timestamp={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, language)}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-        />
+        <>
+          <AnswerImageButton
+            messageId={message.id}
+            text={message.text}
+            timestamp={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, language)}
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            skills={ctx.skills}
+          />
+          <SaveKnowledgeButton variant="message" messageId={message.id} body={message.text} />
+        </>
       ) : null}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />

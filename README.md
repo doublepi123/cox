@@ -188,6 +188,36 @@ does not move existing checkouts. Unsafe or local URLs keep the ordinary reposit
 fallback. Supported Claude Code versions can render MCP Apps from connected tools using
 the current session; older CLIs keep ordinary tool output, and app calls respect permissions.
 
+## Project knowledge
+
+Open **Project knowledge** in the chat header (under **Tools** on compact phones), or **Project settings → Knowledge →
+Manage knowledge** for a checkout. Search across entries, save a chat message as a note or save
+a proposed plan with a link back to the conversation.
+
+- **Thread context.** Open a note, decision or plan and choose **Pin to session context**.
+  Cox sends excerpts as reference material on subsequent ordinary messages in that thread,
+  not on slash commands, guest chats, delegated runs or scheduled tasks.
+- **Memory.** Turn on **Agent memory** in **Knowledge settings** (off by default). **Project**
+  stays in this project; **About you** is shared across memory-enabled projects on this Cox
+  server. Only titles enter context automatically. Cox filters out instruction-like memories;
+  agents with tool access can look up the full text of other memories. Don't store secrets.
+- **Agent access.** The **Project knowledge tools** switch is on by default, independently of
+  pins and memory. These tools require a private thread in a registered project, not a scratch
+  thread. `cox_project_knowledge_read` can search even unpinned entries. `cox_project_knowledge_write`
+  requires full access, default (not Plan) mode and the current revision from a read. Neither
+  tool can change settings, pin entries or switch plan storage.
+- **Tasks and plans.** Link todos to a plan and set dependencies within it. Track progress with
+  Markdown checkboxes under `## Steps` or `## 步骤`. Sending a ready todo or choosing **Improve**
+  or **Implement** on a plan prepares a draft in the current thread, a new thread or, when
+  available, a new worktree. Review and send it yourself.
+
+New entries stay local by default. In a trusted checkout, **Keep notes and todos in the repository**
+merges them with `.cox/notes-todos.json`. Turning it off copies them back locally and leaves the
+file in place. Plans are separate: **Move to repository** shares the plan text in `.cox/plans/<uuid>.md`.
+Cox reads existing shared plans even when note sharing is off. Comments, chat links, pins, decisions
+and memories stay local. Git may ignore `.cox/`. Review and stage only the specific files you want
+to share. **Never add the whole `.cox/` directory or Cox state to Git.**
+
 ## Requirements
 
 - Node.js `26.12.1` (tested); npm for the published package, or pnpm `12.14.0` for source development and GitHub Release archives.
