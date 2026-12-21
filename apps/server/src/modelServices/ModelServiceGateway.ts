@@ -118,6 +118,10 @@ const SDK_PACKAGES: Record<ModelServiceProtocol, string> = {
 };
 const FORCED_TOOL_CHOICE_REJECTING_MODEL_ID =
   /^claude-(?:(?:fable|mythos)(?:-|$)|(?:opus|sonnet)-5[.-]5(?:[.-]|$))/i;
+const ADAPTIVE_THINKING_MODEL_ID =
+  /^claude-(?:(?:opus|sonnet)-4[.-][6-9]|(?:opus|sonnet|haiku|fable|mythos)-[5-9])(?:[.-]|$)/i;
+const ADAPTIVE_THINKING_DISPLAY_MODEL_ID =
+  /^claude-(?:opus-4[.-][7-9]|(?:opus|sonnet|haiku|fable|mythos)-[5-9])(?:[.-]|$)/i;
 const PREFIX = "/api/model-gateway";
 const CLAUDE_RESPONSE_HEADERS_DEADLINE_MS = 300_000;
 const CLIENT_DEADLINE_MARGIN_MS = 10_000;
@@ -969,6 +973,10 @@ export const make = Effect.gen(function* () {
                     const efforts = levels.flatMap((option) =>
                       option.id === "off" ? [] : [option.id],
                     );
+                    const upstreamId = model.upstreamModel.id.split("/").at(-1)!;
+                    const adaptive =
+                      nativeProtocol === "anthropic-messages" &&
+                      ADAPTIVE_THINKING_MODEL_ID.test(upstreamId);
                     return {
                       id: model.id,
                       name: model.name ?? model.id,
@@ -981,9 +989,20 @@ export const make = Effect.gen(function* () {
                                 : baseUrl + (nativeProtocol === "gemini" ? "/v1beta" : "/v1"),
                           }
                         : {}),
-                      ...(efforts.length
-                        ? { reasoning: true, thinking: { mode: "effort", efforts } }
-                        : {}),
+                      ...(adaptive
+                        ? {
+                            reasoning: true,
+                            thinking: {
+                              mode: "anthropic-adaptive",
+                              efforts: efforts.length ? efforts : ["low", "medium", "high"],
+                              ...(ADAPTIVE_THINKING_DISPLAY_MODEL_ID.test(upstreamId)
+                                ? { supportsDisplay: true }
+                                : {}),
+                            },
+                          }
+                        : efforts.length
+                          ? { reasoning: true, thinking: { mode: "effort", efforts } }
+                          : {}),
                       ...(model.capabilities?.contextWindow
                         ? { contextWindow: model.capabilities.contextWindow }
                         : {}),

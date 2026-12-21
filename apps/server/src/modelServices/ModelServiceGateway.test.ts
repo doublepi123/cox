@@ -7338,6 +7338,91 @@ it.layer(layer)("model service gateway", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["anthropic-messages", "openai-chat"] as const)(
+    "writes OMP adaptive thinking only for adaptive Claude models over %s",
+    (protocol) =>
+      Effect.gen(function* () {
+        const h = yield* harness({ driver: "omp", protocol });
+        const fs = yield* FileSystem.FileSystem;
+        const ids = [
+          "claude-opus-5-5",
+          "Vendor/claude-sonnet-4.6",
+          "claude-opus-4-7",
+          "claude-haiku-5-5",
+          "claude-opus-4-5",
+          "claude-sonnet-4-5",
+          "gpt-6-luna",
+        ];
+        const effort = {
+          id: "reasoningEffort",
+          label: "Reasoning",
+          type: "select" as const,
+          options: [
+            { id: "low", label: "low" },
+            { id: "max", label: "max" },
+          ],
+        };
+        const current = (yield* h.settings.getSettings).modelServices[serviceId]!;
+        yield* h.settings.updateSettings({
+          modelServices: {
+            [serviceId]: {
+              ...current,
+              models: ids.map((id) => ({
+                id,
+                capabilities: id === "claude-haiku-5-5" ? null : { optionDescriptors: [effort] },
+              })),
+            },
+          },
+        });
+        yield* h.gateway.materialize(yield* h.settings.getSettings, {
+          [instanceId]: {
+            ...h.instances[instanceId]!,
+            modelService: { serviceId, modelIds: ids, defaultModel: "gpt-6-luna" },
+          },
+        });
+        const generated = parseYaml(
+          yield* fs.readFileString(String(h.config.agentDir) + "/models.yml"),
+        ) as { providers: { cox: { models: Record<string, unknown>[] } } };
+        const thinking = Object.fromEntries(
+          generated.providers.cox.models.map((model) => [model.id, model.thinking]),
+        );
+        const budget = { mode: "effort", efforts: ["low", "max"] };
+        expect(thinking).toEqual(
+          protocol === "anthropic-messages"
+            ? {
+                "claude-opus-5-5": {
+                  mode: "anthropic-adaptive",
+                  efforts: ["low", "max"],
+                  supportsDisplay: true,
+                },
+                "Vendor/claude-sonnet-4.6": { mode: "anthropic-adaptive", efforts: ["low", "max"] },
+                "claude-opus-4-7": {
+                  mode: "anthropic-adaptive",
+                  efforts: ["low", "max"],
+                  supportsDisplay: true,
+                },
+                "claude-haiku-5-5": {
+                  mode: "anthropic-adaptive",
+                  efforts: ["low", "medium", "high"],
+                  supportsDisplay: true,
+                },
+                "claude-opus-4-5": budget,
+                "claude-sonnet-4-5": budget,
+                "gpt-6-luna": budget,
+              }
+            : {
+                "claude-opus-5-5": budget,
+                "Vendor/claude-sonnet-4.6": budget,
+                "claude-opus-4-7": budget,
+                "claude-haiku-5-5": undefined,
+                "claude-opus-4-5": budget,
+                "claude-sonnet-4-5": budget,
+                "gpt-6-luna": budget,
+              },
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("preserves Pi Responses strict flags and optional tool arguments on the wire", () =>
     Effect.gen(function* () {
       const h = yield* harness({
