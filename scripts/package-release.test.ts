@@ -20,7 +20,7 @@ async function fixture() {
     JSON.stringify({
       version: "0.1.0",
       type: "module",
-      engines: { node: "26.12.1" },
+      engines: { node: "26.15.1" },
       packageManager: "pnpm@12.14.0",
     }),
   );

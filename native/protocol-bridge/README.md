@@ -5,7 +5,7 @@ The Cox Node server owns HTTP networking and upstream credentials. The subproces
 request and response bodies for one HTTP request, converts them, then exits when that
 request's scope closes. It does not run CLIProxyAPI's HTTP server, account management or OAuth.
 
-Use Go 1.27.3 and Node 26.12.1:
+Use Go 1.27.3 and Node 26.15.1:
 
 ```sh
 node scripts/build-protocol-bridge.ts

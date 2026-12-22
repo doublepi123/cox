@@ -195,7 +195,7 @@ const fixture = {
   popup: vi.fn(),
   copyText: vi.fn(),
   execFileSync: vi.fn(
-    (_file: string, _args: string[], _options: { timeout: number }) => "v26.12.1",
+    (_file: string, _args: string[], _options: { timeout: number }) => "v26.15.1",
   ),
   backendPath: undefined as string | undefined,
 };
@@ -427,7 +427,7 @@ beforeEach(() => {
   fixture.backendStop.mockReset().mockResolvedValue(undefined);
   fixture.shellFetch.mockReset().mockResolvedValue({ ok: false, json: async () => ({}) });
   fixture.backendPath = undefined;
-  fixture.execFileSync.mockReset().mockReturnValue("v26.12.1");
+  fixture.execFileSync.mockReset().mockReturnValue("v26.15.1");
   fixture.inspect.mockReset().mockResolvedValue(inspection);
   fixture.loadURL.mockReset().mockResolvedValue(undefined);
   fixture.messageBox.mockReset().mockResolvedValue({ response: 1 });
@@ -455,7 +455,7 @@ describe("desktop connection manager windows", () => {
     fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
     fixture.launchBackend.mockImplementationOnce((startBackend) => startBackend(resourcesPath));
     fixture.execFileSync.mockImplementation((_file, args, options) => {
-      if (args[0] !== "-ilc") return "v26.12.1";
+      if (args[0] !== "-ilc") return "v26.15.1";
       if (options.timeout === 5_000)
         throw Object.assign(new Error("probe timed out"), { code: "ETIMEDOUT" });
       return "\0/opt/slow-shell/bin:/usr/bin\0";

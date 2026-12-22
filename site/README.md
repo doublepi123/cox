@@ -7,7 +7,7 @@ switching providers never starts an agent or sends a prompt.
 
 ## Build and test
 
-From the repository root, using Node.js 26.12.1:
+From the repository root, using Node.js 26.15.1:
 
 ```sh
 node --test scripts/test-pages.mjs

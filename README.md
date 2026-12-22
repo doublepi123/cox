@@ -37,7 +37,7 @@ remain separate. The browser/CLI workflow below is unchanged.
 ### CLI installation
 
 The public npm package is [`@doublepi123/cox`](https://www.npmjs.com/package/@doublepi123/cox).
-Use Node.js `26.12.1` (the version tested in CI) and npm. A source checkout and pnpm are
+Use Node.js `26.15.1` (the version tested in CI) and npm. A source checkout and pnpm are
 not required: the package includes the built browser UI and local server.
 
 ```sh
@@ -220,7 +220,7 @@ to share. **Never add the whole `.cox/` directory or Cox state to Git.**
 
 ## Requirements
 
-- Node.js `26.12.1` (tested); npm for the published package, or pnpm `12.14.0` for source development and GitHub Release archives.
+- Node.js `26.15.1` (tested); npm for the published package, or pnpm `12.14.0` for source development and GitHub Release archives.
 - Git and a supported agent provider configured locally. CLI-backed providers need their agent CLI installed and authenticated (for example Codex or Claude Code).
 - A C/C++ build toolchain may be needed if a native dependency has no prebuilt binary for your platform.
 

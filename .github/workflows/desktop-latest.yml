@@ -24,7 +24,7 @@ jobs:
           ref: main
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.15.1
       - name: Publish complete desktop update feed and rolling download page
         env:
           GH_TOKEN: ${{ github.token }}

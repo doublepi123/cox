@@ -18,7 +18,7 @@ const archive = Buffer.from("verified Cox archive");
 const metadata = {
   name: "@doublepi123/cox",
   version: "0.2.0",
-  coxDesktop: { protocol: 1, nodeVersion: "26.12.1" },
+  coxDesktop: { protocol: 1, nodeVersion: "26.15.1" },
   dist: {
     tarball: "https://registry.npmjs.org/@doublepi123/cox/-/cox-0.2.0.tgz",
     integrity: "sha512-" + createHash("sha512").update(archive).digest("base64"),
@@ -67,17 +67,17 @@ describe("desktop backend release verification", () => {
       expect(isBackendVersion(invalid)).toBe(false);
   });
   it("requires the official package, registry, integrity and runtime compatibility", () => {
-    expect(parseBackendRelease(metadata, "26.12.1").compatible).toBe(true);
+    expect(parseBackendRelease(metadata, "26.15.1").compatible).toBe(true);
     expect(parseBackendRelease(metadata, "26.11.0").compatible).toBe(false);
     expect(parseBackendRelease(metadata, "27.0.0").compatible).toBe(false);
-    expect(() => parseBackendRelease({ ...metadata, name: "someone/cox" }, "26.12.1")).toThrow();
+    expect(() => parseBackendRelease({ ...metadata, name: "someone/cox" }, "26.15.1")).toThrow();
     for (const tarball of [
       "https://evil.invalid/cox.tgz",
       "http://registry.npmjs.org/cox.tgz",
       metadata.dist.tarball + "?redirect=evil",
     ])
       expect(() =>
-        parseBackendRelease({ ...metadata, dist: { ...metadata.dist, tarball } }, "26.12.1"),
+        parseBackendRelease({ ...metadata, dist: { ...metadata.dist, tarball } }, "26.15.1"),
       ).toThrow();
   });
   it("limits legacy compatibility to the known desktop-era releases", () => {
@@ -89,15 +89,15 @@ describe("desktop backend release verification", () => {
           coxDesktop: undefined,
           dist: { ...metadata.dist, tarball: metadata.dist.tarball.replace("0.2.0", "0.1.41") },
         },
-        "26.12.1",
+        "26.15.1",
       ).compatible,
     ).toBe(true);
-    expect(parseBackendRelease({ ...metadata, coxDesktop: undefined }, "26.12.1").compatible).toBe(
+    expect(parseBackendRelease({ ...metadata, coxDesktop: undefined }, "26.15.1").compatible).toBe(
       false,
     );
   });
   it("checks SHA-512 before allowing an archive to be installed", async () => {
-    const release = parseBackendRelease(metadata, "26.12.1");
+    const release = parseBackendRelease(metadata, "26.15.1");
     const fetcher = vi.fn<typeof fetch>(async () => new Response(archive));
     expect(await downloadBackendRelease(release, AbortSignal.timeout(1000), fetcher)).toEqual(
       archive,
@@ -109,11 +109,11 @@ describe("desktop backend release verification", () => {
   });
   it("does not follow registry redirects or accept a foreign download location", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(metadata)));
-    await fetchBackendRelease("26.12.1", AbortSignal.timeout(1000), fetcher);
+    await fetchBackendRelease("26.15.1", AbortSignal.timeout(1000), fetcher);
     expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe("error");
     await expect(
       downloadBackendRelease(
-        { ...parseBackendRelease(metadata, "26.12.1"), url: "file:///etc/passwd" },
+        { ...parseBackendRelease(metadata, "26.15.1"), url: "file:///etc/passwd" },
         AbortSignal.timeout(1000),
         fetcher,
       ),
@@ -134,7 +134,7 @@ describe("desktop backend release verification", () => {
     const headers = Promise.withResolvers<void>();
     const states: DesktopUpdateProgress[] = [];
     const downloading = downloadBackendRelease(
-      parseBackendRelease(metadata, "26.12.1"),
+      parseBackendRelease(metadata, "26.15.1"),
       new AbortController().signal,
       fetcher,
       (progress) => {
@@ -178,7 +178,7 @@ describe("desktop backend release verification", () => {
     const states: DesktopUpdateProgress[] = [];
     try {
       const downloading = downloadBackendRelease(
-        parseBackendRelease(metadata, "26.12.1"),
+        parseBackendRelease(metadata, "26.15.1"),
         new AbortController().signal,
         async () => {
           now = 10_000;
@@ -235,7 +235,7 @@ describe("desktop backend release verification", () => {
       streamedResponse(Array.from(archive, (byte) => Uint8Array.of(byte))),
     );
     await downloadBackendRelease(
-      parseBackendRelease(metadata, "26.12.1"),
+      parseBackendRelease(metadata, "26.15.1"),
       new AbortController().signal,
       fetcher,
       (progress) => states.push(progress),
@@ -273,7 +273,7 @@ describe("desktop backend release verification", () => {
         streamedResponse([archive], { "Content-Length": length }),
       );
       await downloadBackendRelease(
-        parseBackendRelease(metadata, "26.12.1"),
+        parseBackendRelease(metadata, "26.15.1"),
         new AbortController().signal,
         fetcher,
         onProgress,
@@ -295,7 +295,7 @@ describe("desktop backend release verification", () => {
         }),
       );
       await downloadBackendRelease(
-        parseBackendRelease(metadata, "26.12.1"),
+        parseBackendRelease(metadata, "26.15.1"),
         new AbortController().signal,
         fetcher,
         (progress) => states.push(progress),
@@ -315,7 +315,7 @@ describe("desktop backend release verification", () => {
   it("does not compare decoded response bytes against an encoded content length", async () => {
     const states: DesktopUpdateProgress[] = [];
     await downloadBackendRelease(
-      parseBackendRelease(metadata, "26.12.1"),
+      parseBackendRelease(metadata, "26.15.1"),
       new AbortController().signal,
       async () =>
         streamedResponse([archive], {
@@ -335,7 +335,7 @@ describe("desktop backend release verification", () => {
     vi.spyOn(performance, "now").mockImplementation(() => now);
     const states: DesktopUpdateProgress[] = [];
     const downloading = downloadBackendRelease(
-      parseBackendRelease(metadata, "26.12.1"),
+      parseBackendRelease(metadata, "26.15.1"),
       controller.signal,
       async () =>
         new Response(
@@ -367,7 +367,7 @@ describe("desktop backend release verification", () => {
     let sent = false;
     await expect(
       downloadBackendRelease(
-        parseBackendRelease(metadata, "26.12.1"),
+        parseBackendRelease(metadata, "26.15.1"),
         new AbortController().signal,
         async () =>
           new Response(
@@ -393,7 +393,7 @@ describe("desktop backend release verification", () => {
     const states: DesktopUpdateProgress[] = [];
     await expect(
       downloadBackendRelease(
-        parseBackendRelease(metadata, "26.12.1"),
+        parseBackendRelease(metadata, "26.15.1"),
         new AbortController().signal,
         async () =>
           new Response(
@@ -422,7 +422,7 @@ describe("desktop backend release verification", () => {
       const states: DesktopUpdateProgress[] = [];
       await expect(
         installBackendRelease({
-          release: parseBackendRelease(metadata, "26.12.1"),
+          release: parseBackendRelease(metadata, "26.15.1"),
           directory,
           node: process.execPath,
           npm: join(directory, "missing-npm.js"),
@@ -449,7 +449,7 @@ describe("desktop backend release verification", () => {
       const states: DesktopUpdateProgress[] = [];
       await expect(
         installBackendRelease({
-          release: parseBackendRelease(metadata, "26.12.1"),
+          release: parseBackendRelease(metadata, "26.15.1"),
           directory,
           node: process.execPath,
           npm: join(directory, "missing-npm.js"),

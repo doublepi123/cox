@@ -126,7 +126,7 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE:/cox" -w /cox \
             -v "$RUNNER_TEMP/$ASSET:/usr/local/bin/omp:ro" \
             -e CI=1 -e COX_OMP_NATIVE_EXPECTED_VERSION -e COX_OMP_STANDALONE_TEST_LAUNCHER=/usr/local/bin/omp \
-            node:26.12.1-alpine sh -ec '
+            node:26.15.1-alpine sh -ec '
               apk add --no-cache bash git
               npm install --global pnpm@12.14.0
               pnpm --filter cox-workspace --filter @t3tools/provider-omp... install --frozen-lockfile

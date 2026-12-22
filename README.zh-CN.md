@@ -18,7 +18,7 @@ Cox 是一个面向编码智能体的 Web 界面和桌面客户端，派生自 [
 
 ## 通过 npm 快速开始
 
-公开的 npm 包是 [`@doublepi123/cox`](https://www.npmjs.com/package/@doublepi123/cox)。请使用 Node.js `26.12.1`（CI 中测试的版本）和 npm。无需检出源码，也无需 pnpm：这个包已经包含构建好的浏览器界面和本地服务端。
+公开的 npm 包是 [`@doublepi123/cox`](https://www.npmjs.com/package/@doublepi123/cox)。请使用 Node.js `26.15.1`（CI 中测试的版本）和 npm。无需检出源码，也无需 pnpm：这个包已经包含构建好的浏览器界面和本地服务端。
 
 ```sh
 npm install --global @doublepi123/cox@latest
@@ -102,7 +102,7 @@ Cox 支持简体中文和英文。首次打开时，界面会跟随设备或浏�
 
 ## 环境要求
 
-- Node.js `26.12.1`（已测试）；使用已发布的 npm 包需要 npm，源码开发或使用 GitHub Release 归档需要 pnpm `12.14.0`。
+- Node.js `26.15.1`（已测试）；使用已发布的 npm 包需要 npm，源码开发或使用 GitHub Release 归档需要 pnpm `12.14.0`。
 - Git，以及在本机配置好的受支持智能体提供商。基于 CLI 的提供商需要安装其智能体 CLI 并完成认证（例如 Codex 或 Claude Code）。
 - 如果某个原生依赖没有适用于你平台的预编译二进制文件，可能需要 C/C++ 构建工具链。
 

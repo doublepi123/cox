@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.15.1
       - run: npm install --global pnpm@12.14.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @cox/mobile build
@@ -126,7 +126,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.15.1
       - run: npm install --global pnpm@12.14.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @cox/mobile build
@@ -306,7 +306,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.15.1
       - name: Detect App Store Connect credentials
         id: asc
         env:

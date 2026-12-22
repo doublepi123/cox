@@ -12,7 +12,7 @@ afterEach(async () => {
 });
 const metadata = (
   version = "0.1.2",
-  compatibility: unknown = { protocol: 1, nodeVersion: "26.12.1" },
+  compatibility: unknown = { protocol: 1, nodeVersion: "26.15.1" },
 ) => ({
   name: "@doublepi123/cox",
   version,
@@ -55,7 +55,7 @@ async function fixture(bundledVersion: string | null = "0.1.1") {
       JSON.stringify({
         version: input.release.version,
         protocol: 1,
-        nodeVersion: "26.12.1",
+        nodeVersion: "26.15.1",
       }),
     );
     return server;
@@ -67,7 +67,7 @@ async function fixture(bundledVersion: string | null = "0.1.1") {
     desktopVersion: "0.2.0",
     bundledVersion,
     bundledDirectory: bundle,
-    nodeVersion: "26.12.1",
+    nodeVersion: "26.15.1",
     node: process.execPath,
     npm: "/fixture/npm-cli.js",
     environment: process.env,

@@ -29,6 +29,8 @@ Cox is a Web UI and desktop client for coding agents, derived from T3 Code.
 - `pnpm install` installs workspace dependencies.
 - `pnpm dev` runs the local API and browser development server.
 - `pnpm build` builds the browser and local server.
+- Build the protocol bridge with `node scripts/build-protocol-bridge.ts` before running model gateway conversion tests in a fresh checkout.
+- When passing JSON from a SQLite scalar subquery into `json_set`, wrap the subquery in `json(...)` to preserve arrays and objects across SQLite versions. See migration 026.
 - `pnpm start` serves the built browser from the local server.
 - Keep development data isolated and do not seed from another application's database.
 - Port upstream T3 changes and follow OMO Native, Oh My Pi, Pi, OpenCode, CLIProxyAPI and DSH (DeepSeek Harness) releases by following `docs/upstream-porting-runbook.md`; `docs/upstreams.json` records each upstream, and pin or copied-data changes must update it.

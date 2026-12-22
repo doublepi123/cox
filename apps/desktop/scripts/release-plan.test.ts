@@ -7,7 +7,7 @@ import {
 
 const manifest = (version = "0.2.0") => ({
   encoding: "base64",
-  content: Buffer.from(JSON.stringify({ version, engines: { node: "26.12.1" } })).toString(
+  content: Buffer.from(JSON.stringify({ version, engines: { node: "26.15.1" } })).toString(
     "base64",
   ),
 });
@@ -46,7 +46,7 @@ describe("independent desktop release matrix", () => {
       client_release: "true",
       skip: "false",
     });
-    expect(latest).toHaveBeenCalledWith("26.12.1", undefined, "latest");
+    expect(latest).toHaveBeenCalledWith("26.15.1", undefined, "latest");
   });
   it("pairs a newly published Cox with the latest released client without rebuilding a client-only package", async () => {
     const api = vi.fn(async (path: string) => {
@@ -76,7 +76,7 @@ describe("independent desktop release matrix", () => {
       flavors: '["bundled"]',
       client_release: "false",
     });
-    expect(latest).toHaveBeenCalledWith("26.12.1", "0.1.99", "0.1.99");
+    expect(latest).toHaveBeenCalledWith("26.15.1", "0.1.99", "0.1.99");
   });
   it("attaches bundled installers to an existing Cox tag from a manual run", async () => {
     const api = vi.fn(async (path: string) => {
@@ -102,7 +102,7 @@ describe("independent desktop release matrix", () => {
       client_release: "false",
       skip: "false",
     });
-    expect(latest).toHaveBeenCalledWith("26.12.1", "0.1.99", "0.1.99");
+    expect(latest).toHaveBeenCalledWith("26.15.1", "0.1.99", "0.1.99");
   });
   it("rejects mismatched client tags and failed/unofficial npm publications", async () => {
     await expect(
