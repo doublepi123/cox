@@ -6177,4 +6177,8 @@ export const en = {
   "Searched {target}": "Searched {target}",
   "Running {target}": "Running {target}",
   "Ran {target}": "Ran {target}",
+  "Session usage": "Session usage",
+  "Main session": "Main session",
+  Partial: "Partial",
+  Estimated: "Estimated",
 } as const;

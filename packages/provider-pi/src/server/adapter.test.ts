@@ -838,6 +838,367 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { name: "Pi", runtime: undefined },
+    { name: "Oh My Pi", runtime: ompRuntime },
+  ])("accumulates per-turn assistant cost and model ids for $name", ({ runtime: nativeRuntime }) =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        nativeRuntime,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "agent_start" });
+      const second = {
+        id: "assistant-2",
+        role: "assistant",
+        content: [],
+        provider: "openrouter",
+        model: "openrouter/openai/gpt-4o",
+        upstreamModel: " openrouter/openai/gpt-4o-2024-11-20 ",
+        usage: {
+          input: 5,
+          cacheRead: 6,
+          cacheWrite: 7,
+          output: 8,
+          cost: { total: 0.034 },
+        },
+      };
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          id: "assistant-1",
+          role: "assistant",
+          content: [],
+          provider: " anthropic ",
+          model: " claude-sonnet-4 ",
+          responseModel: " claude-sonnet-4-20250514 ",
+          usage: {
+            input: 10,
+            cacheRead: 20,
+            cacheWrite: 30,
+            output: 40,
+            cost: { total: 0.012 },
+          },
+        },
+      });
+      yield* fake.emit({ type: "message_end", message: second });
+      yield* fake.emit({ type: "message_end", message: second });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "toolResult",
+          usage: { input: 100, output: 100, cost: { total: 5 } },
+        },
+      });
+      yield* fake.emit({
+        type: "message_end",
+        message: { role: "user", usage: { input: 100, output: 100, cost: { total: 5 } } },
+      });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "custom",
+          customType: "local",
+          content: "ready",
+          usage: { input: 100, output: 100, cost: { total: 5 } },
+        },
+      });
+      yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+      yield* fake.emit({ type: "agent_settled" });
+      const completed = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert(completed.type === "provider_turn.updated");
+      assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        inputTokens: 78,
+        cachedInputTokens: 26,
+        cacheCreationTokens: 37,
+        outputTokens: 48,
+        models: ["anthropic/claude-sonnet-4-20250514", "openrouter/openai/gpt-4o-2024-11-20"],
+        hasSubagents: false,
+      });
+      assert.closeTo(completed.providerTurn.turnTokenUsage?.costUsd ?? NaN, 0.046, 1e-12);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { name: "missing", cost: undefined },
+    { name: "zero", cost: { total: 0 } },
+  ])("omits turn cost when an assistant message reports a $name cost", ({ cost }) =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "agent_start" });
+      for (const [index, messageCost] of [{ total: 0.02 }, cost].entries()) {
+        yield* fake.emit({
+          type: "message_end",
+          message: {
+            id: `assistant-${index}`,
+            role: "assistant",
+            content: [],
+            provider: "anthropic",
+            model: "claude-sonnet-4",
+            usage: {
+              input: 10,
+              cacheRead: 2,
+              cacheWrite: 1,
+              output: 5,
+              ...(messageCost === undefined ? {} : { cost: messageCost }),
+            },
+          },
+        });
+      }
+      yield* fake.emit({ type: "agent_settled" });
+      const completed = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert(completed.type === "provider_turn.updated");
+      const usage = completed.providerTurn.turnTokenUsage;
+      assert.isDefined(usage);
+      assert.equal(usage.usageStatus, "complete");
+      assert.equal(usage.inputTokens, 26);
+      assert.equal(usage.outputTokens, 10);
+      assert.isUndefined(usage.costUsd);
+      assert.deepEqual(usage.models, ["anthropic/claude-sonnet-4"]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("counts two assistant messages with the same timestamp and different usage", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "agent_start" });
+      for (const [index, usage] of [
+        { input: 3, output: 4, cost: { total: 0.01 } },
+        { input: 5, output: 6, cost: { total: 0.02 } },
+      ].entries()) {
+        yield* fake.emit({
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: `part ${index}` }],
+            provider: "anthropic",
+            model: "claude-sonnet-4",
+            timestamp: 0,
+            usage,
+          },
+        });
+      }
+      yield* fake.emit({ type: "agent_settled" });
+      const completed = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert(completed.type === "provider_turn.updated");
+      assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        inputTokens: 8,
+        outputTokens: 10,
+        models: ["anthropic/claude-sonnet-4"],
+        hasSubagents: false,
+      });
+      assert.closeTo(completed.providerTurn.turnTokenUsage?.costUsd ?? NaN, 0.03, 1e-12);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("streams partial turn usage from completed messages and the current snapshot", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      fake.queueState({
+        sessionFile: FAKE_SESSION_FILE,
+        model: { provider: "anthropic", id: "large", contextWindow: 1_000_000 },
+      });
+      fake.queueStats({ contextUsage: { tokens: 40, contextWindow: 1_000_000 } });
+      const { runtime, takeEvent, observed } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({
+        type: "message_start",
+        message: {
+          role: "assistant",
+          provider: "anthropic",
+          model: "claude-sonnet-4",
+          responseModel: "claude-sonnet-4-20250514",
+        },
+      });
+      const firstUpdate = {
+        type: "message_update",
+        usage: {
+          input: 10,
+          cacheRead: 5,
+          cacheWrite: 2,
+          output: 4,
+          totalTokens: 21,
+          cost: { total: 0.01 },
+        },
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "A" },
+      };
+      yield* fake.emit(firstUpdate);
+      const liveFirst = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" &&
+          event.providerTurn.status === "running" &&
+          event.providerTurn.tokenUsage?.usedTokens === 21,
+      );
+      assert(liveFirst.type === "provider_turn.updated");
+      assert.equal(liveFirst.providerTurn.tokenUsage?.maxTokens, 1_000_000);
+      assert.deepInclude(liveFirst.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "partial",
+        inputTokens: 17,
+        cachedInputTokens: 5,
+        cacheCreationTokens: 2,
+        outputTokens: 4,
+        models: ["anthropic/claude-sonnet-4-20250514"],
+        hasSubagents: false,
+      });
+      assert.closeTo(liveFirst.providerTurn.turnTokenUsage?.costUsd ?? NaN, 0.01, 1e-12);
+      yield* fake.emit(firstUpdate);
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          id: "assistant-1",
+          role: "assistant",
+          content: [{ type: "text", text: "A" }],
+          usage: firstUpdate.usage,
+        },
+      });
+      yield* fake.emit({
+        type: "message_start",
+        message: {
+          role: "assistant",
+          provider: "openai",
+          model: "gpt-5",
+          upstreamModel: "gpt-5-2026-01-01",
+        },
+      });
+      yield* fake.emit({
+        type: "message_update",
+        usage: {
+          input: 6,
+          cacheRead: 8,
+          cacheWrite: 1,
+          output: 25,
+          totalTokens: 40,
+          cost: { total: 0.02 },
+        },
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "B" },
+      });
+      const liveSecond = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" &&
+          event.providerTurn.status === "running" &&
+          event.providerTurn.tokenUsage?.usedTokens === 40,
+      );
+      assert(liveSecond.type === "provider_turn.updated");
+      assert.deepInclude(liveSecond.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "partial",
+        inputTokens: 32,
+        cachedInputTokens: 13,
+        cacheCreationTokens: 3,
+        outputTokens: 29,
+        models: ["anthropic/claude-sonnet-4-20250514", "openai/gpt-5-2026-01-01"],
+        hasSubagents: false,
+      });
+      assert.closeTo(liveSecond.providerTurn.turnTokenUsage?.costUsd ?? NaN, 0.03, 1e-12);
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          id: "assistant-2",
+          role: "assistant",
+          content: [{ type: "text", text: "B" }],
+          usage: {
+            input: 6,
+            cacheRead: 8,
+            cacheWrite: 1,
+            output: 25,
+            totalTokens: 40,
+            cost: { total: 0.02 },
+          },
+        },
+      });
+      yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+      yield* fake.emit({ type: "agent_settled" });
+      const completed = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert(completed.type === "provider_turn.updated");
+      assert.equal(completed.providerTurn.tokenUsage?.usedTokens, 40);
+      assert.equal(completed.providerTurn.tokenUsage?.maxTokens, 1_000_000);
+      assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        inputTokens: 32,
+        cachedInputTokens: 13,
+        cacheCreationTokens: 3,
+        outputTokens: 29,
+        models: ["anthropic/claude-sonnet-4-20250514", "openai/gpt-5-2026-01-01"],
+        hasSubagents: false,
+      });
+      assert.closeTo(completed.providerTurn.turnTokenUsage?.costUsd ?? NaN, 0.03, 1e-12);
+      assert.equal(
+        observed.filter(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.tokenUsage?.usedTokens === 21,
+        ).length,
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("fails a subagent whose launch the provider refuses", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

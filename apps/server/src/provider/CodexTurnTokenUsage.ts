@@ -1,5 +1,16 @@
-import type { TurnTokenUsage } from "@t3tools/contracts";
+import type { OrchestrationV2SubagentExecution, TurnTokenUsage } from "@t3tools/contracts";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
+
+type SubagentExecutionUsage = NonNullable<OrchestrationV2SubagentExecution["usage"]>;
+
+export interface CodexSubagentTokenUsage {
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheCreationTokens: number | undefined;
+  outputTokens: number;
+  reasoningTokens: number;
+  observed: boolean;
+}
 
 type CodexCumulativeTokenUsage = {
   readonly inputTokens: number;
@@ -146,14 +157,10 @@ export function accumulateCodexTurnTokenUsage(
   }
 }
 
-export function completeCodexTurnTokenUsage(
-  state: CodexTurnTokenUsageState,
-  turnId: string,
+function codexTurnTokenUsageResult(
+  usage: CodexTurnTokenUsageAccumulator | undefined,
   completed: boolean,
 ): TurnTokenUsage {
-  const usage = state.byTurnId.get(turnId);
-  state.byTurnId.delete(turnId);
-  if (state.activeTurnId === turnId) state.activeTurnId = undefined;
   if (!usage) {
     return {
       usageStatus: "unavailable",
@@ -182,5 +189,124 @@ export function completeCodexTurnTokenUsage(
     outputTokens: usage.outputTokens,
     reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
     hasSubagents: usage.hasSubagents,
+  };
+}
+
+export function completeCodexTurnTokenUsage(
+  state: CodexTurnTokenUsageState,
+  turnId: string,
+  completed: boolean,
+): TurnTokenUsage {
+  const usage = state.byTurnId.get(turnId);
+  state.byTurnId.delete(turnId);
+  if (state.activeTurnId === turnId) state.activeTurnId = undefined;
+  return codexTurnTokenUsageResult(usage, completed);
+}
+
+export function codexTurnTokenUsagePreview(
+  state: CodexTurnTokenUsageState,
+  turnId: string,
+): TurnTokenUsage | undefined {
+  const usage = state.byTurnId.get(turnId);
+  if (!usage?.observed) return undefined;
+  return codexTurnTokenUsageResult(usage, false);
+}
+
+export function makeCodexSubagentTokenUsage(): CodexSubagentTokenUsage {
+  return {
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    cacheCreationTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    observed: false,
+  };
+}
+
+export function codexTurnAccumulatorTokenUsage(
+  state: CodexTurnTokenUsageState,
+  turnId: string,
+): CodexSubagentTokenUsage | undefined {
+  const usage = state.byTurnId.get(turnId);
+  if (!usage?.observed) return undefined;
+  return {
+    inputTokens: usage.inputTokens,
+    cachedInputTokens: usage.cachedInputTokens,
+    cacheCreationTokens: usage.cacheCreationTokens,
+    outputTokens: usage.outputTokens,
+    reasoningTokens: usage.reasoningTokens,
+    observed: true,
+  };
+}
+
+export function accumulateCodexSubagentTokenUsage(
+  target: CodexSubagentTokenUsage,
+  turnUsage: TurnTokenUsage,
+): boolean {
+  if (turnUsage.usageStatus === "unavailable") return false;
+  const inputTokens = turnUsage.inputTokens;
+  const outputTokens = turnUsage.outputTokens;
+  if (inputTokens === undefined || outputTokens === undefined) return false;
+  const cachedInputTokens = Math.min(inputTokens, turnUsage.cachedInputTokens ?? 0);
+  const cacheCreationTokens =
+    turnUsage.cacheCreationTokens === undefined
+      ? undefined
+      : Math.min(inputTokens, turnUsage.cacheCreationTokens);
+  const reasoningTokens = Math.min(outputTokens, turnUsage.reasoningTokens ?? 0);
+  if (!target.observed) {
+    target.inputTokens = inputTokens;
+    target.cachedInputTokens = cachedInputTokens;
+    target.cacheCreationTokens = cacheCreationTokens;
+    target.outputTokens = outputTokens;
+    target.reasoningTokens = reasoningTokens;
+    target.observed = true;
+    return true;
+  }
+  target.inputTokens += inputTokens;
+  target.cachedInputTokens += cachedInputTokens;
+  target.cacheCreationTokens =
+    target.cacheCreationTokens === undefined || cacheCreationTokens === undefined
+      ? undefined
+      : target.cacheCreationTokens + cacheCreationTokens;
+  target.outputTokens += outputTokens;
+  target.reasoningTokens += reasoningTokens;
+  return true;
+}
+
+export function codexSubagentExecutionUsage(
+  ...sources: ReadonlyArray<CodexSubagentTokenUsage | undefined>
+): SubagentExecutionUsage | undefined {
+  let inputTokens = 0;
+  let cachedInputTokens = 0;
+  let cacheCreationTokens: number | undefined = 0;
+  let outputTokens = 0;
+  let reasoningTokens = 0;
+  let observed = false;
+  for (const source of sources) {
+    if (source?.observed !== true) continue;
+    observed = true;
+    inputTokens += source.inputTokens;
+    cachedInputTokens += source.cachedInputTokens;
+    cacheCreationTokens =
+      cacheCreationTokens === undefined || source.cacheCreationTokens === undefined
+        ? undefined
+        : cacheCreationTokens + source.cacheCreationTokens;
+    outputTokens += source.outputTokens;
+    reasoningTokens += source.reasoningTokens;
+  }
+  if (!observed) return undefined;
+  const cached = Math.min(inputTokens, cachedInputTokens);
+  const cacheWrite =
+    cacheCreationTokens === undefined
+      ? undefined
+      : Math.min(Math.max(0, inputTokens - cached), cacheCreationTokens);
+  const input = Math.max(0, inputTokens - cached - (cacheWrite ?? 0));
+  return {
+    inputTokens: input,
+    cachedInputTokens: cached,
+    ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
+    outputTokens,
+    reasoningOutputTokens: Math.min(outputTokens, reasoningTokens),
+    totalTokens: inputTokens + outputTokens,
   };
 }

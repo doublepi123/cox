@@ -462,6 +462,8 @@ export function ompSubagentDetails(
       ? live.tools
       : transcript?.tools;
   const percent = nonNegative(progress.completionPercent);
+  const progressCost = nonNegative(progress.cost);
+  const messageCost = messages?.usage.costUsd ?? transcript?.usage.costUsd;
   const usage: Usage = {
     ...(messages === transcript ? undefined : transcript?.usage),
     ...messages?.usage,
@@ -471,7 +473,8 @@ export function ompSubagentDetails(
     contextTokens: count(progress.contextTokens),
     contextWindow: count(progress.contextWindow),
     durationMs: count(progress.durationMs),
-    costUsd: nonNegative(progress.cost) ?? messages?.usage.costUsd ?? transcript?.usage.costUsd,
+    costUsd:
+      progressCost === 0 && messageCost !== undefined ? messageCost : (progressCost ?? messageCost),
   };
   const execution: OrchestrationV2SubagentExecution = {
     thinkingLevel,

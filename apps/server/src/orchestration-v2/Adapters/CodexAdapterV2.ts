@@ -26,7 +26,13 @@ import {
   makeCodexTurnTokenUsageState,
   getCodexTurnAccumulator,
   accumulateCodexTurnTokenUsage,
+  accumulateCodexSubagentTokenUsage,
+  codexSubagentExecutionUsage,
+  codexTurnAccumulatorTokenUsage,
+  codexTurnTokenUsagePreview,
   completeCodexTurnTokenUsage,
+  makeCodexSubagentTokenUsage,
+  type CodexSubagentTokenUsage,
   type CodexTurnTokenUsageState,
 } from "../../provider/CodexTurnTokenUsage.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
@@ -1601,6 +1607,7 @@ interface CodexSubagentThreadContext {
   readonly turnItemId: OrchestrationV2TurnItem["id"];
   readonly turnItemOrdinal: number;
   task: OrchestrationV2Subagent;
+  usage: CodexSubagentTokenUsage;
 }
 
 const rootCodexTurn = (
@@ -2578,6 +2585,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             usageStateForThread(nativeThreadId),
             context.nativeTurnId,
           ).hasSubagents = true;
+        };
+        const applySubagentUsage = (
+          subagent: CodexSubagentThreadContext,
+          preview?: CodexSubagentTokenUsage,
+        ) => {
+          const usage = codexSubagentExecutionUsage(subagent.usage, preview);
+          if (usage === undefined) return;
+          subagent.task = {
+            ...subagent.task,
+            execution: { ...subagent.task.execution, usage },
+          };
         };
         const pendingRootTurns = yield* Ref.make(
           new Map<
@@ -4094,6 +4112,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }),
               turnItemOrdinal,
               task,
+              usage: makeCodexSubagentTokenUsage(),
             } satisfies CodexSubagentThreadContext;
 
             if (input.resumed === true) {
@@ -5793,14 +5812,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {
-            accumulateCodexTurnTokenUsage(
-              usageStateForThread(payload.threadId),
-              payload.turnId,
-              payload.tokenUsage,
-            );
+            const state = usageStateForThread(payload.threadId);
+            accumulateCodexTurnTokenUsage(state, payload.turnId, payload.tokenUsage);
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return;
+            }
+            if (context.subagent !== null) {
+              const preview = codexTurnAccumulatorTokenUsage(state, payload.turnId);
+              if (preview !== undefined) applySubagentUsage(context.subagent, preview);
             }
             const now = yield* DateTime.now;
             const tokenUsage = codexProviderTurnTokenUsage(
@@ -5808,6 +5828,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               DateTime.formatIso(now),
             );
             context.latestContextUsage = tokenUsage;
+            const partialTurnTokenUsage =
+              context.subagent === null
+                ? codexTurnTokenUsagePreview(state, payload.turnId)
+                : undefined;
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,
@@ -5827,6 +5851,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 startedAt: context.startedAt,
                 completedAt: null,
                 tokenUsage,
+                ...(partialTurnTokenUsage === undefined
+                  ? {}
+                  : { turnTokenUsage: partialTurnTokenUsage }),
               },
             });
           }).pipe(Effect.orDie),
@@ -7929,6 +7956,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeThreadId != null &&
                 (goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
                   (activation !== undefined && !activation.stopped));
+              const turnTokenUsage = completeCodexTurnTokenUsage(
+                usageStateForThread(
+                  input.context.providerThread.nativeThreadRef?.nativeId ??
+                    String(input.context.providerThread.id),
+                ),
+                input.nativeTurnId,
+                input.status === "completed",
+              );
+              if (
+                input.context.subagent !== null &&
+                accumulateCodexSubagentTokenUsage(input.context.subagent.usage, turnTokenUsage)
+              ) {
+                applySubagentUsage(input.context.subagent);
+              }
               const completedTurn: OrchestrationV2ProviderTurn = {
                 id: input.context.providerTurnId,
                 providerThreadId: input.context.providerThread.id,
@@ -7945,14 +7986,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 startedAt: input.context.startedAt,
                 completedAt: input.completedAt,
                 ...(input.promptDropped === true ? { promptDropped: true } : {}),
-                turnTokenUsage: completeCodexTurnTokenUsage(
-                  usageStateForThread(
-                    input.context.providerThread.nativeThreadRef?.nativeId ??
-                      String(input.context.providerThread.id),
-                  ),
-                  input.nativeTurnId,
-                  input.status === "completed",
-                ),
+                turnTokenUsage,
               };
               if (!holdsForGoal) {
                 yield* emitProviderEvent({

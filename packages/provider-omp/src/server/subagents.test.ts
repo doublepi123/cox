@@ -138,7 +138,9 @@ describe("OMP native subagents", () => {
         ];
         yield* agents.refresh((record) => {
           if (record.type === "get_subagents")
-            return Effect.succeed({ subagents: [{ ...child, status: "running" }] });
+            return Effect.succeed({
+              subagents: [{ ...child, status: "running", progress: { cost: 0 } }],
+            });
           return Effect.succeed({
             sessionFile: child.sessionFile,
             fromByte: record.fromByte,

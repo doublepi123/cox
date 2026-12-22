@@ -1,4 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
+import { subagentUsageAmount } from "@t3tools/client-runtime/state/thread-usage";
 import {
   resolveSideThreadOpenTarget,
   sideThreadOpenIntentOf,
@@ -47,6 +49,7 @@ import {
   useSubagentChildShellsComplete,
 } from "../../state/entities";
 import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { formatContextWindowCost } from "./ContextWindowMeter.logic";
@@ -56,6 +59,7 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { textDirection } from "~/textDirection";
 import { formatSubagentActivityEntry, presentSubagentActivity } from "./subagentActivity";
+import { hasThreadUsageAmount, ThreadUsageAmountView } from "./ThreadUsageAmount";
 
 const EMPTY_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
@@ -218,6 +222,7 @@ function SubagentInstanceRow({
   environmentId,
   projection,
   providers,
+  settings,
   threadId,
 }: {
   readonly threadId: ThreadId;
@@ -225,6 +230,7 @@ function SubagentInstanceRow({
   readonly environmentId: EnvironmentId;
   readonly projection: Parameters<typeof subagentInstanceSupportsNativeConsole>[0]["projection"];
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: Parameters<typeof subagentUsageAmount>[1];
 }) {
   const navigate = useNavigate();
   const openChild = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -284,6 +290,7 @@ function SubagentInstanceRow({
     }[agent.status],
   );
   const activity = presentSubagentActivity(agent, t);
+  const usageAmount = subagentUsageAmount(agent, settings);
   const activityProgress =
     !terminal &&
     (agent.streaming === "thinking" || agent.streaming === "text") &&
@@ -367,6 +374,11 @@ function SubagentInstanceRow({
             />
           ) : null}
         </div>
+        {hasThreadUsageAmount(usageAmount) ? (
+          <div className="min-w-0 text-2xs text-muted-foreground" data-subagent-usage={agent.id}>
+            <ThreadUsageAmountView amount={usageAmount} />
+          </div>
+        ) : null}
         {activity || (!terminal && agent.completionPercent !== undefined) ? (
           <p className="truncate text-2xs text-muted-foreground" title={activity?.text}>
             {!terminal && agent.completionPercent !== undefined
@@ -443,6 +455,7 @@ export function ThreadSubagentsPanel(
   const childShellsComplete = useSubagentChildShellsComplete(ref);
   const providers =
     useEnvironmentProvidersIgnoringCheckedAt().get(environmentId) ?? EMPTY_PROVIDERS;
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const goneChildren = settledGoneChildThreadIds({
     projection: thread?.projection ?? null,
     shells: childShells,
@@ -490,6 +503,7 @@ export function ThreadSubagentsPanel(
             environmentId={environmentId}
             projection={thread?.projection ?? null}
             providers={providers}
+            settings={settings}
             threadId={threadId}
           />
         ))}

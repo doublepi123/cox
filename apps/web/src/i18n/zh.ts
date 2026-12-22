@@ -5956,4 +5956,8 @@ export const zh = {
   "Searched {target}": "已搜索 {target}",
   "Running {target}": "正在运行 {target}",
   "Ran {target}": "已运行 {target}",
+  "Session usage": "会话用量",
+  "Main session": "主会话",
+  Partial: "部分统计",
+  Estimated: "预估",
 } as const;

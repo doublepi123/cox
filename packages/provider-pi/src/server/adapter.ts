@@ -605,6 +605,15 @@ type PiMessageTokenUsage = Pick<
   "inputTokens" | "cachedInputTokens" | "outputTokens"
 >;
 
+interface PiStreamingUsage {
+  readonly input: number | undefined;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly output: number | undefined;
+  readonly costUsd: number | undefined;
+  readonly model: string | undefined;
+}
+
 interface OpenPiSubagentTask {
   readonly agent: string;
   readonly task: string;
@@ -632,6 +641,9 @@ interface ActivePiTurn {
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
+  streamingUsage: PiStreamingUsage | undefined;
+  currentMessageModel: string | undefined;
+  readonly countedMessageKeys: Set<string>;
   readonly usage: {
     messages: number;
     counted: number;
@@ -639,6 +651,9 @@ interface ActivePiTurn {
     cacheRead: number;
     cacheWrite: number;
     output: number;
+    costUsd: number;
+    costCounted: number;
+    readonly models: Set<string>;
   };
   usedSubagents: boolean;
   settleProbeGeneration: number;
@@ -1561,10 +1576,57 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         };
       };
 
-      const addMessageUsage = (turn: ActivePiTurn, usage: unknown) => {
+      const piReportedCostUsd = (usage: unknown): number | undefined => {
+        const total = recordNumber(recordField(usage, "cost"), "total");
+        return total !== undefined && total > 0 ? total : undefined;
+      };
+
+      const piMessageModel = (message: unknown): string | undefined => {
+        const field = (key: string): string | undefined => {
+          const value = recordString(message, key)?.trim();
+          return value !== undefined && value.length > 0 ? value : undefined;
+        };
+        const provider = field("provider");
+        const model = field("model");
+        const rateModel = field("responseModel") ?? field("upstreamModel") ?? model;
+        if (rateModel === undefined) return undefined;
+        if (provider === undefined) return rateModel;
+        const selected = provider === "cox" && model !== undefined ? model : rateModel;
+        return selected.startsWith(`${provider}/`) ? selected : `${provider}/${selected}`;
+      };
+
+      const piStreamingUsage = (usage: unknown, model: string | undefined): PiStreamingUsage => ({
+        input: nonNegativeInteger(usage, "input"),
+        cacheRead: nonNegativeInteger(usage, "cacheRead") ?? 0,
+        cacheWrite: nonNegativeInteger(usage, "cacheWrite") ?? 0,
+        output: nonNegativeInteger(usage, "output"),
+        costUsd: piReportedCostUsd(usage),
+        model,
+      });
+
+      const addMessageUsage = (turn: ActivePiTurn, message: unknown, usage: unknown) => {
+        const messageId = recordString(message, "id")?.trim();
+        const responseId = recordString(message, "responseId")?.trim();
+        const messageKey =
+          messageId !== undefined && messageId.length > 0
+            ? `id:${messageId}`
+            : responseId !== undefined && responseId.length > 0
+              ? `response:${responseId}`
+              : undefined;
+        if (messageKey !== undefined) {
+          if (turn.countedMessageKeys.has(messageKey)) return;
+          turn.countedMessageKeys.add(messageKey);
+        }
+        const model = piMessageModel(message) ?? turn.currentMessageModel;
+        if (model !== undefined) turn.usage.models.add(model);
+        const costUsd = piReportedCostUsd(usage);
+        turn.usage.messages += 1;
+        if (costUsd !== undefined) {
+          turn.usage.costUsd += costUsd;
+          turn.usage.costCounted += 1;
+        }
         const input = nonNegativeInteger(usage, "input");
         const output = nonNegativeInteger(usage, "output");
-        turn.usage.messages += 1;
         if (input === undefined || output === undefined) return;
         turn.usage.counted += 1;
         turn.usage.input += input;
@@ -1578,13 +1640,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         status: OrchestrationV2ProviderTurn["status"],
       ): TurnTokenUsage => {
         const { usage } = turn;
+        const models = usage.models.size === 0 ? undefined : [...usage.models];
         if (usage.counted === 0) {
           return {
             usageScope: "main_agent",
             usageStatus: "unavailable",
             hasSubagents: turn.usedSubagents,
+            ...(models === undefined ? {} : { models }),
           };
         }
+        const costUsd =
+          usage.messages > 0 &&
+          usage.costCounted === usage.messages &&
+          Number.isFinite(usage.costUsd)
+            ? usage.costUsd
+            : undefined;
         return {
           usageScope: "main_agent",
           usageStatus:
@@ -1593,6 +1663,51 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           cachedInputTokens: usage.cacheRead,
           cacheCreationTokens: usage.cacheWrite,
           outputTokens: usage.output,
+          ...(costUsd === undefined ? {} : { costUsd }),
+          ...(models === undefined ? {} : { models }),
+          hasSubagents: turn.usedSubagents,
+        };
+      };
+
+      const partialTurnTokenUsage = (turn: ActivePiTurn): TurnTokenUsage | undefined => {
+        const { usage, streamingUsage } = turn;
+        if (usage.counted === 0 && streamingUsage === undefined) return undefined;
+        const streamingInput =
+          streamingUsage?.input === undefined
+            ? undefined
+            : streamingUsage.input + streamingUsage.cacheRead + streamingUsage.cacheWrite;
+        const inputTokens =
+          usage.counted > 0
+            ? usage.input + usage.cacheRead + usage.cacheWrite + (streamingInput ?? 0)
+            : streamingInput;
+        const outputTokens =
+          usage.counted > 0 ? usage.output + (streamingUsage?.output ?? 0) : streamingUsage?.output;
+        const baseCostComplete = usage.costCounted === usage.messages;
+        const rawCostUsd =
+          streamingUsage === undefined
+            ? usage.messages > 0 && baseCostComplete
+              ? usage.costUsd
+              : undefined
+            : baseCostComplete && streamingUsage.costUsd !== undefined
+              ? usage.costUsd + streamingUsage.costUsd
+              : undefined;
+        const costUsd =
+          rawCostUsd !== undefined && Number.isFinite(rawCostUsd) ? rawCostUsd : undefined;
+        const models = new Set(usage.models);
+        if (streamingUsage?.model !== undefined) models.add(streamingUsage.model);
+        return {
+          usageScope: "main_agent",
+          usageStatus: "partial",
+          ...(inputTokens === undefined
+            ? {}
+            : {
+                inputTokens,
+                cachedInputTokens: usage.cacheRead + (streamingUsage?.cacheRead ?? 0),
+                cacheCreationTokens: usage.cacheWrite + (streamingUsage?.cacheWrite ?? 0),
+              }),
+          ...(outputTokens === undefined ? {} : { outputTokens }),
+          ...(costUsd === undefined ? {} : { costUsd }),
+          ...(models.size === 0 ? {} : { models: [...models] }),
           hasSubagents: turn.usedSubagents,
         };
       };
@@ -1715,10 +1830,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
        */
       const reportLiveUsage =
         /* Provider events include streaming deltas; avoid a span for each update. */
-        Effect.fnUntraced(function* (turn: ActivePiTurn, usage: unknown) {
+        Effect.fnUntraced(function* (
+          turn: ActivePiTurn,
+          usage: unknown,
+          live?: { readonly model: string | undefined },
+        ) {
           const usedTokens = nonNegativeInteger(usage, "totalTokens");
           if (usedTokens !== undefined && usedTokens > 0) {
             turn.lastMessageUsage = piMessageTokenUsage(usage);
+          }
+          if (live !== undefined) {
+            turn.streamingUsage =
+              usedTokens !== undefined && usedTokens > 0
+                ? piStreamingUsage(usage, live.model)
+                : undefined;
           }
           if (
             usedTokens === undefined ||
@@ -1731,6 +1856,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           turn.lastLiveUsedTokens = usedTokens;
           const updatedAt = yield* DateTime.now;
+          const partialUsage = partialTurnTokenUsage(turn);
           yield* emit({
             type: "provider_turn.updated",
             driver: PI_PROVIDER,
@@ -1743,6 +1869,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 ...turn.lastMessageUsage,
                 updatedAt: DateTime.formatIso(updatedAt),
               },
+              ...(partialUsage === undefined ? {} : { turnTokenUsage: partialUsage }),
             },
           });
         });
@@ -3817,11 +3944,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return;
           }
           case "message_start": {
-            const role = recordString(event["message"], "role");
+            const message = event["message"];
+            const role = recordString(message, "role");
             if (historyEnabled && turn !== null) turn.awaitingAssistantEntry = false;
             if (turn !== null && role === "assistant") {
               turn.sawAgentActivity = true;
               turn.messageOrdinal += 1;
+              turn.streamingUsage = undefined;
+              turn.currentMessageModel = piMessageModel(message);
             }
             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
             if (turn !== null && readSteer !== undefined) {
@@ -3838,7 +3968,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               yield* emitProviderRetry(turn, turn.activeProviderRetry, "completed", recoveredAt);
               turn.activeProviderRetry = null;
             }
-            yield* reportLiveUsage(turn, event["usage"]);
+            const messageModel = piMessageModel(recordField(event, "message"));
+            if (messageModel !== undefined) turn.currentMessageModel = messageModel;
+            yield* reportLiveUsage(turn, event["usage"], {
+              model: messageModel ?? turn.currentMessageModel,
+            });
             const delta = event["assistantMessageEvent"];
             const deltaType = recordString(delta, "type");
             const contentIndex = recordNumber(delta, "contentIndex") ?? 0;
@@ -3896,7 +4030,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (turn === null) return;
             if (recordString(message, "role") !== "assistant") return;
             yield* completeOpenStreamItems(turn);
-            addMessageUsage(turn, recordField(message, "usage"));
+            addMessageUsage(turn, message, recordField(message, "usage"));
+            turn.streamingUsage = undefined;
+            turn.currentMessageModel = undefined;
             if (yield* backgroundCompactionEnabled)
               yield* reportLiveUsage(turn, recordField(message, "usage"));
             if (historyEnabled) turn.awaitingAssistantEntry = true;
@@ -5859,7 +5995,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               latestCompactionAfterTokens: null,
               lastLiveUsedTokens: null,
               lastMessageUsage: undefined,
-              usage: { messages: 0, counted: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+              streamingUsage: undefined,
+              currentMessageModel: undefined,
+              countedMessageKeys: new Set(),
+              usage: {
+                messages: 0,
+                counted: 0,
+                input: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                output: 0,
+                costUsd: 0,
+                costCounted: 0,
+                models: new Set(),
+              },
               usedSubagents: false,
               settleProbeGeneration: 0,
               settleWhenIdle: false,

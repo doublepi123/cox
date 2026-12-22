@@ -3733,6 +3733,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           assert.equal(contextReport.providerTurn.providerThreadId, harness.providerThread.id);
           assert.equal(contextReport.providerTurn.tokenUsage?.usedTokens, 15);
           assert.equal(contextReport.providerTurn.tokenUsage?.maxTokens, 200_000);
+          assert.deepEqual(contextReport.providerTurn.turnTokenUsage, {
+            usageStatus: "partial",
+            usageScope: "main_agent",
+            hasSubagents: false,
+            inputTokens: 10,
+            cachedInputTokens: 2,
+            outputTokens: 5,
+            reasoningTokens: 1,
+          });
         }
         const completed = harness.events.find(
           (event) =>
@@ -12599,6 +12608,202 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         // The first child turn finished inside the root turn; only the resume wakes it.
         assert.lengthOf(harness.continuationRequests, 1);
         assert.include(harness.continuationRequests[0]?.detail, "CODEX_RESUME_DONE");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("reports a native child's accumulated tokens on the parent subagent card", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const usageBreakdown = (input: {
+          readonly inputTokens: number;
+          readonly cachedInputTokens: number;
+          readonly cacheWriteInputTokens: number;
+          readonly outputTokens: number;
+          readonly reasoningOutputTokens: number;
+        }) => ({
+          totalTokens: input.inputTokens + input.outputTokens,
+          inputTokens: input.inputTokens,
+          cachedInputTokens: input.cachedInputTokens,
+          cacheWriteInputTokens: input.cacheWriteInputTokens,
+          outputTokens: input.outputTokens,
+          reasoningOutputTokens: input.reasoningOutputTokens,
+        });
+        const childUsage = (
+          label: string,
+          turnId: string,
+          total: ReturnType<typeof usageBreakdown>,
+          last: ReturnType<typeof usageBreakdown>,
+        ): CodexReplay.CodexAppServerReplayEntry => ({
+          type: "emit_inbound",
+          label,
+          frame: {
+            method: "thread/tokenUsage/updated",
+            params: {
+              threadId: RESUME_CHILD_THREAD,
+              turnId,
+              tokenUsage: { total, last, modelContextWindow: 200_000 },
+            },
+          },
+        });
+        const entries = resumeSubagentTranscript.entries.flatMap((entry) => {
+          if (
+            entry.type === "emit_inbound" &&
+            entry.label === `turn/started/${RESUME_CHILD_TURN_1}`
+          ) {
+            return [
+              entry,
+              childUsage(
+                "usage-child-1-a",
+                RESUME_CHILD_TURN_1,
+                usageBreakdown({
+                  inputTokens: 50,
+                  cachedInputTokens: 10,
+                  cacheWriteInputTokens: 5,
+                  outputTokens: 10,
+                  reasoningOutputTokens: 2,
+                }),
+                usageBreakdown({
+                  inputTokens: 50,
+                  cachedInputTokens: 10,
+                  cacheWriteInputTokens: 5,
+                  outputTokens: 10,
+                  reasoningOutputTokens: 2,
+                }),
+              ),
+              childUsage(
+                "usage-child-1-b",
+                RESUME_CHILD_TURN_1,
+                usageBreakdown({
+                  inputTokens: 80,
+                  cachedInputTokens: 20,
+                  cacheWriteInputTokens: 10,
+                  outputTokens: 20,
+                  reasoningOutputTokens: 5,
+                }),
+                usageBreakdown({
+                  inputTokens: 30,
+                  cachedInputTokens: 10,
+                  cacheWriteInputTokens: 5,
+                  outputTokens: 10,
+                  reasoningOutputTokens: 3,
+                }),
+              ),
+            ];
+          }
+          if (
+            entry.type === "emit_inbound" &&
+            entry.label === `turn/started/${RESUME_CHILD_TURN_2}`
+          ) {
+            return [
+              entry,
+              childUsage(
+                "usage-child-2",
+                RESUME_CHILD_TURN_2,
+                usageBreakdown({
+                  inputTokens: 120,
+                  cachedInputTokens: 30,
+                  cacheWriteInputTokens: 15,
+                  outputTokens: 30,
+                  reasoningOutputTokens: 8,
+                }),
+                usageBreakdown({
+                  inputTokens: 40,
+                  cachedInputTokens: 10,
+                  cacheWriteInputTokens: 5,
+                  outputTokens: 10,
+                  reasoningOutputTokens: 3,
+                }),
+              ),
+            ];
+          }
+          return [entry];
+        });
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: "codex-subagent-token-usage", entries }),
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-codex-subagent-token-usage"),
+            text: RESUME_PROMPT,
+          }),
+        );
+        yield* harness.until(() =>
+          harness.subagentUpdates().some((event) => event.subagent.result === "CODEX_FIRST_DONE"),
+        );
+        yield* TestClock.adjust("100 millis");
+        yield* harness.awaitTerminal(1);
+        const first = harness
+          .subagentUpdates()
+          .findLast((event) => event.subagent.result === "CODEX_FIRST_DONE");
+        assert.deepEqual(first?.subagent.execution?.usage, {
+          inputTokens: 50,
+          cachedInputTokens: 20,
+          cacheWriteTokens: 10,
+          outputTokens: 20,
+          reasoningOutputTokens: 5,
+          totalTokens: 100,
+        });
+        const settledUpdateCount = harness.subagentUpdates().length;
+        yield* TestClock.adjust("30 seconds");
+        yield* harness.until(() => harness.subagentUpdates().length > settledUpdateCount);
+        yield* TestClock.adjust("30 seconds");
+        yield* harness.until(() => {
+          const latest = harness.subagentUpdates().at(-1);
+          return (
+            latest?.subagent.status === "completed" &&
+            latest.subagent.result === "CODEX_RESUME_DONE"
+          );
+        });
+        const latest = harness.subagentUpdates().at(-1)!.subagent;
+        assert.deepEqual(latest.execution?.usage, {
+          inputTokens: 75,
+          cachedInputTokens: 30,
+          cacheWriteTokens: 15,
+          outputTokens: 30,
+          reasoningOutputTokens: 8,
+          totalTokens: 150,
+        });
+        const childTurnUsages = harness.events.flatMap((event) =>
+          event.type === "provider_turn.updated" &&
+          event.threadId === latest.childThreadId &&
+          event.providerTurn.status === "completed"
+            ? [event.providerTurn.turnTokenUsage]
+            : [],
+        );
+        assert.deepEqual(childTurnUsages, [
+          {
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            hasSubagents: false,
+            inputTokens: 80,
+            cachedInputTokens: 20,
+            cacheCreationTokens: 10,
+            outputTokens: 20,
+            reasoningTokens: 5,
+          },
+          {
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            hasSubagents: false,
+            inputTokens: 40,
+            cachedInputTokens: 10,
+            cacheCreationTokens: 5,
+            outputTokens: 10,
+            reasoningTokens: 3,
+          },
+        ]);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

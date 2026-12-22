@@ -25,6 +25,7 @@ import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import { OmoDagPanel } from "./OmoDagPanel";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
+import { ThreadSessionUsageSummary } from "./ThreadSessionUsageSummary";
 import { ThreadTasksPanel } from "./ThreadTasksPanel";
 import {
   ThreadDetailsContext,
@@ -226,71 +227,80 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           repositories: offersGit && density !== "essential" && visible.repositories,
         };
         const sections = {
-          environment:
-            show.environment || show.workspace || show.openIn || show.scripts ? (
-              <ThreadDetailsSection
-                headingId="thread-details-workspace-heading"
-                title={t("Workspace")}
-                separated={false}
-                showHeading={false}
-              >
-                <div className="flex flex-col">
-                  {show.environment && machine ? (
-                    <span
-                      className={cn(
-                        "inline-flex items-center",
-                        THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-                      )}
-                    >
-                      <EnvironmentMachineIcon
-                        kind={machine.machine}
-                        className={THREAD_DETAILS_PANEL_ICON_CLASS}
-                      />
-                      <span className="min-w-0 truncate" dir="auto">
-                        {machine.label}
+          environment: (
+            <>
+              {!props.draftId ? (
+                <ThreadSessionUsageSummary
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              ) : null}
+              {show.environment || show.workspace || show.openIn || show.scripts ? (
+                <ThreadDetailsSection
+                  headingId="thread-details-workspace-heading"
+                  title={t("Workspace")}
+                  separated={false}
+                  showHeading={false}
+                >
+                  <div className="flex flex-col">
+                    {show.environment && machine ? (
+                      <span
+                        className={cn(
+                          "inline-flex items-center",
+                          THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
+                        )}
+                      >
+                        <EnvironmentMachineIcon
+                          kind={machine.machine}
+                          className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                        />
+                        <span className="min-w-0 truncate" dir="auto">
+                          {machine.label}
+                        </span>
                       </span>
-                    </span>
-                  ) : null}
-                  {show.workspace ? (
-                    <BranchToolbar
-                      layout="panel"
-                      panelSection="workspace"
-                      {...branchToolbarProps}
-                      showGitControls={props.offersWorkspaceModes}
-                    />
-                  ) : null}
+                    ) : null}
+                    {show.workspace ? (
+                      <BranchToolbar
+                        layout="panel"
+                        panelSection="workspace"
+                        {...branchToolbarProps}
+                        showGitControls={props.offersWorkspaceModes}
+                      />
+                    ) : null}
 
-                  {show.openIn ? (
-                    <OpenInPicker
-                      openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
-                        props.keybindings,
-                        "editor.openFavorite",
-                      )}
-                      environmentId={props.environmentId}
-                      availableEditors={props.availableEditors}
-                      openInCwd={props.gitCwd}
-                      enableShortcut={props.openInShortcutEnabled}
-                      displayMode="panel"
-                    />
-                  ) : null}
+                    {show.openIn ? (
+                      <OpenInPicker
+                        openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+                          props.keybindings,
+                          "editor.openFavorite",
+                        )}
+                        environmentId={props.environmentId}
+                        availableEditors={props.availableEditors}
+                        openInCwd={props.gitCwd}
+                        enableShortcut={props.openInShortcutEnabled}
+                        displayMode="panel"
+                      />
+                    ) : null}
 
-                  {show.scripts && props.activeProjectScripts ? (
-                    <ProjectScriptsControl
-                      environmentId={props.environmentId}
-                      displayMode="panel"
-                      scripts={props.activeProjectScripts}
-                      fileScripts={t3File.scripts}
-                      onActionsMenuOpen={t3File.refresh}
-                      preferredScriptId={props.preferredScriptId}
-                      onRunScript={props.onRunProjectScript}
-                      onAddScript={props.onAddProjectScript}
-                      onUpdateScript={props.onUpdateProjectScript}
-                      onDeleteScript={props.onDeleteProjectScript}
-                    />
-                  ) : null}
-                </div>
-              </ThreadDetailsSection>
-            ) : null,
+                    {show.scripts && props.activeProjectScripts ? (
+                      <ProjectScriptsControl
+                        environmentId={props.environmentId}
+                        displayMode="panel"
+                        scripts={props.activeProjectScripts}
+                        fileScripts={t3File.scripts}
+                        onActionsMenuOpen={t3File.refresh}
+                        preferredScriptId={props.preferredScriptId}
+                        onRunScript={props.onRunProjectScript}
+                        onAddScript={props.onAddProjectScript}
+                        onUpdateScript={props.onUpdateProjectScript}
+                        onDeleteScript={props.onDeleteProjectScript}
+                      />
+                    ) : null}
+                  </div>
+                </ThreadDetailsSection>
+              ) : null}
+            </>
+          ),
           branch:
             show.branch || show.pullRequests || show.git || show.repositories ? (
               <ThreadDetailsSection
