@@ -313,6 +313,62 @@ describe("Oh My Pi native settings", () => {
     );
   });
 
+  it("shows native subagent roles, automatic picks and the result of resetting an override", async () => {
+    setLanguagePreference("en");
+    await page.viewport(320, 900);
+    const save = vi.fn(async () => true);
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance({
+          roleModels: { task: "@slow", slow: "cox/review:high" },
+          agentModels: { scout: "cox/main" },
+        })}
+        models={models}
+        ompVersion="19.8.6"
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await openGroup(screen, "Subagents");
+    expect(roleTrigger(screen, "task")).toHaveTextContent(
+      "Follow Delegated tasks → Claude Fable 5.2 (Anthropic)",
+    );
+    expect(roleTrigger(screen, "reviewer")).toHaveTextContent(
+      "Follow Deep reasoning → Claude Fable 5.2 (Anthropic)",
+    );
+    expect(roleTrigger(screen, "security-reviewer")).toHaveTextContent("Let Oh My Pi decide");
+    expect(roleTrigger(screen, "seance")).not.toBeInTheDocument();
+    expect(roleTrigger(screen, "scout")).toHaveTextContent("Main model (Main service)");
+    await screen.getByRole("button", { name: "Reset to let Oh My Pi decide" }).click();
+    for (const agent of ["scout", "sonic"]) {
+      await expect
+        .element(roleTrigger(screen, agent))
+        .toHaveTextContent("Follow Fast model → DeepSeek V4.1 Flash (DeepSeek) (OMP recommended)");
+      const button = roleTrigger(screen, agent).element();
+      expect(button.scrollHeight).toBeLessThanOrEqual(button.clientHeight);
+    }
+    await screen.getByRole("button", { name: "Apply Oh My Pi settings" }).click();
+    expect(save).toHaveBeenCalledWith(
+      makeInstance({ roleModels: { task: "@slow", slow: "cox/review:high" } }),
+    );
+  });
+
+  it("keeps saved legacy agents and does not guess models for unresolved roles", async () => {
+    setLanguagePreference("en");
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance({ autoRoleModels: false, agentModels: { seance: "cox/review" } })}
+        models={models}
+        ompVersion="18.20.3"
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await openGroup(screen, "Subagents");
+    expect(roleTrigger(screen, "seance")).toHaveTextContent("Claude Fable 5.2 (Anthropic)");
+    expect(roleTrigger(screen, "scout")).toHaveTextContent("Follow Fast model");
+  });
+
   it("persists false and zero native options and disables settings gated by the live version", async () => {
     setLanguagePreference("en");
     const save = vi.fn(async () => true);
@@ -326,6 +382,7 @@ describe("Oh My Pi native settings", () => {
       />,
     );
     await openGroup(screen, "Subagents");
+    expect(roleTrigger(screen, "seance")).toHaveTextContent("Let Oh My Pi decide");
     expect(
       screen.getByRole("option", { name: "Inherit (Oh My Pi default: 2)" }),
     ).toBeInTheDocument();

@@ -316,7 +316,6 @@ export function OmpRoleRow({
   models,
   roleSelectors,
   roleNames,
-  inheritedModel,
   automaticLabel,
   status,
   unsaved = false,
@@ -337,8 +336,7 @@ export function OmpRoleRow({
   readonly models: readonly OmpRoleModel[];
   readonly roleSelectors: Record<string, string>;
   readonly roleNames: readonly string[];
-  readonly inheritedModel?: string | undefined;
-  readonly automaticLabel?: string | undefined;
+  readonly automaticLabel: string;
   readonly status?: OmpRoleStatus | undefined;
   readonly unsaved?: boolean | undefined;
   readonly roleLabel?: ((role: string) => string) | undefined;
@@ -392,10 +390,7 @@ export function OmpRoleRow({
       }[status]
     : undefined;
   const triggerLabel = !parsed
-    ? (automaticLabel ??
-      (inheritedModel
-        ? t("Inherit ({model})", { model: inheritedModel })
-        : t("Let Oh My Pi decide")))
+    ? automaticLabel
     : reference
       ? t("Follow {role}", { role: roleLabel?.(reference) ?? reference })
       : selectedModel
@@ -490,7 +485,7 @@ export function OmpRoleRow({
             <PopoverTrigger
               render={
                 <Button
-                  size={!parsed && automaticLabel ? "touch" : "sm-touch"}
+                  size={!parsed ? "multiline" : "sm-touch"}
                   variant="ghost"
                   fill
                   align="between"
@@ -499,7 +494,7 @@ export function OmpRoleRow({
                 >
                   <span
                     className={
-                      !parsed && automaticLabel
+                      !parsed
                         ? "min-w-0 flex-1 whitespace-normal text-left [overflow-wrap:anywhere]"
                         : "min-w-0 truncate"
                     }
@@ -542,7 +537,7 @@ export function OmpRoleRow({
                       );
                   }}
                 >
-                  <option value="inherit">{automaticLabel ?? t("Inherit / automatic")}</option>
+                  <option value="inherit">{automaticLabel}</option>
                   <option value="model">{t("Specific model")}</option>
                   <option value="role">{t("Follow another role")}</option>
                   <option value="custom">{t("Custom selector")}</option>

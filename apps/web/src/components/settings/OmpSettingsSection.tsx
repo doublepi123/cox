@@ -62,6 +62,12 @@ import {
 const COMMON_ROLES = ["default", "smol", "slow", "plan", "task", "vision", "advisor"] as const;
 const SECONDARY_ROLES = ["commit", "tiny", "memory", "widget", "judge"] as const;
 const SPECIALISED_ROLES = ["image", "web"] as const;
+const BUNDLED_AGENT_ROLES = new Map([
+  ["task", "task"],
+  ["sonic", "smol"],
+  ["scout", "smol"],
+  ["reviewer", "slow"],
+]);
 const NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 
 const ROLE_INFO: Record<string, { readonly title: string; readonly description: string }> = {
@@ -185,7 +191,10 @@ export function OmpSettingsSection({
     (role) => !(OMP_MODEL_ROLES as readonly string[]).includes(role),
   );
   const roleNames = [...OMP_MODEL_ROLES, ...customRoles];
-  const agentNames = [...new Set([...OMP_BUNDLED_AGENTS, ...Object.keys(draft.agentModels)])];
+  const bundledAgents = OMP_BUNDLED_AGENTS.filter(
+    (agent) => agent !== "seance" || ompVersionGate(ompVersion, "18.20.3"),
+  );
+  const agentNames = [...new Set([...bundledAgents, ...Object.keys(draft.agentModels)])];
   const modelSlugs = models.map((model) => model.slug);
   const cycleRoles = ompRoleReferenceCycles(draft.roleModels);
   const invalid = cycleRoles.size > 0 || !validFallbacks(draft, modelSlugs) || !validNumbers(draft);
@@ -270,14 +279,16 @@ export function OmpSettingsSection({
     inheritedRoleModel || inheritedModel
       ? modelLabel(inheritedRoleModel, inheritedModel ?? "")
       : undefined;
-  const automaticRoleLabel = (role: string) => {
+  const automaticRoleLabel = (role: string, source: "role" | "agent" = "role") => {
     const resolved = resolveOmpInheritedRoleModel(
       role,
       draft.roleModels,
       recommendations,
       managed && draft.autoRoleModels !== false,
     );
-    if (!resolved) return t("Let Oh My Pi decide");
+    const unresolved = () =>
+      source === "agent" ? t("Follow {role}", { role: roleTitle(role) }) : t("Let Oh My Pi decide");
+    if (!resolved) return unresolved();
     const model =
       resolved.selector === "@default"
         ? mainModelLabel
@@ -285,8 +296,8 @@ export function OmpSettingsSection({
             models.find((model) => model.slug === resolved.selector),
             resolved.selector,
           );
-    if (!model) return t("Let Oh My Pi decide");
-    const followPath = ompRoleInheritancePath(role);
+    if (!model) return unresolved();
+    const followPath = source === "agent" ? [role] : ompRoleInheritancePath(role);
     if (followPath.length > 0) {
       return t("Follow {path} → {model}", {
         path: followPath.map(roleTitle).join(" → "),
@@ -296,6 +307,10 @@ export function OmpSettingsSection({
     return resolved.recommended
       ? t("Automatic: {model} (OMP recommended)", { model })
       : t("Inherit ({model})", { model });
+  };
+  const automaticAgentLabel = (agent: string) => {
+    const role = BUNDLED_AGENT_ROLES.get(agent);
+    return role ? automaticRoleLabel(role, "agent") : t("Let Oh My Pi decide");
   };
   const roleStatus = (role: string) => {
     const configured = parseOmpSelector(draft.roleModels[role] ?? "")?.target;
@@ -324,7 +339,6 @@ export function OmpSettingsSection({
         models={models}
         roleSelectors={draft.roleModels}
         roleNames={roleNames}
-        inheritedModel={inheritedModel}
         automaticLabel={automaticRoleLabel(role)}
         status={roleStatus(role)}
         unsaved={
@@ -543,7 +557,8 @@ export function OmpSettingsSection({
               models={models}
               roleSelectors={draft.roleModels}
               roleNames={roleNames}
-              inheritedModel={inheritedModel}
+              automaticLabel={automaticAgentLabel(agent)}
+              roleLabel={roleTitle}
               managed={managed}
               readOnly={disabled}
               onSelectorChange={(selector) =>
