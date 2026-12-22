@@ -8,6 +8,7 @@ import {
 import type { ComposerImageAttachment } from "~/composerDraftStore";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentScope } from "~/state/session";
+import { useTranslation } from "../../i18n";
 
 import { PreviewPanelShell, type PreviewPanelMode } from "./PreviewPanelShell";
 import { PreviewView } from "./PreviewView";
@@ -34,6 +35,7 @@ export function PreviewPanel({
   onSendAnnotation,
   onAttachCapture,
 }: Props) {
+  const { t } = useTranslation();
   const available = usePreviewAvailable(threadRef.environmentId);
   const canOperatePreview = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
   if (!canOperatePreview || !available) {
@@ -42,8 +44,8 @@ export function PreviewPanel({
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
           <p className="max-w-sm text-sm text-muted-foreground">
             {canOperatePreview
-              ? "Browser preview is unavailable on the local server."
-              : "Authenticate with preview access to control local browser previews."}
+              ? t("Browser preview is unavailable on the local server.")
+              : t("Authenticate with preview access to control local browser previews.")}
           </p>
         </div>
       </PreviewPanelShell>

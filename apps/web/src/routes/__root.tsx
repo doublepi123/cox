@@ -1,5 +1,5 @@
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
-import { useTranslation } from "../i18n";
+import { translateCurrent, useTranslation } from "../i18n";
 import { type AuthSessionState, type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -82,8 +82,10 @@ function RootRouteNotFoundView() {
       <div className="flex max-w-sm flex-col items-center gap-4 text-center">
         <h1 className="text-lg font-medium text-foreground">{t("Page not found")}</h1>
         <p className="text-sm text-muted-foreground">
-          This link doesn't point to a page in {APP_DISPLAY_NAME}. Go home to choose a project or
-          start a thread.
+          {t(
+            "This link doesn't point to a page in {app}. Go home to choose a project or start a thread.",
+            { app: APP_DISPLAY_NAME },
+          )}
         </p>
         <Button render={<Link to="/" replace />}>{t("Go home")}</Button>
       </div>
@@ -264,7 +266,7 @@ function errorMessage(error: unknown): string {
     return error;
   }
 
-  return "An unexpected router error occurred.";
+  return translateCurrent("An unexpected router error occurred.");
 }
 
 function errorDetails(error: unknown): string {
@@ -279,7 +281,7 @@ function errorDetails(error: unknown): string {
   try {
     return JSON.stringify(error, null, 2);
   } catch {
-    return "No additional error details are available.";
+    return translateCurrent("No additional error details are available.");
   }
 }
 
@@ -289,14 +291,14 @@ const MAX_ERROR_CAUSE_DEPTH = 5;
 function errorReport(error: unknown, pathname: string): string {
   const lines = [
     `${APP_DISPLAY_NAME} ${APP_VERSION}`,
-    `Path: ${pathname}`,
-    `Time: ${new Date().toISOString()}`,
+    translateCurrent("Path: {path}", { path: pathname }),
+    translateCurrent("Time: {time}", { time: new Date().toISOString() }),
     "",
     errorDetails(error),
   ];
   let cause = error instanceof Error ? error.cause : undefined;
   for (let depth = 0; cause !== undefined && depth < MAX_ERROR_CAUSE_DEPTH; depth += 1) {
-    lines.push("", "Caused by:", errorDetails(cause));
+    lines.push("", translateCurrent("Caused by:"), errorDetails(cause));
     cause = cause instanceof Error ? cause.cause : undefined;
   }
   return lines.join("\n");

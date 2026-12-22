@@ -259,7 +259,7 @@ export function AssistantSelectionToolbar({
     <div
       ref={toolbarRef}
       role="toolbar"
-      aria-label="Selection actions"
+      aria-label={t("Selection actions")}
       className="fixed z-50 flex max-w-[calc(100vw-1rem)] flex-wrap gap-1"
       style={{ left: 0, top: 0 }}
       onPointerDown={(event) => event.preventDefault()}
@@ -278,11 +278,11 @@ export function AssistantSelectionToolbar({
         ref={citeButtonRef}
         data-assistant-cite-action={tooLong ? undefined : "enabled"}
         disabled={tooLong}
-        aria-label={tooLong ? "Selection is too long to cite" : "Cite selection in composer"}
+        aria-label={tooLong ? t("Selection is too long to cite") : t("Cite selection in composer")}
         onClick={cite}
       >
         <QuoteIcon aria-hidden="true" className="size-3.5" />
-        {tooLong ? "Shorten selection" : "Cite"}
+        {tooLong ? t("Shorten selection") : t("Cite")}
       </Button>
       {onAskInSideChat ? (
         <Button type="button" size="xs" variant="glass" disabled={tooLong} onClick={askInSideChat}>

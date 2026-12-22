@@ -129,7 +129,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
                     if (event.key !== "Escape") event.stopPropagation();
                   }}
                   disabled={Boolean(props.disabledReason)}
-                  aria-label={props.isFavorite ? "Remove from favorites" : "Add to favorites"}
+                  aria-label={t(props.isFavorite ? "Remove from favorites" : "Add to favorites")}
                 >
                   <StarIcon
                     className={cn(
@@ -144,7 +144,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
             />
           </span>
           <TooltipPopup side="top" align="center">
-            {props.isFavorite ? "Remove from favorites" : "Add to favorites"}
+            {t(props.isFavorite ? "Remove from favorites" : "Add to favorites")}
           </TooltipPopup>
         </Tooltip>
         {/* Last, and always reserved, so stars and the check keep fixed columns. */}

@@ -84,6 +84,7 @@ export function NewProjectPublishHostPicker(props: {
   readonly value: SourceControlProviderKind;
   readonly onValueChange: (kind: SourceControlProviderKind) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
     <span
@@ -105,7 +106,7 @@ export function NewProjectPublishHostPicker(props: {
           if (kind !== null) props.onValueChange(kind);
         }}
       >
-        <SelectTrigger size="xs" variant="ghost" aria-label="Host for the new repository">
+        <SelectTrigger size="xs" variant="ghost" aria-label={t("Host for the new repository")}>
           <SelectValue>
             {(kind: SourceControlProviderKind) => sourceControlClients.get(kind).label}
           </SelectValue>
@@ -144,9 +145,18 @@ export function NewProjectSummary(props: {
           </span>
           <span className="truncate text-muted-foreground/85 text-xs">
             {props.name.length > 0
-              ? `Creates ${props.pathPreview}`
-              : `Goes in ${props.projectsRoot}`}
-            {props.environmentLabel === null ? null : ` on ${props.environmentLabel}`}
+              ? props.environmentLabel === null
+                ? t("Creates {path}", { path: props.pathPreview })
+                : t("Creates {path} on {environment}", {
+                    path: props.pathPreview,
+                    environment: props.environmentLabel,
+                  })
+              : props.environmentLabel === null
+                ? t("Goes in {root}", { root: props.projectsRoot ?? "" })
+                : t("Goes in {root} on {environment}", {
+                    root: props.projectsRoot ?? "",
+                    environment: props.environmentLabel,
+                  })}
           </span>
         </span>
       </div>

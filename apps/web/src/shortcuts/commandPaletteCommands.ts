@@ -10,6 +10,7 @@ import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/Comman
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
+import { translateCurrent } from "../i18n";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -78,9 +79,14 @@ export function installCommandPaletteCommands(
           notifyThemeSaveFailure();
           return;
         }
+        const appearanceLabel = APPEARANCE_OPTIONS.find(
+          (option) => option.mode === nextMode,
+        )?.label;
         toastManager.add({
           id: "appearance-cycle",
-          title: `Appearance: ${APPEARANCE_OPTIONS.find((option) => option.mode === nextMode)?.label}`,
+          title: translateCurrent("Appearance: {mode}", {
+            mode: appearanceLabel === undefined ? nextMode : translateCurrent(appearanceLabel),
+          }),
           timeout: 1500,
         });
       },

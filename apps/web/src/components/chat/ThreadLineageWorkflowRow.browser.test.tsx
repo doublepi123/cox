@@ -69,15 +69,15 @@ it("separates cached execution duration from live member and phase timers", asyn
       />
     </ul>,
   );
-  await screen.getByRole("button", { name: "Expand Review and Verify", exact: true }).click();
+  await screen.getByRole("button", { name: "展开 Review and Verify", exact: true }).click();
   await expect
     .element(screen.getByText("已复用缓存 · 原耗时 33m 03s", { exact: true }))
     .toBeVisible();
   await expect.element(screen.getByText("已复用缓存 · 原耗时未知", { exact: true })).toBeVisible();
-  const verify = screen.getByLabelText("Open verify chat");
+  const verify = screen.getByLabelText("打开 verify 聊天");
   expect(verify.element().textContent).toContain("5s");
   const phase = screen.getByRole("button", {
-    name: "Collapse Review and Verify phase, running",
+    name: "收起 Review and Verify 阶段，运行中",
     exact: true,
   });
   expect(phase.element().textContent).toContain("5s");

@@ -1,7 +1,7 @@
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useFileMetadata } from "../../hooks/useFileMetadata";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import {
@@ -105,8 +105,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open file",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: translateCurrent("Unable to open file"),
+            description:
+              error instanceof Error ? error.message : translateCurrent("An error occurred."),
           }),
         );
       } catch (cause) {
@@ -117,8 +118,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open file",
-            description: cause instanceof Error ? cause.message : "An error occurred.",
+            title: translateCurrent("Unable to open file"),
+            description:
+              cause instanceof Error ? cause.message : translateCurrent("An error occurred."),
           }),
         );
       }
@@ -155,8 +157,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open file in browser",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: translateCurrent("Unable to open file in browser"),
+            description:
+              error instanceof Error ? error.message : translateCurrent("An error occurred."),
           }),
         );
       } catch (cause) {
@@ -167,8 +170,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open file in browser",
-            description: cause instanceof Error ? cause.message : "An error occurred.",
+            title: translateCurrent("Unable to open file in browser"),
+            description:
+              cause instanceof Error ? cause.message : translateCurrent("An error occurred."),
           }),
         );
       }
@@ -193,8 +197,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to reveal file",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: translateCurrent("Unable to reveal file"),
+            description:
+              error instanceof Error ? error.message : translateCurrent("An error occurred."),
           }),
         );
       } catch (cause) {
@@ -205,15 +210,16 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to reveal file",
-            description: cause instanceof Error ? cause.message : "An error occurred.",
+            title: translateCurrent("Unable to reveal file"),
+            description:
+              cause instanceof Error ? cause.message : translateCurrent("An error occurred."),
           }),
         );
       }
     })();
   };
 
-  const handleCopy = (resolveValue: () => Promise<string>, title: string) => {
+  const handleCopy = (resolveValue: () => Promise<string>, titleKey: string) => {
     const value = resolveValue().then((text) => formatFilePathForClipboard(text, targetPath));
     // Start the write before workspace lookup finishes so Safari retains the user gesture.
     const write = !navigator.clipboard?.writeText
@@ -229,20 +235,24 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       ([, text]) => {
         toastManager.add({
           type: "success",
-          title: `${title} copied`,
+          title: translateCurrent("{title} copied", {
+            title: translateCurrent(titleKey),
+          }),
           description: text,
         });
       },
       (error) => {
+        const title = translateCurrent(titleKey).toLowerCase();
         reportMarkdownActionFailure(
-          { operation: "copy-file-path", target: targetPath, copyTarget: title },
+          { operation: "copy-file-path", target: targetPath, copyTarget: titleKey },
           error,
         );
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: `Failed to copy ${title.toLowerCase()}`,
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: translateCurrent("Failed to copy {title}", { title }),
+            description:
+              error instanceof Error ? error.message : translateCurrent("An error occurred."),
           }),
         );
       },
@@ -258,17 +268,32 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
       const clicked = await api.contextMenu.show(
         [
-          ...(openInDiff ? ([{ id: "open-in-diff", label: t("Open diff") }] as const) : []),
-          ...(onOpenMedia ? ([{ id: "preview-media", label: "Preview media" }] as const) : []),
+          ...(openInDiff
+            ? ([{ id: "open-in-diff", label: translateCurrent("Open diff") }] as const)
+            : []),
+          ...(onOpenMedia
+            ? ([{ id: "preview-media", label: translateCurrent("Preview media") }] as const)
+            : []),
           ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
           ...(onOpenInBrowser
-            ? ([{ id: "open-in-browser", label: "Open in integrated browser" }] as const)
+            ? ([
+                {
+                  id: "open-in-browser",
+                  label: translateCurrent("Open in integrated browser"),
+                },
+              ] as const)
             : []),
           ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
           ...(onDownload && !isDirectory
-            ? ([{ id: "download", label: t("Download") }] as const)
+            ? ([{ id: "download", label: translateCurrent("Download") }] as const)
             : []),
-          ...copyItems.map(({ id, label }) => ({ id, label })),
+          ...copyItems.map(({ id }) => ({
+            id,
+            label:
+              id === "copy-relative"
+                ? translateCurrent("Copy relative path")
+                : translateCurrent("Copy full path"),
+          })),
         ] as const,
         position,
       );
@@ -392,7 +417,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       kind={chipKind}
       dir="ltr"
       render={<button type="button" />}
-      aria-label={`File options for ${label}`}
+      aria-label={t("File options for {label}", { label })}
       aria-haspopup="menu"
       className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
       data-markdown-copy={copyMarkdown}

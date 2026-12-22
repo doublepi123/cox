@@ -19,14 +19,15 @@ export function ComposerContextPermissions(props: {
     useAtomValue(primaryServerKeybindingsAtom),
     "composer.mode",
   );
-  const { icon: Icon, label } = runtimeModeConfig[props.runtimeMode];
+  const { icon: Icon, label: modeLabel } = runtimeModeConfig[props.runtimeMode];
+  const label = t(modeLabel);
   return (
     <SharedTooltipTrigger
       render={
         <ComposerControl
           size="xs"
           className="ms-auto min-w-0 shrink-0"
-          aria-label={`Permissions: ${label}`}
+          aria-label={t("Permissions: {mode}", { mode: label })}
           aria-haspopup="menu"
           data-composer-context-control
           onClick={props.onOpen}

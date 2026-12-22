@@ -1,4 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type {
   EnvironmentId,
@@ -20,7 +21,6 @@ import {
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
-  pullRequestReactionTooltip,
   pullRequestReactionsSignature,
   retainPendingPullRequestReactions,
 } from "@t3tools/client-runtime/pull-request-reactions";
@@ -30,6 +30,34 @@ const PILL_CLASS =
 
 const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
   new Map();
+
+function reactionTooltipLabel(
+  reaction: PullRequestReaction,
+  language: string,
+  t: (key: string, values?: Readonly<Record<string, string | number>>) => string,
+): string {
+  const viewerHasRoom = reaction.actors.length < reaction.count;
+  const names =
+    reaction.viewerHasReacted && viewerHasRoom
+      ? [t("You"), ...reaction.actors]
+      : [...reaction.actors];
+  const shown = names.slice(0, Math.min(3, reaction.count));
+  const others = Math.max(0, reaction.count - shown.length);
+  const parts = [
+    ...shown,
+    ...(others > 0
+      ? [
+          shown.length > 0
+            ? t(others === 1 ? "{count} other" : "{count} others", { count: others })
+            : t(others === 1 ? "{count} person" : "{count} people", { count: others }),
+        ]
+      : []),
+  ];
+  return t("{names} reacted with {reaction} emoji", {
+    names: new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(parts),
+    reaction: t(pullRequestReactionName(reaction.content)),
+  });
+}
 
 export function PullRequestReactionBar({
   reactions,
@@ -49,6 +77,7 @@ export function PullRequestReactionBar({
   readonly onRefresh: () => void;
   readonly className?: string | undefined;
 }) {
+  const { t, language } = useTranslation();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState<{
     readonly signature: string;
@@ -87,7 +116,10 @@ export function PullRequestReactionBar({
       return { signature: current.signature, values: next };
     });
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: "The reaction could not be saved" });
+      toastManager.add({
+        type: "error",
+        title: translateCurrent("The reaction could not be saved"),
+      });
       return;
     }
     onRefresh();
@@ -104,7 +136,10 @@ export function PullRequestReactionBar({
             <button
               type="button"
               aria-pressed={reaction.viewerHasReacted}
-              aria-label={`${pullRequestReactionName(reaction.content)}, ${reaction.count}`}
+              aria-label={t("{name}, {count}", {
+                name: t(pullRequestReactionName(reaction.content)),
+                count: reaction.count,
+              })}
               disabled={!canReact}
               className={cn(
                 PILL_CLASS,
@@ -117,7 +152,7 @@ export function PullRequestReactionBar({
             />
           }
           side="top"
-          label={pullRequestReactionTooltip(reaction)}
+          label={reactionTooltipLabel(reaction, language, t)}
         >
           <span aria-hidden>{pullRequestReactionEmoji(reaction.content)}</span>
           <span className="tabular-nums">{reaction.count}</span>
@@ -130,7 +165,7 @@ export function PullRequestReactionBar({
             render={
               <button
                 type="button"
-                aria-label="Add a reaction"
+                aria-label={t("Add a reaction")}
                 className={cn(
                   PILL_CLASS,
                   "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
@@ -150,7 +185,7 @@ export function PullRequestReactionBar({
                     key={content}
                     type="button"
                     aria-pressed={reacted}
-                    aria-label={pullRequestReactionName(content)}
+                    aria-label={t(pullRequestReactionName(content))}
                     className={cn(
                       "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       reacted &&

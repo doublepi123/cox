@@ -3,6 +3,7 @@ import {
   saveComposerDraftEditorState,
 } from "./chat/composerDraftHistory";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useTranslation } from "../i18n";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import {
@@ -311,6 +312,7 @@ const ComposerMentionExtension = Node.create({
 
 function ComposerMentionNodeView({ node }: NodeViewProps) {
   const actions = use(ComposerContextActionsContext);
+  const { t } = useTranslation();
   const path = (node.attrs.path as string) ?? "";
   const chip = (
     <ContextChip
@@ -318,7 +320,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
       dir="ltr"
       render={<button type="button" />}
       onClick={() => actions.openMention(path)}
-      aria-label={`Preview ${path}`}
+      aria-label={t("Preview {path}", { path })}
       contentEditable={false}
       spellCheck={false}
       data-composer-mention-chip="true"

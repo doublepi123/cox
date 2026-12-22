@@ -1,5 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
+import { translateCurrent } from "../../i18n";
+
 import type {
   SidebarProjectGroupMember,
   SidebarProjectSnapshot,
@@ -68,8 +70,8 @@ export function resolveSettingsScope(
   ): ResolvedSettingsScope => ({
     kind: "unavailable",
     reason,
-    label: "Unavailable selection",
-    message,
+    label: translateCurrent("Unavailable selection"),
+    message: translateCurrent(message),
     members: [],
     environmentIds: [],
   });
@@ -129,7 +131,7 @@ export function resolveSettingsScope(
       kind: "project",
       group,
       environmentId: environment?.environmentId ?? null,
-      label: `${group.displayName} / ${environment?.label ?? "All checkouts"}`,
+      label: `${group.displayName} / ${environment?.label ?? translateCurrent("All checkouts")}`,
       members,
       environmentIds: [...new Set(members.map((member) => member.environmentId))],
     };
@@ -145,7 +147,7 @@ export function resolveSettingsScope(
   }
   return {
     kind: "all",
-    label: "All environments",
+    label: translateCurrent("All environments"),
     members: [],
     environmentIds: environments.map((candidate) => candidate.environmentId),
   };

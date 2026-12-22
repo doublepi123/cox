@@ -134,9 +134,9 @@ export function V2LifecycleRow(props: {
     const relatedThreadId = item.source.type === "run" ? item.source.threadId : item.targetThreadId;
     return (
       <TimelineSystemDivider
-        label={item.source.type === "run" ? "Forked from conversation" : "Conversation fork"}
+        label={item.source.type === "run" ? t("Forked from conversation") : t("Conversation fork")}
         icon={GitForkIcon}
-        actionLabel={item.source.type === "run" ? "Open source conversation" : "Open fork"}
+        actionLabel={item.source.type === "run" ? t("Open source conversation") : t("Open fork")}
         onAction={() => props.onOpenThread(relatedThreadId)}
       />
     );
@@ -155,12 +155,12 @@ export function V2LifecycleRow(props: {
             className="min-w-0 flex-1 truncate text-sm font-medium"
             dir={item.title ? textDirection(item.title) : undefined}
           >
-            {item.title ?? "Created thread"}
+            {item.title ?? t("Created thread")}
           </span>
           <Button
             size="xs"
             variant="outline"
-            aria-label={`Open ${item.title ?? "created thread"}`}
+            aria-label={t("Open {title}", { title: item.title ?? t("created thread") })}
             onClick={() => props.onOpenThread(item.targetThreadId)}
           >
             {t("Open chat")}
@@ -180,7 +180,7 @@ export function V2LifecycleRow(props: {
         }
         trailing={
           <InlineButton
-            aria-label={`Open ${item.title ?? "created thread"}`}
+            aria-label={t("Open {title}", { title: item.title ?? t("created thread") })}
             onClick={() => props.onOpenThread(item.targetThreadId)}
           >
             {t("Open chat")}
@@ -200,7 +200,7 @@ export function V2LifecycleRow(props: {
         origin={item.origin}
         status={item.status}
         driver={item.driver}
-        title={formatSubagentDisplayTitle(item.title ?? "Subagent", item.prompt)}
+        title={formatSubagentDisplayTitle(item.title ?? t("Subagent"), item.prompt)}
         result={item.result}
         progress={item.progress}
         startedAt={item.startedAt}
@@ -368,6 +368,7 @@ export function SubagentNotificationLink(props: {
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly fallback: ReactNode;
 }) {
+  const { t } = useTranslation();
   // Follow-up tasks share a child conversation; this notice reports a particular task result.
   const agent = useAtomValue(
     environmentThreadDetails.threadAtom(props.parentRef),
@@ -390,7 +391,7 @@ export function SubagentNotificationLink(props: {
       origin={agent.origin}
       status={agent.status}
       driver={agent.driver}
-      title={formatSubagentDisplayTitle(agent.title ?? "Subagent", agent.prompt)}
+      title={formatSubagentDisplayTitle(agent.title ?? t("Subagent"), agent.prompt)}
       result={agent.result}
       progress={agent.progress}
       startedAt={agent.startedAt}
@@ -402,7 +403,7 @@ export function SubagentNotificationLink(props: {
         : {
             event: {
               status: NOTIFICATION_OUTCOME_STATUS[props.outcome],
-              label: NOTIFICATION_OUTCOME_LABEL[props.outcome],
+              label: t(NOTIFICATION_OUTCOME_LABEL[props.outcome]),
               timestamp: formatShortTimestamp(props.createdAt, props.timestampFormat),
             },
           })}
@@ -486,7 +487,7 @@ function SubagentTimelineLink(props: {
   const request = !props.event && threadId ? ctx?.subagentRequests?.get(threadId) : undefined;
   const attention =
     request === "approval" ? t("Needs approval") : request ? t("Needs input") : null;
-  const statusLabel = props.event?.label ?? attention ?? subagentStatusVisual(liveStatus).label;
+  const statusLabel = props.event?.label ?? attention ?? t(subagentStatusVisual(liveStatus).label);
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
@@ -670,7 +671,7 @@ function SubagentTimelineLink(props: {
           ) : open === null ? (
             <WorkLogRow {...row} tabIndex={0} />
           ) : (
-            <WorkLogButton {...row} aria-label={`Open ${title}`} onClick={open} />
+            <WorkLogButton {...row} aria-label={t("Open {title}", { title })} onClick={open} />
           )
         }
       />
@@ -751,7 +752,8 @@ function EnvironmentHandoffRow({
 }
 
 export function FreshSessionRow() {
-  return <TimelineSystemDivider label="New session" icon={EraserIcon} />;
+  const { t } = useTranslation();
+  return <TimelineSystemDivider label={t("New session")} icon={EraserIcon} />;
 }
 
 const noSwitchProviders = Atom.make(EMPTY_SERVER_PROVIDERS);
@@ -787,13 +789,14 @@ export function HandoffRow(props: {
   readonly pending?: boolean;
   readonly failed?: boolean;
 }) {
+  const { t } = useTranslation();
   const { from: fromEndpoints, to } = props.endpoints;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const derived = deriveProviderInstanceEntries(props.providers);
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
   return (
     <TimelineSystemDivider
-      label={props.pending ? "Context handoff pending" : "Context handoff"}
+      label={props.pending ? t("Context handoff pending") : t("Context handoff")}
       icon={ArrowRightLeftIcon}
       centerDetail
       tone={props.failed ? "danger" : "neutral"}

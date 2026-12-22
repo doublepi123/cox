@@ -88,7 +88,7 @@ function FileQuoteCard(props: {
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={props.title + ". " + t("Show details")}
+        aria-label={t("{title}. Show details", { title: props.title })}
         data-markdown-copy={props.copyMarkdown}
         onPointerEnter={preloadUserMessageReviewCommentCard}
         onFocus={preloadUserMessageReviewCommentCard}
@@ -135,13 +135,14 @@ function UserMessageMentionChip(props: {
   copyMarkdown: string;
 }) {
   const ctx = use(TimelineRowCtx);
+  const { t } = useTranslation();
   return (
     <SharedTooltipTrigger
       render={
         <ContextChip
           kind={documentChipKindForFileName(props.record.path) ?? "mention"}
           render={<button type="button" />}
-          aria-label={`Preview ${props.record.path}`}
+          aria-label={t("Preview {name}", { name: props.record.path })}
           data-markdown-copy={props.copyMarkdown}
           onClick={() => {
             if (ctx.threadRef)
@@ -215,14 +216,15 @@ function UserMessagePreviewAnnotationDetails(props: {
   const { t: translateUi } = useTranslation();
   const ctx = use(TimelineRowCtx);
   const visibleElements = props.record.elements ?? [];
-  const pageLabel = props.record.pageTitle?.trim() || props.record.pageUrl || "Preview annotation";
+  const pageLabel =
+    props.record.pageTitle?.trim() || props.record.pageUrl || translateUi("Preview annotation");
   return (
     <div className="max-w-full overflow-hidden rounded-lg border border-border/70 bg-background/70">
       {props.image?.previewUrl ? (
         <button
           type="button"
           className="block max-h-64 w-full cursor-zoom-in overflow-hidden border-b border-border/70 bg-muted"
-          aria-label={`Preview ${props.image.name}`}
+          aria-label={translateUi("Preview {name}", { name: props.image.name })}
           onClick={() => {
             if (!props.image) return;
             const preview = buildExpandedImagePreview([props.image], props.image.id);
@@ -231,7 +233,7 @@ function UserMessagePreviewAnnotationDetails(props: {
         >
           <img
             src={props.image.previewUrl}
-            alt="Annotated preview crop"
+            alt={translateUi("Annotated preview crop")}
             className="max-h-64 w-full object-contain"
           />
         </button>
@@ -360,7 +362,7 @@ function UnavailableUserMessageContextChip(props: UserMessageContextRenderContex
     <UnresolvedChip
       label={props.reference.label}
       copyMarkdown={props.copyMarkdown}
-      tooltip="This context is no longer available."
+      tooltip={props.translate("This context is no longer available.")}
     />
   );
 }
@@ -471,7 +473,11 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             isVideo={isVideo}
             theme={context.resolvedTheme}
             disabled={disabled}
-            accessibleLabel={`${isVideo ? "Video" : "File"} attachment, ${label}, ${size}`}
+            accessibleLabel={
+              isVideo
+                ? context.translate("Video attachment, {label}, {size}", { label, size })
+                : context.translate("File attachment, {label}, {size}", { label, size })
+            }
             copyMarkdown={context.copyMarkdown}
             onOpen={() =>
               isVideo ? context.onExpandVideo(attachment) : context.onOpenFile(attachment)
@@ -506,7 +512,9 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         record.kind === "element" ? (
           <UserMessageContextPopover
             copyMarkdown={context.copyMarkdown}
-            accessibleLabel={`Browser element, ${record.label}`}
+            accessibleLabel={context.translate("Browser element, {label}", {
+              label: record.label,
+            })}
             kind="element"
             icon={<MousePointerClickIcon />}
             label={record.label}
@@ -578,7 +586,15 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         return (
           <UserMessageContextPopover
             copyMarkdown={context.copyMarkdown}
-            accessibleLabel={`${kindLabel}, ${label}${record.pullRequest ? `, ${record.pullRequest.title}` : ""}`}
+            accessibleLabel={
+              record.pullRequest
+                ? context.translate("{kind}, {label}, {title}", {
+                    kind: kindLabel,
+                    label,
+                    title: record.pullRequest.title,
+                  })
+                : context.translate("{kind}, {label}", { kind: kindLabel, label })
+            }
             kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
             label={label}
@@ -596,7 +612,9 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         record.kind === "preview-annotation" ? (
           <UserMessageContextPopover
             copyMarkdown={context.copyMarkdown}
-            accessibleLabel={`Preview annotation, ${record.label}`}
+            accessibleLabel={context.translate("Preview annotation, {label}", {
+              label: record.label,
+            })}
             kind="preview-annotation"
             icon={<MousePointerClickIcon />}
             label={record.label}

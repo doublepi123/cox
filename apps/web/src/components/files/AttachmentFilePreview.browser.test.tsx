@@ -1147,7 +1147,7 @@ it("formats archive and SQLite counts and dates in the app language, not the bro
         <BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />,
       );
       await vi.waitFor(() => {
-        expect(screen.container.textContent).toContain("1,000 entries");
+        expect(screen.container.textContent).toContain("1,000 个条目");
         expect(
           [...screen.container.querySelectorAll("tbody td")].map((cell) =>
             cell.textContent?.trim(),
@@ -1160,9 +1160,9 @@ it("formats archive and SQLite counts and dates in the app language, not the bro
         <BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />,
       );
       await vi.waitFor(() => {
-        expect(screen.container.textContent).toContain("items (1,050 rows)");
-        expect(screen.container.textContent).toContain("1–50 of 1,050");
-        expect(screen.container.textContent).toContain("1,050 rows · 1 column");
+        expect(screen.container.textContent).toContain("items (1,050 行)");
+        expect(screen.container.textContent).toContain("第 1–50 行，共 1,050 行");
+        expect(screen.container.textContent).toContain("1,050 行 · 1 列");
       }, 10_000);
     }
   } finally {
@@ -1823,7 +1823,7 @@ describe("large text preview recovery", () => {
         <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />,
       );
       const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-      await vi.waitFor(() => expect(status()).toMatch(/^1,234 lines/), 10_000);
+      await vi.waitFor(() => expect(status()).toMatch(/^1,234 行/), 10_000);
       expect(numberFormat).toHaveBeenCalledWith("zh");
     } finally {
       numberFormat.mockRestore();
@@ -5161,9 +5161,13 @@ it("groups a truncated attachment byte count with the app locale", async () => {
       file={file}
     />,
   );
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("2,345,678 byte file"), {
-    timeout: 10_000,
-  });
+  await vi.waitFor(
+    () =>
+      expect(screen.container.textContent).toContain(
+        "预览仅限前 1 MB（该文件为 2,345,678 字节）。请保存文件以查看完整内容。",
+      ),
+    { timeout: 10_000 },
+  );
   expect(format).toHaveBeenCalledWith("zh");
 });
 

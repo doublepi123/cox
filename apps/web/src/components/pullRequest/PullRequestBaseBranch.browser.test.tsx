@@ -16,6 +16,6 @@ it("formats the commits-behind count using the selected app locale", async () =>
       onUpdate={() => {}}
     />,
   );
-  await expect.element(screen.getByRole("button", { name: /1,234 commits/ })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /1,234 个提交/ })).toBeVisible();
   expect(format).toHaveBeenCalledWith("zh");
 });

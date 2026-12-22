@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useTranslation, translateCurrent } from "../../i18n";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { memo, useState, useId, type ComponentProps } from "react";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -84,8 +84,11 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not copy plan",
-          description: error instanceof Error ? error.message : "An error occurred while copying.",
+          title: translateCurrent("Could not copy plan"),
+          description:
+            error instanceof Error
+              ? error.message
+              : translateCurrent("An error occurred while copying."),
         }),
       );
     },
@@ -127,8 +130,8 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Workspace path is unavailable",
-          description: "This thread does not have a workspace path to save into.",
+          title: translateCurrent("Workspace path is unavailable"),
+          description: translateCurrent("This thread does not have a workspace path to save into."),
         }),
       );
       return;
@@ -144,7 +147,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     if (!relativePath) {
       toastManager.add({
         type: "warning",
-        title: "Enter a workspace path",
+        title: translateCurrent("Enter a workspace path"),
       });
       return;
     }
@@ -165,7 +168,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         setIsSaveDialogOpen(false);
         toastManager.add({
           type: "success",
-          title: "Plan saved to workspace",
+          title: translateCurrent("Plan saved to workspace"),
           description: result.value.relativePath,
         });
         return;
@@ -175,8 +178,11 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not save plan",
-            description: error instanceof Error ? error.message : "An error occurred while saving.",
+            title: translateCurrent("Could not save plan"),
+            description:
+              error instanceof Error
+                ? error.message
+                : translateCurrent("An error occurred while saving."),
           }),
         );
       }
@@ -205,7 +211,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem onClick={handleCopyPlan}>
-              {isCopied ? "Copied!" : "Copy to clipboard"}
+              {isCopied ? t("Copied!") : t("Copy to clipboard")}
             </MenuItem>
             <MenuItem onClick={handleDownload}>{t("Download as markdown")}</MenuItem>
             {citationSource ? (
@@ -258,7 +264,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               data-scroll-anchor-ignore
               onClick={() => setExpanded((value) => !value)}
             >
-              {expanded ? "Collapse plan" : "Expand plan"}
+              {expanded ? t("Collapse plan") : t("Expand plan")}
             </Button>
           </div>
         ) : null}
@@ -308,6 +314,11 @@ function SavePlanToWorkspaceForm({
   const { t } = useTranslation();
   const [savePath, setSavePath] = useState(initialPath);
   const savePathInputId = useId();
+  const rootLabel = workspaceRoot ?? t("the workspace");
+  const relativePathHint = t("Enter a path relative to {workspaceRoot}.", {
+    workspaceRoot: "\u0000",
+  });
+  const [hintBefore = "", hintAfter = ""] = relativePathHint.split("\u0000");
   return (
     <form
       className="flex min-h-0 flex-col"
@@ -319,7 +330,9 @@ function SavePlanToWorkspaceForm({
       <DialogHeader>
         <DialogTitle>{t("Save plan to workspace")}</DialogTitle>
         <DialogDescription>
-          Enter a path relative to <code>{workspaceRoot ?? "the workspace"}</code>.
+          {hintBefore}
+          <code>{rootLabel}</code>
+          {hintAfter}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
@@ -340,7 +353,7 @@ function SavePlanToWorkspaceForm({
           {t("Cancel")}
         </Button>
         <Button type="submit" size="sm" disabled={!canWriteFiles || saving}>
-          {saving ? "Saving..." : t("Save")}
+          {saving ? t("Saving...") : t("Save")}
         </Button>
       </DialogFooter>
     </form>

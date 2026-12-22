@@ -3,6 +3,7 @@ import type { ProviderDriverKind, ProviderOptionDescriptor } from "@t3tools/cont
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { ZapIcon } from "lucide-react";
 import { UltrafastIcon } from "../Icons";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { cn } from "~/lib/utils";
 import { ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
 
@@ -12,7 +13,8 @@ export function getTraitsSpeedDisplay(
 ): { label: string; speedIcon: "fast" | "ultrafast" | null } | null {
   if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
     return {
-      label: descriptor.currentValue === true ? "Fast" : "Normal",
+      label:
+        descriptor.currentValue === true ? translateCurrent("Fast") : translateCurrent("Normal"),
       speedIcon: descriptor.currentValue === true ? "fast" : null,
     };
   }
@@ -23,7 +25,7 @@ export function getTraitsSpeedDisplay(
   const choice = descriptor.options.find(({ id }) => id === currentValue);
   const speed = serviceTierSpeed(choice);
   if (speed || (currentValue === "default" && descriptor.options.some(serviceTierSpeed))) {
-    return { label: choice?.label ?? "Normal", speedIcon: speed };
+    return { label: translateCurrent(choice?.label ?? "Normal"), speedIcon: speed };
   }
   return null;
 }
@@ -37,6 +39,7 @@ export function TraitsSpeedIcon({
   speedIcon: "fast" | "ultrafast";
   size?: ComposerControlSize;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       <ComposerControlIcon
@@ -52,7 +55,7 @@ export function TraitsSpeedIcon({
         )}
       />
       <span className="sr-only">
-        {speedIcon === "ultrafast" ? "Ultrafast mode on" : "Fast mode on"}
+        {speedIcon === "ultrafast" ? t("Ultrafast mode on") : t("Fast mode on")}
       </span>
     </>
   );

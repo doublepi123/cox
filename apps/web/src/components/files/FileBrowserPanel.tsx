@@ -73,6 +73,7 @@ function treePath(entry: ProjectEntry): string {
 }
 
 function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
+  const { t } = useTranslation();
   return (
     <SharedTooltipTrigger
       render={
@@ -80,11 +81,11 @@ function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label="Refresh workspace files"
+          aria-label={t("Refresh workspace files")}
           onClick={props.onRefresh}
         />
       }
-      label={props.isPending ? "Refreshing…" : "Refresh files"}
+      label={props.isPending ? t("Refreshing…") : t("Refresh files")}
     >
       <RefreshIcon refreshing={props.isPending} />
     </SharedTooltipTrigger>
@@ -98,6 +99,7 @@ function FileSearchField(props: {
   onValueChange: (value: string) => void;
   value: string;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="min-w-0 h-7 flex-1">
       <InputGroup variant="ghost">
@@ -108,7 +110,7 @@ function FileSearchField(props: {
           size="sm"
           value={props.value}
           aria-label={props.ariaLabel}
-          placeholder="Search files"
+          placeholder={t("Search files")}
           data-workspace-focus-default
           spellCheck={false}
           onChange={(event) => props.onValueChange(event.target.value)}
@@ -249,8 +251,8 @@ export default function FileBrowserPanel({
               ? [{ id: "download", label: t("Download") }]
               : []),
             { id: "copy-path", label: t("Copy path") },
-            { id: "copy-mention", label: "Copy mention" },
-            { id: "add-to-chat", label: "Add to chat" },
+            { id: "copy-mention", label: t("Copy mention") },
+            { id: "add-to-chat", label: t("Add to chat") },
           ],
           position,
           pointerIsFresh ? pointer.source : undefined,
@@ -282,15 +284,15 @@ export default function FileBrowserPanel({
             if (!copyingPath) {
               toastManager.add({
                 type: "success",
-                title: "Mention copied",
+                title: t("Mention copied"),
                 description: relativePath,
               });
             }
           } catch (error) {
             toastManager.add({
               type: "error",
-              title: copyingPath ? t("Failed to copy path") : "Failed to copy mention",
-              description: error instanceof Error ? error.message : "An error occurred.",
+              title: copyingPath ? t("Failed to copy path") : t("Failed to copy mention"),
+              description: error instanceof Error ? error.message : t("An error occurred."),
             });
           }
           return;
@@ -300,8 +302,8 @@ export default function FileBrowserPanel({
           if (!composer) {
             toastManager.add({
               type: "error",
-              title: "Unable to add to chat",
-              description: "Open a chat for this project and try again.",
+              title: t("Unable to add to chat"),
+              description: t("Open a chat for this project and try again."),
             });
             return;
           }
@@ -309,8 +311,8 @@ export default function FileBrowserPanel({
           if (!inserted) {
             toastManager.add({
               type: "error",
-              title: "Unable to add to chat",
-              description: "The chat isn't ready to accept input right now.",
+              title: t("Unable to add to chat"),
+              description: t("The chat isn't ready to accept input right now."),
             });
           }
         }
@@ -620,6 +622,8 @@ export default function FileBrowserPanel({
     });
   }, [entryKinds, model, selectedPath, selectedPathRevealId]);
 
+  const treeError = error || pathSearch.error;
+  const toggleAllLabel = collapsesAll ? t("Collapse all folders") : t("Expand all folders");
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-background"
@@ -660,7 +664,7 @@ export default function FileBrowserPanel({
         <RefreshFilesButton isPending={isPending} onRefresh={handleRefresh} />
         <FileSearchField
           name="project-files-search"
-          ariaLabel={`Search ${projectName} files`}
+          ariaLabel={t("Search {projectName} files", { projectName })}
           value={query}
           onValueChange={handleSearchValueChange}
           onClose={closeSearch}
@@ -672,21 +676,11 @@ export default function FileBrowserPanel({
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                aria-label={
-                  expandAll || allDirectoriesExpanded
-                    ? "Collapse all folders"
-                    : "Expand all folders"
-                }
+                aria-label={toggleAllLabel}
                 onClick={toggleAllDirectories}
               />
             }
-            label={
-              <>
-                {expandAll || allDirectoriesExpanded
-                  ? "Collapse all folders"
-                  : "Expand all folders"}
-              </>
-            }
+            label={<>{toggleAllLabel}</>}
           >
             <MorphIcon
               className="size-3.5"
@@ -695,18 +689,18 @@ export default function FileBrowserPanel({
           </SharedTooltipTrigger>
         ) : null}
       </div>
-      {error || pathSearch.error ? (
+      {treeError ? (
         <button
           type="button"
           onClick={handleRefresh}
           className="p-4 text-left text-xs leading-relaxed text-destructive"
         >
-          {error ?? pathSearch.error} Click to retry.
+          {t("{error} Click to retry.", { error: treeError })}
         </button>
       ) : null}
       {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">
-          More matches available. Refine your search.
+          {t("More matches available. Refine your search.")}
         </div>
       ) : null}
       {(!ready || pathSearch.isPending) && (
@@ -718,19 +712,19 @@ export default function FileBrowserPanel({
               : "px-3 py-1 text-xs text-muted-foreground"
           }
         >
-          Loading files…
+          {t("Loading files…")}
         </div>
       )}
       {hasNoSearchMatches ? (
         ready && !isPending && !pathSearch.isPending && !error && !pathSearch.error ? (
           <div role="status" className="px-3 py-4 text-xs text-muted-foreground">
-            No matching files.
+            {t("No matching files.")}
           </div>
         ) : null
       ) : (
         <FileTree
           model={model}
-          aria-label={`${projectName} files`}
+          aria-label={t("{projectName} files", { projectName })}
           className="min-h-0 flex-1 overflow-hidden"
           onClickCapture={(event) => {
             if (

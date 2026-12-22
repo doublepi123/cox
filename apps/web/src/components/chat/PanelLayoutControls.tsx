@@ -52,7 +52,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelAvailable,
   rightPanelOpen,
   rightPanelShortcutLabel,
-  rightPanelUnavailableLabel = "Right panel is unavailable",
+  rightPanelUnavailableLabel,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
@@ -117,7 +117,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     <Toggle
       pressed={threadPanelOpen}
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
-      aria-label="Toggle thread details panel"
+      aria-label={t("Toggle thread details panel")}
       variant="ghost"
       size="sm"
     >
@@ -129,10 +129,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       render={<span className="flex shrink-0" />}
       side="bottom"
       label={
-        <>
-          Toggle thread details
-          {threadPanelShortcutLabel ? ` (${threadPanelShortcutLabel})` : ""}
-        </>
+        threadPanelShortcutLabel
+          ? t("Toggle thread details ({shortcut})", { shortcut: threadPanelShortcutLabel })
+          : t("Toggle thread details")
       }
     >
       {threadPanelPresentation === "popover" ? (
@@ -154,11 +153,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           render={<span className="flex shrink-0" />}
           side="bottom"
           label={
-            <>
-              {terminalAvailable
-                ? `Toggle terminal drawer${terminalShortcutLabel ? ` (${terminalShortcutLabel})` : ""}`
-                : "Terminal drawer is unavailable"}
-            </>
+            terminalAvailable
+              ? terminalShortcutLabel
+                ? t("Toggle terminal drawer ({shortcut})", { shortcut: terminalShortcutLabel })
+                : t("Toggle terminal drawer")
+              : t("Terminal drawer is unavailable")
           }
         >
           <Toggle
@@ -166,7 +165,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
             onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
             onPressedChange={onToggleTerminal}
-            aria-label="Toggle terminal drawer"
+            aria-label={t("Toggle terminal drawer")}
             variant="ghost"
             size="sm"
             disabled={!terminalAvailable}
@@ -180,11 +179,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           render={<span className="flex shrink-0" />}
           side="bottom"
           label={
-            <>
-              {rightPanelAvailable
-                ? `Toggle right panel${rightPanelShortcutLabel ? ` (${rightPanelShortcutLabel})` : ""}`
-                : rightPanelUnavailableLabel}
-            </>
+            rightPanelAvailable
+              ? rightPanelShortcutLabel
+                ? t("Toggle right panel ({shortcut})", { shortcut: rightPanelShortcutLabel })
+                : t("Toggle right panel")
+              : (rightPanelUnavailableLabel ?? t("Right panel is unavailable"))
           }
         >
           <Toggle
@@ -201,7 +200,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               onToggleRightPanel();
               if (focusContent) requestWorkspaceContentFocus();
             }}
-            aria-label="Toggle right panel"
+            aria-label={t("Toggle right panel")}
             data-right-panel-toggle
             variant="ghost"
             size="sm"

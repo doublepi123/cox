@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { MenuGroupLabel } from "../ui/menu";
 
@@ -10,16 +11,17 @@ export function PullRequestStackHeader({
   notice?: string | null | undefined;
   stale?: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <MenuGroupLabel>
       <div className="flex items-center justify-between gap-2">
-        <span>Stack #{number}</span>
+        <span>{t("Stack #{number}", { number })}</span>
         {notice ? (
           <SharedTooltipTrigger
             render={<span role="status" className="text-xs font-normal" />}
             label={notice}
           >
-            {stale ? "May be stale" : "Refreshing…"}
+            {stale ? t("May be stale") : t("Refreshing…")}
           </SharedTooltipTrigger>
         ) : null}
       </div>

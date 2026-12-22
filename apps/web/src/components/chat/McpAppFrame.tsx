@@ -38,13 +38,16 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { readThreadShell } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { observeResize } from "~/lib/observeResize";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
   const error = squashAtomCommandFailure(result);
   return new McpAppHostRefusal(
-    error instanceof Error && error.message.trim() !== "" ? error.message : "Request failed.",
+    error instanceof Error && error.message.trim() !== ""
+      ? error.message
+      : translateCurrent("Request failed."),
   );
 };
 const fullscreenSupported =
@@ -85,6 +88,7 @@ export function McpAppFrame(props: {
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
   const { app } = props;
+  const { t } = useTranslation();
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -249,7 +253,7 @@ export function McpAppFrame(props: {
       flushSync(() => setDisplayMode("inline"));
       const approved = await requestConfirmDialog(message);
       if (approved === undefined) {
-        throw new McpAppHostRefusal("T3 could not ask for approval here.");
+        throw new McpAppHostRefusal(translateCurrent("T3 could not ask for approval here."));
       }
       return approved;
     };
@@ -259,7 +263,7 @@ export function McpAppFrame(props: {
     };
     const requireCurrentDocument = () => {
       if (hostRef.current !== host) {
-        throw new McpAppHostRefusal("The app document was closed.");
+        throw new McpAppHostRefusal(translateCurrent("The app document was closed."));
       }
     };
     const documentLink = attachMcpAppDocumentLink(
@@ -284,12 +288,20 @@ export function McpAppFrame(props: {
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
         if (info._tag !== "Success") throw commandFailure(info);
-        if (!info.value.callable) throw new McpAppHostRefusal("This app cannot call that tool.");
+        if (!info.value.callable) {
+          throw new McpAppHostRefusal(translateCurrent("This app cannot call that tool."));
+        }
         if (!info.value.readOnly) {
           const approved = await ask(
-            `Allow ${app.server} to run ${info.value.title ?? name}?\n${JSON.stringify(args, null, 2)}`,
+            translateCurrent("Allow {server} to run {tool}?\n{arguments}", {
+              server: app.server,
+              tool: info.value.title ?? name,
+              arguments: JSON.stringify(args, null, 2),
+            }),
           );
-          if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
+          if (approved !== true) {
+            throw new McpAppHostRefusal(translateCurrent("Declined by the user."));
+          }
         }
         requireCurrentDocument();
         const result = await readLive().callTool({
@@ -310,7 +322,7 @@ export function McpAppFrame(props: {
       },
       openLink: async (url) => {
         if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
-          throw new McpAppHostRefusal("Links open only from a click in the app.");
+          throw new McpAppHostRefusal(translateCurrent("Links open only from a click in the app."));
         }
         const { environmentId } = readLive().props;
         const link = parseThreadLinkHref(url);
@@ -327,9 +339,18 @@ export function McpAppFrame(props: {
       },
       sendMessage: async (text) => {
         const send = readLive().props.onSendMessage;
-        if (send === undefined) throw new McpAppHostRefusal("Messages are not available here.");
-        const approved = await ask(`Send this message from ${app.server}?\n${text}`);
-        if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
+        if (send === undefined) {
+          throw new McpAppHostRefusal(translateCurrent("Messages are not available here."));
+        }
+        const approved = await ask(
+          translateCurrent("Send this message from {server}?\n{message}", {
+            server: app.server,
+            message: text,
+          }),
+        );
+        if (approved !== true) {
+          throw new McpAppHostRefusal(translateCurrent("Declined by the user."));
+        }
         await send(text);
       },
       updateModelContext: async (context) => {
@@ -363,8 +384,15 @@ export function McpAppFrame(props: {
       },
       downloadFile: async (files) => {
         const names = files.map((file) => file.name).join(", ");
-        const approved = await ask(`Save ${names} from ${app.server}?`);
-        if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
+        const approved = await ask(
+          translateCurrent("Save {names} from {server}?", {
+            names,
+            server: app.server,
+          }),
+        );
+        if (approved !== true) {
+          throw new McpAppHostRefusal(translateCurrent("Declined by the user."));
+        }
         for (const file of files) {
           requireCurrentDocument();
           let bytes: Uint8Array | undefined;
@@ -389,9 +417,15 @@ export function McpAppFrame(props: {
             )?.mimeType;
             if (typeof declared === "string") mimeType = declared;
           }
-          if (bytes === undefined) throw new McpAppHostRefusal(`${file.name} has no contents.`);
+          if (bytes === undefined) {
+            throw new McpAppHostRefusal(
+              translateCurrent("{name} has no contents.", { name: file.name }),
+            );
+          }
           if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
-            throw new McpAppHostRefusal(`${file.name} is too large to save.`);
+            throw new McpAppHostRefusal(
+              translateCurrent("{name} is too large to save.", { name: file.name }),
+            );
           }
           requireCurrentDocument();
           saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
@@ -438,7 +472,7 @@ export function McpAppFrame(props: {
   if (closed) {
     return (
       <div className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">
-        <span>The {app.server} app was closed</span>
+        <span>{t("The {server} app was closed", { server: app.server })}</span>
         <Button
           size="xs"
           variant="ghost"
@@ -448,7 +482,7 @@ export function McpAppFrame(props: {
             setClosed(false);
           }}
         >
-          Show app
+          {t("Show app")}
         </Button>
       </div>
     );
@@ -461,8 +495,10 @@ export function McpAppFrame(props: {
   ) {
     return (
       <p className="rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">
-        The {app.server} app needs a newer {APP_BASE_NAME} server on this environment. Update the
-        server to use it.
+        {t(
+          "The {server} app needs a newer {app} server on this environment. Update the server to use it.",
+          { server: app.server, app: APP_BASE_NAME },
+        )}
       </p>
     );
   }
@@ -499,7 +535,7 @@ export function McpAppFrame(props: {
           >
             <span className="truncate">{app.server}</span>
             <Button
-              aria-label="Exit full screen"
+              aria-label={t("Exit full screen")}
               size="icon-sm"
               variant="ghost"
               onClick={() => setDisplayMode("inline")}
@@ -510,14 +546,14 @@ export function McpAppFrame(props: {
         ) : null}
         {navigatedAway ? (
           <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-            The {app.server} app left its page and was stopped
+            {t("The {server} app left its page and was stopped", { server: app.server })}
           </p>
         ) : appDocument !== null ? (
           <iframe
             ref={attachFrame}
             src={appDocument.src}
             referrerPolicy="no-referrer"
-            title={`${app.server} app`}
+            title={t("{server} app", { server: app.server })}
             // Omitting allow-same-origin isolates the app from the session.
             sandbox="allow-scripts allow-forms"
             allow={mcpAppAllowAttribute(app.permissions)}
@@ -526,7 +562,7 @@ export function McpAppFrame(props: {
           />
         ) : asset._tag === "Failure" ? (
           <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-            Unable to load the {app.server} app
+            {t("Unable to load the {server} app", { server: app.server })}
           </p>
         ) : null}
       </div>

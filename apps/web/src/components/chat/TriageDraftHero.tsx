@@ -32,7 +32,7 @@ export function TriageDraftHero(props: {
             </>
           }
         >
-          {props.machineLabel ?? "This machine"}
+          {props.machineLabel ?? t("This machine")}
           {props.serverVersion === null ? null : (
             <span className="ml-1.5 font-normal text-muted-foreground">v{props.serverVersion}</span>
           )}
@@ -51,7 +51,7 @@ export function TriageDraftHero(props: {
           side="bottom"
           label={t("Copy command, for a terminal")}
         >
-          {isCopied ? t("Copied") : "or run"}
+          {isCopied ? t("Copied") : t("or run")}
           {isCopied ? null : <code className="ml-1 font-mono text-xs">{TRIAGE_CLI_COMMAND}</code>}
         </SharedTooltipTrigger>
       </p>

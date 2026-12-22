@@ -4,6 +4,7 @@ import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
 import { useState, type ReactNode, type RefObject } from "react";
 
+import { translateCurrent, useTranslation } from "../../i18n";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
@@ -25,26 +26,26 @@ import { ApprovalNote } from "./pullRequestPresentation";
 
 const VERDICTS: ReadonlyArray<{
   readonly value: PullRequestReviewVerdict;
-  readonly label: string;
-  readonly sent: () => string;
+  readonly labelKey: string;
+  readonly sentKey: string;
   readonly icon: ReactNode;
 }> = [
   {
     value: "comment",
-    label: "Comment",
-    sent: () => "Review submitted",
+    labelKey: "Comment",
+    sentKey: "Review submitted",
     icon: <MessageSquareIcon className="size-3" />,
   },
   {
     value: "approve",
-    label: "Approve",
-    sent: () => "Review submitted",
+    labelKey: "Approve",
+    sentKey: "Review submitted",
     icon: <CheckIcon className="size-3" />,
   },
   {
     value: "request-changes",
-    label: "Request changes",
-    sent: () => "Changes requested",
+    labelKey: "Request changes",
+    sentKey: "Changes requested",
     icon: <XCircleIcon className="size-3" />,
   },
 ];
@@ -77,6 +78,7 @@ export function PullRequestReviewForm({
   onSubmitted: () => void;
   onRefused: () => void;
 }) {
+  const { t } = useTranslation();
   const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
   const comments = usePendingReviewComments(reference);
   const reviewKey = pullRequestReviewKey(reference);
@@ -111,10 +113,10 @@ export function PullRequestReviewForm({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: "The review could not be submitted",
+        title: translateCurrent("The review could not be submitted"),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          "The host refused the review. Your draft is still here to try again.",
+          translateCurrent("The host refused the review. Your draft is still here to try again."),
         ),
       });
       onRefused();
@@ -126,7 +128,7 @@ export function PullRequestReviewForm({
       submittedComments.map((comment) => comment.id),
     );
     clearSummary(reviewKey, submittedBody);
-    toastManager.add({ type: "success", title: verdict.sent() });
+    toastManager.add({ type: "success", title: translateCurrent(verdict.sentKey) });
     onSubmitted();
   };
 
@@ -137,10 +139,10 @@ export function PullRequestReviewForm({
       : verdict === "approve" || summary.trim().length > 0 || comments.length > 0;
   const placeholder =
     selectedVerdict === undefined || canSubmit(selectedVerdict.value, "")
-      ? "Summarize your review (optional)"
+      ? t("Summarize your review (optional)")
       : selectedVerdict.value === "request-changes" && requestChangesSummaryRequired
-        ? "Summarize your review (required to request changes)"
-        : "Summarize your review or add line comments";
+        ? t("Summarize your review (required to request changes)")
+        : t("Summarize your review or add line comments");
 
   return (
     <>
@@ -150,7 +152,7 @@ export function PullRequestReviewForm({
         rows={3}
         value={body}
         placeholder={placeholder}
-        aria-label="Review summary"
+        aria-label={t("Review summary")}
         onValueChange={(next) => setSummary(reviewKey, next)}
       />
       {approvalAdvisory && selectedVerdict?.value === "approve" ? (
@@ -168,10 +170,10 @@ export function PullRequestReviewForm({
             }}
           >
             <div className="min-w-0 mr-auto w-auto">
-              <SelectTrigger fill size="xs" aria-label="Review verdict">
+              <SelectTrigger fill size="xs" aria-label={t("Review verdict")}>
                 <span className="flex items-center gap-1.5">
                   {selectedVerdict?.icon}
-                  {selectedVerdict?.label}
+                  {selectedVerdict ? t(selectedVerdict.labelKey) : null}
                 </span>
               </SelectTrigger>
             </div>
@@ -180,7 +182,7 @@ export function PullRequestReviewForm({
                 <SelectItem key={verdict.value} value={verdict.value}>
                   <span className="flex items-center gap-1.5">
                     {verdict.icon}
-                    {verdict.label}
+                    {t(verdict.labelKey)}
                   </span>
                 </SelectItem>
               ))}
@@ -196,7 +198,7 @@ export function PullRequestReviewForm({
             if (selectedVerdict !== undefined) void submit(selectedVerdict);
           }}
         >
-          {pending ? "Submitting..." : "Submit review"}
+          {pending ? t("Submitting...") : t("Submit review")}
         </Button>
       </div>
     </>

@@ -45,16 +45,15 @@ export function SidebarNavigationSettings() {
         ) : null
       }
       control={
-        <div className="w-full min-w-0 @min-[32rem]/settings-row:w-44">
+        <div className="w-full min-w-0 @max-[32rem]/settings-row:[&_button]:h-11 @min-[32rem]/settings-row:w-44">
           <Menu>
             <MenuTrigger
               render={
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="sm-touch"
                   fill
                   align="between"
-                  className="min-h-11 @min-[32rem]/settings-row:min-h-7"
                   aria-label={t("Navigation entries: {enabled} of {total} on", {
                     enabled: visibleCount,
                     total: OPTIONAL_NAVIGATION_ENTRIES.length,

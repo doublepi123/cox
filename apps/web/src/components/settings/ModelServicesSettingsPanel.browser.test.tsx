@@ -1185,12 +1185,63 @@ describe("model services settings", () => {
     await expect.element(backup).toHaveAttribute("aria-pressed", "false");
     expect(primary.element().textContent).toContain("1 model");
     expect(backup.element().textContent).toContain("0 models");
+    expect(primary.element().textContent).toContain("Current");
+    expect(backup.element().textContent).not.toContain("Current");
+    await expect
+      .element(screen.getByRole("heading", { name: "Shared API", exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByText("https://models.test/v1", { exact: true })).toBeVisible();
     await backup.click();
     await expect.element(backup).toHaveAttribute("aria-pressed", "true");
     await expect.element(primary).toHaveAttribute("aria-pressed", "false");
+    expect(backup.element().textContent).toContain("Current");
+    expect(primary.element().textContent).not.toContain("Current");
+    await expect
+      .element(screen.getByRole("heading", { name: "Backup API", exact: true }))
+      .toBeVisible();
     await expect
       .element(screen.getByLabelText("API URL", { exact: true }))
       .toHaveValue("https://backup.test/v1");
+  });
+
+  it("wraps long service and model identifiers at phone widths", async () => {
+    const serviceName = "service-with-an-extra-long-identifier-without-natural-breaks";
+    const baseUrl =
+      "https://gateway.example.test/v1/organizations/very-long-organization-identifier";
+    const modelId = "gpt-very-long-model-identifier-without-natural-break-opportunities";
+    setup({
+      [id]: {
+        ...configured,
+        name: serviceName,
+        baseUrl,
+        models: [{ id: modelId, capabilities: null }],
+      },
+    });
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    await page.viewport(390, 844);
+    try {
+      await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+      const pickerButton = screen.getByRole("button", { name: /^service-with-an-extra-long/ });
+      await expect.element(pickerButton).toBeVisible();
+      const pickerName = Array.from(pickerButton.element().querySelectorAll("span")).find(
+        (span) => span.textContent === serviceName,
+      );
+      if (!pickerName) throw new Error("Missing service picker name");
+      expect(pickerName.scrollWidth).toBeLessThanOrEqual(pickerName.clientWidth + 1);
+      const heading = screen.getByRole("heading", { name: serviceName, exact: true });
+      expect(heading.element().scrollWidth).toBeLessThanOrEqual(heading.element().clientWidth + 1);
+      const url = screen.getByText(baseUrl, { exact: true });
+      expect(url.element().scrollWidth).toBeLessThanOrEqual(url.element().clientWidth + 1);
+      const modelIdText = screen.getByText(modelId, { exact: true });
+      expect(modelIdText.element().scrollWidth).toBeLessThanOrEqual(
+        modelIdText.element().clientWidth + 1,
+      );
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+      expect(screen.container.scrollWidth).toBeLessThanOrEqual(390);
+    } finally {
+      await page.viewport(originalWidth, originalHeight);
+    }
   });
 
   it.each(["Move Shared API down", "Move Backup API up"] as const)(

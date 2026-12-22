@@ -1,3 +1,4 @@
+import "~/index.css";
 import { AppRouteModal } from "../AppRouteModal";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThemeLibrary } from "./ThemeSettings";
@@ -462,6 +463,7 @@ it("closes an open theme variant radial picker on Escape before closing Settings
   await using screen = await render(renderSettings("multi"), { router: "/settings/appearance" });
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect.element(settings).toHaveFocus();
+  await page.getByRole("button", { name: "Themes", exact: true }).click();
 
   const darkPicker = page.getByRole("button", {
     name: "Choose dark variant, 2 options, currently Mocha",
@@ -490,6 +492,7 @@ it("closes an open theme variant radial picker on Escape before closing Settings
 
   await screen.rerender(renderSettings("single"));
   await expect.element(settings).toHaveFocus();
+  await page.getByRole("button", { name: "Themes", exact: true }).click();
 
   const lightVariant = page.getByRole("button", { name: "Use light variant, currently Latte" });
   (lightVariant.element() as HTMLElement).focus();
@@ -528,6 +531,7 @@ it("seeds duplicated theme names in the current UI language", async () => {
     { router: "/settings/appearance" },
   );
 
+  await page.getByRole("button", { name: "主题", exact: true }).click();
   const duplicateButton = page.getByRole("button", { name: "复制 Dawn" });
   (duplicateButton.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");

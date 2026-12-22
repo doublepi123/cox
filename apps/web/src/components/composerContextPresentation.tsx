@@ -217,13 +217,18 @@ function ContextChip(props: {
   detailsMode: ContextPresentationCapability["details"];
   kind: ContextChipKind;
 }) {
+  const { t } = useTranslation();
+  const accessibleLabel = t("{kind}, {label}", {
+    kind: props.kindLabel,
+    label: props.label,
+  });
   if (props.detailsMode === "popover") {
     return (
       <ContextChipPopover
         kind={props.kind}
         icon={props.icon}
         label={props.label}
-        accessibleLabel={props.kindLabel + ", " + props.label}
+        accessibleLabel={accessibleLabel}
       >
         {props.details}
       </ContextChipPopover>
@@ -234,9 +239,7 @@ function ContextChip(props: {
       kind={props.kind}
       icon={props.icon}
       label={props.label}
-      aria-label={
-        props.detailsMode === "tooltip" ? `${props.kindLabel}, ${props.label}` : undefined
-      }
+      aria-label={props.detailsMode === "tooltip" ? accessibleLabel : undefined}
       tooltip={props.detailsMode === "tooltip" ? props.details : undefined}
     />
   );
@@ -246,8 +249,9 @@ function useUploadStatusSuffix(
   key: string,
   upload: AttachmentUploadState | undefined,
 ): string | null {
+  const { t } = useTranslation();
   const progress = useAttachmentUploadProgress(key, upload);
-  if (upload?.status === "failed") return "upload failed";
+  if (upload?.status === "failed") return t("upload failed");
   return progress;
 }
 
@@ -291,11 +295,12 @@ function FileContextChip(props: {
   record: ComposerFileAttachment;
   upload: AttachmentUploadState | undefined;
 }) {
+  const { t } = useTranslation();
   const actions = use(ComposerContextActionsContext);
   const { resolvedTheme } = useTheme();
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
-  const suffix = needsReattach ? "attach again" : uploadSuffix;
+  const suffix = needsReattach ? t("attach again") : uploadSuffix;
   const locale = useFormattingLocale();
   const size = formatAttachmentSize(props.record.sizeBytes, locale);
   const isVideo = videoMimeType(props.record) !== null;
@@ -317,7 +322,17 @@ function FileContextChip(props: {
       error={props.upload?.status === "failed"}
       unresolved={needsReattach}
       suffix={suffix}
-      accessibleLabel={`${isVideo && !needsReattach ? "Preview video" : "File"} attachment, ${props.record.name}, ${size}`}
+      accessibleLabel={
+        isVideo && !needsReattach
+          ? t("Preview video attachment, {name}, {size}", {
+              name: props.record.name,
+              size,
+            })
+          : t("File attachment, {name}, {size}", {
+              name: props.record.name,
+              size,
+            })
+      }
       onOpen={
         !needsReattach
           ? () =>
@@ -326,7 +341,9 @@ function FileContextChip(props: {
       }
       tooltip={
         needsReattach
-          ? `${props.record.name} was not saved with this draft. Attach it again to send it.`
+          ? t("{name} was not saved with this draft. Attach it again to send it.", {
+              name: props.record.name,
+            })
           : attachmentTooltip(props.record, props.upload, size)
       }
     />
@@ -334,6 +351,7 @@ function FileContextChip(props: {
 }
 
 function PullRequestContextChip(props: { record: ReviewCommentContext; kind: ContextChipKind }) {
+  const { t } = useTranslation();
   const actions = use(ComposerContextActionsContext);
   const { activeThread, activeDraftThread } = useHandleNewThread();
   const thread = activeThread ?? activeDraftThread;
@@ -344,7 +362,7 @@ function PullRequestContextChip(props: { record: ReviewCommentContext; kind: Con
       metadata={metadata}
       environmentId={actions.environmentId}
       projectId={thread?.environmentId === actions.environmentId ? thread.projectId : undefined}
-      label={reviewCommentContextLabel(props.record)}
+      label={reviewCommentContextLabel(props.record, t)}
       kindLabel={pullRequestContextKindLabel(props.record)}
       kind={props.kind}
       onOpen={actions.openPullRequest}
@@ -352,16 +370,28 @@ function PullRequestContextChip(props: { record: ReviewCommentContext; kind: Con
   );
 }
 
-function previewAnnotationTooltip(annotation: PreviewAnnotationPayload): string {
+function previewAnnotationTooltip(
+  annotation: PreviewAnnotationPayload,
+  t: (key: string, values?: Readonly<Record<string, string | number>>) => string,
+): string {
   const lines = [annotation.pageTitle?.trim() || annotation.pageUrl];
   if (annotation.comment.trim()) lines.push("", annotation.comment.trim());
   const targets: string[] = [];
-  const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-  if (annotation.elements.length > 0) targets.push(plural(annotation.elements.length, "element"));
-  if (annotation.regions.length > 0) targets.push(plural(annotation.regions.length, "region"));
-  if (annotation.strokes.length > 0) targets.push(plural(annotation.strokes.length, "drawing"));
+  const plural = (count: number, singularKey: string, pluralKey: string) =>
+    t(count === 1 ? singularKey : pluralKey, { count });
+  if (annotation.elements.length > 0) {
+    targets.push(plural(annotation.elements.length, "{count} element", "{count} elements"));
+  }
+  if (annotation.regions.length > 0) {
+    targets.push(plural(annotation.regions.length, "{count} region", "{count} regions"));
+  }
+  if (annotation.strokes.length > 0) {
+    targets.push(plural(annotation.strokes.length, "{count} drawing", "{count} drawings"));
+  }
   if (annotation.styleChanges.length > 0) {
-    targets.push(plural(annotation.styleChanges.length, "style change"));
+    targets.push(
+      plural(annotation.styleChanges.length, "{count} style change", "{count} style changes"),
+    );
   }
   if (targets.length > 0) lines.push("", targets.join(", "));
   return lines.join("\n");
@@ -410,14 +440,14 @@ function ComposerPreviewAnnotationDetails({
   screenshot: ComposerImageAttachment | undefined;
 }) {
   const { t: translateUi } = useTranslation();
-  const summary = previewAnnotationTooltip(annotation);
+  const summary = previewAnnotationTooltip(annotation, translateUi);
   const screenshotUrl = annotation.screenshot?.dataUrl || screenshot?.previewUrl;
   return (
     <div className="overflow-hidden rounded-lg border border-border/70 bg-background/70">
       {screenshotUrl ? (
         <img
           src={screenshotUrl}
-          alt="Annotated preview crop"
+          alt={translateUi("Annotated preview crop")}
           className="max-h-64 w-full border-border/70 border-b bg-muted object-contain"
         />
       ) : (
@@ -444,10 +474,11 @@ function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
 }
 
 function UnresolvedContextChip(props: { label: string }) {
+  const { t } = useTranslation();
   return (
     <UnresolvedChip
       label={props.label}
-      tooltip="This context is no longer available. Remove it or attach it again."
+      tooltip={t("This context is no longer available. Remove it or attach it again.")}
     />
   );
 }
@@ -558,7 +589,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
           <ContextChip
             icon={<MousePointerClickIcon />}
             label={previewAnnotationContextLabel(entry.record)}
-            kindLabel="Preview annotation"
+            kindLabel={context.translate("Preview annotation")}
             details={
               <ComposerPreviewAnnotationDetails
                 annotation={entry.record}

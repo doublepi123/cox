@@ -57,7 +57,10 @@ export function CommandOutputPanel(props: {
   });
 
   if (text.length === 0) {
-    if (error) return <div className="text-destructive">Couldn&apos;t load output: {error}</div>;
+    if (error)
+      return (
+        <div className="text-destructive">{t("Couldn’t load output: {error}", { error })}</div>
+      );
     if (data === null)
       return <div className="text-muted-foreground italic">{t("Loading output…")}</div>;
     return data.running ? null : (

@@ -381,7 +381,7 @@ function WhenExpressionNodeEditor({
         />
         {onRemove ? (
           <WhenExpressionRemoveButton
-            label={whenNodeRemoveLabel(node, depth)}
+            label={t(whenNodeRemoveLabel(node, depth))}
             onRemove={onRemove}
           />
         ) : null}
@@ -410,7 +410,7 @@ function WhenExpressionNodeEditor({
           {onRemove ? (
             <span className="inline-flex min-w-0 ml-auto">
               <WhenExpressionRemoveButton
-                label={whenNodeRemoveLabel(node, depth)}
+                label={t(whenNodeRemoveLabel(node, depth))}
                 onRemove={onRemove}
               />
             </span>
@@ -515,7 +515,7 @@ function WhenExpressionNodeEditor({
         {onRemove ? (
           <span className="inline-flex min-w-0 ml-auto">
             <WhenExpressionRemoveButton
-              label={whenNodeRemoveLabel(node, depth)}
+              label={t(whenNodeRemoveLabel(node, depth))}
               onRemove={onRemove}
             />
           </span>
@@ -1278,7 +1278,7 @@ function NewKeybindingSettingsRow(props: NewKeybindingProps) {
             <NewKeybindingKeyInput draft={draft} />
           </div>
           <Button size="sm" disabled={isSaving || !draft.canSave} onClick={draft.save}>
-            {isSaving ? "Saving" : t("Save")}
+            {isSaving ? t("Saving") : t("Save")}
           </Button>
           <NewKeybindingCancelIcon isSaving={isSaving} onCancel={onCancel} />
         </div>

@@ -1,4 +1,4 @@
-import { useTranslation } from "../i18n";
+import { translateCurrent, useTranslation } from "../i18n";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -230,7 +230,9 @@ export function ProjectScriptEditorDialog({
       <AlertDialog open={deleteConfirmOpen && canEditActions} onOpenChange={setDeleteConfirmOpen}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete action "{deleteName}"?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t('Delete action "{name}"?', { name: deleteName })}
+            </AlertDialogTitle>
             <AlertDialogDescription>{t("This action cannot be undone.")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -241,7 +243,9 @@ export function ProjectScriptEditorDialog({
               onClick={() => {
                 if (!request?.scriptId) return;
                 if (!readEnvironmentScope(environmentId, editScope)) {
-                  setValidationError("This connection cannot change project actions.");
+                  setValidationError(
+                    translateCurrent("This connection cannot change project actions."),
+                  );
                   return;
                 }
                 setDeleteConfirmOpen(false);
@@ -349,24 +353,24 @@ function ProjectScriptEditorForm({
     event.preventDefault();
     if (pendingSubmissionRef.current !== null) return;
     if (!readEnvironmentScope(environmentId, editScope)) {
-      setValidationError("This connection cannot change project actions.");
+      setValidationError(translateCurrent("This connection cannot change project actions."));
       return;
     }
     const changesKeybinding =
       (keybinding.trim() || null) !== (request.initial.keybinding?.trim() || null);
     const canChangeKeybinding = readEnvironmentScope(environmentId, AuthSettingsWriteScope);
     if (changesKeybinding && !canChangeKeybinding) {
-      setValidationError("This connection cannot change keyboard shortcuts.");
+      setValidationError(translateCurrent("This connection cannot change keyboard shortcuts."));
       return;
     }
     const trimmedName = name.trim();
     const trimmedCommand = command.trim();
     if (trimmedName.length === 0) {
-      setValidationError("Name is required.");
+      setValidationError(translateCurrent("Name is required."));
       return;
     }
     if (trimmedCommand.length === 0) {
-      setValidationError("Command is required.");
+      setValidationError(translateCurrent("Command is required."));
       return;
     }
 
@@ -405,7 +409,9 @@ function ProjectScriptEditorForm({
         autoOpenPreview: trimmedPreviewUrl.length > 0 ? autoOpenPreview : false,
       } satisfies NewProjectScriptInput;
     } catch (error) {
-      setValidationError(error instanceof Error ? error.message : "Failed to save action.");
+      setValidationError(
+        error instanceof Error ? error.message : translateCurrent("Failed to save action."),
+      );
       return;
     }
 
@@ -428,7 +434,9 @@ function ProjectScriptEditorForm({
         if (result._tag === "Failure") {
           if (!isAtomCommandInterrupted(result)) {
             const error = squashAtomCommandFailure(result);
-            setValidationError(error instanceof Error ? error.message : "Failed to save action.");
+            setValidationError(
+              error instanceof Error ? error.message : translateCurrent("Failed to save action."),
+            );
           }
         } else {
           close();
@@ -436,7 +444,9 @@ function ProjectScriptEditorForm({
       }
     } catch (error) {
       if (pendingSubmissionRef.current === submission) {
-        setValidationError(error instanceof Error ? error.message : "Failed to save action.");
+        setValidationError(
+          error instanceof Error ? error.message : translateCurrent("Failed to save action."),
+        );
       }
     }
     if (pendingSubmissionRef.current === submission) {
@@ -445,10 +455,17 @@ function ProjectScriptEditorForm({
     }
   };
 
+  const shortcutHint = t(
+    "Press a shortcut. Use {key} to clear. Shortcuts are environment-wide. Projects using the same action share its shortcut.",
+    { key: "\u0000" },
+  );
+  const [shortcutHintBeforeKey = shortcutHint, shortcutHintAfterKey = ""] =
+    shortcutHint.split("\u0000");
+
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{isEditing ? "Edit Action" : "Add Action"}</DialogTitle>
+        <DialogTitle>{isEditing ? t("Edit Action") : t("Add Action")}</DialogTitle>
         <DialogDescription>
           {t("Actions are project-scoped commands you can run from the top bar or keybindings.")}
         </DialogDescription>
@@ -521,8 +538,9 @@ function ProjectScriptEditorForm({
                 onKeyDown={captureKeybinding}
               />
               <p className="text-xs text-muted-foreground">
-                Press a shortcut. Use <code>Backspace</code> to clear. Shortcuts are
-                environment-wide. Projects using the same action share its shortcut.
+                {shortcutHintBeforeKey}
+                <code>Backspace</code>
+                {shortcutHintAfterKey}
               </p>
             </div>
             <div className="space-y-1.5">
@@ -617,7 +635,7 @@ function ProjectScriptEditorForm({
           {t("Cancel")}
         </Button>
         <Button form={formId} type="submit" disabled={isSaving || !canEditActions}>
-          {isSaving ? "Saving…" : isEditing ? t("Save changes") : "Save action"}
+          {isSaving ? t("Saving…") : isEditing ? t("Save changes") : t("Save action")}
         </Button>
       </DialogFooter>
     </>

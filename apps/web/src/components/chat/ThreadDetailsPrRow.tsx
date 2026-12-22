@@ -12,7 +12,12 @@ import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestCheck,
+  PullRequestRef,
+} from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -41,7 +46,6 @@ import {
   buildFixFindingsHandoff,
   buildResolveConflictsPrompt,
   classifyPullRequestChecks,
-  describePullRequestChecks,
   isPullRequestConflicting,
   resolvePullRequestMergeMethod,
   allowedPullRequestMergeMethods,
@@ -90,6 +94,44 @@ import {
 // A null checks response is settled; polling cannot find checks.
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag === "Success" && result.value === null;
+
+function describeChecks(
+  checks: ReadonlyArray<PullRequestCheck>,
+  t: (key: string, values?: Readonly<Record<string, string | number>>) => string,
+): string {
+  if (checks.length === 0) return t("No checks reported");
+  const failed = checks.filter(
+    (check) => check.status === "failure" || check.status === "cancelled",
+  ).length;
+  const pending = checks.filter((check) => check.status === "pending").length;
+  const actionRequired = checks.filter((check) => check.status === "action-required").length;
+  const passed = checks.filter((check) => check.status === "success").length;
+  const parts: string[] = [];
+  if (pending > 0) {
+    parts.push(t("{count} of {total} running", { count: pending, total: checks.length }));
+  }
+  if (actionRequired > 0) {
+    parts.push(
+      t("{count} of {total} awaiting action", {
+        count: actionRequired,
+        total: checks.length,
+      }),
+    );
+  }
+  if (failed > 0) {
+    parts.push(
+      parts.length > 0
+        ? t("{count} failed", { count: failed })
+        : t("{count} of {total} failing", { count: failed, total: checks.length }),
+    );
+  }
+  if (parts.length === 0) {
+    return passed === checks.length
+      ? t("All checks passed")
+      : t("{count} of {total} passing", { count: passed, total: checks.length });
+  }
+  return parts.join(" · ");
+}
 
 export function ThreadDetailsPrRow({
   environmentId,
@@ -278,7 +320,8 @@ export function ThreadDetailsPrRow({
   const rowTooltip =
     detail === null || statePresentation === null ? (
       <TooltipPopup side="top">
-        {status?.tooltip ?? `${capitalizeTerm(terminology.singular)} #${number}`}
+        {status?.tooltip ??
+          t("{term} #{number}", { term: capitalizeTerm(terminology.singular), number })}
       </TooltipPopup>
     ) : (
       <TooltipPopup side="top" align="start" sideOffset={4} variant="glass" textFormat="left">
@@ -293,7 +336,9 @@ export function ThreadDetailsPrRow({
                 aria-hidden
                 className={cn("size-3 shrink-0", statePresentation.toneClassName)}
               />
-              <div className="min-w-0 truncate text-foreground/75">{statePresentation.label}</div>
+              <div className="min-w-0 truncate text-foreground/75">
+                {t(statePresentation.label)}
+              </div>
             </div>
             <div className="flex min-w-0 items-center gap-2">
               <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
@@ -313,7 +358,7 @@ export function ThreadDetailsPrRow({
                   }
                 />
                 <div className="min-w-0 truncate text-foreground/75">
-                  {describePullRequestChecks(detail.checks)}
+                  {describeChecks(detail.checks, t)}
                 </div>
               </div>
             ) : null}
@@ -321,15 +366,16 @@ export function ThreadDetailsPrRow({
               <div className="flex min-w-0 items-start gap-2 text-destructive">
                 <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
                 <div className="min-w-0 flex-1 wrap-break-word">
-                  Merge conflicts with {detail.baseBranch}
+                  {t("Merge conflicts with {branch}", { branch: detail.baseBranch })}
                 </div>
               </div>
             ) : null}
             <div className="flex min-w-0 items-center gap-2">
               <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
               <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
-                {detail.changedFiles.toLocaleString()}{" "}
-                {detail.changedFiles === 1 ? "file" : "files"}
+                {t(detail.changedFiles === 1 ? "{count} file" : "{count} files", {
+                  count: detail.changedFiles.toLocaleString(),
+                })}
                 <PullRequestDiffStat additions={detail.additions} deletions={detail.deletions} />
               </div>
             </div>
@@ -352,53 +398,56 @@ export function ThreadDetailsPrRow({
   const trailingAction =
     rowAction === "resolve"
       ? {
-          label: "Resolve",
-          pendingLabel: "Preparing...",
+          label: t("Resolve"),
+          pendingLabel: t("Preparing..."),
           pending: handoff === "conflicts",
           destructive: true,
           suffix: newThreadSuffix,
           tooltip:
             composerTarget === undefined
-              ? "Check the branch out and resolve the conflicts in a new thread"
+              ? t("Check the branch out and resolve the conflicts in a new thread")
               : t("Resolve the conflicts in this thread"),
           onClick: startResolveConflicts,
         }
       : rowAction === "ready"
         ? {
             label: t("Ready"),
-            pendingLabel: "Marking...",
+            pendingLabel: t("Marking..."),
             pending: actionPending,
             destructive: false,
             suffix: null,
-            tooltip: `Mark this ${terminology.singular} as ready for review`,
+            tooltip: t("Mark this {term} as ready for review", { term: terminology.singular }),
             onClick: () => void perform("ready"),
           }
         : rowAction === "fix"
           ? {
-              label: "Fix",
-              pendingLabel: "Fix",
+              label: t("Fix"),
+              pendingLabel: t("Fix"),
               pending: handoff === "findings",
               destructive: true,
               suffix:
                 handoff === "findings" ? (
-                  <Spinner size="xs" aria-label="Preparing fix" />
+                  <Spinner size="xs" aria-label={t("Preparing fix")} />
                 ) : (
                   newThreadSuffix
                 ),
               tooltip:
                 composerTarget === undefined
-                  ? "Fix the failing checks in a new thread"
+                  ? t("Fix the failing checks in a new thread")
                   : t("Fix the failing checks in this thread"),
               onClick: startFixChecks,
             }
           : rowAction === "merge"
             ? {
                 label: t("Merge"),
-                pendingLabel: "Merging...",
+                pendingLabel: t("Merging..."),
                 pending: actionPending,
                 destructive: false,
                 suffix: null,
-                tooltip: `Merge this ${terminology.singular} (${selectedMergeMethod})`,
+                tooltip: t("Merge this {term} ({method})", {
+                  term: terminology.singular,
+                  method: selectedMergeMethod,
+                }),
                 onClick: () => {
                   setArmedMergeHead(detail?.headSha);
                   setConfirmingMerge(true);
@@ -419,7 +468,7 @@ export function ThreadDetailsPrRow({
                 variant="ghost"
                 size="sm"
                 part={part}
-                aria-label={`Stop watching #${number}`}
+                aria-label={t("Stop watching #{number}", { number })}
                 onClick={onStopWatching}
               />
             }
@@ -525,11 +574,13 @@ export function ThreadDetailsPrRow({
           <AlertDialogPopup>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {t("Merge")}
-                {terminology.singular}?
+                {t("Merge {term}?", { term: terminology.singular })}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                This merges #{number} using {selectedMergeMethod}.
+                {t("This merges #{number} using {method}.", {
+                  number,
+                  method: selectedMergeMethod,
+                })}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

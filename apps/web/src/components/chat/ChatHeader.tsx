@@ -124,7 +124,7 @@ export const ChatHeader = memo(function ChatHeader({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
-  const activeProjectName = activeProject?.isScratch ? "No project" : activeProject?.title;
+  const activeProjectName = activeProject?.isScratch ? t("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -223,7 +223,7 @@ export const ChatHeader = memo(function ChatHeader({
       originalTitle: renamingTitle ?? activeThreadTitle,
     });
     if (resolution.action === "reject-empty") {
-      toastManager.add({ type: "warning", title: "Thread title cannot be empty" });
+      toastManager.add({ type: "warning", title: t("Thread title cannot be empty") });
       return;
     }
     if (resolution.action === "noop") return;
@@ -235,8 +235,8 @@ export const ChatHeader = memo(function ChatHeader({
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: "Failed to rename thread",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: t("Failed to rename thread"),
+          description: error instanceof Error ? error.message : t("An error occurred."),
         });
       }
     });
@@ -372,18 +372,15 @@ export const ChatHeader = memo(function ChatHeader({
                 render={
                   <button
                     type="button"
-                    aria-label={`New thread in ${activeProjectName}`}
+                    aria-label={t("New thread in {project}", {
+                      project: activeProjectName ?? "",
+                    })}
                     onClick={onNewThreadInProject}
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
                 side="top"
-                label={
-                  <>
-                    {t("New thread in")}
-                    {activeProjectName}
-                  </>
-                }
+                label={t("New thread in {project}", { project: activeProjectName ?? "" })}
               >
                 <ProjectFavicon
                   project={activeProject}
@@ -407,7 +404,9 @@ export const ChatHeader = memo(function ChatHeader({
                 render={
                   <button
                     type="button"
-                    aria-label={`Open parent thread: ${parentThreadLink.title}`}
+                    aria-label={t("Open parent thread: {title}", {
+                      title: parentThreadLink.title,
+                    })}
                     onClick={() => onOpenThread(parentThreadLink.threadId)}
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
@@ -461,7 +460,7 @@ export const ChatHeader = memo(function ChatHeader({
                 <button
                   ref={titleButtonRef}
                   type="button"
-                  aria-label={`Thread actions for ${activeThreadTitle}`}
+                  aria-label={t("Thread actions for {title}", { title: activeThreadTitle })}
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
@@ -503,11 +502,13 @@ export const ChatHeader = memo(function ChatHeader({
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" data-thread-origin="" />}
               side="top"
-              label={
-                <>Started by an agent on {activeThreadLinkOrigin} through a linked environment.</>
-              }
+              label={t("Started by an agent on {environment} through a linked environment.", {
+                environment: activeThreadLinkOrigin,
+              })}
             >
-              <span className="in-data-compact-phone:truncate">From {activeThreadLinkOrigin}</span>
+              <span className="in-data-compact-phone:truncate">
+                {t("From {environment}", { environment: activeThreadLinkOrigin })}
+              </span>
             </SharedTooltipTrigger>
           ) : null}
           <MobileBranchOverflowTrigger />
@@ -548,7 +549,9 @@ export const ChatHeader = memo(function ChatHeader({
               render={
                 <button
                   type="button"
-                  aria-label={`${t("Open computer control settings")}: ${computerControlLabel}`}
+                  aria-label={t("Open computer control settings: {label}", {
+                    label: computerControlLabel,
+                  })}
                   onClick={() => {
                     if (window.coxDesktop?.openSettings) {
                       void window.coxDesktop.openSettings("/settings/tools#computer-control");

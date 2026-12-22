@@ -447,7 +447,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
   const terminalId = snapshot.setupScript?.terminalId ?? null;
   const openTerminal = ctx.onOpenWorktreeSetupTerminal;
   const onOpenTerminal = openTerminal && terminalId ? () => openTerminal(terminalId) : null;
-  const scriptName = snapshot.setupScript?.name ?? "Setup script";
+  const scriptName = snapshot.setupScript?.name ?? translateUi("Setup script");
   return (
     <Popover>
       <span className="inline-flex min-w-0 ml-auto shrink-0">
@@ -456,7 +456,10 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
             <Button
               variant="ghost-muted"
               size="micro"
-              aria-label={`Background setup is still running: ${scriptName}. Show setup progress.`}
+              aria-label={translateUi(
+                "Background setup is still running: {script}. Show setup progress.",
+                { script: scriptName },
+              )}
             />
           }
         >
@@ -609,6 +612,7 @@ function LiveActivityContent({
   active?: boolean;
   highlighted?: boolean;
 }) {
+  const { t: translateUi } = useTranslation();
   const showTrailingFailureMark =
     failed && iconName !== undefined && !toolIconAcceptsTint(toolIcon);
 
@@ -626,7 +630,7 @@ function LiveActivityContent({
                   : "text-icon-muted",
             )}
             role={announceFailure ? "img" : undefined}
-            aria-label={announceFailure ? "Tool call failed" : undefined}
+            aria-label={announceFailure ? translateUi("Tool call failed") : undefined}
           >
             {iconNode ? (
               <span className={cn("flex", !highlighted && "opacity-70")}>{iconNode}</span>
@@ -694,7 +698,9 @@ export function LiveWorkEntryTimelineRow({
       )}
       aria-label={
         failed
-          ? `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? label}, tool call failed`
+          ? t("{label}, tool call failed", {
+              label: `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? label}`,
+            })
           : undefined
       }
       data-live-work=""
@@ -801,9 +807,14 @@ function WorkGroupHeader(props: {
   timestampFormat: TimestampFormat;
   onToggle: () => void;
 }) {
+  const { t: translateUi } = useTranslation();
   return (
     <WorkLogButton
-      aria-label={props.failed ? `${props.label}, tool call failed` : props.label}
+      aria-label={
+        props.failed
+          ? translateUi("{label}, tool call failed", { label: props.label })
+          : props.label
+      }
       aria-expanded={props.expanded}
       onClick={props.onToggle}
       icon={

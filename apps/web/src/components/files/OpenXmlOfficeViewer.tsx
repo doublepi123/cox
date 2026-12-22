@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -33,7 +33,11 @@ export default function OfficeViewer(
   const [prepared, setPrepared] = useState<Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>>();
   const [details, setDetails] = useState("");
   const fail = useStableCallback((cause: unknown) =>
-    setError(cause instanceof Error ? cause.message : "Could not render this Office document."),
+    setError(
+      cause instanceof Error
+        ? cause.message
+        : translateCurrent("Could not render this Office document."),
+    ),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Open XML fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
@@ -48,7 +52,12 @@ export default function OfficeViewer(
     };
     const startTimeout = () =>
       setTimeout(
-        () => failure(new Error("This document took too long to preview. Open it in another app.")),
+        () =>
+          failure(
+            new Error(
+              translateCurrent("This document took too long to preview. Open it in another app."),
+            ),
+          ),
         30_000,
       );
     let timer = props.allowLargeFile ? undefined : startTimeout();
@@ -56,9 +65,11 @@ export default function OfficeViewer(
       timer = startTimeout();
       worker.postMessage({ type: "unlock", password }, []);
     };
-    worker.addEventListener("error", () => failure(new Error("Could not load the Office viewer.")));
+    worker.addEventListener("error", () =>
+      failure(new Error(translateCurrent("Could not load the Office viewer."))),
+    );
     worker.addEventListener("messageerror", () =>
-      failure(new Error("Could not read the Office viewer response.")),
+      failure(new Error(translateCurrent("Could not read the Office viewer response."))),
     );
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
@@ -133,13 +144,13 @@ export default function OfficeViewer(
         <div className={FILE_SURFACE_SUBHEADER_CLASS}>
           <span className="text-xs text-muted-foreground" aria-live="polite">
             {details}
-            {props.kind !== "xlsx" ? " · Fit to width" : ""}
+            {props.kind !== "xlsx" ? ` · ${t("Fit to width")}` : ""}
           </span>
         </div>
       ) : null}
       {prepared.truncated ? (
         <FileSurfaceNotice>
-          Preview limited. Save it or open it in another app to read the full document.
+          {t("Preview limited. Save it or open it in another app to read the full document.")}
         </FileSurfaceNotice>
       ) : null}
       <Suspense fallback={<FileSurfaceLoading />}>

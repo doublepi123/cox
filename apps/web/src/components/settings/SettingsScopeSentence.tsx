@@ -8,7 +8,6 @@ import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { textDirection } from "../../textDirection";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { Button } from "../ui/button";
 import {
   Combobox,
   ComboboxEmpty,
@@ -60,7 +59,7 @@ interface SettingsScopeMenuProps {
 }
 
 const SCOPE_TRIGGER_CLASSNAME =
-  "group/scope h-auto min-h-11 max-w-full whitespace-normal rounded-full px-2 py-1 text-start text-[13px] font-medium text-foreground shadow-none hover:bg-accent/60 data-popup-open:bg-accent data-popup-open:text-foreground sm:h-auto sm:min-h-7 sm:px-2.5 sm:text-xs";
+  "group/scope relative inline-flex h-auto min-h-11 max-w-full min-w-0 shrink cursor-pointer items-center justify-center gap-1.5 whitespace-normal rounded-full border border-transparent px-2 py-1 text-start text-[13px] font-medium text-foreground outline-none transition-[box-shadow,scale] before:pointer-events-none before:absolute before:inset-0 before:rounded-full hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 [&_svg]:pointer-events-none [&_svg]:shrink-0 data-popup-open:bg-accent data-popup-open:text-foreground sm:h-auto sm:min-h-7 sm:px-2.5 sm:text-xs";
 
 export function SettingsScopeSentence() {
   const { t } = useTranslation();
@@ -159,7 +158,7 @@ function ScopeMenu({
     <span className="inline-flex min-w-0 max-w-full shrink sm:max-w-72">
       <Trigger
         aria-label={`${ariaLabel}: ${label}`}
-        render={<Button variant="ghost" size="sm" shrink className={SCOPE_TRIGGER_CLASSNAME} />}
+        render={<button type="button" className={SCOPE_TRIGGER_CLASSNAME} />}
       >
         {icon}
         <span
@@ -209,11 +208,13 @@ function ScopeMenu({
           <ComboboxEmpty>{t("No matches found.")}</ComboboxEmpty>
           <ComboboxList>
             {(option: ScopeOption) => (
-              <ComboboxItem key={option.value} value={option} className="min-h-11">
-                <ScopeOptionLabel option={option} />
-                {option.value === value ? (
-                  <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-                ) : null}
+              <ComboboxItem key={option.value} value={option}>
+                <span className="flex min-h-9 min-w-0 flex-1 items-center gap-2 sm:min-h-0">
+                  <ScopeOptionLabel option={option} />
+                  {option.value === value ? (
+                    <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+                  ) : null}
+                </span>
               </ComboboxItem>
             )}
           </ComboboxList>
@@ -234,10 +235,12 @@ function ScopeMenu({
           >
             {choices.map((option, index) => (
               <Fragment key={option.value}>
-                <MenuRadioItem value={option.value} closeOnClick className="min-h-11 sm:min-h-7">
-                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                <MenuRadioItem value={option.value} closeOnClick>
+                  <span className="flex min-h-9 min-w-0 flex-1 items-center gap-2 sm:min-h-0">
                     <ScopeOptionLabel option={option} />
-                    <MenuRadioItemIndicator className="ms-auto shrink-0" />
+                    <span className="ms-auto flex shrink-0">
+                      <MenuRadioItemIndicator />
+                    </span>
                   </span>
                 </MenuRadioItem>
                 {index === 0 && allOption ? <MenuSeparator /> : null}

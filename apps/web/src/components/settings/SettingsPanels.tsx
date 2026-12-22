@@ -163,7 +163,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(!followSystem ? [t("Follow system")] : []),
     ...(themeHalves !== null ? [t("Theme mix")] : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
-      ? ["Contrast"]
+      ? [t("Contrast")]
       : []),
     ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity
       ? [t("Glass opacity")]
@@ -1114,7 +1114,7 @@ export function ChatSettingsPanel() {
             >
               <SelectTrigger size="sm" fit aria-label={t("Follow-up behavior")}>
                 <SelectValue>
-                  {settings.followUpBehavior === "queue" ? "Queue" : t("Steer")}
+                  {settings.followUpBehavior === "queue" ? t("Queue") : t("Steer")}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1169,7 +1169,7 @@ function DiffColorsSettingsRow() {
                 <span className="size-2 rounded-full bg-diff-addition" />
               </span>
               <SelectValue>
-                {settings.diffColorScheme === "blue-orange" ? "Blue & orange" : t("Red & green")}
+                {settings.diffColorScheme === "blue-orange" ? t("Blue & orange") : t("Red & green")}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1281,7 +1281,7 @@ export function DiffsSettingsPanel() {
               <div className="min-w-0 w-full sm:w-40">
                 <SelectTrigger fill size="sm" aria-label={t("Default diff file state")}>
                   <SelectValue>
-                    {settings.diffFilesCollapsed ? "Collapsed" : t("Expanded")}
+                    {settings.diffFilesCollapsed ? t("Collapsed") : t("Expanded")}
                   </SelectValue>
                 </SelectTrigger>
               </div>

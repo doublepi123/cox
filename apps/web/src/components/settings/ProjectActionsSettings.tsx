@@ -37,7 +37,7 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function ProjectActionsSettings() {
-  const { t, language } = useTranslation();
+  const { t } = useTranslation();
   const { scope, targets, target } = useSettingsScope();
   const { environments } = useEnvironments();
   const representativeConfig = target
@@ -115,18 +115,12 @@ export function ProjectActionsSettings() {
   return (
     <SettingsSection
       id="project-actions"
-      title={
-        isEnvironmentScope ? (language === "zh" ? "默认操作" : "Default actions") : t("Actions")
-      }
+      title={isEnvironmentScope ? t("Default actions") : t("Actions")}
       description={
         isEnvironmentScope
           ? scope.kind === "all"
-            ? language === "zh"
-              ? "除非项目另行覆盖，否则每个环境上的所有项目都会继承这些操作。"
-              : "Inherited by every project on each environment unless overridden."
-            : language === "zh"
-              ? "此环境上的所有项目都会继承这些操作，除非项目另行覆盖。"
-              : "Inherited by every project on this environment unless overridden."
+            ? t("Inherited by every project on each environment unless overridden.")
+            : t("Inherited by every project on this environment unless overridden.")
           : undefined
       }
     >
@@ -138,9 +132,7 @@ export function ProjectActionsSettings() {
         title={t("Actions")}
         description={
           isEnvironmentScope
-            ? language === "zh"
-              ? "这些操作会在此环境每个项目的检出或工作树中运行。"
-              : "These actions run in each project's checkout or worktree."
+            ? t("These actions run in each project's checkout or worktree.")
             : t(
                 "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
               )
@@ -232,12 +224,8 @@ export function ProjectActionsSettings() {
         }
         description={
           isEnvironmentScope
-            ? language === "zh"
-              ? "在此环境中每个项目的检出或工作树中运行，可设置快捷键。"
-              : "Runs in each project's checkout or worktree, with an optional shortcut."
-            : language === "zh"
-              ? "在此检出或其工作树中运行，可设置快捷键。"
-              : "Runs in this checkout or its worktree, with an optional shortcut."
+            ? t("Runs in each project's checkout or worktree, with an optional shortcut.")
+            : t("Runs in this checkout or its worktree, with an optional shortcut.")
         }
         onResetOverride={() => void persist(() => null)}
         control={
@@ -249,7 +237,7 @@ export function ProjectActionsSettings() {
             onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
           >
             <PlusIcon className="size-3.5" />
-            {language === "zh" ? "添加" : t("Add")}
+            {t("Add")}
           </Button>
         }
       />

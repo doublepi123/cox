@@ -262,8 +262,8 @@ export function childInputNowItem(input: {
     ),
     title: childThreadInputsTitle(childThreadInputs),
     waitingLabel: childThreadInputs.every((child) => child.lineage.sideChat === true)
-      ? "Side chat waiting"
-      : "Subagent waiting",
+      ? translateCurrent("Side chat waiting")
+      : translateCurrent("Subagent waiting"),
     description: childThreadInputs.map((child, index) => (
       <Fragment key={child.id}>
         {index > 0 ? " " : null}
@@ -294,7 +294,9 @@ export function childInputNowItem(input: {
           )
         }
       >
-        {first.hasPendingApprovals ? "Open approval" : "Open question"}
+        {first.hasPendingApprovals
+          ? translateCurrent("Open approval")
+          : translateCurrent("Open question")}
       </InlineButton>
     ),
   };
@@ -330,18 +332,22 @@ export function goalNowItem(input: {
         {controls.canResume ? (
           <>
             <InlineButton
-              onClick={() => void onSendCommand("/goal resume", "Failed to resume goal.")}
+              onClick={() =>
+                void onSendCommand("/goal resume", translateCurrent("Failed to resume goal."))
+              }
             >
-              Resume
+              {translateCurrent("Resume")}
             </InlineButton>
             <span aria-hidden>·</span>
           </>
         ) : null}
         <InlineButton
           tone="muted"
-          onClick={() => void onSendCommand("/goal clear", "Failed to clear goal.")}
+          onClick={() =>
+            void onSendCommand("/goal clear", translateCurrent("Failed to clear goal."))
+          }
         >
-          Clear
+          {translateCurrent("Clear")}
         </InlineButton>
       </>
     ) : undefined,
@@ -365,16 +371,20 @@ export function runStopNowItem(input: {
     ) : (
       <CircleStopIcon />
     ),
-    title: unresponsive ? "Agent not responding to Stop" : "Stopping",
+    title: unresponsive
+      ? translateCurrent("Agent not responding to Stop")
+      : translateCurrent("Stopping"),
     description: unresponsive
-      ? "It may be short on memory. Force stop kills its processes."
+      ? translateCurrent("It may be short on memory. Force stop kills its processes.")
       : undefined,
     actions: (
       <>
         <span ref={tickLiveDuration(requestedAtMs)} className="tabular-nums" />
         {unresponsive && input.canForceStop ? (
           <InlineButton disabled={input.forceStopping} onClick={input.onForceStop}>
-            {input.forceStopping ? "Force stopping..." : "Force stop"}
+            {input.forceStopping
+              ? translateCurrent("Force stopping...")
+              : translateCurrent("Force stop")}
           </InlineButton>
         ) : null}
       </>
@@ -438,7 +448,9 @@ function backgroundWorkNowItem(
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
-  const verb = presentation.waiting ? "Waiting ·" : "Running";
+  const verb = presentation.waiting
+    ? `${translateCurrent("Waiting")} ·`
+    : translateCurrent("Running");
   const onlyThreadId = only?.childThreadId;
   const startedAtMs = only?.startedAtMs ?? null;
   return {
@@ -500,12 +512,12 @@ function backgroundWorkNowItem(
               )
             }
           >
-            Open
+            {translateCurrent("Open")}
           </InlineButton>
         )}
         {input.showStop ? (
           <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-            {input.stopping ? "Stopping..." : "Stop"}
+            {input.stopping ? translateCurrent("Stopping...") : translateCurrent("Stop")}
           </InlineButton>
         ) : null}
       </>
@@ -539,7 +551,9 @@ export function branchMismatchBannerItem(input: {
     icon: <GitBranchIcon />,
     title: (
       <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="shrink-0 font-normal text-muted-foreground">Branch changed from</span>
+        <span className="shrink-0 font-normal text-muted-foreground">
+          {translateCurrent("Branch changed from")}
+        </span>
         <SharedTooltipTrigger
           render={
             <code className="min-w-0 truncate font-medium text-foreground">
@@ -547,21 +561,19 @@ export function branchMismatchBannerItem(input: {
             </code>
           }
           side="top"
-          label={
-            <>
-              This thread last ran on {mismatch.threadBranch}. Sending will continue on{" "}
-              {mismatch.currentBranch}.
-            </>
-          }
+          label={translateCurrent(
+            "This thread last ran on {branch}. Sending will continue on {currentBranch}.",
+            { branch: mismatch.threadBranch, currentBranch: mismatch.currentBranch },
+          )}
         />
       </span>
     ),
     actions: (
       <Button size="xs" variant="ghost" disabled={input.restoreDisabled} onClick={input.onRestore}>
-        {input.restoring ? "Restoring..." : "Restore branch"}
+        {input.restoring ? translateCurrent("Restoring...") : translateCurrent("Restore branch")}
       </Button>
     ),
-    dismissLabel: "Dismiss branch change notice",
+    dismissLabel: translateCurrent("Dismiss branch change notice"),
     onDismiss: input.onDismiss,
   };
 }

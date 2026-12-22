@@ -138,6 +138,7 @@ function useFetchedTurnItem(
   source: TurnItemSource | undefined,
   skip = false,
 ) {
+  const { t } = useTranslation();
   const wireItem = projectedItem.item;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
   const detail = useTurnItemDetail(
@@ -164,7 +165,7 @@ function useFetchedTurnItem(
         item !== wireItem
           ? null
           : detail.data?.item === null
-            ? "Output is no longer available."
+            ? t("Output is no longer available.")
             : detail.error,
       empty: fetches && item !== wireItem,
     },
@@ -182,12 +183,13 @@ interface ToolOutputState {
 }
 
 function ToolOutputImages(props: ToolOutputState) {
+  const { t } = useTranslation();
   return props.images.map((resource) => (
     <ChatMarkdownAssetImage
       key={resource.index}
       environmentId={props.environmentId}
       resource={resource}
-      alt="Tool output image"
+      alt={t("Tool output image")}
       maxHeightRem={16}
       onImageExpand={props.onImageExpand}
     />
@@ -227,7 +229,9 @@ function ToolOutput(props: ToolOutputState) {
   ) : props.pending ? (
     <div className="text-muted-foreground italic">{t("Loading output…")}</div>
   ) : props.error ? (
-    <div className="text-destructive">Couldn&apos;t load output: {props.error}</div>
+    <div className="text-destructive">
+      {t("Couldn’t load output: {error}", { error: props.error })}
+    </div>
   ) : props.empty && props.images.length === 0 ? (
     <div className="text-muted-foreground italic">{t("No output.")}</div>
   ) : null;
@@ -400,7 +404,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           command={item.input}
           status={
             item.exitCode !== undefined && item.exitCode !== 0 ? (
-              <span className="shrink-0 font-mono text-destructive">exit {item.exitCode}</span>
+              <span className="shrink-0 font-mono text-destructive">
+                {t("exit {code}", { code: item.exitCode })}
+              </span>
             ) : null
           }
         >
@@ -496,7 +502,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                   </WebSearchResultLink>
                 ) : (
                   <p className="font-medium text-foreground">
-                    {result.title ?? result.url ?? "Search result"}
+                    {result.title ?? result.url ?? t("Search result")}
                   </p>
                 )}
                 {result.snippet ? <p className="text-muted-foreground">{result.snippet}</p> : null}

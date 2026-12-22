@@ -146,7 +146,7 @@ export function PullRequestSearchInput({
             setDraft("");
             onChange("");
           }}
-          placeholder="Search pull requests, or label:bug"
+          placeholder={t("Search pull requests, or label:bug")}
           aria-label={t("Search pull requests")}
         />
       </InputGroup>
@@ -195,6 +195,7 @@ function PullRequestFilterRadioGroup<Value extends string>({
   options: ReadonlyArray<PullRequestFilterOption<Value>>;
   onChange: (value: Value) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <MenuRadioGroup
       value={value}
@@ -214,7 +215,7 @@ function PullRequestFilterRadioGroup<Value extends string>({
             <span className="flex min-w-0 items-center gap-2">
               <PullRequestFilterOptionIcon option={option} />
               <span className="min-w-0 flex-1 truncate">{option.label}</span>
-              {option.unavailable ? <span className="shrink-0">· Unavailable</span> : null}
+              {option.unavailable ? <span className="shrink-0">{t("· Unavailable")}</span> : null}
               <MenuRadioItemIndicator />
             </span>
           </MenuRadioItem>
@@ -333,7 +334,7 @@ function PullRequestAuthorChoices({
           <MenuRadioItem value="">
             <span className="flex min-w-0 items-center gap-2">
               <LayersIcon aria-hidden className="size-3.5" />
-              Anyone
+              {t("Anyone")}
             </span>
           </MenuRadioItem>
           {visible.map((option) => (
@@ -353,7 +354,9 @@ function PullRequestAuthorChoices({
           ))}
           {visible.length === 0 && !hosted.isPending ? (
             <MenuItem disabled>
-              {hosted.error === null ? "No authors found" : "Couldn't search authors on the host"}
+              {hosted.error === null
+                ? t("No authors found")
+                : t("Couldn't search authors on the host")}
             </MenuItem>
           ) : null}
         </MenuRadioGroup>
@@ -373,14 +376,15 @@ function PullRequestAuthorFilter({
   scope: ReadonlyArray<PullRequestFilterOptionScope>;
   onChange: (author: string | undefined) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <MenuPrimitive.FilterProvider filter={null}>
       <MenuSub>
         <MenuSubTrigger>
           <UserRoundIcon aria-hidden className="size-3.5" />
-          <span className="flex-1">Author</span>
+          <span className="flex-1">{t("Author")}</span>
           <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-            {value ?? "Anyone"}
+            {value ?? t("Anyone")}
           </span>
         </MenuSubTrigger>
         <MenuSubPopup>
@@ -441,7 +445,7 @@ function PullRequestLabelChoices({
       <MenuPrimitive.List>
         {visible.length === 0 && !hosted.isPending ? (
           <MenuItem disabled>
-            {hosted.error === null ? "No labels found" : "Couldn't search labels on the host"}
+            {hosted.error === null ? t("No labels found") : t("Couldn't search labels on the host")}
           </MenuItem>
         ) : null}
         {visible.map((option) => {
@@ -499,7 +503,7 @@ function PullRequestLabelFilter({
           <TagIcon aria-hidden className="size-3.5" />
           <span className="flex-1">{t("Labels")}</span>
           <span className="text-xs text-muted-foreground">
-            {value.length === 0 ? "Any" : `${value.length} selected`}
+            {value.length === 0 ? t("Any") : t("{count} selected", { count: value.length })}
           </span>
         </MenuSubTrigger>
         <MenuSubPopup>
@@ -565,6 +569,18 @@ export function PullRequestFiltersMenu({
   onProject: (projectId: ProjectId | undefined, environmentId: EnvironmentId | undefined) => void;
 }) {
   const { t } = useTranslation();
+  const draftOptions = DRAFT_OPTIONS.map((option) => ({
+    ...option,
+    label: t(option.label),
+  }));
+  const reviewOptions = REVIEW_OPTIONS.map((option) => ({
+    ...option,
+    label: t(option.label),
+  }));
+  const checksOptions = CHECKS_OPTIONS.map((option) => ({
+    ...option,
+    label: t(option.label),
+  }));
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
   const showsServerFilter = serverOptions.length > 2;
   const filterCount = [
@@ -594,7 +610,7 @@ export function PullRequestFiltersMenu({
       ? ALL_PROJECTS_VALUE
       : pullRequestProjectKey({ id: projectId, environmentId: projectEnvironmentId });
   const projectOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
-    { value: ALL_PROJECTS_VALUE, label: "All projects", Icon: LayersIcon },
+    { value: ALL_PROJECTS_VALUE, label: t("All projects"), Icon: LayersIcon },
     ...projects
       .toSorted(
         (left, right) =>
@@ -624,13 +640,13 @@ export function PullRequestFiltersMenu({
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
-          label="State"
+          label={t("State")}
           value={state}
           options={stateOptions}
           onChange={onState}
         />
         <PullRequestFilterRadioSubmenu
-          label="Involvement"
+          label={t("Involvement")}
           value={involvement}
           options={involvementOptions}
           onChange={onInvolvement}
@@ -653,21 +669,21 @@ export function PullRequestFiltersMenu({
           }
         />
         <PullRequestFilterRadioSubmenu
-          label="Draft"
+          label={t("Draft")}
           value={filters.draft ?? UNFILTERED_VALUE}
-          options={DRAFT_OPTIONS}
+          options={draftOptions}
           onChange={(draft) => updateFilter("draft", draft)}
         />
         <PullRequestFilterRadioSubmenu
-          label="Review"
+          label={t("Review")}
           value={filters.review ?? UNFILTERED_VALUE}
-          options={REVIEW_OPTIONS}
+          options={reviewOptions}
           onChange={(review) => updateFilter("review", review)}
         />
         <PullRequestFilterRadioSubmenu
           label={t("Checks")}
           value={filters.checks ?? UNFILTERED_VALUE}
-          options={CHECKS_OPTIONS}
+          options={checksOptions}
           onChange={(checks) => updateFilter("checks", checks)}
         />
         {hostOptions.length > 2 ? (
@@ -685,7 +701,7 @@ export function PullRequestFiltersMenu({
           <>
             <MenuSeparator />
             <PullRequestFilterRadioSubmenu
-              label="Server"
+              label={t("Server")}
               value={server ?? ALL_SERVERS_VALUE}
               options={serverOptions}
               onChange={(next) =>

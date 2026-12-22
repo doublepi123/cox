@@ -265,7 +265,10 @@ const latestDraftProjectOpen = new Map<DraftId, symbol>();
 const NEW_THREAD_IN_GROUP = "projects";
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
-function openIntentView(intent: CommandPaletteOpenIntent | null): CommandPaletteView | null {
+function openIntentView(
+  intent: CommandPaletteOpenIntent | null,
+  t: (key: string) => string,
+): CommandPaletteView | null {
   switch (intent?.kind) {
     case "add-project":
       return {
@@ -275,12 +278,12 @@ function openIntentView(intent: CommandPaletteOpenIntent | null): CommandPalette
     case "new-thread-in":
       return {
         addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-        groups: [{ value: NEW_THREAD_IN_GROUP, label: "Projects", items: [] }],
+        groups: [{ value: NEW_THREAD_IN_GROUP, label: t("Projects"), items: [] }],
       };
     case "change-theme":
       return {
         addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
-        groups: [{ value: "themes", label: "Change theme", items: [] }],
+        groups: [{ value: "themes", label: t("Change theme"), items: [] }],
       };
     case "search":
     case undefined:
@@ -370,7 +373,7 @@ function CommandPaletteDialog(props: {
           ? t("File picker")
           : props.mode === "content"
             ? t("Search project contents")
-            : "Command palette"
+            : t("Command palette")
       }
       panel={props.mode === "content" ? "palette" : "clipped"}
       data-command-palette="true"
@@ -435,7 +438,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const linkedThreadSearch = initialSearch.linkedThreadSearch;
   const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
-    const view = props.initialContext ? null : openIntentView(props.openIntent);
+    const view = props.initialContext ? null : openIntentView(props.openIntent, t);
     return view
       ? { query: "", views: [{ view, parentQuery: "" }] }
       : createCommandPaletteSearchState(initialSearch.query);
@@ -776,7 +779,7 @@ function OpenCommandPaletteDialog(props: {
   const isBrowsePending = hasBrowseTarget && (browseAccess.isPending || browseQuery.isPending);
   const browseAccessError =
     hasBrowseTarget && !browseAccess.isPending && !browseAccess.canReadFiles
-      ? (browseAccess.error ?? "This connection cannot browse host folders.")
+      ? (browseAccess.error ?? t("This connection cannot browse host folders."))
       : null;
   const browseEntries = browseResult?.entries ?? EMPTY_BROWSE_ENTRIES;
   const { visibleEntries: visibleBrowseEntries, exactEntry: exactBrowseEntry } =
@@ -1136,11 +1139,15 @@ function OpenCommandPaletteDialog(props: {
 
     for (const source of orderedSources) {
       const label = addProjectRemoteSourceLabel(source);
-      const title = source === "url" ? "Git URL" : `${label} repository`;
+      const title =
+        source === "url" ? t("Git URL") : t("{provider} repository", { provider: label });
       const description =
         source === "url"
-          ? "Clone from a remote URL"
-          : `Clone ${label} ${addProjectRemoteSourcePathHint(source)}`;
+          ? t("Clone from a remote URL")
+          : t("Clone {provider} {hint}", {
+              provider: label,
+              hint: addProjectRemoteSourcePathHint(source),
+            });
       const readiness = readinessBySource(source);
       const disabledHint = readiness.hint;
 
@@ -1161,7 +1168,9 @@ function OpenCommandPaletteDialog(props: {
             align="end"
             side="left"
             label={
-              <>{disabledHint ?? "Open Settings -> Source control to configure this provider."}</>
+              <>
+                {disabledHint ?? t("Open Settings -> Source control to configure this provider.")}
+              </>
             }
           />
         </span>
@@ -1206,8 +1215,10 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Environment unavailable",
-          description: `${environment?.label ?? "The selected environment"} is not connected.`,
+          title: t("Environment unavailable"),
+          description: t("{environment} is not connected.", {
+            environment: environment?.label ?? t("The selected environment"),
+          }),
         }),
       );
       return;
@@ -1295,7 +1306,7 @@ function OpenCommandPaletteDialog(props: {
             <span className="font-semibold">{activeProjectTitle}</span>
           </>
         ),
-        searchTitle: `New thread in ${activeProjectTitle}`,
+        searchTitle: t("New thread in {project}", { project: activeProjectTitle }),
         icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
         shortcutCommand: "chat.newLocal",
         run: async () => {
@@ -1338,7 +1349,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: t("Triage an issue"),
-      description: "An agent investigates a Cox problem and helps file an issue",
+      description: t("An agent investigates a Cox problem and helps file an issue"),
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -1393,7 +1404,7 @@ function OpenCommandPaletteDialog(props: {
         kind: "action",
         value: "action:copy-prompt-link-with-context",
         searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
-        title: "Copy prompt link with repo and model",
+        title: t("Copy prompt link with repo and model"),
         icon: <LinkIcon className={ITEM_ICON_CLASS} />,
         // Provider statuses change on every push, so the link reads them when picked.
         run: async () => {
@@ -1477,7 +1488,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:link-pull-request",
       searchTerms: ["link", "pull request", "pr", "attach", "stack"],
-      title: "Link pull request to thread",
+      title: t("Link pull request to thread"),
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
         openLinkPullRequestDialog(threadRef);
@@ -1487,7 +1498,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:open-thread-pull-requests",
       searchTerms: ["pull requests", "linked", "stack", "prs"],
-      title: "Show linked pull requests",
+      title: t("Show linked pull requests"),
       disabled: visibleThreadPullRequests(activeThread.pullRequests).length === 0,
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -1534,7 +1545,7 @@ function OpenCommandPaletteDialog(props: {
         }
         toastManager.add({
           type: "success",
-          title: "Agent session will restart",
+          title: t("Agent session will restart"),
           description: t("Your next message restarts the agent. This conversation is kept."),
         });
         const project = projectByKey.get(`${environmentId}:${thread.projectId}`);
@@ -1702,7 +1713,8 @@ function OpenCommandPaletteDialog(props: {
   });
 
   for (const direction of [1, -1] as const) {
-    const title = direction === 1 ? "Focus Next Workspace Area" : "Focus Previous Workspace Area";
+    const title =
+      direction === 1 ? t("Focus Next Workspace Area") : t("Focus Previous Workspace Area");
     actionItems.push({
       kind: "action",
       value: `action:workspace-focus:${direction}`,
@@ -1743,7 +1755,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:project-pin",
       searchTerms: ["pin", "unpin", "project", "favorite"],
-      title: currentProjectGroup.pinned ? "Unpin project" : "Pin project",
+      title: currentProjectGroup.pinned ? t("Unpin project") : t("Pin project"),
       description: currentProjectGroup.displayName,
       icon: currentProjectGroup.pinned ? (
         <PinOffIcon className={ITEM_ICON_CLASS} />
@@ -1885,8 +1897,10 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Environment unavailable",
-          description: `${environment?.label ?? "The selected environment"} is not connected.`,
+          title: t("Environment unavailable"),
+          description: t("{environment} is not connected.", {
+            environment: environment?.label ?? t("The selected environment"),
+          }),
         }),
       );
       return;
@@ -1897,8 +1911,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to add project",
-          description: "Windows-style paths are only supported on Windows.",
+          title: t("Failed to add project"),
+          description: t("Windows-style paths are only supported on Windows."),
         }),
       );
       return;
@@ -1908,8 +1922,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to add project",
-          description: "Relative paths require an active project.",
+          title: t("Failed to add project"),
+          description: t("Relative paths require an active project."),
         }),
       );
       return;
@@ -1928,7 +1942,7 @@ function OpenCommandPaletteDialog(props: {
         void updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
-        }).then((result) => reportProjectFailure("Failed to unarchive project", result));
+        }).then((result) => reportProjectFailure(t("Failed to unarchive project"), result));
       }
       if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
         closeProjectView();
@@ -1957,8 +1971,8 @@ function OpenCommandPaletteDialog(props: {
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: "Failed to open project",
-              description: error instanceof Error ? error.message : "An error occurred.",
+              title: t("Failed to open project"),
+              description: error instanceof Error ? error.message : t("An error occurred."),
             }),
           );
           return;
@@ -1972,8 +1986,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Cannot add project",
-          description: "This connection cannot add projects.",
+          title: t("Cannot add project"),
+          description: t("This connection cannot add projects."),
         }),
       );
       return;
@@ -2008,8 +2022,8 @@ function OpenCommandPaletteDialog(props: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Failed to add project",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: t("Failed to add project"),
+            description: error instanceof Error ? error.message : t("An error occurred."),
           }),
         );
       }
@@ -2024,8 +2038,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to add project",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: t("Failed to add project"),
+          description: error instanceof Error ? error.message : t("An error occurred."),
         }),
       );
       return;
@@ -2107,8 +2121,10 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Environment unavailable",
-          description: `${browseEnvironment?.label ?? "The selected environment"} is not connected.`,
+          title: t("Environment unavailable"),
+          description: t("{environment} is not connected.", {
+            environment: browseEnvironment?.label ?? t("The selected environment"),
+          }),
         }),
       );
       return;
@@ -2158,7 +2174,7 @@ function OpenCommandPaletteDialog(props: {
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: "Repository lookup failed",
+              title: t("Repository lookup failed"),
               description: errorMessage(squashAtomCommandFailure(lookupResult)),
             }),
           );
@@ -2194,8 +2210,10 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Clone unavailable",
-          description: "This connection needs permission to write source control and add projects.",
+          title: t("Clone unavailable"),
+          description: t(
+            "This connection needs permission to write source control and add projects.",
+          ),
         }),
       );
       return;
@@ -2206,8 +2224,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Clone failed",
-          description: "Windows-style paths are only supported on Windows.",
+          title: t("Clone failed"),
+          description: t("Windows-style paths are only supported on Windows."),
         }),
       );
       return;
@@ -2217,8 +2235,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Clone failed",
-          description: "Relative paths require an active project.",
+          title: t("Clone failed"),
+          description: t("Relative paths require an active project."),
         }),
       );
       return;
@@ -2262,7 +2280,7 @@ function OpenCommandPaletteDialog(props: {
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: "Clone failed",
+              title: t("Clone failed"),
               description: errorMessage(squashAtomCommandFailure(startResult)),
             }),
           );
@@ -2297,8 +2315,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to open project",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: t("Failed to open project"),
+          description: error instanceof Error ? error.message : t("An error occurred."),
         }),
       );
     }
@@ -2359,7 +2377,7 @@ function OpenCommandPaletteDialog(props: {
     browseTo,
   });
   const cloneDestinationBrowseGroups = browseGroups.map((group) =>
-    group.value === "directories" ? { ...group, label: "Select where to clone" } : group,
+    group.value === "directories" ? { ...group, label: t("Select where to clone") } : group,
   );
 
   const newProjectsRoot = newProjectFlow ? newProjectsRootFor(newProjectFlow.environmentId) : null;
@@ -2390,7 +2408,7 @@ function OpenCommandPaletteDialog(props: {
               value: "new-project:existing",
               searchTerms: [],
               title: t("Add existing project"),
-              description: "Open a folder or clone a repository",
+              description: t("Open a folder or clone a repository"),
               icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
               titleTrailingContent: (
                 <ChevronRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70" />
@@ -2408,7 +2426,7 @@ function OpenCommandPaletteDialog(props: {
       : [
           {
             value: "new-project-options",
-            label: "Options",
+            label: t("Options"),
             items: [
               {
                 kind: "action",
@@ -2416,13 +2434,17 @@ function OpenCommandPaletteDialog(props: {
                 searchTerms: [],
                 title:
                   newProjectPublishTargets.length > 1
-                    ? "Create private repository"
-                    : `Create private repository on ${newProjectPublishTarget.definition.label}`,
+                    ? t("Create private repository")
+                    : t("Create private repository on {target}", {
+                        target: newProjectPublishTarget.definition.label,
+                      }),
                 description:
                   newProjectName.length > 0
                     ? getNewProjectRepository(newProjectPublishTarget, newProjectPathPreview)
                     : (newProjectPublishTarget.owner ??
-                      `Your ${newProjectPublishTarget.definition.label} account`),
+                      t("Your {target} account", {
+                        target: newProjectPublishTarget.definition.label,
+                      })),
                 icon: sourceControlHostIcon(newProjectPublishTarget.definition, ITEM_ICON_CLASS),
                 titleTrailingContent: (
                   <span className="ms-auto flex items-center gap-2">
@@ -2469,7 +2491,7 @@ function OpenCommandPaletteDialog(props: {
 
   const inputPlaceholder =
     newProjectFlow !== null
-      ? "Project name"
+      ? t("Project name")
       : (remoteProjectInputPlaceholder(addProjectCloneFlow) ??
         getCommandPaletteInputPlaceholder(paletteMode));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
@@ -2507,11 +2529,11 @@ function OpenCommandPaletteDialog(props: {
   const submitModifierLabel = useMetaForMod ? "\u2318" : "Ctrl";
   const submitActionLabel = isCloneDestinationStep
     ? willCreateProjectPath
-      ? "Create & Clone"
-      : "Clone"
+      ? t("Create & Clone")
+      : t("Clone")
     : willCreateProjectPath
-      ? "Create & Add"
-      : "Add";
+      ? t("Create & Add")
+      : t("Add");
   const addShortcutLabel = hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter";
   const hasHighlightedNewProjectItem = newProjectFlow !== null && highlightedItemValue !== null;
   const createShortcutLabel = hasHighlightedNewProjectItem
@@ -2519,8 +2541,8 @@ function OpenCommandPaletteDialog(props: {
     : "Enter";
   const remoteProjectButtonLabel = addProjectCloneFlow
     ? addProjectCloneFlow.source === "url"
-      ? "Continue"
-      : "Lookup"
+      ? t("Continue")
+      : t("Lookup")
     : null;
   const isRemoteProjectPending = isRemoteProjectLookingUp || isRemoteProjectCloning;
   const canSubmitRemoteProjectFlow =
@@ -2597,8 +2619,8 @@ function OpenCommandPaletteDialog(props: {
       else
         toastManager.add({
           id: "thread-find-unavailable",
-          title: "Thread search is unavailable on this server.",
-          description: "Update the server to enable it.",
+          title: t("Thread search is unavailable on this server."),
+          description: t("Update the server to enable it."),
         });
       return;
     }
@@ -2744,8 +2766,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Unable to run command",
-          description: error instanceof Error ? error.message : "An unexpected error occurred.",
+          title: t("Unable to run command"),
+          description: error instanceof Error ? error.message : t("An unexpected error occurred."),
         }),
       );
     });
@@ -2754,10 +2776,16 @@ function OpenCommandPaletteDialog(props: {
   const inputAccessory =
     newProjectFlow !== null ? (
       <CommandPaletteSubmitButton
-        label={isCreatingNewProject ? "Creating" : t("Create")}
+        label={isCreatingNewProject ? t("Creating") : t("Create")}
         shortcutLabel={createShortcutLabel}
-        ariaLabel={`Create (${createShortcutLabel})`}
-        tooltip={`Create (${createShortcutLabel})`}
+        ariaLabel={t("{action} ({shortcut})", {
+          action: t("Create"),
+          shortcut: createShortcutLabel,
+        })}
+        tooltip={t("{action} ({shortcut})", {
+          action: t("Create"),
+          shortcut: createShortcutLabel,
+        })}
         disabled={!canSubmitNewProject}
         onSubmit={() => {
           void submitNewProject();
@@ -2767,8 +2795,14 @@ function OpenCommandPaletteDialog(props: {
       <CommandPaletteSubmitButton
         label={isRemoteProjectPending ? t("Working") : remoteProjectButtonLabel}
         shortcutLabel="Enter"
-        ariaLabel={`${remoteProjectButtonLabel ?? "Continue"} (Enter)`}
-        tooltip={`${remoteProjectButtonLabel ?? "Continue"} (Enter)`}
+        ariaLabel={t("{action} ({shortcut})", {
+          action: remoteProjectButtonLabel ?? t("Continue"),
+          shortcut: "Enter",
+        })}
+        tooltip={t("{action} ({shortcut})", {
+          action: remoteProjectButtonLabel ?? t("Continue"),
+          shortcut: "Enter",
+        })}
         disabled={!canSubmitRemoteProjectFlow}
         onSubmit={() => {
           void submitAddProjectCloneFlow();
@@ -2776,15 +2810,21 @@ function OpenCommandPaletteDialog(props: {
       />
     ) : isBrowsing ? (
       <CommandPaletteSubmitButton
-        label={isCloneDestinationStep && isRemoteProjectPending ? "Cloning" : submitActionLabel}
+        label={isCloneDestinationStep && isRemoteProjectPending ? t("Cloning") : submitActionLabel}
         shortcutLabel={addShortcutLabel}
-        ariaLabel={`${submitActionLabel} (${addShortcutLabel})`}
+        ariaLabel={t("{action} ({shortcut})", {
+          action: submitActionLabel,
+          shortcut: addShortcutLabel,
+        })}
         tooltip={
           isCloneDestinationStep && !canCloneProject
-            ? "This connection needs permission to write source control and add projects."
+            ? t("This connection needs permission to write source control and add projects.")
             : canCreateProject
-              ? `${submitActionLabel} (${addShortcutLabel})`
-              : "This connection cannot add projects."
+              ? t("{action} ({shortcut})", {
+                  action: submitActionLabel,
+                  shortcut: addShortcutLabel,
+                })
+              : t("This connection cannot add projects.")
         }
         disabled={
           !canCreateProject ||
@@ -2808,27 +2848,27 @@ function OpenCommandPaletteDialog(props: {
   const footerActionLabel =
     newProjectFlow !== null
       ? highlightedItemValue === null
-        ? "Create"
+        ? t("Create")
         : highlightedItemValue === newProjectPublishToggleValue
-          ? "Toggle"
-          : "Select"
+          ? t("Toggle")
+          : t("Select")
       : addProjectCloneFlow?.step === "repository"
-        ? (remoteProjectButtonLabel ?? "Continue")
+        ? (remoteProjectButtonLabel ?? t("Continue"))
         : !canSubmitBrowsePath || hasHighlightedBrowseItem
-          ? "Select"
+          ? t("Select")
           : undefined;
 
   const footerTrailing =
     isThreadSearchPending && !isLinkedThreadSearch && !isBrowsing && resultRows.rows.length > 0 ? (
       // In the footer, so the list keeps its height while message results may
       // still arrive below it.
-      <span className="text-muted-foreground text-xs">Searching messages…</span>
+      <span className="text-muted-foreground text-xs">{t("Searching messages…")}</span>
     ) : null;
 
   return (
     <CommandPaletteContent
       key={`${viewStack.length}-${browseGeneration}-${isBrowsing}-${newProjectFlow ? "new-project" : (addProjectCloneFlow?.step ?? "none")}`}
-      aria-label="Command palette"
+      aria-label={t("Command palette")}
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
       footerTrailing={footerTrailing}
@@ -2914,7 +2954,7 @@ function OpenCommandPaletteDialog(props: {
         </div>
       ) : isBrowsePending && browseResult === null ? (
         <div role="status" className="px-4 py-3 text-sm text-muted-foreground">
-          Loading folders...
+          {t("Loading folders…")}
         </div>
       ) : null}
       <CommandPaletteThreadQueryContext value={threadSearchQuery}>
@@ -2936,20 +2976,23 @@ function OpenCommandPaletteDialog(props: {
             ? {
                 emptyStateMessage:
                   addProjectCloneFlow.source === "url"
-                    ? "Enter a Git clone URL and press Enter to continue."
-                    : "Enter a repository path and press Enter to look it up.",
+                    ? t("Enter a Git clone URL and press Enter to continue.")
+                    : t("Enter a repository path and press Enter to look it up."),
               }
             : addProjectCloneFlow?.step === "confirm"
-              ? { emptyStateMessage: "Choose a destination path and press Enter to clone." }
+              ? {
+                  emptyStateMessage: t("Choose a destination path and press Enter to clone."),
+                }
               : relativePathNeedsActiveProject
-                ? { emptyStateMessage: "Relative paths require an active project." }
+                ? { emptyStateMessage: t("Relative paths require an active project.") }
                 : willCreateProjectPath
                   ? {
-                      emptyStateMessage:
+                      emptyStateMessage: t(
                         "Press Enter to create this folder and add it as a project.",
+                      ),
                     }
                   : isThreadSearchPending
-                    ? { emptyStateMessage: "Searching thread messages…" }
+                    ? { emptyStateMessage: t("Searching thread messages…") }
                     : {})}
         />
       </CommandPaletteThreadQueryContext>

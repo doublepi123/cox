@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   pullRequestLinkProject,
@@ -178,7 +178,11 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
     setPending(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
-      setSubmitError(error instanceof Error ? error.message : "Could not link the pull request.");
+      setSubmitError(
+        error instanceof Error
+          ? error.message
+          : translateCurrent("Could not link the pull request."),
+      );
       return;
     }
     onOpenChange(false);
@@ -200,14 +204,15 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
         <DialogHeader>
           <DialogTitle>{t("Link pull request")}</DialogTitle>
           <DialogDescription>
-            Attach a pull request to this thread by its URL, or by its number for this thread's
-            repository.
+            {t(
+              "Attach a pull request to this thread by its URL, or by its number for this thread's repository.",
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <Input
             ref={inputRef}
-            placeholder="Pull request URL or #42"
+            placeholder={t("Pull request URL or #42")}
             value={reference}
             readOnly={pending}
             onChange={(event) => {
@@ -255,7 +260,7 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
             onClick={() => void submit()}
             disabled={pending || resolved === null || "error" in resolved}
           >
-            {pending ? "Linking..." : t("Link")}
+            {pending ? t("Linking...") : t("Link")}
           </Button>
         </DialogFooter>
       </DialogPopup>

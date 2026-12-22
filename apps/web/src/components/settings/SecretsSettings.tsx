@@ -165,7 +165,7 @@ function EnvironmentSecretProviders({
                 }
                 control={
                   !readOnly ? (
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex w-full flex-wrap items-center gap-2 @min-[32rem]/settings-row:w-auto">
                       {kind ? (
                         <Button
                           size="sm-touch"
@@ -213,12 +213,7 @@ function RemoveSecretProviderButton({
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-        size="sm-touch"
-        variant="destructive-outline"
-        className="max-sm:w-full"
-        onClick={() => setOpen(true)}
-      >
+      <Button size="sm-touch" variant="destructive-outline" fill onClick={() => setOpen(true)}>
         {t("Remove")}
       </Button>
       <AlertDialog open={open} onOpenChange={setOpen}>

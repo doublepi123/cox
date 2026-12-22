@@ -1,6 +1,6 @@
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { useAtomValue } from "@effect/atom-react";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import {
   capitalizeTerm,
   sourceControlClients,
@@ -124,6 +124,7 @@ function CommentIdentity({
   detail: PullRequestDetailView;
   threadRef: ScopedThreadRef | null;
 }) {
+  const { t } = useTranslation();
   const openLink = useOpenLink(threadRef);
   const url = comment.url;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -159,7 +160,7 @@ function CommentIdentity({
         label={
           <>
             {formatFullTimestamp(comment.createdAt, timestampFormat)}
-            {url ? " · Open comment on host" : ""}
+            {url ? <> · {t("Open comment on host")}</> : ""}
           </>
         }
       >
@@ -193,8 +194,8 @@ function CommentLocation({
 }
 
 function reviewStateLabel(state: string): string {
-  const words = state.toLowerCase().replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  const words = state.toLowerCase().replace(/[_-]/g, " ");
+  return translateCurrent(words.charAt(0).toUpperCase() + words.slice(1));
 }
 
 interface CommentEditing {
@@ -270,12 +271,13 @@ function chatSubject(
 }
 
 function AddToChatButton({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation();
   return (
     <span className="shrink-0">
       <Button size="xs" variant="ghost" onClick={onClick}>
         <span className="inline-flex items-baseline gap-1">
           <MessageSquarePlusIcon className="size-3 self-center" />
-          <span>Add to chat</span>
+          <span>{t("Add to chat")}</span>
         </span>
       </Button>
     </span>
@@ -313,6 +315,7 @@ function CollapsedComment({
   onAddToChat?: (() => void) | undefined;
   openKey: string;
 }) {
+  const { t } = useTranslation();
   const [open, setOpenState] = useState(() => openConversations.get(openKey) ?? false);
   const setOpen = (next: boolean) => {
     openConversations.set(openKey, next, 8 + openKey.length * 2);
@@ -327,7 +330,9 @@ function CollapsedComment({
             <CommentIdentity comment={comment} detail={detail} threadRef={threadRef} />
             {replyCount > 0 ? (
               <span className="shrink-0 py-1 text-xs text-muted-foreground">
-                {replyCount} {replyCount === 1 ? "reply" : "replies"}
+                {t(replyCount === 1 ? "{count} reply" : "{count} replies", {
+                  count: replyCount,
+                })}
               </span>
             ) : null}
             <CollapsibleTrigger ref={statusTriggerRef} variant="review-summary">
@@ -533,8 +538,8 @@ export function PullRequestSummaryTab({
   checksStale = false,
   activityError,
   pendingFinding,
-  fixFindingLabel = "Fix in a thread",
-  fixCheckLabel = "Fix",
+  fixFindingLabel,
+  fixCheckLabel,
   onFixFinding,
   onAddToChat,
   onRefresh,
@@ -614,9 +619,15 @@ export function PullRequestSummaryTab({
         variant="outline"
         onClick={() => setShown({ url: detail.url, count: shownConversations + COMMENT_PAGE })}
       >
-        {t("Show")}
-        {Math.min(hiddenConversationCount, COMMENT_PAGE)} older conversation
-        {hiddenConversationCount === 1 ? "" : "s"} ({hiddenConversationCount} hidden)
+        {hiddenConversationCount === 1
+          ? t("Show {count} older conversation ({hidden} hidden)", {
+              count: Math.min(hiddenConversationCount, COMMENT_PAGE),
+              hidden: hiddenConversationCount,
+            })
+          : t("Show {count} older conversations ({hidden} hidden)", {
+              count: Math.min(hiddenConversationCount, COMMENT_PAGE),
+              hidden: hiddenConversationCount,
+            })}
       </Button>
     ) : null;
   // Verdicts outside the visible comment window still count.
@@ -655,7 +666,10 @@ export function PullRequestSummaryTab({
   const openCheck = (url: string) => {
     void openLink(url).catch((error: unknown) => {
       console.error(error);
-      toastManager.add({ type: "error", title: "Unable to open check details" });
+      toastManager.add({
+        type: "error",
+        title: translateCurrent("Unable to open check details"),
+      });
     });
   };
 
@@ -774,7 +788,12 @@ export function PullRequestSummaryTab({
     descriptionSavesRunning.current -= 1;
     const saved = result._tag === "Success";
     setDescriptionDraft((draft) => settleDescriptionSave(draft, key, save.id, saved));
-    if (!saved) toastManager.add({ type: "error", title: "Could not save the description" });
+    if (!saved) {
+      toastManager.add({
+        type: "error",
+        title: translateCurrent("Could not save the description"),
+      });
+    }
     if (descriptionSavesRunning.current === 0) onRefresh();
     return saved;
   };
@@ -811,7 +830,10 @@ export function PullRequestSummaryTab({
       });
       setCommentSaving(false);
       if (result._tag === "Failure") {
-        toastManager.add({ type: "error", title: "Could not save the comment" });
+        toastManager.add({
+          type: "error",
+          title: translateCurrent("Could not save the comment"),
+        });
         return;
       }
       setCommentScope(null);
@@ -875,8 +897,8 @@ export function PullRequestSummaryTab({
                   <HammerIcon className="size-3 self-center" />
                   <span>
                     {pendingFinding === pullRequestFindingKey(finding)
-                      ? "Preparing..."
-                      : fixFindingLabel}
+                      ? t("Preparing...")
+                      : (fixFindingLabel ?? t("Fix in a thread"))}
                   </span>
                 </span>
               </Button>
@@ -922,7 +944,7 @@ export function PullRequestSummaryTab({
           detail={detail}
           threadRef={threadRef}
           thread={thread}
-          label={thread?.isResolved ? "Resolved" : "Review dismissed"}
+          label={thread?.isResolved ? t("Resolved") : t("Review dismissed")}
           body={visibleBody(comment.body)}
           replyCount={item.kind === "thread" ? item.replies.length + item.moreReplies : 0}
           replies={replies}
@@ -1090,8 +1112,10 @@ export function PullRequestSummaryTab({
               environmentId={environmentId}
               completionScope={completionScope}
               threadRef={threadRef}
-              label={`${capitalizeTerm(terminology.singular)} description`}
-              placeholder={`Describe this ${terminology.singular}`}
+              label={t("{term} description", {
+                term: capitalizeTerm(terminology.singular),
+              })}
+              placeholder={t("Describe this {term}", { term: terminology.singular })}
               saving={descriptionSaving}
               onSave={(body) => void saveBody(body)}
               onCancel={() => setBodyScope(null)}
@@ -1100,7 +1124,9 @@ export function PullRequestSummaryTab({
             <div className="flex items-start gap-1" data-pr-description>
               <PullRequestMarkdown
                 className="min-w-0 flex-1"
-                text={description.trim().length > 0 ? description : "_No description provided._"}
+                text={
+                  description.trim().length > 0 ? description : `_${t("No description provided.")}_`
+                }
                 cwd={detail.workspaceRoot}
                 environmentId={environmentId}
                 threadRef={threadRef}
@@ -1108,7 +1134,7 @@ export function PullRequestSummaryTab({
               />
               {canEditDescription ? (
                 <PullRequestEditButton
-                  aria-label="Edit description"
+                  aria-label={t("Edit description")}
                   onClick={() => setBodyScope({ url: detail.url, body: description })}
                 />
               ) : null}
@@ -1128,13 +1154,13 @@ export function PullRequestSummaryTab({
       >
         {checksStale ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>Check details are out of date.</span>
+            <span>{t("Check details are out of date.")}</span>
             <Button size="xs" variant="ghost" onClick={onRefreshChecks}>
               {t("Refresh")}
             </Button>
           </div>
         ) : detail.checks.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No checks reported.</p>
+          <p className="text-xs text-muted-foreground">{t("No checks reported.")}</p>
         ) : (
           detail.checks.map(
             (
@@ -1172,8 +1198,8 @@ export function PullRequestSummaryTab({
                       >
                         <HammerIcon className="size-3" />
                         {pendingFinding === pullRequestFindingKey(finding)
-                          ? "Preparing..."
-                          : fixCheckLabel}
+                          ? t("Preparing...")
+                          : (fixCheckLabel ?? t("Fix"))}
                       </Button>
                     ) : null}
                   </div>
@@ -1186,16 +1212,20 @@ export function PullRequestSummaryTab({
       <PullRequestSection
         key={`comments:${detail.url}`}
         openKey={`${viewKey}:comments`}
-        title={`Comments (${activityPending ? "…" : detail.commentCount})`}
+        title={t("Comments ({count})", {
+          count: activityPending ? "…" : detail.commentCount,
+        })}
         actions={
           <div className="flex shrink-0 items-center gap-1">
             <Menu>
               <MenuTrigger
                 render={<Button size="xs" variant="ghost-muted" />}
-                aria-label="Filter comments"
+                aria-label={t("Filter comments")}
               >
                 <ListFilterIcon aria-hidden className="size-3" />
-                {filteredOutCount > 0 ? `${filteredOutCount} hidden` : "Filter"}
+                {filteredOutCount > 0
+                  ? t("{count} hidden", { count: filteredOutCount })
+                  : t("Filter")}
               </MenuTrigger>
               <MenuPopup align="end">
                 <MenuGroup>
@@ -1205,7 +1235,7 @@ export function PullRequestSummaryTab({
                     closeOnClick={false}
                     onCheckedChange={(bots) => setCommentFilter((value) => ({ ...value, bots }))}
                   >
-                    Bot comments
+                    {t("Bot comments")}
                   </MenuCheckboxItem>
                   <MenuCheckboxItem
                     checked={commentFilter.resolved}
@@ -1214,7 +1244,7 @@ export function PullRequestSummaryTab({
                       setCommentFilter((value) => ({ ...value, resolved }))
                     }
                   >
-                    Resolved or dismissed
+                    {t("Resolved or dismissed")}
                   </MenuCheckboxItem>
                 </MenuGroup>
               </MenuPopup>
@@ -1224,8 +1254,8 @@ export function PullRequestSummaryTab({
               variant="ghost-muted"
               aria-label={
                 commentOrder === "newest"
-                  ? "Show oldest comments first"
-                  : "Show newest comments first"
+                  ? t("Show oldest comments first")
+                  : t("Show newest comments first")
               }
               onClick={() => {
                 const order = commentOrder === "newest" ? "oldest" : "newest";
@@ -1234,7 +1264,7 @@ export function PullRequestSummaryTab({
               }}
             >
               <ArrowDownUpIcon aria-hidden className="size-3" />
-              {commentOrder === "newest" ? "Newest first" : "Oldest first"}
+              {commentOrder === "newest" ? t("Newest first") : t("Oldest first")}
             </Button>
           </div>
         }
@@ -1252,17 +1282,23 @@ export function PullRequestSummaryTab({
           <>
             {detail.commentsTruncated ? (
               <p className="mb-2 rounded-md border border-warning/30 bg-warning-surface px-2 py-1.5 text-xs">
-                This conversation is only partially loaded. {commentCount} comment
-                {commentCount === 1 ? " is" : "s are"} loaded; open it on the host to read the rest.
+                {t(
+                  commentCount === 1
+                    ? "This conversation is only partially loaded. {count} comment is loaded; open it on the host to read the rest."
+                    : "This conversation is only partially loaded. {count} comments are loaded; open it on the host to read the rest.",
+                  { count: commentCount },
+                )}
               </p>
             ) : null}
             {items.length === 0 ? (
-              <p className="py-2 text-xs text-muted-foreground">No comments yet.</p>
+              <p className="py-2 text-xs text-muted-foreground">{t("No comments yet.")}</p>
             ) : filteredItems.length === 0 ? (
               <p className="py-2 text-xs text-muted-foreground">
                 {filteredOutCount === 1
-                  ? "The only comment is hidden by the filter."
-                  : `All ${filteredOutCount} comments are hidden by the filter.`}
+                  ? t("The only comment is hidden by the filter.")
+                  : t("All {count} comments are hidden by the filter.", {
+                      count: filteredOutCount,
+                    })}
               </p>
             ) : (
               <div className="space-y-3">
@@ -1276,7 +1312,7 @@ export function PullRequestSummaryTab({
                     variant="ghost"
                     onClick={() => setShown({ url: detail.url, count: COMMENT_PAGE })}
                   >
-                    Show only {COMMENT_PAGE} recent conversations
+                    {t("Show only {count} recent conversations", { count: COMMENT_PAGE })}
                   </Button>
                 ) : null}
               </div>

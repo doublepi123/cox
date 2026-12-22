@@ -42,17 +42,14 @@ export function FoldedSettingsSection({
   if (headerPlacement === "outside") {
     return (
       <section id={id} ref={targetRef} tabIndex={-1} className="min-w-0 outline-none">
-        <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
+        <Collapsible open={open} onOpenChange={setOpen}>
           <div className="space-y-2.5">
             <div
               data-settings-scroll-target
               className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 sm:px-4"
             >
               <h2 className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-base font-semibold tracking-[-0.01em] text-foreground">
-                <CollapsibleTrigger
-                  variant="settings-outside"
-                  className="min-h-11 min-w-0 flex-1 gap-2 py-2 text-left text-base font-semibold text-foreground"
-                >
+                <CollapsibleTrigger variant="settings-inside">
                   <ChevronRightIcon
                     aria-hidden
                     className={cn(

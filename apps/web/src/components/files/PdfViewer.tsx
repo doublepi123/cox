@@ -11,7 +11,7 @@ import {
   type MouseEvent,
 } from "react";
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { useTranslation } from "~/i18n";
+import { translateCurrent, useTranslation } from "~/i18n";
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -81,6 +81,7 @@ function PdfPage(props: {
   onPageLink: (index: number) => void;
   onOpenLink: ((url: string, event: MouseEvent) => void) | undefined;
 }) {
+  const { t } = useTranslation();
   const [links, setLinks] = useState<readonly PdfLink[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
@@ -162,7 +163,11 @@ function PdfPage(props: {
       await Promise.all([shown, layer.render(), linkedOrNone]);
     })().catch((cause: unknown) => {
       if (!cancelled)
-        onError(cause instanceof Error ? cause.message : "This PDF page could not render.");
+        onError(
+          cause instanceof Error
+            ? cause.message
+            : translateCurrent("This PDF page could not render."),
+        );
     });
     return () => {
       cancelled = true;
@@ -197,7 +202,11 @@ function PdfPage(props: {
   }, [props.query]);
   return (
     <>
-      <canvas ref={canvas} aria-label={`Page ${index + 1}`} className="block h-full w-full" />
+      <canvas
+        ref={canvas}
+        aria-label={t("Page {page}", { page: index + 1 })}
+        className="block h-full w-full"
+      />
       <div ref={text} data-pdf-text-layer />
       {links.length ? (
         <div className="pointer-events-none absolute inset-0">
@@ -229,7 +238,7 @@ function PdfPage(props: {
               <a
                 key={key}
                 href={`#page=${link.page + 1}`}
-                aria-label={`Page ${link.page + 1}`}
+                aria-label={t("Page {page}", { page: link.page + 1 })}
                 className="pointer-events-auto absolute"
                 style={style}
                 onClick={(event) => {
@@ -332,7 +341,7 @@ export default function PdfViewer(props: {
     let task: ReturnType<typeof openPdf> | undefined;
     const startTimeout = () =>
       setTimeout(() => {
-        setError("This PDF took too long to load. Try again.");
+        setError(translateCurrent("This PDF took too long to load. Try again."));
         controller.abort();
         void task?.destroy();
       }, 30_000);
@@ -357,7 +366,9 @@ export default function PdfViewer(props: {
         };
         const document = await task.promise;
         if (document.numPages > MAX_PAGES)
-          throw new Error("Preview limited to 2,000 pages. Save this PDF to read it in full.");
+          throw new Error(
+            translateCurrent("Preview limited to 2,000 pages. Save this PDF to read it in full."),
+          );
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
         const sizes = await Promise.all(
           Array.from({ length: Math.min(initialPage + 1, document.numPages) }, async (_, index) => {
@@ -378,7 +389,7 @@ export default function PdfViewer(props: {
       .catch((cause: unknown) => {
         if (!disposed && !controller.signal.aborted) {
           setDownloadTooLarge(previewDownloadFailure(cause));
-          setError(previewErrorText(cause, t("Unable to open PDF.")));
+          setError(previewErrorText(cause, translateCurrent("Unable to open PDF.")));
         }
       })
       .finally(() => clearTimeout(timeout));
@@ -614,7 +625,9 @@ export default function PdfViewer(props: {
           size += text.length;
           if (size > MAX_FIND_TEXT)
             throw new Error(
-              "This PDF has too much text to search. Save it to search in another app.",
+              translateCurrent(
+                "This PDF has too much text to search. Save it to search in another app.",
+              ),
             );
           pages[index] = text;
           if (!pdfFindIncludes(text, query)) continue;
@@ -630,7 +643,11 @@ export default function PdfViewer(props: {
       })()
         .catch((cause: unknown) => {
           if (!cancelled)
-            setFindError(cause instanceof Error ? cause.message : "Could not search this PDF.");
+            setFindError(
+              cause instanceof Error
+                ? cause.message
+                : translateCurrent("Could not search this PDF."),
+            );
         })
         .finally(() => {
           if (!cancelled) setFinding(false);

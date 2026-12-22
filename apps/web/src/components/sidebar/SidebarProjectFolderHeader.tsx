@@ -215,7 +215,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           </span>
         ) : dot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
-            <span className="sr-only">{FOLDER_DOT_LABEL[dot]}</span>
+            <span className="sr-only">{t(FOLDER_DOT_LABEL[dot])}</span>
           </span>
         ) : null}
         {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
@@ -248,16 +248,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               data-sidebar-action-for={rowId}
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={`New thread in ${group.displayName}`}
+              aria-label={t("New thread in {project}", { project: group.displayName })}
               onClick={() => props.onNewThread(group)}
             />
           }
-          label={
-            <>
-              {t("New thread in")}
-              {group.displayName}
-            </>
-          }
+          label={t("New thread in {project}", { project: group.displayName })}
         >
           <PlusIcon aria-hidden />
         </SharedTooltipTrigger>

@@ -401,7 +401,7 @@ export function OmoRoleRow({
                           size="lg"
                           aria-label={t("Add fallback model")}
                           value={customFallback}
-                          placeholder="provider/model"
+                          placeholder={t("provider/model")}
                           onChange={(event) => setCustomFallback(event.target.value)}
                         />
                       </label>

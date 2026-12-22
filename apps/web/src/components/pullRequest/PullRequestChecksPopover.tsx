@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import type * as React from "react";
 import type {
   EnvironmentId,
@@ -26,8 +26,67 @@ import {
   pullRequestCheckStatusLabel,
   pullRequestChecksCountLabel,
   pullRequestChecksStatePresentation,
-  summarizePullRequestChecks,
 } from "./pullRequestPresentation";
+
+function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">): boolean {
+  return (
+    check.status === "action-required" &&
+    check.url !== null &&
+    /\/actions\/runs\/\d+(?:\/|$)/u.test(check.url)
+  );
+}
+
+function summarizeChecks(
+  checks: ReadonlyArray<PullRequestCheck>,
+  t: (key: string, values?: Readonly<Record<string, string | number>>) => string,
+): string {
+  if (checks.length === 0) return t("No checks reported");
+  const actionRequired = checks.filter((check) => check.status === "action-required");
+  const workflowApprovalRequired = actionRequired.filter(isWorkflowApprovalCheck).length;
+  const otherActionRequired = actionRequired.length - workflowApprovalRequired;
+  const failed = checks.filter(
+    (check) => check.status === "failure" || check.status === "cancelled",
+  ).length;
+  const pending = checks.filter((check) => check.status === "pending").length;
+  const passed = checks.filter((check) => check.status === "success").length;
+  if (failed > 0) {
+    return t("{failed} of {total} failing", { failed, total: checks.length });
+  }
+  if (workflowApprovalRequired > 0 && otherActionRequired > 0) {
+    return t(
+      workflowApprovalRequired === 1
+        ? otherActionRequired === 1
+          ? "{workflows} workflow and {checks} check awaiting action"
+          : "{workflows} workflow and {checks} checks awaiting action"
+        : otherActionRequired === 1
+          ? "{workflows} workflows and {checks} check awaiting action"
+          : "{workflows} workflows and {checks} checks awaiting action",
+      { workflows: workflowApprovalRequired, checks: otherActionRequired },
+    );
+  }
+  if (workflowApprovalRequired > 0) {
+    return t(
+      workflowApprovalRequired === 1
+        ? "{count} workflow awaiting approval"
+        : "{count} workflows awaiting approval",
+      { count: workflowApprovalRequired },
+    );
+  }
+  if (otherActionRequired > 0) {
+    return t(
+      otherActionRequired === 1
+        ? "{count} check awaiting action"
+        : "{count} checks awaiting action",
+      { count: otherActionRequired },
+    );
+  }
+  if (pending > 0) {
+    return t("{pending} of {total} running", { pending, total: checks.length });
+  }
+  return passed === checks.length
+    ? t("All checks passed")
+    : t("{passed} of {total} passing", { passed, total: checks.length });
+}
 
 // Fetch only on open to avoid per-row requests.
 function LazyChecksBody({
@@ -39,6 +98,7 @@ function LazyChecksBody({
   reference: PullRequestRef;
   threadRef: ScopedThreadRef | null;
 }) {
+  const { t } = useTranslation();
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: reference }),
   );
@@ -48,7 +108,7 @@ function LazyChecksBody({
   if (detailQuery.data === null) {
     return (
       <p className="text-muted-foreground text-xs">
-        {detailQuery.isPending ? "Loading checks…" : "No checks reported"}
+        {detailQuery.isPending ? t("Loading checks…") : t("No checks reported")}
       </p>
     );
   }
@@ -70,7 +130,7 @@ function ChecksBody({
   const visibleChecks = [...attention, ...running, ...(showAll || !canCollapse ? completed : [])];
   const hasDetails = visibleChecks.some((check) => check.url !== null);
   if (checks.length === 0) {
-    return <p className="text-muted-foreground text-xs">No checks reported</p>;
+    return <p className="text-muted-foreground text-xs">{t("No checks reported")}</p>;
   }
   return (
     <>
@@ -96,7 +156,7 @@ function ChecksBody({
                   label={check.description ?? check.name}
                 />
                 <span className="justify-self-end whitespace-nowrap text-muted-foreground">
-                  {pullRequestCheckStatusLabel(check)}
+                  {t(pullRequestCheckStatusLabel(check))}
                 </span>
                 {check.url === null ? null : (
                   <button
@@ -106,7 +166,10 @@ function ChecksBody({
                       if (!check.url) return;
                       void openLink(check.url).catch((error: unknown) => {
                         console.error(error);
-                        toastManager.add({ type: "error", title: "Unable to open check details" });
+                        toastManager.add({
+                          type: "error",
+                          title: translateCurrent("Unable to open check details"),
+                        });
                       });
                     }}
                   >
@@ -125,7 +188,7 @@ function ChecksBody({
           aria-expanded={showAll}
           onClick={() => setShowAll(!showAll)}
         >
-          {showAll ? "Show less" : "Show all"}
+          {showAll ? t("Show less") : t("Show all")}
         </Button>
       ) : null}
     </>
@@ -157,11 +220,12 @@ export function PullRequestChecksPopover({
   className?: string;
   render?: React.ReactElement;
 }) {
-  const presentation = pullRequestChecksStatePresentation(checksState);
   const { t } = useTranslation();
+  const presentation = pullRequestChecksStatePresentation(checksState);
+  const presentationLabel = t(presentation.label);
   const [side, setSide] = useState<"top" | "bottom">("bottom");
   const countLabel = checks === undefined ? null : pullRequestChecksCountLabel(checks, t);
-  const summary = checks === undefined || stale ? null : summarizePullRequestChecks(checks);
+  const summary = checks === undefined || stale ? null : summarizeChecks(checks, t);
   return (
     <Popover
       onOpenChange={(open, details) => {
@@ -176,9 +240,9 @@ export function PullRequestChecksPopover({
         nativeButton={variant === "count"}
         aria-label={
           variant !== "icon"
-            ? `Open checks: ${summary ?? presentation.label}`
+            ? t("Open checks: {summary}", { summary: summary ?? presentationLabel })
             : label === undefined
-              ? `Checks: ${presentation.label}`
+              ? t("Checks: {label}", { label: presentationLabel })
               : undefined
         }
         render={
@@ -208,7 +272,7 @@ export function PullRequestChecksPopover({
         {label !== undefined && variant === "icon" ? (
           <>
             {label}
-            <span className="sr-only">Checks: {presentation.label}</span>
+            <span className="sr-only">{t("Checks: {label}", { label: presentationLabel })}</span>
           </>
         ) : null}
         {variant === "count" && countLabel !== null ? (
@@ -222,11 +286,11 @@ export function PullRequestChecksPopover({
         collisionAvoidance={{ align: "shift", fallbackAxisSide: "none" }}
         onClick={(event) => event.stopPropagation()}
       >
-        <p className="mb-2 font-medium text-sm">{presentation.label}</p>
+        <p className="mb-2 font-medium text-sm">{presentationLabel}</p>
         {summary === null ? null : <p className="mb-2 text-muted-foreground text-xs">{summary}</p>}
         {stale ? (
           <p className="text-muted-foreground text-xs">
-            Check details are out of date. Refresh the pull request to update them.
+            {t("Check details are out of date. Refresh the pull request to update them.")}
           </p>
         ) : checks !== undefined ? (
           <ChecksBody checks={checks} threadRef={threadRef} />

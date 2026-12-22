@@ -18,6 +18,7 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { isMacPlatform } from "../../lib/utils";
 import { Input } from "../ui/input";
 import {
+  appearanceFontStack,
   DEFAULT_CODE_FONT_STACK,
   DEFAULT_SANS_FONT_STACK,
   isFontFamilyAvailable,
@@ -66,7 +67,26 @@ function useFontDefaultFamilies() {
   };
 }
 
-function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
+type FontPreviewDraft = {
+  readonly family: string;
+  readonly size: number;
+};
+
+type FontPreviewRenderer = (draft: FontPreviewDraft) => ReactNode;
+
+function renderInterfaceFontPreview(draft: FontPreviewDraft) {
+  return <InterfaceFontPreview family={draft.family} size={draft.size} />;
+}
+
+function renderPromptFontPreview(draft: FontPreviewDraft) {
+  return <PromptFontPreview family={draft.family} size={draft.size} />;
+}
+
+function renderCodeFontPreview(draft: FontPreviewDraft) {
+  return <CodeFontPreview family={draft.family} size={draft.size} />;
+}
+
+function InterfaceFontRow({ renderPreview }: { renderPreview?: FontPreviewRenderer }) {
   const { t: translateUi } = useTranslation();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -93,7 +113,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
         defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeInterface,
         onChange: (fontSizeInterface) => updateSettings({ fontSizeInterface }),
       }}
-      {...(preview !== undefined ? { preview } : {})}
+      {...(renderPreview !== undefined ? { renderPreview } : {})}
     />
   );
 }
@@ -125,7 +145,12 @@ function PromptFontRow() {
         defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
         onChange: (fontSizePrompt) => updateSettings({ fontSizePrompt }),
       }}
-      preview={<PromptFontPreview />}
+      renderPreview={(draft) => (
+        <PromptFontPreview
+          family={draft.family.trim().length > 0 ? draft.family : settings.fontFamilySans}
+          size={draft.size}
+        />
+      )}
     />
   );
 }
@@ -133,11 +158,11 @@ function PromptFontRow() {
 function CodeFontRow({
   title,
   description = translateCurrent("Code blocks, diffs, and file previews."),
-  preview,
+  renderPreview,
 }: {
   title?: string;
   description?: string;
-  preview?: ReactNode;
+  renderPreview?: FontPreviewRenderer;
 }) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -166,7 +191,7 @@ function CodeFontRow({
         defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeCode,
         onChange: (fontSizeCode) => updateSettings({ fontSizeCode }),
       }}
-      preview={preview ?? <CodeFontPreview />}
+      renderPreview={renderPreview ?? renderCodeFontPreview}
     />
   );
 }
@@ -199,16 +224,16 @@ function TerminalFontRow() {
         defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
         onChange: (fontSizeTerminal) => updateSettings({ fontSizeTerminal }),
       }}
-      preview={
+      renderPreview={(draft) => (
         <TerminalFontPreview
           family={resolveTerminalFontPreference({
             advanced: true,
             code: settings.fontFamilyCode,
-            terminal: settings.fontFamilyTerminal,
+            terminal: draft.family,
           })}
-          size={settings.fontSizeTerminal}
+          size={draft.size}
         />
-      }
+      )}
     />
   );
 }
@@ -272,10 +297,26 @@ function WordWrapRow() {
   );
 }
 
+function InterfaceFontPreview({ family, size }: FontPreviewDraft) {
+  const { t } = useTranslation();
+  return (
+    <div
+      aria-label={t("Interface font")}
+      className="min-w-0 max-w-full overflow-hidden rounded-md border border-border/60 bg-background px-2.5 py-1.5 leading-snug [overflow-wrap:anywhere]"
+      style={{
+        fontFamily: appearanceFontStack(family, DEFAULT_SANS_FONT_STACK),
+        fontSize: `${size}px`,
+      }}
+    >
+      {t("Interface")} · {t("Settings")}
+    </div>
+  );
+}
+
 function FontSettingsGroup() {
   return (
     <>
-      <InterfaceFontRow />
+      <InterfaceFontRow renderPreview={renderInterfaceFontPreview} />
       <PromptFontRow />
       <CodeFontRow />
       <TerminalFontRow />
@@ -313,27 +354,27 @@ function SimpleFontRows() {
   const settings = useScopedSettings();
   return (
     <>
-      <InterfaceFontRow preview={<PromptFontPreview />} />
+      <InterfaceFontRow renderPreview={renderPromptFontPreview} />
       <CodeFontRow
         title={translateUi("Monospace font")}
         description={translateUi("Code blocks, diffs, file previews, and the terminal.")}
-        preview={
+        renderPreview={(draft) => (
           <>
-            <CodeFontPreview />
+            <CodeFontPreview family={draft.family} size={draft.size} />
             <TerminalFontPreview
               family={resolveTerminalFontPreference({
                 advanced: false,
-                code: settings.fontFamilyCode,
+                code: draft.family,
                 terminal: settings.fontFamilyTerminal,
               })}
               size={resolveTerminalFontSizePreference({
                 advanced: false,
-                code: settings.fontSizeCode,
+                code: draft.size,
                 terminal: settings.fontSizeTerminal,
               })}
             />
           </>
-        }
+        )}
       />
     </>
   );
@@ -376,7 +417,7 @@ function FontFamilySettingsRow({
   description,
   defaultFamily,
   defaultValue,
-  preview,
+  renderPreview,
   value,
   onValueChange,
   onReset,
@@ -388,7 +429,7 @@ function FontFamilySettingsRow({
   description: string;
   defaultFamily: string;
   defaultValue: string;
-  preview?: ReactNode;
+  renderPreview?: FontPreviewRenderer;
   value: string;
   onValueChange: (value: string) => void;
   onReset: () => void;
@@ -523,8 +564,10 @@ function FontFamilySettingsRow({
       </div>
     );
   const control = (
-    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
-      <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">{familyControl}</div>
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
+      <div className="min-w-0 flex-1 sm:w-44 sm:flex-none [&_[data-slot=select-trigger]]:min-w-0!">
+        {familyControl}
+      </div>
       <Select
         value={String(size.value)}
         onValueChange={(next) => {
@@ -535,7 +578,7 @@ function FontFamilySettingsRow({
           }
         }}
       >
-        <div className="min-w-0 w-22 shrink-0">
+        <div className="min-w-0 w-20 shrink-0 sm:w-22">
           <SelectTrigger fill size="sm" aria-label={size.label}>
             <SelectValue>{size.value} px</SelectValue>
           </SelectTrigger>
@@ -560,7 +603,11 @@ function FontFamilySettingsRow({
       resetAction={resetAction}
       control={control}
     >
-      {preview}
+      {renderPreview === undefined ? null : (
+        <div className="mt-2 min-w-0 max-w-full">
+          {renderPreview({ family: draft, size: size.value })}
+        </div>
+      )}
     </SettingsRow>
   );
 }

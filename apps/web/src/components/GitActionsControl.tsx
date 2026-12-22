@@ -1,6 +1,6 @@
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { useFormattingLocale, useTranslation } from "../i18n";
+import { translateCurrent, useFormattingLocale, useTranslation } from "../i18n";
 import { useDiffTotalFormat } from "./chat/DiffStatLabel";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -238,7 +238,9 @@ function getPublishProviderReadiness(input: {
   if (!discovered) {
     return {
       ready: false,
-      hint: "Provider status unavailable. Open Settings -> Source control and rescan.",
+      hint: translateCurrent(
+        "Provider status unavailable. Open Settings -> Source control and rescan.",
+      ),
     };
   }
   if (discovered.status !== "available") {
@@ -249,7 +251,10 @@ function getPublishProviderReadiness(input: {
       ready: false,
       hint:
         Option.getOrNull(discovered.auth.detail) ??
-        `${discovered.label} is not authenticated. Open Settings -> Source control for setup guidance.`,
+        translateCurrent(
+          "{provider} is not authenticated. Open Settings -> Source control for setup guidance.",
+          { provider: discovered.label },
+        ),
     };
   }
   return { ready: true, hint: null };
@@ -267,8 +272,8 @@ function getMenuActionDisabledReason({
   hasPrimaryRemote: boolean;
 }): string | null {
   if (!item.disabled) return null;
-  if (isBusy) return "Git action in progress.";
-  if (!gitStatus) return "Git status is unavailable.";
+  if (isBusy) return translateCurrent("Git action in progress.");
+  if (!gitStatus) return translateCurrent("Git status is unavailable.");
 
   const hasBranch = gitStatus.refName !== null;
   const hasChanges = gitStatus.hasWorkingTreeChanges;
@@ -278,48 +283,54 @@ function getMenuActionDisabledReason({
 
   if (item.id === "commit") {
     if (!hasChanges) {
-      return "Worktree is clean. Make changes before committing.";
+      return translateCurrent("Worktree is clean. Make changes before committing.");
     }
-    return "Commit is currently unavailable.";
+    return translateCurrent("Commit is currently unavailable.");
   }
 
   if (item.id === "push") {
     if (!hasBranch) {
-      return "Detached HEAD: check out a branch before pushing.";
+      return translateCurrent("Detached HEAD: check out a branch before pushing.");
     }
     if (hasChanges) {
-      return "Commit or stash local changes before pushing.";
+      return translateCurrent("Commit or stash local changes before pushing.");
     }
     if (isBehind) {
-      return "Branch is behind upstream. Pull/rebase before pushing.";
+      return translateCurrent("Branch is behind upstream. Pull/rebase before pushing.");
     }
     if (!gitStatus.hasUpstream && !hasPrimaryRemote) {
-      return 'Add an "origin" remote before pushing.';
+      return translateCurrent('Add an "origin" remote before pushing.');
     }
     if (!isAhead) {
-      return "No local commits to push.";
+      return translateCurrent("No local commits to push.");
     }
-    return "Push is currently unavailable.";
+    return translateCurrent("Push is currently unavailable.");
   }
 
   if (!hasBranch) {
-    return `Detached HEAD: check out a branch before creating a ${terminology.singular}.`;
+    return translateCurrent("Detached HEAD: check out a branch before creating a {kind}.", {
+      kind: terminology.singular,
+    });
   }
   if (!gitStatus.hasUpstream && !hasPrimaryRemote) {
-    return `Add an "origin" remote before creating a ${terminology.singular}.`;
+    return translateCurrent('Add an "origin" remote before creating a {kind}.', {
+      kind: terminology.singular,
+    });
   }
   if ((gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) <= 0) {
-    return `No local commits to include in a ${terminology.singular}.`;
+    return translateCurrent("No local commits to include in a {kind}.", {
+      kind: terminology.singular,
+    });
   }
   if (isBehind) {
-    return `Branch is behind upstream. Pull/rebase before creating a ${terminology.singular}.`;
+    return translateCurrent("Branch is behind upstream. Pull/rebase before creating a {kind}.", {
+      kind: terminology.singular,
+    });
   }
-  return `Create ${terminology.singular} is currently unavailable.`;
+  return translateCurrent("Create {kind} is currently unavailable.", {
+    kind: terminology.singular,
+  });
 }
-
-const COMMIT_DIALOG_TITLE = "Commit changes";
-const COMMIT_DIALOG_DESCRIPTION =
-  "Review and confirm your commit. Leave the message blank to auto-generate one.";
 
 function GitActionItemIcon({
   icon,
@@ -564,7 +575,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const publishedProvider = publishResult
     ? publishProviderOption(publishResult.repository.provider)
     : undefined;
-  const publishWizardSteps = ["Provider", "Repository", "Summary"] as const;
+  const publishWizardSteps = [t("Provider"), t("Repository"), t("Summary")] as const;
   const publishWizardStepSummaries = [
     publishedProvider?.label ?? publishProviderLabel,
     publishResult?.repository.nameWithOwner ?? null,
@@ -604,7 +615,9 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
-          setPublishError(error instanceof Error ? error.message : "An error occurred.");
+          setPublishError(
+            error instanceof Error ? error.message : translateCurrent("An error occurred."),
+          );
         }
         return;
       }
@@ -706,7 +719,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                         label={
                           <>
                             {readiness.hint ??
-                              "Open Settings -> Source control to configure this provider."}
+                              t("Open Settings -> Source control to configure this provider.")}
                           </>
                         }
                       />
@@ -796,14 +809,14 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 {[
                   {
                     value: "private" as const,
-                    label: "Private",
-                    description: "Only invited people",
+                    label: t("Private"),
+                    description: t("Only invited people"),
                     Icon: LockIcon,
                   },
                   {
                     value: "public" as const,
-                    label: "Public",
-                    description: "Anyone on the web",
+                    label: t("Public"),
+                    description: t("Anyone on the web"),
                     Icon: GlobeIcon,
                   },
                 ].map((option) => {
@@ -895,7 +908,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 className="flex items-center gap-2 rounded-md border border-input bg-muted/40 px-3 py-2 text-xs text-muted-foreground dark:border-transparent dark:bg-white/[0.035]"
               >
                 <Spinner size="sm" aria-hidden />
-                Publishing repository to {publishProviderLabel}...
+                {t("Publishing repository to {provider}...", { provider: publishProviderLabel })}
               </div>
             ) : null}
             {publishError && !publishRepositoryAction.isPending ? (
@@ -918,13 +931,19 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   </span>
                   <h3 className="text-sm font-semibold text-foreground">
                     {publishResult.status === "pushed"
-                      ? "Repository published"
-                      : "Repository created"}
+                      ? t("Repository published")
+                      : t("Repository created")}
                   </h3>
                   <p className="max-w-xs text-pretty text-xs text-muted-foreground">
                     {publishResult.status === "pushed"
-                      ? `${publishResult.branch} is now live on ${publishedProvider.label}.`
-                      : `Remote "${publishResult.remoteName}" is set up. Make a commit and push it to share your code.`}
+                      ? t("{branch} is now live on {provider}.", {
+                          branch: publishResult.branch,
+                          provider: publishedProvider.label,
+                        })
+                      : t(
+                          'Remote "{remote}" is set up. Make a commit and push it to share your code.',
+                          { remote: publishResult.remoteName },
+                        )}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 rounded-lg border border-input bg-muted/40 px-3 py-2 dark:border-transparent dark:bg-white/[0.035]">
@@ -941,7 +960,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     void openLink(publishResult.repository.url).catch(() => undefined);
                   }}
                 >
-                  Open on {publishedProvider.label}
+                  {t("Open on {provider}", { provider: publishedProvider.label })}
                 </Button>
               </>
             ) : (
@@ -988,7 +1007,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       {t("Publishing...")}
                     </>
                   ) : (
-                    "Publish"
+                    t("Publish")
                   )}
                 </Button>
               )}
@@ -1147,9 +1166,11 @@ function CheckoutGitActionsControl({
     hasPrimaryRemote,
   );
   const quickActionDisabledReason = !canWriteSourceControl
-    ? "This connection cannot change source control."
+    ? t("This connection cannot change source control.")
     : quickAction.disabled
-      ? (quickAction.hint ?? "This action is currently unavailable.")
+      ? quickAction.hint
+        ? t(quickAction.hint)
+        : t("This action is currently unavailable.")
       : null;
   const gitActionProgress = resolveGitActionProgressPresentation(vcsActionState);
   // A fresh draft or a thread with no turns hides commit, push, and diff rows until there is work.
@@ -1289,7 +1310,7 @@ function CheckoutGitActionsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Action failed",
+          title: translateCurrent("Action failed"),
           description: toBranchActionErrorMessage(error),
           timeout: errorToastTiming.timeout,
           ...(scopedToastData !== undefined ? { data: scopedToastData } : {}),
@@ -1307,7 +1328,7 @@ function CheckoutGitActionsControl({
     const createdPullRequest = actionResult.pr.status === "created";
     setInlineSuccess({
       title: createdPullRequest
-        ? `Created ${changeRequestTerminology.shortLabel}`
+        ? translateCurrent("Created {label}", { label: changeRequestTerminology.shortLabel })
         : actionResult.toast.title,
       description: createdPullRequest ? null : (actionResult.toast.description ?? null),
       scopeKey: successScopeKey,
@@ -1371,7 +1392,7 @@ function CheckoutGitActionsControl({
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: "Pull failed",
+              title: translateCurrent("Pull failed"),
               description: toBranchActionErrorMessage(error),
               timeout: errorToastTiming.timeout,
               ...(threadToastData !== undefined ? { data: threadToastData } : {}),
@@ -1381,11 +1402,23 @@ function CheckoutGitActionsControl({
         }
 
         const pullResult = result.value;
-        const title = pullResult.status === "pulled" ? "Pulled" : "Already up to date";
+        const title =
+          pullResult.status === "pulled"
+            ? translateCurrent("Pulled")
+            : translateCurrent("Already up to date");
         const description =
           pullResult.status === "pulled"
-            ? `Updated ${pullResult.refName} from ${pullResult.upstreamRef ?? "upstream"}`
-            : `${pullResult.refName} is already synchronized.`;
+            ? pullResult.upstreamRef !== null
+              ? translateCurrent("Updated {branch} from {upstream}", {
+                  branch: pullResult.refName,
+                  upstream: pullResult.upstreamRef,
+                })
+              : translateCurrent("Updated {branch} from upstream", {
+                  branch: pullResult.refName,
+                })
+            : translateCurrent("{branch} is already synchronized.", {
+                branch: pullResult.refName,
+              });
         setInlineSuccess({
           title,
           description,
@@ -1443,7 +1476,7 @@ function CheckoutGitActionsControl({
     if (workingTreeRoot === null) {
       toastManager.add({
         type: "error",
-        title: "Editor opening is unavailable.",
+        title: translateCurrent("Editor opening is unavailable."),
         data: threadToastData,
       });
       return;
@@ -1458,8 +1491,9 @@ function CheckoutGitActionsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Unable to open file",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: translateCurrent("Unable to open file"),
+          description:
+            error instanceof Error ? error.message : translateCurrent("An error occurred."),
           ...(threadToastData !== undefined ? { data: threadToastData } : {}),
         }),
       );
@@ -1479,8 +1513,9 @@ function CheckoutGitActionsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Git initialization failed",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: translateCurrent("Git initialization failed"),
+          description:
+            error instanceof Error ? error.message : translateCurrent("An error occurred."),
           ...(threadToastData !== undefined ? { data: threadToastData } : {}),
         }),
       );
@@ -1509,7 +1544,7 @@ function CheckoutGitActionsControl({
                 </MenuItem>
               </PopoverTrigger>
               <PopoverPopup tooltipStyle side="left" align="center">
-                {t(disabledReason)}
+                {disabledReason}
               </PopoverPopup>
             </Popover>
           );
@@ -1541,8 +1576,9 @@ function CheckoutGitActionsControl({
       ) : null}
       {gitStatusForActions?.refName === null && (
         <p className="px-2 py-1.5 text-xs text-warning">
-          Detached HEAD: create and check out a branch to enable push and{" "}
-          {changeRequestTerminology.singular} actions.
+          {t("Detached HEAD: create and check out a branch to enable push and {kind} actions.", {
+            kind: changeRequestTerminology.singular,
+          })}
         </p>
       )}
       {gitStatusForActions &&
@@ -1638,7 +1674,7 @@ function CheckoutGitActionsControl({
                 </span>
               </PopoverTrigger>
               <PopoverPopup tooltipStyle side="bottom" align="start">
-                {t(quickActionDisabledReason)}
+                {quickActionDisabledReason}
               </PopoverPopup>
             </Popover>
           ) : (
@@ -1784,8 +1820,10 @@ function CheckoutGitActionsControl({
       >
         <DialogPopup>
           <DialogHeader>
-            <DialogTitle>{COMMIT_DIALOG_TITLE}</DialogTitle>
-            <DialogDescription>{COMMIT_DIALOG_DESCRIPTION}</DialogDescription>
+            <DialogTitle>{t("Commit changes")}</DialogTitle>
+            <DialogDescription>
+              {t("Review and confirm your commit. Leave the message blank to auto-generate one.")}
+            </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <div className="space-y-3 rounded-xl bg-zinc-25 p-3 text-sm ring-1 ring-black/5 dark:bg-white/[0.035] dark:ring-white/5">
@@ -1819,7 +1857,10 @@ function CheckoutGitActionsControl({
                     <span className="text-muted-foreground">{t("Files")}</span>
                     {!allSelected && !isEditingFiles && (
                       <span className="text-muted-foreground">
-                        ({selectedFiles.length} of {allFiles.length})
+                        {t("({selected} of {total})", {
+                          selected: selectedFiles.length,
+                          total: allFiles.length,
+                        })}
                       </span>
                     )}
                   </div>
@@ -2003,7 +2044,7 @@ function CheckoutGitActionsControl({
         <DialogPopup width="xl">
           <DialogHeader>
             <DialogTitle>
-              {pendingDefaultBranchActionCopy?.title ?? "Run action on default branch?"}
+              {pendingDefaultBranchActionCopy?.title ?? t("Run action on default branch?")}
             </DialogTitle>
             <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
             {featureBranchUnavailableReason && (

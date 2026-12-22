@@ -206,7 +206,7 @@ export function ComposerAttachmentMediaRow({
               <button
                 type="button"
                 className={cn("h-full w-full", ready && "cursor-zoom-in")}
-                aria-label={`Preview ${image.name}`}
+                aria-label={translateUi("Preview {name}", { name: image.name })}
                 disabled={!ready}
                 onClick={() => {
                   const preview = buildExpandedImagePreview(images, image.id, onSaveImageEdit);
@@ -293,7 +293,7 @@ export function ComposerAttachmentMediaRow({
                           })
                         }
                         disabled={!canOperateThread}
-                        aria-label={`Retry upload for ${image.name}`}
+                        aria-label={translateUi("Retry upload for {name}", { name: image.name })}
                       />
                     }
                   >
@@ -314,7 +314,7 @@ export function ComposerAttachmentMediaRow({
                 variant="media-close"
                 size="icon-xs"
                 onClick={() => onRemoveImage(image.id)}
-                aria-label={`Remove ${image.name}`}
+                aria-label={translateUi("Remove {name}", { name: image.name })}
               >
                 <XIcon />
               </Button>
@@ -345,7 +345,7 @@ export function ComposerAttachmentMediaRow({
             <button
               type="button"
               className="flex h-full w-full cursor-zoom-in flex-col items-center justify-center gap-1 px-1 text-white"
-              aria-label={`Play ${file.name}`}
+              aria-label={translateUi("Play {name}", { name: file.name })}
               onClick={() => {
                 if (file.file !== null) {
                   const preview = buildExpandedImagePreview([file], file.id);
@@ -385,7 +385,7 @@ export function ComposerAttachmentMediaRow({
                           })
                         }
                         disabled={!canOperateThread}
-                        aria-label={`Retry upload for ${file.name}`}
+                        aria-label={translateUi("Retry upload for {name}", { name: file.name })}
                       />
                     }
                   >
@@ -400,7 +400,7 @@ export function ComposerAttachmentMediaRow({
                 variant="media-close"
                 size="icon-xs"
                 onClick={() => onRemoveFile(file.id)}
-                aria-label={`Remove ${file.name}`}
+                aria-label={translateUi("Remove {name}", { name: file.name })}
               >
                 <XIcon />
               </Button>
@@ -465,9 +465,9 @@ export function ComposerAttachmentFileList({
             <span className="shrink-0 text-xs text-secondary-label">
               {needsReattach ? (
                 canReattachFile ? (
-                  "Attach again"
+                  t("Attach again")
                 ) : (
-                  "Remove to send"
+                  t("Remove to send")
                 )
               ) : upload?.status === "uploading" ? (
                 <ComposerAttachmentUploadProgress
@@ -493,7 +493,7 @@ export function ComposerAttachmentFileList({
                       })
                     }
                     disabled={!canOperateThread}
-                    aria-label={`Retry upload for ${file.name}`}
+                    aria-label={t("Retry upload for {name}", { name: file.name })}
                   />
                 }
                 side="top"
@@ -506,7 +506,7 @@ export function ComposerAttachmentFileList({
               variant="ghost"
               size="icon-xs"
               onClick={() => onRemoveFile(file.id)}
-              aria-label={`Remove ${file.name}`}
+              aria-label={t("Remove {name}", { name: file.name })}
             >
               <XIcon />
             </Button>
@@ -526,6 +526,7 @@ export function ComposerFilePreviewDialog({
   readonly onRemove: (fileId: string) => void;
   readonly onPreviewFileIdChange: (fileId: string | null) => void;
 }) {
+  const { t } = useTranslation();
   const onClose = () => onPreviewFileIdChange(null);
   return (
     <Dialog
@@ -547,7 +548,7 @@ export function ComposerFilePreviewDialog({
           mimeType={file.mimeType}
           sizeBytes={file.sizeBytes}
           file={file.file}
-          origin="Draft"
+          origin={t("Draft")}
           {...(file.uploadedAttachmentId && file.uploadEnvironmentId
             ? {
                 asset: {
@@ -593,7 +594,7 @@ export function ComposerRestingImagePreviews({
           key={image.id}
           type="button"
           className="relative size-7 shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-border/70 bg-muted/60"
-          aria-label={`Preview ${image.name}`}
+          aria-label={t("Preview {name}", { name: image.name })}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             const preview = buildExpandedImagePreview(allImages, image.id, onSaveImageEdit);
@@ -665,6 +666,7 @@ export function ComposerQueuedAttachmentRow({
   }>;
   readonly onRemove: (attachmentId: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="mb-3 flex flex-wrap gap-2">
       {attachments.map(({ attachment, url }) => (
@@ -684,7 +686,7 @@ export function ComposerQueuedAttachmentRow({
               variant="media-close"
               size="icon-xs"
               onClick={() => onRemove(attachment.id)}
-              aria-label={`Remove ${attachment.name}`}
+              aria-label={t("Remove {name}", { name: attachment.name })}
             >
               <XIcon />
             </Button>

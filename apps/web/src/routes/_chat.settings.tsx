@@ -125,8 +125,13 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         eligibleEnvironmentIds={autoSettlementAvailability.eligibleEnvironmentIds}
       >
         {autoSettlementAvailability.eligibleEnvironmentIds.length > 0
-          ? `${searchTarget.title} requires a supporting environment. Choose one to continue.`
-          : `${searchTarget.title} requires a supporting environment. Connect or update an environment to continue.`}
+          ? t("{title} requires a supporting environment. Choose one to continue.", {
+              title: t(searchTarget.title),
+            })
+          : t(
+              "{title} requires a supporting environment. Connect or update an environment to continue.",
+              { title: t(searchTarget.title) },
+            )}
       </SettingsScopeNotice>
     );
   }
@@ -143,7 +148,10 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         : "all";
     return (
       <SettingsScopeNotice target={target} targetId={hash}>
-        {`${searchTarget.title} is not available for the selected target. Choose its owning scope to continue.`}
+        {t(
+          "{title} is not available for the selected target. Choose its owning scope to continue.",
+          { title: t(searchTarget.title) },
+        )}
       </SettingsScopeNotice>
     );
   }
@@ -177,8 +185,9 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
-          {t("Reconnect")}
-          {scope.label} to change its settings.
+          {t("Reconnect {environment} to change its settings.", {
+            environment: scope.label,
+          })}
         </p>
       </SettingsPageContainer>
     );
@@ -188,7 +197,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
 
 export function SettingsContentLayout() {
   const { t } = useTranslation();
-  const contentArea = workspaceAreaProps("settings", 1, "Settings content");
+  const contentArea = workspaceAreaProps("settings", 1, t("Settings content"));
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
   const navigate = useNavigate();

@@ -170,6 +170,13 @@ const WORKSPACE_MODE_LABELS: Record<WorkspaceMode, string> = {
   existing_worktree: "Use a specific checkout",
 };
 
+const SCHEDULED_TASK_SUMMARY_KEYS: Readonly<Record<string, string>> = {
+  "Not connected:": "Not connected: {environments}",
+  "Loading scheduled tasks on": "Loading scheduled tasks on {environments}",
+  "Could not load scheduled tasks:": "Could not load scheduled tasks: {environments}",
+  "No tasks on": "No tasks on {environments}",
+};
+
 const EMPTY_DRAFT: DraftState = {
   editingId: null,
   title: "",
@@ -243,7 +250,7 @@ function WebhookFiltersField({
             <div className="grid min-w-0 flex-1 grid-cols-1">
               <Input
                 aria-label={t("Filter {index} path", { index: index + 1 })}
-                placeholder="body.action"
+                placeholder={t("body.action")}
                 value={filter.path}
                 onChange={(event) => update(index, { path: event.target.value })}
               />
@@ -287,7 +294,7 @@ function WebhookFiltersField({
               <div className="grid min-w-0 flex-1 grid-cols-1">
                 <Input
                   aria-label={t("Filter {index} value", { index: index + 1 })}
-                  placeholder={filter.op === "in" ? "opened, reopened" : "opened"}
+                  placeholder={filter.op === "in" ? t("opened, reopened") : t("opened")}
                   value={filter.value}
                   onChange={(event) => update(index, { value: event.target.value })}
                 />
@@ -583,10 +590,15 @@ function ScheduledTaskEnvironmentList({
     const label = settingsScopeEnvironmentLabel(environment, environments);
     if (!connected) {
       summaries["Not connected:"]!.push(
-        `${label} (${t(connectionStatusTitle(environment.connection))})`,
+        t("{environment} ({status})", {
+          environment: label,
+          status: t(connectionStatusTitle(environment.connection)),
+        }),
       );
     } else if (error !== null) {
-      summaries["Could not load scheduled tasks:"]!.push(`${label}: ${error}`);
+      summaries["Could not load scheduled tasks:"]!.push(
+        t("{environment}: {error}", { environment: label, error }),
+      );
     } else if (!tasks) {
       if (!placeholder) summaries["Loading scheduled tasks on"]!.push(label);
     } else if (tasks.length === 0 && populated.length > 0) {
@@ -642,7 +654,9 @@ function ScheduledTaskEnvironmentList({
       ) : null}
       {Object.entries(summaries).map(([label, entries]) => {
         if (entries.length === 0) return null;
-        const summary = `${t(label)} ${entries.join(", ")}`;
+        const summary = t(SCHEDULED_TASK_SUMMARY_KEYS[label]!, {
+          environments: entries.join(", "),
+        });
         return (
           <SharedTooltipTrigger
             key={label}
@@ -754,90 +768,49 @@ function ScheduledTaskEmptyState({
 }: {
   readonly onUseTemplate: ((template: Partial<DraftState>) => void) | undefined;
 }) {
-  const { t, language } = useTranslation();
+  const { t } = useTranslation();
   const weekdayTasks: ReadonlyArray<{
     title: string;
     badge: string;
     description: string;
     draft: Partial<DraftState>;
-  }> =
-    language === "zh"
-      ? [
-          {
-            title: "夜间依赖检查",
-            badge: "每天 02:00",
-            description: "检查过期依赖，并在测试通过后创建拉取请求。",
-            draft: {
-              title: "夜间依赖检查",
-              prompt: "检查过期依赖，并在测试通过后创建拉取请求。",
-              scheduleMode: "fixed",
-              timeOfDay: "02:00",
-              weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
-            },
-          },
-          {
-            title: "整理新问题",
-            badge: "工作日 09:30",
-            description: "为昨天以来创建的问题添加标签并总结。",
-            draft: {
-              title: "整理新问题",
-              prompt: "为昨天以来创建的问题添加标签并总结。",
-              scheduleMode: "fixed",
-              timeOfDay: "09:30",
-              weekdays: new Set([1, 2, 3, 4, 5]),
-            },
-          },
-        ]
-      : [
-          {
-            title: "Nightly dependency check",
-            badge: "Daily at 02:00",
-            description: "Check for outdated dependencies and open a pull request when tests pass.",
-            draft: {
-              title: "Nightly dependency check",
-              prompt: "Check for outdated dependencies and open a pull request when tests pass.",
-              scheduleMode: "fixed",
-              timeOfDay: "02:00",
-              weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
-            },
-          },
-          {
-            title: "Triage new issues",
-            badge: "Weekdays at 09:30",
-            description: "Label and summarize issues opened since yesterday.",
-            draft: {
-              title: "Triage new issues",
-              prompt: "Label and summarize issues opened since yesterday.",
-              scheduleMode: "fixed",
-              timeOfDay: "09:30",
-              weekdays: new Set([1, 2, 3, 4, 5]),
-            },
-          },
-        ];
-  const intervalTask =
-    language === "zh"
-      ? {
-          title: "监控不稳定的测试",
-          badge: "每 6 小时",
-          description: "重新运行不稳定的测试套件，并汇报重复失败的项。",
-          draft: {
-            title: "监控不稳定的测试",
-            prompt: "重新运行不稳定的测试套件，并汇报重复失败的项。",
-            scheduleMode: "interval" as const,
-            intervalMinutes: "360",
-          },
-        }
-      : {
-          title: "Watch flaky tests",
-          badge: "Every 6 hours",
-          description: "Rerun flaky tests and report failures that happen twice.",
-          draft: {
-            title: "Watch flaky tests",
-            prompt: "Rerun flaky tests and report failures that happen twice.",
-            scheduleMode: "interval" as const,
-            intervalMinutes: "360",
-          },
-        };
+  }> = [
+    {
+      title: t("Nightly dependency check"),
+      badge: t("Daily at 02:00"),
+      description: t("Check for outdated dependencies and open a pull request when tests pass."),
+      draft: {
+        title: t("Nightly dependency check"),
+        prompt: t("Check for outdated dependencies and open a pull request when tests pass."),
+        scheduleMode: "fixed",
+        timeOfDay: "02:00",
+        weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
+      },
+    },
+    {
+      title: t("Triage new issues"),
+      badge: t("Weekdays at 09:30"),
+      description: t("Label and summarize issues opened since yesterday."),
+      draft: {
+        title: t("Triage new issues"),
+        prompt: t("Label and summarize issues opened since yesterday."),
+        scheduleMode: "fixed",
+        timeOfDay: "09:30",
+        weekdays: new Set([1, 2, 3, 4, 5]),
+      },
+    },
+  ];
+  const intervalTask = {
+    title: t("Watch flaky tests"),
+    badge: t("Every 6 hours"),
+    description: t("Rerun flaky tests and report failures that happen twice."),
+    draft: {
+      title: t("Watch flaky tests"),
+      prompt: t("Rerun flaky tests and report failures that happen twice."),
+      scheduleMode: "interval" as const,
+      intervalMinutes: "360",
+    },
+  };
   const templates = [...weekdayTasks, intervalTask];
   return (
     <div className="space-y-4">
@@ -858,9 +831,7 @@ function ScheduledTaskEmptyState({
       </Empty>
       {onUseTemplate ? (
         <div className="space-y-2">
-          <p className="px-3 text-sm font-medium">
-            {language === "zh" ? "从示例开始" : "Start from an example"}
-          </p>
+          <p className="px-3 text-sm font-medium">{t("Start from an example")}</p>
           {templates.map((template) => (
             <SettingsRow
               key={template.title}
@@ -873,7 +844,7 @@ function ScheduledTaskEmptyState({
               }
               control={
                 <Button size="sm" variant="outline" onClick={() => onUseTemplate(template.draft)}>
-                  {language === "zh" ? "使用模板" : "Use template"}
+                  {t("Use template")}
                 </Button>
               }
             />
@@ -981,7 +952,7 @@ function ScheduledTaskRow({
                 {t("Next run")} <ScheduledRelativeLabel value={task.nextRunAt} />
               </>
             ) : (
-              "Not scheduled"
+              t("Not scheduled")
             )}
           </span>
           {runStatus === "queued" ? (
@@ -1178,7 +1149,7 @@ function WebhookDeliveriesDialog({
                 <DeliveryBlock title={t("Query")}>{selected.query}</DeliveryBlock>
               ) : null}
               <DeliveryBlock title={selected.bodyTruncated ? t("Body (truncated)") : t("Body")}>
-                {selected.body || "(empty)"}
+                {selected.body || t("(empty)")}
               </DeliveryBlock>
             </div>
           ) : selectedId !== null ? null : deliveries === null ? (
@@ -1212,8 +1183,12 @@ function WebhookDeliveriesDialog({
                     ) : null}
                     {delivery.missingFields.length > 0 ? (
                       <span className="text-muted-foreground">
-                        {delivery.missingFields.length} {t("empty placeholder")}
-                        {delivery.missingFields.length === 1 ? "" : "s"}
+                        {t(
+                          delivery.missingFields.length === 1
+                            ? "{count} empty placeholder"
+                            : "{count} empty placeholders",
+                          { count: delivery.missingFields.length },
+                        )}
                       </span>
                     ) : null}
                   </button>
@@ -2030,7 +2005,7 @@ function ScheduledTaskEditorForm({
             <Field label={t("Command")} hint={t("Optional")} htmlFor="scheduled-task-gate">
               <Input
                 id="scheduled-task-gate"
-                placeholder='test -n "$(git status --porcelain)"'
+                placeholder={t('test -n "$(git status --porcelain)"')}
                 value={draft.gateScript}
                 onChange={(event) =>
                   setDraft((current) => ({ ...current, gateScript: event.target.value }))
@@ -2145,7 +2120,7 @@ function ScheduledTaskEditorForm({
                 </p>
                 <Field
                   label={t("Skip requests older than")}
-                  hint="minutes, optional"
+                  hint={t("minutes, optional")}
                   htmlFor="scheduled-task-max-age"
                 >
                   <Input
@@ -2170,12 +2145,12 @@ function ScheduledTaskEditorForm({
                 />
                 <Field
                   label={t("Duplicate request key")}
-                  hint="template, optional"
+                  hint={t("template, optional")}
                   htmlFor="scheduled-task-replay-key"
                 >
                   <Input
                     id="scheduled-task-replay-key"
-                    placeholder="{{headers.delivery-id}}"
+                    placeholder={t("{{headers.delivery-id}}")}
                     value={draft.replayKey}
                     onChange={(event) =>
                       setDraft((current) => ({ ...current, replayKey: event.target.value }))
@@ -2184,12 +2159,12 @@ function ScheduledTaskEditorForm({
                 </Field>
                 <Field
                   label={t("Coalesce key")}
-                  hint="template, optional"
+                  hint={t("template, optional")}
                   htmlFor="scheduled-task-coalesce-key"
                 >
                   <Input
                     id="scheduled-task-coalesce-key"
-                    placeholder="{{body.id}}"
+                    placeholder={t("{{body.id}}")}
                     value={draft.coalesceKey}
                     onChange={(event) =>
                       setDraft((current) => ({ ...current, coalesceKey: event.target.value }))
@@ -2198,7 +2173,7 @@ function ScheduledTaskEditorForm({
                 </Field>
                 <Field
                   label={t("Coalesce window")}
-                  hint="seconds, 10–3600"
+                  hint={t("seconds, 10–3600")}
                   htmlFor="scheduled-task-coalesce-window"
                 >
                   <Input
@@ -2275,11 +2250,11 @@ function ScheduledTaskEditorForm({
                         }
                       >
                         <SelectTrigger size="sm" id="scheduled-task-signature-encoding">
-                          <SelectValue>{draft.signatureEncoding}</SelectValue>
+                          <SelectValue>{t(draft.signatureEncoding)}</SelectValue>
                         </SelectTrigger>
                         <SelectPopup>
-                          <SelectItem value="hex">hex</SelectItem>
-                          <SelectItem value="base64">base64</SelectItem>
+                          <SelectItem value="hex">{t("hex")}</SelectItem>
+                          <SelectItem value="base64">{t("base64")}</SelectItem>
                         </SelectPopup>
                       </Select>
                     </Field>

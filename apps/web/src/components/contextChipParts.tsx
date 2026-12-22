@@ -17,6 +17,7 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popove
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { preloadPullRequestDetailPanel } from "./chat/rightPanelSurfacePreload";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
+import { useTranslation } from "../i18n";
 
 export const PULL_REQUEST_CHIP_KINDS = {
   open: "pr-open",
@@ -59,6 +60,7 @@ export function ContextChipPopover(props: {
   children: ReactNode;
   onPreload?: (() => void) | undefined;
 }) {
+  const { t } = useTranslation();
   return (
     <Popover>
       <PopoverTrigger
@@ -66,7 +68,7 @@ export function ContextChipPopover(props: {
           <ContextChip
             kind={props.kind}
             render={<button type="button" />}
-            aria-label={`${props.accessibleLabel}. Show details`}
+            aria-label={t("{label}. Show details", { label: props.accessibleLabel })}
             data-markdown-copy={props.copyMarkdown}
             onPointerEnter={props.onPreload}
             onFocus={props.onPreload}
@@ -94,6 +96,7 @@ export function PullRequestChip(props: {
   copyMarkdown?: string;
   onOpen: (event: MouseEvent<HTMLElement>, url: string) => void;
 }) {
+  const { t } = useTranslation();
   const previewTarget = usePullRequestPreviewTarget(
     props.environmentId,
     props.metadata.url,
@@ -106,7 +109,11 @@ export function PullRequestChip(props: {
     <ContextChip
       kind={props.kind}
       render={<button type="button" />}
-      aria-label={`Open ${props.kindLabel} ${props.label}: ${props.metadata.title}`}
+      aria-label={t("Open {kindLabel} {label}: {title}", {
+        kindLabel: props.kindLabel,
+        label: props.label,
+        title: props.metadata.title,
+      })}
       data-markdown-copy={props.copyMarkdown}
       onPointerEnter={preloadPullRequestDetailPanel}
       onFocus={preloadPullRequestDetailPanel}
@@ -157,11 +164,16 @@ export function ImageChipButton({
   disabled?: boolean | undefined;
   onPreviewError?: (() => void) | undefined;
 }) {
+  const { t } = useTranslation();
   return (
     <ContextChip
       kind="image"
       render={<button type="button" disabled={disabled} />}
-      aria-label={[`Image attachment, ${name}, ${size}`, suffix].filter(Boolean).join(", ")}
+      aria-label={
+        suffix
+          ? t("Image attachment, {name}, {size}, {status}", { name, size, status: suffix })
+          : t("Image attachment, {name}, {size}", { name, size })
+      }
       {...props}
     >
       {previewUrl ? (
@@ -207,6 +219,7 @@ export function FileChip(props: {
       }
     | undefined;
 }) {
+  const { t } = useTranslation();
   if (props.svgPreview && !props.unresolved) return <SvgFileChip {...props} />;
   const content = <FileChipContent {...props} />;
   const state = props.unresolved
@@ -217,7 +230,9 @@ export function FileChip(props: {
   const attributes = {
     kind: props.isVideo ? "video" : (documentChipKindForFileName(props.name) ?? "file"),
     ...(state ? { state } : {}),
-    "aria-label": [props.accessibleLabel, props.suffix].filter(Boolean).join(", "),
+    "aria-label": props.suffix
+      ? t("{label}, {suffix}", { label: props.accessibleLabel, suffix: props.suffix })
+      : props.accessibleLabel,
     "data-markdown-copy": props.copyMarkdown,
     "data-context-unresolved": props.unresolved ? "true" : undefined,
   } as const;
@@ -246,6 +261,7 @@ export function FileChip(props: {
 }
 
 function SvgFileChip(props: ComponentProps<typeof FileChip>) {
+  const { t } = useTranslation();
   const preview = props.svgPreview;
   const [local, setLocal] = useState<{ file: Blob; url: string | null }>();
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string>();
@@ -303,7 +319,11 @@ function SvgFileChip(props: ComponentProps<typeof FileChip>) {
           onClick={props.onOpen}
           onPreviewError={() => setFailedPreviewUrl(url)}
           data-markdown-copy={props.copyMarkdown}
-          aria-label={[props.accessibleLabel, props.suffix].filter(Boolean).join(", ")}
+          aria-label={
+            props.suffix
+              ? t("{label}, {suffix}", { label: props.accessibleLabel, suffix: props.suffix })
+              : props.accessibleLabel
+          }
           {...(props.error ? { state: "invalid" as const } : {})}
         />
       }
@@ -343,12 +363,13 @@ function FileChipContent(props: {
 }
 
 export function UnresolvedChip(props: { label: string; tooltip: string; copyMarkdown?: string }) {
+  const { t } = useTranslation();
   return (
     <ContextChipShell
       icon={<CircleDashedIcon />}
       label={props.label}
       state="unresolved"
-      aria-label={`Unavailable context, ${props.label}`}
+      aria-label={t("Unavailable context, {label}", { label: props.label })}
       data-markdown-copy={props.copyMarkdown}
       tooltip={props.tooltip}
     />

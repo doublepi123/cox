@@ -31,15 +31,18 @@ export function ModelServiceRecoverySettings({
   ] as const;
   const [drafts, setDrafts] = useState<Partial<Record<(typeof fields)[number][0], string>>>({});
   return (
-    <fieldset disabled={disabled} className="space-y-3 rounded-lg border border-border/60 p-3">
+    <fieldset disabled={disabled} className="min-w-0 space-y-3 rounded-lg bg-muted/20 p-3">
       <legend className="px-1 text-sm font-medium">{t("Request recovery")}</legend>
       {toggles.map(([key, label]) => (
-        <label key={key} className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm">
+        <label
+          key={key}
+          className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2.5 text-sm"
+        >
           <Checkbox
             checked={value[key]}
             onCheckedChange={(checked) => onChange({ ...value, [key]: checked === true })}
           />
-          {t(label)}
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t(label)}</span>
         </label>
       ))}
       <p className="text-xs leading-relaxed text-muted-foreground">
@@ -73,36 +76,38 @@ export function ModelServiceRecoverySettings({
           )}
         </p>
       ) : null}
-      <details>
-        <summary className="cursor-pointer text-sm font-medium">
+      <details className="min-w-0 border-t border-border/50 pt-2">
+        <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">
           {t("Recovery limits and timing")}
         </summary>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+        <div className="mt-1 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-1">
           {fields.map(([key, label, scale, min, max]) => (
             <label key={key} className="grid min-w-0 gap-1.5 text-sm">
               {t(label)}
-              <Input
-                type="number"
-                required
-                min={min}
-                max={max}
-                step={scale === 1 ? 1 : 0.1}
-                value={drafts[key] ?? value[key] / scale}
-                onChange={(event) => {
-                  const draft = event.target.value;
-                  setDrafts((current) => ({ ...current, [key]: draft }));
-                  if (draft !== "" && event.target.validity.valid) {
-                    onChange({ ...value, [key]: Math.round(Number(draft) * scale) });
-                  }
-                }}
-                onBlur={() => {
-                  setDrafts((current) => {
-                    const next = { ...current };
-                    delete next[key];
-                    return next;
-                  });
-                }}
-              />
+              <div className="min-w-0">
+                <Input
+                  type="number"
+                  required
+                  min={min}
+                  max={max}
+                  step={scale === 1 ? 1 : 0.1}
+                  value={drafts[key] ?? value[key] / scale}
+                  onChange={(event) => {
+                    const draft = event.target.value;
+                    setDrafts((current) => ({ ...current, [key]: draft }));
+                    if (draft !== "" && event.target.validity.valid) {
+                      onChange({ ...value, [key]: Math.round(Number(draft) * scale) });
+                    }
+                  }}
+                  onBlur={() => {
+                    setDrafts((current) => {
+                      const next = { ...current };
+                      delete next[key];
+                      return next;
+                    });
+                  }}
+                />
+              </div>
             </label>
           ))}
         </div>

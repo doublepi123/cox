@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import {
   type EnvironmentId,
   type ProviderInstanceId,
@@ -78,21 +78,25 @@ export function getProviderStatusMessage(status: ServerProvider): string {
   if (status.message) return status.message;
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   if (!status.installed && hasProviderSetup(status)) {
-    return `Open provider setup to install ${formatProviderDriverKindLabel(status.driver)} on this environment.`;
+    return translateCurrent("Open provider setup to install {provider} on this environment.", {
+      provider: formatProviderDriverKindLabel(status.driver),
+    });
   }
   if (status.auth.status === "unauthenticated") {
     if (hasProviderSetup(status)) {
       return status.driver === "antigravity"
-        ? "Open provider setup to sign in with Google."
-        : "Open provider setup to sign in.";
+        ? translateCurrent("Open provider setup to sign in with Google.")
+        : translateCurrent("Open provider setup to sign in.");
     }
-    return "Sign in via the CLI to authenticate again.";
+    return translateCurrent("Sign in via the CLI to authenticate again.");
   }
   return status.status === "ready"
-    ? "No models are available for this provider."
+    ? translateCurrent("No models are available for this provider.")
     : status.status === "error"
-      ? `${providerName} provider is unavailable.`
-      : `${providerName} provider has limited availability.`;
+      ? translateCurrent("{provider} provider is unavailable.", { provider: providerName })
+      : translateCurrent("{provider} provider has limited availability.", {
+          provider: providerName,
+        });
 }
 
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
@@ -106,9 +110,10 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   status: ServerProvider | null;
 }) {
+  const { t: translateUi } = useTranslation();
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    label: "Refresh provider status",
+    label: translateUi("Refresh provider status"),
   });
   const refreshingRef = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -125,7 +130,6 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
     setIsRefreshing(false);
   };
 
-  const { t: translateUi } = useTranslation();
   if (!status || getProviderStatusBannerKey(status) === null) {
     return null;
   }
@@ -134,10 +138,15 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
   const incompatible = getIncompatibleVersion(status);
   const title = isUnauthenticated
-    ? `${providerName} is unauthenticated`
+    ? translateUi("{provider} is unauthenticated", { provider: providerName })
     : incompatible
-      ? `${providerName} ${status.version ?? ""} is ${incompatible.status === "broken" ? "known to be broken" : "unsupported"}`
-      : `${providerName} provider status`;
+      ? translateUi(
+          incompatible.status === "broken"
+            ? "{provider} {version} is known to be broken"
+            : "{provider} {version} is unsupported",
+          { provider: providerName, version: status.version ?? "" },
+        )
+      : translateUi("{provider} provider status", { provider: providerName });
   const message = incompatible?.message ?? getProviderStatusMessage(status);
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
@@ -169,7 +178,9 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
                 </InlineButton>
               ) : null}
               <Button
-                aria-label={`Refresh ${providerName} provider status`}
+                aria-label={translateUi("Refresh {provider} provider status", {
+                  provider: providerName,
+                })}
                 disabled={!canRefresh || isRefreshing}
                 onClick={() => void refresh()}
                 size="xs"
@@ -183,7 +194,10 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         </AlertDescription>
         <AlertAction>
           <Button
-            aria-label={`Dismiss ${providerName} provider ${status.status}`}
+            aria-label={translateUi("Dismiss {provider} provider {status}", {
+              provider: providerName,
+              status: status.status,
+            })}
             onClick={onDismiss}
             size="icon-xs"
             variant="ghost-muted"

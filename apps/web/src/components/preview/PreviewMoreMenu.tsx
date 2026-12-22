@@ -50,18 +50,23 @@ interface Props {
   move?: { readonly label: string; readonly onMove: () => void };
 }
 
-const MenuTriggerButton = () => (
-  <SharedTooltipTrigger
-    render={
-      <MenuTrigger
-        render={<Button variant="ghost" size="icon-xs" type="button" aria-label="Preview menu" />}
-      />
-    }
-    label={"More"}
-  >
-    <MoreVertical />
-  </SharedTooltipTrigger>
-);
+const MenuTriggerButton = () => {
+  const { t } = useTranslation();
+  return (
+    <SharedTooltipTrigger
+      render={
+        <MenuTrigger
+          render={
+            <Button variant="ghost" size="icon-xs" type="button" aria-label={t("Preview menu")} />
+          }
+        />
+      }
+      label={t("More")}
+    >
+      <MoreVertical />
+    </SharedTooltipTrigger>
+  );
+};
 
 export function PreviewMoreMenu({
   enabled,
@@ -120,7 +125,7 @@ export function PreviewMoreMenu({
           align="between"
           disabled={disabled}
         >
-          <span>Zoom</span>
+          <span>{t("Zoom")}</span>
           <span className="flex items-center gap-1">
             <Button
               variant="outline"
@@ -161,11 +166,11 @@ export function PreviewMoreMenu({
         <MenuGroup>
           {profileName ? (
             <MenuGroupLabel truncate>
-              <span className="block truncate">Profile: {profileName}</span>
+              <span className="block truncate">{t("Profile: {name}", { name: profileName })}</span>
             </MenuGroupLabel>
           ) : null}
-          <MenuItem onClick={actions.clearCookies}>Clear cookies</MenuItem>
-          <MenuItem onClick={actions.clearCache}>Clear cache</MenuItem>
+          <MenuItem onClick={actions.clearCookies}>{t("Clear cookies")}</MenuItem>
+          <MenuItem onClick={actions.clearCache}>{t("Clear cache")}</MenuItem>
         </MenuGroup>
       </MenuPopup>
     </Menu>

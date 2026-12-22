@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   canCreateProjectInEnvironment,
@@ -155,7 +155,10 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     }).catch(() => null);
     if (opened === null) {
       openedLinkKeys.delete(locationKey);
-      setState({ status: "failed", message: "Cox could not open a new thread." });
+      setState({
+        status: "failed",
+        message: translateCurrent("Cox could not open a new thread."),
+      });
       return;
     }
     setState({ status: "opened" });
@@ -178,8 +181,14 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       if (resolved === null || !resolved.exact) {
         notes.push(
           resolved === null
-            ? `The link asked for ${link.provider}, which is not set up here, so your default model is used.`
-            : `The link asked for ${link.model}, which ${link.provider} does not offer here, so its default model is used.`,
+            ? translateCurrent(
+                "The link asked for {provider}, which is not set up here, so your default model is used.",
+                { provider: link.provider },
+              )
+            : translateCurrent(
+                "The link asked for {model}, which {provider} does not offer here, so its default model is used.",
+                { model: String(link.model), provider: link.provider },
+              ),
         );
       }
     }
@@ -198,7 +207,9 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       openedLinkKeys.delete(locationKey);
       setState({
         status: "failed",
-        message: "None of your machines can start a thread without a project right now.",
+        message: translateCurrent(
+          "None of your machines can start a thread without a project right now.",
+        ),
       });
       return;
     }
@@ -228,8 +239,9 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     if (environmentId === null || serverConfig === null || newProjectsRoot === null) {
       setState({
         status: "failed",
-        message:
+        message: translateCurrent(
           "This machine cannot clone from a link. Update Cox on it, or clone the repository from the command palette.",
+        ),
       });
       return;
     }
@@ -257,8 +269,9 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Clone failed",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: translateCurrent("Clone failed"),
+            description:
+              error instanceof Error ? error.message : translateCurrent("An error occurred."),
           }),
         );
       }
@@ -271,14 +284,19 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       5000,
     ).catch(() => null);
     if (project === null) {
-      setState({ status: "failed", message: "The clone started, but its project did not appear." });
+      setState({
+        status: "failed",
+        message: translateCurrent("The clone started, but its project did not appear."),
+      });
       return;
     }
     if (link.kind === "pull-request") {
       setState({
         status: "failed",
-        title: `Cloning ${promptLinkRepositoryName(repository)}`,
-        message: "Open this link again when the clone finishes.",
+        title: translateCurrent("Cloning {repository}", {
+          repository: promptLinkRepositoryName(repository),
+        }),
+        message: translateCurrent("Open this link again when the clone finishes."),
       });
       return;
     }
@@ -378,17 +396,17 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       );
     case "failed":
       return (
-        <LinkPage title={state.title ?? "Could not open the link"} description={state.message} />
+        <LinkPage title={state.title ?? t("Could not open the link")} description={state.message} />
       );
     case "missing-repository": {
       const name = promptLinkRepositoryName(state.repository);
       return (
         <LinkPage
-          title={`You don't have ${name}`}
+          title={t("You don't have {name}", { name })}
           description={t("Clone it to work on it here, or start without a project.")}
         >
           <Button size="sm" onClick={() => void cloneRepository(state.repository)}>
-            Clone {name}
+            {t("Clone {name}", { name })}
           </Button>
           <Button size="sm" variant="outline" onClick={openWithoutProject}>
             {t("Use without project")}
@@ -435,7 +453,10 @@ function PullRequestLinkCheckout({
   const { repository, number } = link.pullRequest;
   return (
     <LinkPage
-      title={`Check out ${promptLinkRepositoryName(repository)}#${number}?`}
+      title={translateUi("Check out {repository}#{number}?", {
+        repository: promptLinkRepositoryName(repository),
+        number,
+      })}
       description={translateUi(
         "This puts the pull request's code in a new worktree and runs your project's setup script on it.",
       )}
@@ -452,7 +473,7 @@ function PullRequestLinkCheckout({
           if (result === "failed") openedLinkKeys.delete(locationKey);
         }}
       >
-        {handoff !== null ? "Checking out..." : "Check out"}
+        {handoff !== null ? translateUi("Checking out...") : translateUi("Check out")}
       </Button>
     </LinkPage>
   );

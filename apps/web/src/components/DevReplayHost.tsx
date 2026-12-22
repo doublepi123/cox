@@ -5,6 +5,7 @@ import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useState } from "react";
 
+import { translateCurrent, useTranslation } from "../i18n";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useProjects, useThreadShell } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -24,6 +25,7 @@ const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
  * opens a picker, and `window.t3dev.replay(scenario)` does the same from the console.
  */
 export function DevReplayHost() {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const environmentId = usePrimaryEnvironmentId();
@@ -45,14 +47,16 @@ export function DevReplayHost() {
   const replay = async (scenario?: string): Promise<ThreadId> => {
     const model = scenario ?? scenarios[0]?.slug;
     if (environmentId === null || project === undefined || model === undefined) {
-      throw new Error("Replay needs a dev server with a project and the Replay (dev) provider.");
+      throw new Error(
+        translateCurrent("Replay needs a dev server with a project and the Replay (dev) provider."),
+      );
     }
     if (!scenarios.some((candidate) => candidate.slug === model)) {
-      throw new Error(`Unknown replay scenario "${model}".`);
+      throw new Error(translateCurrent('Unknown replay scenario "{model}".', { model }));
     }
     const threadId = newThreadId();
     const modelSelection = { instanceId: DEV_REPLAY_INSTANCE_ID, model };
-    const title = `Replay: ${model}`;
+    const title = translateCurrent("Replay: {model}", { model });
     const createdAt = new Date().toISOString();
     const result = await startTurn({
       environmentId,
@@ -113,7 +117,7 @@ export function DevReplayHost() {
     replay(scenario).catch((error: unknown) =>
       toastManager.add({
         type: "error",
-        title: "Replay failed",
+        title: translateCurrent("Replay failed"),
         description: error instanceof Error ? error.message : String(error),
       }),
     );
@@ -124,13 +128,15 @@ export function DevReplayHost() {
       <DialogPopup width="sm">
         <DialogHeader>
           <DialogTitle>
-            {project === undefined ? "Replay a recorded turn" : `Replay in ${project.title}`}
+            {project === undefined
+              ? t("Replay a recorded turn")
+              : t("Replay in {project}", { project: project.title })}
           </DialogTitle>
         </DialogHeader>
         <DialogPanel>
           {scenarios.length === 0 || project === undefined ? (
             <p className="text-sm text-muted-foreground">
-              Needs a project and the Replay (dev) provider, which dev servers start.
+              {t("Needs a project and the Replay (dev) provider, which dev servers start.")}
             </p>
           ) : (
             <div className="flex flex-col items-start gap-1">

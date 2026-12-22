@@ -85,9 +85,9 @@ function EmptyContentSearchDialog() {
   return (
     <CommandPaletteContent
       aria-label={t("Search project contents")}
-      escapeLabel="Back"
-      footerActionLabel="Open file"
-      inputProps={{ disabled: true, placeholder: "Search project contents…" }}
+      escapeLabel={t("Back")}
+      footerActionLabel={t("Open file")}
+      inputProps={{ disabled: true, placeholder: t("Search project contents…") }}
       mode="none"
       panelSize="fill"
       testId="project-content-search"
@@ -174,9 +174,11 @@ function OpenContentSearchDialog(props: {
 
   return (
     <CommandPaletteContent
-      aria-label={`Search file contents in ${target.projectName}`}
-      escapeLabel="Back"
-      footerActionLabel="Open file"
+      aria-label={translateUi("Search file contents in {project}", {
+        project: target.projectName,
+      })}
+      escapeLabel={translateUi("Back")}
+      footerActionLabel={translateUi("Open file")}
       inputAccessory={
         <div className="absolute inset-e-2.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-0.5 rounded-lg border bg-muted/30 p-0.5">
           <SearchOptionButton
@@ -208,7 +210,7 @@ function OpenContentSearchDialog(props: {
       inputProps={{
         className: "pe-30",
         disabled: !search.canReadFiles,
-        placeholder: `Search in ${target.projectName}`,
+        placeholder: translateUi("Search in {project}", { project: target.projectName }),
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "ArrowDown" && matches.length > 0) {
@@ -250,7 +252,10 @@ function OpenContentSearchDialog(props: {
           ) : search.invalidRegex ? (
             <span className="text-destructive">{translateUi("Invalid regular expression")}</span>
           ) : (
-            `${formatCount(matches.length)}${search.truncated ? "+" : ""} results in ${formatCount(fileCount)} files`
+            translateUi("{count} results in {files} files", {
+              count: `${formatCount(matches.length)}${search.truncated ? "+" : ""}`,
+              files: formatCount(fileCount),
+            })
           )}
         </div>
       ) : null}
@@ -258,13 +263,13 @@ function OpenContentSearchDialog(props: {
       {matches.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted-foreground">
           {search.isCheckingAccess
-            ? "Checking file access…"
+            ? translateUi("Checking file access...")
             : !search.canReadFiles
               ? search.error
               : !search.hasQuery
-                ? "Type to search across your project."
+                ? translateUi("Type to search across your project.")
                 : !search.isPending && !search.error && !search.invalidRegex
-                  ? "No results found."
+                  ? translateUi("No results found.")
                   : null}
         </div>
       ) : (

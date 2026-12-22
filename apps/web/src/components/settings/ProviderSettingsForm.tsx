@@ -1,4 +1,4 @@
-import { translateCurrent, useTranslation } from "../../i18n";
+import { useTranslation } from "../../i18n";
 import { useState, type ReactNode } from "react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -462,7 +462,10 @@ function ProviderCommandArguments({
       {rows.length > 0 ? (
         <div className="mt-3 min-w-0 space-y-2 pb-2">
           {rows.map((argument, index) => (
-            <div key={argument.id} className="flex min-w-0 items-center gap-1.5">
+            <div
+              key={argument.id}
+              className="flex min-w-0 items-center gap-1.5 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11"
+            >
               <DraftInput
                 size="sm"
                 font="mono"
@@ -575,7 +578,7 @@ function SecretSettingsControl({
   const reference = isSecretReference(saved) ? saved : undefined;
   const configured = reference !== undefined || (typeof saved === "string" && saved.length > 0);
   return (
-    <div className="flex w-full min-w-0 items-start gap-2 @min-[32rem]/settings-row:w-80">
+    <div className="flex w-full min-w-0 items-start gap-2 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 @min-[32rem]/settings-row:w-80">
       <SecretSourceInput
         id={inputId}
         aria-describedby={descriptionId}
@@ -742,7 +745,11 @@ function ProviderSettingsFieldRow({
     variant === "dialog"
       ? "text-2xs text-muted-foreground"
       : "mt-1 block text-xs text-muted-foreground";
-  const label = <span className="text-xs font-medium text-foreground">{field.label}</span>;
+  const label = (
+    <span className="min-w-0 [overflow-wrap:anywhere] text-xs font-medium text-foreground">
+      {field.label}
+    </span>
+  );
   const descriptionContent =
     field.description || field.descriptionLink ? (
       <>
@@ -751,6 +758,7 @@ function ProviderSettingsFieldRow({
           <>
             {" "}
             <InlineButton
+              className="max-w-full [--inline-button-white-space:normal] [overflow-wrap:anywhere]"
               render={
                 <a href={field.descriptionLink.href} target="_blank" rel="noreferrer noopener" />
               }
@@ -813,7 +821,7 @@ function ProviderSettingsFieldRow({
           onChange={onChange}
         />
       ) : field.secret ? (
-        <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
+        <div className="flex w-full min-w-0 items-center gap-2 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 @min-[32rem]/settings-row:w-56">
           <SecretInput
             id={inputId}
             aria-describedby={descriptionId}

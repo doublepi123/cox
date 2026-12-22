@@ -52,6 +52,7 @@ export function PullRequestGuideTab({
   onOpenFile: (path: string, range?: SelectedLineRange) => void;
   onTourShown?: (() => void) | undefined;
 }) {
+  const { t } = useTranslation();
   const { query, data, running, canWrite, write } = useReviewGuideWriter({
     environmentId,
     reference,
@@ -97,7 +98,7 @@ export function PullRequestGuideTab({
     canWrite ? (
       <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
         {running ? <Spinner /> : <SparklesIcon aria-hidden className="size-3.5" />}
-        {running ? "Reading the change..." : label}
+        {running ? t("Reading the change...") : label}
       </Button>
     ) : null;
 
@@ -121,21 +122,25 @@ export function PullRequestGuideTab({
       >
         <p className="text-sm font-medium text-foreground">
           {running
-            ? "Writing a review guide"
+            ? t("Writing a review guide")
             : failure === null
-              ? "No review guide yet"
-              : "Could not write a review guide"}
+              ? t("No review guide yet")
+              : t("Could not write a review guide")}
         </p>
         <p className="max-w-md text-xs text-muted-foreground">
           {running
             ? (query.error ??
-              "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.")
+              t(
+                "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.",
+              ))
             : failure === null
               ? (query.error ??
-                "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.")
-              : FAILURE_HINT}
+                t(
+                  "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.",
+                ))
+              : t("Check the review guide model in Settings → Source control.")}
         </p>
-        {writeButton(failure === null ? "Write guide" : "Try again", "sm")}
+        {writeButton(t(failure === null ? "Write guide" : "Try again"), "sm")}
         {failure === null || running ? null : <FailureDetails detail={failure} />}
       </div>
     );
@@ -147,17 +152,19 @@ export function PullRequestGuideTab({
         {running ? <Spinner /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
-            "Rewriting this guide. You will be told when the new one is ready."
+            t("Rewriting this guide. You will be told when the new one is ready.")
           ) : failure === null ? (
-            "Written before the latest push."
+            t("Written before the latest push.")
           ) : (
             <>
-              {`Could not rewrite this guide. ${FAILURE_HINT}`}
+              {t("Could not rewrite this guide. {hint}", {
+                hint: t("Check the review guide model in Settings → Source control."),
+              })}
               <FailureDetails detail={failure} />
             </>
           )}
         </AlertDescription>
-        {!running && canWrite ? <AlertAction>{writeButton("Rewrite", "xs")}</AlertAction> : null}
+        {!running && canWrite ? <AlertAction>{writeButton(t("Rewrite"), "xs")}</AlertAction> : null}
       </Alert>
     ) : null;
 
@@ -184,8 +191,6 @@ export function PullRequestGuideTab({
     </GuideProseContext>
   );
 }
-
-const FAILURE_HINT = "Check the review guide model in Settings → Source control.";
 
 function FailureDetails({ detail }: { detail: string }) {
   const { t } = useTranslation();

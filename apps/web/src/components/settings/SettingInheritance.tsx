@@ -329,9 +329,9 @@ export function SettingInheritance({
           )}
         />
       </SharedTooltipTrigger>
-      <PopoverPopup align="start" width="md" padding="none" className="whitespace-normal">
+      <PopoverPopup align="start" width="md" padding="none">
         <PopoverTitle visuallyHidden>{overrideSummary}</PopoverTitle>
-        <div className="min-w-0 divide-y divide-border/60">
+        <div className="min-w-0 divide-y divide-border/60 whitespace-normal">
           {groups.map((members) => {
             const first = members[0];
             if (!first) return null;
@@ -451,16 +451,10 @@ export function SettingInheritance({
                   if (overriding.length === 0) return null;
                   const foldOverrides = hasMultipleEnvironments && overriding.length > 3;
                   const header = (
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 text-xs text-muted-foreground max-sm:[&_button]:min-h-11">
                       {foldOverrides ? (
                         <CollapsibleTrigger
-                          render={
-                            <InlineButton
-                              tone="muted"
-                              touchTarget="padded"
-                              className="min-h-11 sm:min-h-0"
-                            />
-                          }
+                          render={<InlineButton tone="muted" touchTarget="padded" />}
                         >
                           <ChevronRightIcon
                             aria-hidden
@@ -474,7 +468,6 @@ export function SettingInheritance({
                       {onClearOverrides ? (
                         <InlineButton
                           touchTarget="padded"
-                          className="min-h-11 sm:min-h-0"
                           onClick={() => onClearOverrides(overriding)}
                         >
                           {overriding.length === 1 ? t("Reset") : t("Reset all")}
@@ -495,13 +488,8 @@ export function SettingInheritance({
                           key={`${project.environmentId}:${project.projectId}`}
                           className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 px-2 py-1"
                         >
-                          <span className="flex min-w-0 flex-col items-start">
-                            <InlineButton
-                              fit
-                              align="start"
-                              className="min-h-11 text-start [--inline-button-white-space:normal] sm:min-h-0"
-                              onClick={project.open}
-                            >
+                          <span className="flex min-w-0 flex-col items-start [--inline-button-text-align:start] [--inline-button-white-space:normal] max-sm:[&_button]:min-h-11">
+                            <InlineButton fit align="start" onClick={project.open}>
                               <span className="min-w-0 break-words [overflow-wrap:anywhere]">
                                 {project.label}
                               </span>

@@ -44,14 +44,41 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  PaceIcon,
-  ResetCreditDialog,
-  barColor,
-  usePaceMark,
-  resetCreditsSummary,
-  useResetCredit,
-} from "./UsageLimits";
+import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+
+type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
+
+function localizeResetsIn(
+  resetsIn: string | null,
+  t: Translate,
+  style: "full" | "in" | "arrow",
+): string | null {
+  if (resetsIn === null) return null;
+  if (resetsIn === "resets now") return t("resets now");
+  if (resetsIn === "Resets momentarily") return t("Resets momentarily");
+  const prefix = "resets in ";
+  const duration = resetsIn.startsWith(prefix) ? resetsIn.slice(prefix.length) : resetsIn;
+  if (style === "in") return t("in {duration}", { duration });
+  if (style === "arrow") return t("↻ {duration}", { duration });
+  return t("resets in {duration}", { duration });
+}
+
+function localizeResetCreditsSummary(
+  credits: NonNullable<LimitAccount["limits"]["resetCredits"]>,
+  now: number,
+  t: Translate,
+): string {
+  const expiresIn = credits.nextExpiresAt
+    ? formatDuration(Date.parse(credits.nextExpiresAt) - now)
+    : null;
+  if (credits.availableCount === 0) return t("No reset credits banked");
+  return expiresIn
+    ? t("{count} banked · expires in {duration}", {
+        count: credits.availableCount,
+        duration: expiresIn,
+      })
+    : t("{count} banked", { count: credits.availableCount });
+}
 
 export function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
@@ -68,10 +95,11 @@ function accountHue(email: string): number {
 
 export function AccountChip({ email }: { readonly email: string }) {
   const hue = accountHue(email);
+  const { t } = useTranslation();
   return (
     <span
       role="img"
-      aria-label={`Account ${accountInitials(email)}`}
+      aria-label={t("Account {initials}", { initials: accountInitials(email) })}
       className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-3xs leading-none font-semibold"
       style={{ backgroundColor: `oklch(0.85 0.08 ${hue})`, color: `oklch(0.35 0.1 ${hue})` }}
     >
@@ -193,7 +221,7 @@ function SegmentPopover({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const resetsIn = formatResetsIn(window, now);
+  const resetsIn = localizeResetsIn(formatResetsIn(window, now), t, "in");
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -211,8 +239,8 @@ function SegmentPopover({
           <RedactedSensitiveText
             value={account.email}
             ariaLabel={t("Toggle account email visibility")}
-            revealTooltip="Click to reveal email"
-            hideTooltip="Click to hide email"
+            revealTooltip={t("Click to reveal email")}
+            hideTooltip={t("Click to hide email")}
             className="w-fit"
           />
         ) : null}
@@ -220,7 +248,7 @@ function SegmentPopover({
       <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         {account.plan ? <Row label={t("Plan")}>{account.plan}</Row> : null}
         {where ? (
-          <Row label={account.environments.length > 0 ? "Signed in" : "Via"}>{where}</Row>
+          <Row label={t(account.environments.length > 0 ? "Signed in" : "Via")}>{where}</Row>
         ) : null}
       </dl>
       <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
@@ -228,7 +256,7 @@ function SegmentPopover({
         {window.resetsAt ? (
           <Row label={t("Resets")}>
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)}
-            {resetsIn ? ` · ${resetsIn.replace("resets in ", "in ")}` : ""}
+            {resetsIn ? ` · ${resetsIn}` : ""}
           </Row>
         ) : null}
         {timeLeft !== null ? (
@@ -239,13 +267,15 @@ function SegmentPopover({
           </Row>
         ) : null}
         {reset && reset.restoresPercent > 0 ? (
-          <Row label={t("Restores")}>+{reset.restoresPercent}% of pool</Row>
+          <Row label={t("Restores")}>
+            {t("+{percent}% of pool", { percent: reset.restoresPercent })}
+          </Row>
         ) : null}
       </dl>
       {credits && redeem ? (
         <div className="border-t border-border/60 pt-2.5 text-muted-foreground">
           <span className="flex items-center gap-3">
-            <span className="tabular-nums">{resetCreditsSummary(credits, now, true)}</span>
+            <span className="tabular-nums">{localizeResetCreditsSummary(credits, now, t)}</span>
             <span className="inline-flex min-w-0 ms-auto">
               <Button
                 size="xs"
@@ -253,7 +283,7 @@ function SegmentPopover({
                 disabled={redeem.busy || !redeem.canManageProviders}
                 onClick={onRedeem}
               >
-                {redeem.busy ? "Using…" : "Use reset"}
+                {t(redeem.busy ? "Using…" : "Use reset")}
               </Button>
             </span>
           </span>
@@ -355,6 +385,7 @@ function RedeemableSegment({
   readonly redeemAt: NonNullable<LimitAccount["redeem"]>;
 }) {
   const redeem = useResetCredit(redeemAt.environmentId, redeemAt.input);
+  const { t } = useTranslation();
   return (
     <>
       <SegmentTriggers redeem={redeem} {...props} />
@@ -372,7 +403,7 @@ function RedeemableSegment({
             name={props.accountName}
             className="font-medium text-foreground"
           />{" "}
-          {redeem.busy ? "Using reset credit…" : redeem.status}
+          {redeem.busy ? t("Using reset credit…") : redeem.status}
         </span>
       ) : null}
     </>
@@ -408,7 +439,26 @@ function SegmentTriggers({
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
   const resetsIn = formatResetsIn(window, now);
+  const resetsInLabel = localizeResetsIn(resetsIn, t, "full");
+  const resetsInCompact = localizeResetsIn(resetsIn, t, "arrow");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const accountLabel =
+    account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
+  const segmentLabel = [
+    t(showUsed ? "{label}: {count}% used" : "{label}: {count}% left", {
+      label: accountLabel,
+      count: displayed,
+    }),
+    resetsInLabel,
+    timeLeft === null ? null : t("{count}% of the window left", { count: timeLeft }),
+    credits
+      ? t(credits === 1 ? "{count} reset credit banked" : "{count} reset credits banked", {
+          count: credits,
+        })
+      : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(", ");
   return (
     <>
       <PopoverTrigger
@@ -420,7 +470,7 @@ function SegmentTriggers({
             ref={segmentRef}
             type="button"
             style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
-            aria-label={`${account.displayName ?? (account.email ? accountInitials(account.email) : account.driver)}: ${t(showUsed ? "{count}% used" : "{count}% left", { count: displayed })}${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
+            aria-label={segmentLabel}
             className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
@@ -476,7 +526,7 @@ function SegmentTriggers({
           ) : null}
           {resetsIn || credits ? (
             <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
-              {resetsIn?.replace("resets in ", "↻ ") ?? ""}
+              {resetsInCompact ?? ""}
               {credits ? (
                 <>
                   {resetsIn ? (
@@ -517,6 +567,7 @@ function LegendRow({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const resetsIn = formatResetsIn(window, now);
+  const resetsInCompact = localizeResetsIn(resetsIn, translateUi, "arrow");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   return (
     <span className="inline-flex min-w-0 @2xl/pool:hidden">
@@ -538,7 +589,7 @@ function LegendRow({
         <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
         <span className="shrink-0 font-semibold text-foreground tabular-nums">{displayed}%</span>
         <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
-          {resetsIn?.replace("resets in ", "↻ ") ?? ""}
+          {resetsInCompact ?? ""}
           {credits ? (
             <>
               {resetsIn ? <span aria-hidden>·</span> : null}
@@ -550,7 +601,10 @@ function LegendRow({
                 {credits}
               </span>
               <span className="sr-only">
-                {credits} reset {credits === 1 ? "credit" : "credits"} banked
+                {translateUi(
+                  credits === 1 ? "{count} reset credit banked" : "{count} reset credits banked",
+                  { count: credits },
+                )}
               </span>
             </>
           ) : null}
@@ -707,8 +761,8 @@ function PoolSection({
             pool={window}
             color={color}
             now={now}
-            label={details?.label}
-            description={details?.description}
+            label={details ? t(details.label) : undefined}
+            description={details ? t(details.description) : undefined}
           />
         );
       })}
@@ -780,7 +834,7 @@ export function UsageLimitsPooled({
             <div key={account.id} className="space-y-1">
               <h3 className="text-sm font-medium">{account.label}</h3>
               {account.windows.map((window) => {
-                const reset = formatResetsIn(window, now);
+                const reset = localizeResetsIn(formatResetsIn(window, now), t, "full");
                 return (
                   <div
                     key={window.id}

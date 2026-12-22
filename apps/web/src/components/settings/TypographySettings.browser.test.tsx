@@ -1,6 +1,6 @@
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -9,6 +9,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { getLocalStorageItem, removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { TypographySection } from "./TypographySettings";
+import type * as FontPreviews from "./SettingsFontPreviews";
 
 const state = vi.hoisted(() => ({
   searchTargetId: null as string | null,
@@ -31,11 +32,21 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
     for (const listener of state.listeners) listener();
   }) as never,
 }));
+type PreviewProps<Name extends keyof typeof FontPreviews> = ComponentProps<
+  (typeof FontPreviews)[Name]
+>;
+
 // The previews mount Ghostty and Shiki, which this test does not exercise.
 vi.mock(import("./SettingsFontPreviews"), () => ({
-  CodeFontPreview: () => <div />,
-  PromptFontPreview: () => <div />,
-  TerminalFontPreview: () => <div />,
+  CodeFontPreview: ({ family, size }: PreviewProps<"CodeFontPreview"> = {}) => (
+    <div data-testid="code-font-preview" data-family={family} data-size={size} />
+  ),
+  PromptFontPreview: ({ family, size }: PreviewProps<"PromptFontPreview"> = {}) => (
+    <div data-testid="prompt-font-preview" data-family={family} data-size={size} />
+  ),
+  TerminalFontPreview: ({ family, size }: PreviewProps<"TerminalFontPreview">) => (
+    <div data-testid="terminal-font-preview" data-family={family} data-size={size} />
+  ),
 }));
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
@@ -63,6 +74,47 @@ describe("TypographySection", () => {
 
     await expect.element(screen.getByRole("heading", { name: "Terminal font" })).toBeVisible();
     expect(getLocalStorageItem(TYPOGRAPHY_ADVANCED_STORAGE_KEY, Schema.Boolean)).toBe(true);
+  });
+
+  it("previews the live draft without saving it until commit", async () => {
+    using _storage = setup(null);
+    await using screen = await render(<TypographySection />);
+    using _timers = fakeTimers();
+    const input = screen.getByRole("textbox", { name: "Interface font family" });
+    const preview = screen.getByTestId("prompt-font-preview");
+
+    await expect.element(preview).toHaveAttribute("data-family", "");
+    await expect
+      .element(preview)
+      .toHaveAttribute("data-size", String(DEFAULT_UNIFIED_SETTINGS.fontSizeInterface));
+    await input.fill("Noto Sans");
+    await expect.element(preview).toHaveAttribute("data-family", "Noto Sans");
+    expect(state.settings?.fontFamilySans).toBe(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
+
+    const escape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => input.element().dispatchEvent(escape));
+    await expect.element(preview).toHaveAttribute("data-family", "");
+  });
+
+  it("previews the live monospace draft in code and terminal previews", async () => {
+    using _storage = setup(null);
+    await using screen = await render(<TypographySection />);
+    using _timers = fakeTimers();
+    const input = screen.getByRole("textbox", { name: "Monospace font family" });
+    const codePreview = screen.getByTestId("code-font-preview");
+    const terminalPreview = screen.getByTestId("terminal-font-preview");
+
+    await input.fill("monospace");
+    await expect.element(codePreview).toHaveAttribute("data-family", "monospace");
+    await expect.element(terminalPreview).toHaveAttribute("data-family", "monospace");
+    await expect
+      .element(terminalPreview)
+      .toHaveAttribute("data-size", String(DEFAULT_UNIFIED_SETTINGS.fontSizeCode));
+    expect(state.settings?.fontFamilyCode).toBe(DEFAULT_UNIFIED_SETTINGS.fontFamilyCode);
   });
 
   it("keeps the typed font family when an IME Escape cancels a conversion", async () => {

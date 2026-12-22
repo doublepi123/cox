@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentSessionProjectCandidate,
@@ -34,6 +34,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 
 import { completeOnboarding } from "../../onboarding/firstRun";
@@ -89,7 +90,7 @@ import { WizardPanel, WizardSteps, WizardPopup, WizardHeader } from "../ui/wizar
 import { Dialog } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { cn } from "../../lib/utils";
-import { formatRelativeTime } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 
 const PRIMARY_AGENT_DRIVERS = ["codex", "claudeAgent"] as const;
 type OnboardingAgentDriver = (typeof PRIMARY_AGENT_DRIVERS)[number];
@@ -160,14 +161,17 @@ export function WelcomeWizard({
         if (importWarning) {
           toastManager.add({
             type: "warning",
-            title: "Some history was not imported",
+            title: translateCurrent("Some history was not imported"),
             description: importWarning,
             timeout: 0,
           });
         } else if (importedThreadCount > 0) {
           toastManager.add({
             type: "success",
-            title: `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}`,
+            title: translateCurrent(
+              importedThreadCount === 1 ? "Imported {count} thread" : "Imported {count} threads",
+              { count: importedThreadCount },
+            ),
           });
         }
         return true;
@@ -175,8 +179,8 @@ export function WelcomeWizard({
       .catch(() => {
         const errorToast = {
           type: "error",
-          title: "Could not finish setup",
-          description: "Your settings could not be saved. Try again.",
+          title: translateCurrent("Could not finish setup"),
+          description: translateCurrent("Your settings could not be saved. Try again."),
         } as const;
         if (completionErrorToastIdRef.current === null) {
           completionErrorToastIdRef.current = toastManager.add(errorToast);
@@ -273,7 +277,7 @@ function AgentsStep({
               environmentId={environmentId}
               machineLabel={
                 environments.find((environment) => environment.environmentId === environmentId)
-                  ?.label ?? "Computer"
+                  ?.label ?? t("Computer")
               }
             />
           ))}
@@ -779,18 +783,19 @@ function AgentInstallTerminal({
       <div className="flex items-center justify-between border-b border-border/60 bg-background/60 px-3 py-1.5">
         <span className="text-2xs font-medium text-muted-foreground">
           {!canOperateTerminal ? (
-            "This connection cannot control terminals."
+            t("This connection cannot control terminals.")
           ) : setupState === "writeFailed" ? (
             <>
               {t("Run")}
-              <code className="rounded bg-muted px-1 font-mono">{command}</code> in this terminal.
+              <code className="rounded bg-muted px-1 font-mono">{command}</code>{" "}
+              {t("in this terminal.")}
             </>
           ) : setupState === "ready" ? (
-            "Review the command, then press Enter to run it."
+            t("Review the command, then press Enter to run it.")
           ) : setupState === "openFailed" ? (
-            "Could not open the setup terminal."
+            t("Could not open the setup terminal.")
           ) : (
-            "Preparing command..."
+            t("Preparing command...")
           )}
         </span>
         <div className="flex items-center gap-1">
@@ -819,7 +824,7 @@ function AgentInstallTerminal({
             threadRef={threadRef}
             threadId={AGENT_ONBOARDING_THREAD_ID}
             terminalId={terminalId}
-            terminalLabel={`Install ${driver}`}
+            terminalLabel={t("Install {name}", { name: driver })}
             cwd={cwd}
             providerInstanceId={providerInstanceId}
             advancedTypography={advancedTypography}
@@ -1049,13 +1054,34 @@ function ImportStep({
     importedThreadCountRef.current = importedThreadCount;
     if (importedProjectsCount < selection.length) {
       if (importedThreadCount > 0 && skippedThreadCount > 0) {
-        importWarningRef.current = `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}. ${skippedThreadCount} ${skippedThreadCount === 1 ? "thread" : "threads"} could not be imported.`;
+        const key =
+          importedThreadCount === 1
+            ? skippedThreadCount === 1
+              ? "Imported {imported} thread. {skipped} thread could not be imported."
+              : "Imported {imported} thread. {skipped} threads could not be imported."
+            : skippedThreadCount === 1
+              ? "Imported {imported} threads. {skipped} thread could not be imported."
+              : "Imported {imported} threads. {skipped} threads could not be imported.";
+        importWarningRef.current = translateCurrent(key, {
+          imported: importedThreadCount,
+          skipped: skippedThreadCount,
+        });
       } else if (skippedThreadCount > 0) {
-        importWarningRef.current = `${skippedThreadCount} ${skippedThreadCount === 1 ? "thread could" : "threads could"} not be imported.`;
+        importWarningRef.current = translateCurrent(
+          skippedThreadCount === 1
+            ? "{skipped} thread could not be imported."
+            : "{skipped} threads could not be imported.",
+          { skipped: skippedThreadCount },
+        );
       } else if (importedThreadCount > 0) {
-        importWarningRef.current = `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}. Some thread history could not be imported.`;
+        importWarningRef.current = translateCurrent(
+          importedThreadCount === 1
+            ? "Imported {imported} thread. Some thread history could not be imported."
+            : "Imported {imported} threads. Some thread history could not be imported.",
+          { imported: importedThreadCount },
+        );
       } else {
-        importWarningRef.current = "Could not import thread history.";
+        importWarningRef.current = translateCurrent("Could not import thread history.");
       }
     }
     finishAfterImport();
@@ -1092,7 +1118,10 @@ function ImportStep({
       {candidates.length > 0 ? (
         <div className="mt-5 flex items-center justify-between gap-3 text-xs text-muted-foreground">
           <span role="status">
-            {selected.length} of {candidates.length} selected
+            {t("{selected} of {total} selected", {
+              selected: selected.length,
+              total: candidates.length,
+            })}
           </span>
           <div className="flex items-center gap-1">
             <Button
@@ -1122,7 +1151,7 @@ function ImportStep({
             );
             const label =
               environments.find((environment) => environment.environmentId === scan.environmentId)
-                ?.label ?? "Computer";
+                ?.label ?? t("Computer");
             return (
               <fieldset
                 key={scan.environmentId}
@@ -1157,7 +1186,7 @@ function ImportStep({
                 ) : null}
                 {scan.data?.truncated ? (
                   <p className="text-xs text-muted-foreground" role="status">
-                    {SCAN_LIMIT_MESSAGE}
+                    {t(SCAN_LIMIT_MESSAGE)}
                   </p>
                 ) : null}
                 <ImportCandidateList
@@ -1171,7 +1200,7 @@ function ImportStep({
         </div>
       </ScrollArea>
       {visibleImportError ? (
-        <p className="mt-3 text-sm text-destructive">{visibleImportError}</p>
+        <p className="mt-3 text-sm text-destructive">{t(visibleImportError)}</p>
       ) : null}
       <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
         <Button variant="ghost-muted" disabled={isImporting} onClick={finishAfterImport}>
@@ -1183,8 +1212,10 @@ function ImportStep({
           onClick={() => void runImport(selected)}
         >
           {isImporting
-            ? "Importing…"
-            : `Import ${selected.length} ${selected.length === 1 ? "project" : "projects"}`}
+            ? t("Importing…")
+            : t(selected.length === 1 ? "Import {count} project" : "Import {count} projects", {
+                count: selected.length,
+              })}
         </Button>
       </div>
     </StepShell>
@@ -1248,7 +1279,9 @@ function ImportCandidateList({
                 {translateUi("Other folders")}
               </span>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-                {other.length} {other.length === 1 ? "folder" : "folders"}
+                {translateUi(other.length === 1 ? "{count} folder" : "{count} folders", {
+                  count: other.length,
+                })}
               </span>
             </CollapsibleTrigger>
           </div>
@@ -1406,8 +1439,12 @@ function ImportRowMeta({
   readonly threadCount: number;
   readonly lastActiveAt: string | null;
 }) {
-  const relative = lastActiveAt === null ? null : formatRelativeTime(lastActiveAt);
-  const age = relative === null ? "" : relative.suffix === null ? "now" : relative.value;
+  const { language } = useTranslation();
+  const nowMinute = useNowMinute();
+  const age =
+    lastActiveAt === null
+      ? ""
+      : formatRelativeTimeLabel(lastActiveAt, Date.parse(`${nowMinute}:00.000Z`), language, true);
   return (
     <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
       {AgentSessionSource.literals.map((source) => (

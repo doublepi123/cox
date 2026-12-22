@@ -429,8 +429,8 @@ export function SettingsRow({
     source === "environment" && context?.scope.environmentIds.length === 1
       ? (context.environments.find(
           (environment) => environment.environmentId === context.scope.environmentIds[0],
-        )?.label ?? "environment")
-      : "environment";
+        )?.label ?? t("environment"))
+      : t("environment");
   const overridingProjects = isProjectScope
     ? []
     : projectOverrides(context, scopedKeys, settingField);
@@ -438,7 +438,7 @@ export function SettingsRow({
     hideResetAction || unavailable ? null : isProjectScope && scopedKeys.length > 0 ? (
       source === "project" || source === "mixed" ? (
         <SettingResetButton
-          label={typeof title === "string" ? title : "override"}
+          label={typeof title === "string" ? title : t("override")}
           tooltip={t("Reset to inherited value")}
           onClick={() =>
             onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
@@ -485,8 +485,8 @@ export function SettingsRow({
                   ? context.connectedEnvironments
                       .filter((target) => !writableIds.has(target.environmentId))
                       .map((target) => target.label)
-                      .join(", ") || "the selected environment"
-                  : (primaryEnvironment?.label ?? "the primary environment"),
+                      .join(", ") || t("the selected environment")
+                  : (primaryEnvironment?.label ?? t("the primary environment")),
               }),
         )
       : environmentWide && control
@@ -508,7 +508,7 @@ export function SettingsRow({
   const inheritance: { state: SettingInheritanceState; summary: string } = mixed
     ? { state: "mixed", summary: t("Mixed across selected environments") }
     : source === "project"
-      ? { state: "overridden", summary: "Overridden for this project" }
+      ? { state: "overridden", summary: t("Overridden for this project") }
       : source === "t3.json"
         ? { state: "inherited", summary: t("Inherited from the repository's t3.json") }
         : source === "environment" && scopedKeys.length > 0
@@ -615,30 +615,31 @@ export function SettingResetButton({
 }) {
   const { t } = useTranslation();
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          size="icon-micro"
-          variant="ghost-muted"
-          className="max-sm:min-h-11 max-sm:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-          aria-label={t("Reset {setting} to default", { setting: t(label) })}
-          disabled={disabled}
-          onClick={(event) => {
-            event.stopPropagation();
-            // A reset usually unmounts this button. Keep focus beside the setting, or focus
-            // recovery sends it to the area's default control and scrolls that into view.
-            event.currentTarget.parentElement
-              ?.closest<HTMLElement>("[tabindex]")
-              ?.focus({ preventScroll: true });
-            onClick();
-          }}
-        >
-          <Undo2Icon className="size-3" />
-        </Button>
-      }
-      side="top"
-      label={t(tooltip)}
-    />
+    <span className="inline-flex max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-label={t("Reset {setting} to default", { setting: t(label) })}
+            disabled={disabled}
+            onClick={(event) => {
+              event.stopPropagation();
+              // A reset usually unmounts this button. Keep focus beside the setting, or focus
+              // recovery sends it to the area's default control and scrolls that into view.
+              event.currentTarget.parentElement
+                ?.closest<HTMLElement>("[tabindex]")
+                ?.focus({ preventScroll: true });
+              onClick();
+            }}
+          >
+            <Undo2Icon className="size-3" />
+          </Button>
+        }
+        side="top"
+        label={t(tooltip)}
+      />
+    </span>
   );
 }
 

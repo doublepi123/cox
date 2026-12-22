@@ -29,10 +29,6 @@ import { commitViewportAndAspectRatio } from "./browserDeviceToolbarState";
 import { ScreenRotationIcon } from "./ScreenRotationIcon";
 
 const RESPONSIVE_VALUE = "responsive";
-const SELECT_ITEMS = [
-  { value: RESPONSIVE_VALUE, label: "Responsive" },
-  ...PREVIEW_VIEWPORT_PRESETS.map((preset) => ({ value: preset.id, label: preset.label })),
-];
 
 interface Props {
   readonly setting: Exclude<PreviewViewportSetting, { readonly _tag: "fill" }>;
@@ -50,6 +46,10 @@ export function BrowserDeviceToolbar({
   onChange,
 }: Props) {
   const { t } = useTranslation();
+  const selectItems = [
+    { value: RESPONSIVE_VALUE, label: t("Responsive") },
+    ...PREVIEW_VIEWPORT_PRESETS.map((preset) => ({ value: preset.id, label: preset.label })),
+  ];
   const [pending, setPending] = useState(false);
   const [customSize, setCustomSize] = useState<{
     readonly width: string;
@@ -200,7 +200,7 @@ export function BrowserDeviceToolbar({
         modal={false}
         value={selectedValue}
         onValueChange={selectViewport}
-        items={SELECT_ITEMS}
+        items={selectItems}
         disabled={pending}
       >
         <div
@@ -279,7 +279,9 @@ export function BrowserDeviceToolbar({
             size="icon-xs"
             type="button"
             aria-label={
-              aspectRatio === null ? "Lock viewport aspect ratio" : "Unlock viewport aspect ratio"
+              aspectRatio === null
+                ? t("Lock viewport aspect ratio")
+                : t("Unlock viewport aspect ratio")
             }
             aria-pressed={aspectRatio !== null}
             disabled={pending || !customValid}
@@ -288,7 +290,7 @@ export function BrowserDeviceToolbar({
           />
         }
         side="top"
-        label={<>{aspectRatio === null ? "Lock aspect ratio" : "Unlock aspect ratio"}</>}
+        label={<>{aspectRatio === null ? t("Lock aspect ratio") : t("Unlock aspect ratio")}</>}
       >
         {aspectRatio === null ? (
           <Unlink2 className={cn(aspectRatio !== null && "text-foreground")} />

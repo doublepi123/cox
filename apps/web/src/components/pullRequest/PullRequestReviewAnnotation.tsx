@@ -123,6 +123,7 @@ export function PendingReviewCommentCard({
   comment: PendingReviewComment;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className={cn(CARD_CLASS, "border-dashed")}
@@ -131,12 +132,12 @@ export function PendingReviewCommentCard({
     >
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <MessageSquareIcon className="size-3.5" />
-        <span>Pending. Sent when you submit the review</span>
+        <span>{t("Pending. Sent when you submit the review")}</span>
         <span className="inline-flex min-w-0 ml-auto">
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label="Discard this comment"
+            aria-label={t("Discard this comment")}
             onClick={onRemove}
           >
             <Trash2Icon className="size-3.5" />
@@ -164,7 +165,7 @@ export function ReviewThreadCard({
   completionScope,
   pending,
   fixPending,
-  fixLabel = "Fix in a thread",
+  fixLabel,
   onFix,
   onAddToChat,
   onReply,
@@ -196,6 +197,7 @@ export function ReviewThreadCard({
   onReacted: () => void;
 }) {
   const { t } = useTranslation();
+  const resolvedFixLabel = fixLabel ?? t("Fix in a thread");
   const [expanded, setExpanded] = useState(!thread.isResolved);
   const replyKey = JSON.stringify([
     environmentId,
@@ -304,15 +306,23 @@ export function ReviewThreadCard({
           aria-expanded={expanded}
           onClick={() => setExpanded((current) => !current)}
         >
-          {thread.isResolved ? "Resolved" : t("Open")} · {commentCount}{" "}
-          {commentCount === 1 ? "comment" : "comments"}
+          {t(
+            thread.isResolved
+              ? commentCount === 1
+                ? "Resolved · {count} comment"
+                : "Resolved · {count} comments"
+              : commentCount === 1
+                ? "Open · {count} comment"
+                : "Open · {count} comments",
+            { count: commentCount },
+          )}
         </button>
         {thread.isOutdated ? <span>{t("Outdated")}</span> : null}
         {onFix ? (
           <span className="inline-flex min-w-0 ml-auto">
             <Button size="compact" variant="ghost" disabled={pending || fixPending} onClick={onFix}>
               <HammerIcon className="size-3" />
-              {fixPending ? "Preparing..." : fixLabel}
+              {fixPending ? t("Preparing...") : resolvedFixLabel}
             </Button>
           </span>
         ) : null}
@@ -324,14 +334,14 @@ export function ReviewThreadCard({
               onClick={() => onAddToChat({ ...thread, comments })}
             >
               <MessageSquarePlusIcon className="size-3" />
-              Add to chat
+              {t("Add to chat")}
             </Button>
           </span>
         ) : null}
         {canResolve ? (
           <span className={cn("inline-flex min-w-0", onFix || onAddToChat ? undefined : "ml-auto")}>
             <Button size="compact" variant="ghost" disabled={pending} onClick={onToggleResolved}>
-              {thread.isResolved ? "Unresolve" : "Resolve"}
+              {thread.isResolved ? t("Unresolve") : t("Resolve")}
             </Button>
           </span>
         ) : null}
@@ -397,7 +407,7 @@ export function ReviewThreadCard({
                 disabled={loadingMore}
                 onClick={() => void loadMore()}
               >
-                {loadingMore ? "Loading..." : "Load more comments"}
+                {loadingMore ? t("Loading...") : t("Load more comments")}
               </Button>
             </div>
           ) : null}
@@ -411,7 +421,7 @@ export function ReviewThreadCard({
                   size="sm"
                   value={reply}
                   placeholder={t("Reply")}
-                  aria-label="Reply to this conversation"
+                  aria-label={t("Reply to this conversation")}
                   onValueChange={setReply}
                   onKeyDown={(event) =>
                     submitKeys({

@@ -446,7 +446,7 @@ function ProjectDetail({
                   onClick={() =>
                     void updateAllMembers(
                       { title: SCRATCH_PROJECT_TITLE },
-                      "Failed to rename project",
+                      t("Failed to rename project"),
                     )
                   }
                 />
@@ -563,7 +563,7 @@ function ProjectDetail({
                       )
                     }
                   >
-                    {group.archived ? "Unarchive" : t("Archive")}
+                    {group.archived ? t("Unarchive") : t("Archive")}
                   </Button>
                 }
               />
@@ -606,16 +606,16 @@ function ProjectDetail({
               <Button
                 size="sm-touch"
                 variant="destructive-outline"
-                className="max-sm:w-full"
+                fill
                 disabled={!canEditGroup}
                 onClick={() => void removeMembers(group.memberProjects)}
               >
                 <Trash2Icon />
                 {hasOtherMembers
-                  ? "Remove checkout"
+                  ? t("Remove checkout")
                   : group.memberProjects.length > 1
                     ? t("Remove all entries")
-                    : "Remove project"}
+                    : t("Remove project")}
               </Button>
             }
           />

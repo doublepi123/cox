@@ -69,15 +69,6 @@ import {
   type McpServerNoteTone,
 } from "./toolsSettings.logic";
 
-const TOOLS_GRID_ACTIONS =
-  "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content_max-content]";
-const TOOLS_GRID_READONLY =
-  "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content]";
-const AGENT_GRID =
-  "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_minmax(9rem,11.5rem)_max-content]";
-const SUBGRID_ROW =
-  "@min-[42rem]/tools-table:col-span-full @min-[42rem]/tools-table:grid-cols-subgrid @min-[42rem]/tools-table:gap-x-4";
-
 /**
  * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
  * Cox holds for them, and the servers agents load from their own configs, ready to add. With a
@@ -213,9 +204,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                   }
                   description={
                     signIn ? (
-                      <span className="flex flex-wrap gap-x-2">
+                      <span className="flex flex-wrap gap-x-2 max-sm:[&_button]:min-h-11">
                         {t("{provider} needs a sign-in", { provider })}
                         <InlineButton
+                          touchTarget="padded"
                           onClick={() => {
                             const ref = scopeThreadRef(environmentId, signIn.threadId);
                             void navigate({
@@ -232,7 +224,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                     )
                   }
                   control={
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       <McpSessionSignIn
                         environmentId={environmentId}
                         server={name}
@@ -281,9 +273,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             description={
               <>
                 {t("Only agents working in this project get these.")}
-                {projects.length > 1 ? (
-                  <span className="block truncate font-mono text-xs">{project.workspaceRoot}</span>
-                ) : null}
+                {projects.length > 1 ? <ServerAddressText summary={project.workspaceRoot} /> : null}
               </>
             }
           />
@@ -443,9 +433,7 @@ function McpServerRows({
   );
   const notice =
     editDisabledReason === undefined ? null : (
-      <p className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl">
-        {editDisabledReason}
-      </p>
+      <p className="px-4 py-2 text-xs text-muted-foreground sm:px-0">{editDisabledReason}</p>
     );
   if (query.data === null) {
     return section(
@@ -461,7 +449,7 @@ function McpServerRows({
           title={<>{t("Couldn't check your MCP servers")}</>}
           description={<span role="alert">{query.error}</span>}
           control={
-            <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+            <Button variant="outline" size="sm-touch" onClick={() => query.refresh()}>
               <>{t("Try again")}</>
             </Button>
           }
@@ -480,8 +468,6 @@ function McpServerRows({
 
   const offImpact = gatewayOffImpact(query.data.enabled, query.data.servers);
   const { groups, showGroupHeaders } = groupMcpServers(query.data.servers);
-  const gridCols = canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY;
-  const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
 
   return section(
     <>
@@ -489,60 +475,35 @@ function McpServerRows({
         <McpGatewayOffRow environmentId={environmentId} impact={offImpact} />
       ) : null}
       {notice}
-      <div className="@container/tools-table">
-        <div className={gridCols}>
-          <div
-            aria-hidden
-            className={cn(
-              "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
-              !hasTopBanner && "rounded-t-xl",
-              SUBGRID_ROW,
-            )}
-          >
-            <span>{t("Server")}</span>
-            <span>{t("Address or command")}</span>
-            <span />
-            {canManage ? <span /> : null}
-          </div>
-          {groups.flatMap(({ group, servers }, groupIndex) => [
-            ...(showGroupHeaders
-              ? [
-                  <h3
-                    key={`group:${group}`}
-                    className={cn(
-                      "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
-                      groupIndex > 0 && "border-t border-border/50",
-                    )}
-                  >
-                    <ServerGroupLabel group={group} />
-                  </h3>,
-                ]
-              : []),
-            ...servers.map((server, rowIndex) => (
-              <McpGatewayServerRow
-                key={`server:${server.name}`}
-                environmentId={environmentId}
-                project={project}
-                server={server}
-                config={configOf(configs, server.name)}
-                canManage={canManage}
-                canEdit={canEdit}
-                isRefreshing={query.isPending}
-                divided={rowIndex > 0 || (!showGroupHeaders && groupIndex > 0)}
-                topRoundedOnNarrow={
-                  !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0
-                }
-                lockedReason={lockedReason(server.name)}
-                editDisabledReason={editDisabledReason}
-                onEdit={onEdit}
-                signInNext={signInNext === server.name}
-                onSignInNextHandled={onSignInNextHandled}
-                onRecheck={() => query.refresh()}
-              />
-            )),
-          ])}
-        </div>
-      </div>
+      {groups.flatMap(({ group, servers }) => [
+        ...(showGroupHeaders
+          ? [
+              <h3
+                key={`group:${group}`}
+                className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground sm:px-0"
+              >
+                <ServerGroupLabel group={group} />
+              </h3>,
+            ]
+          : []),
+        ...servers.map((server) => (
+          <McpGatewayServerRow
+            key={`server:${server.name}`}
+            environmentId={environmentId}
+            project={project}
+            server={server}
+            config={configOf(configs, server.name)}
+            canManage={canManage}
+            canEdit={canEdit}
+            lockedReason={lockedReason(server.name)}
+            editDisabledReason={editDisabledReason}
+            onEdit={onEdit}
+            signInNext={signInNext === server.name}
+            onSignInNextHandled={onSignInNextHandled}
+            onRecheck={() => query.refresh()}
+          />
+        )),
+      ])}
     </>,
   );
 }
@@ -556,8 +517,8 @@ function McpGatewayOffRow({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl">
-      <p className="min-w-0 text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-0">
+      <p className="min-w-0 flex-1 basis-52 text-xs text-muted-foreground">
         {impact === "sign-in"
           ? t("The MCP gateway is off, so you can't sign in here.")
           : impact === "use"
@@ -566,7 +527,7 @@ function McpGatewayOffRow({
       </p>
       <Button
         variant="outline"
-        size="sm"
+        size="sm-touch"
         render={
           <Link to="/settings/tools" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
         }
@@ -671,16 +632,18 @@ function RemoveMcpServer({
 
   return (
     <>
-      <Button
-        variant={compact ? "ghost" : "outline"}
-        size={compact ? "icon-sm" : "sm"}
-        disabled={disabled}
-        aria-label={t("Remove {server} from Cox", { server: name })}
-        onClick={() => setRemoving("confirm")}
-      >
-        <Trash2Icon aria-hidden />
-        {compact ? null : t("Remove")}
-      </Button>
+      <span className="inline-flex shrink-0 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
+        <Button
+          variant={compact ? "ghost-destructive" : "outline"}
+          size={compact ? "icon-sm" : "sm-touch"}
+          disabled={disabled}
+          aria-label={t("Remove {server} from Cox", { server: name })}
+          onClick={() => setRemoving("confirm")}
+        >
+          <Trash2Icon aria-hidden />
+          {compact ? null : t("Remove")}
+        </Button>
+      </span>
       <AlertDialog
         open={removing !== null}
         onOpenChange={(open) => {
@@ -706,11 +669,12 @@ function RemoveMcpServer({
           <AlertDialogFooter>
             <AlertDialogClose
               disabled={removing === "busy"}
-              render={<Button variant="outline" disabled={removing === "busy"} />}
+              render={<Button size="touch" variant="outline" disabled={removing === "busy"} />}
             >
               {t("Cancel")}
             </AlertDialogClose>
             <Button
+              size="touch"
               variant="destructive"
               disabled={removing === "busy"}
               onClick={() => void remove()}
@@ -732,9 +696,6 @@ function McpGatewayServerRow({
   config,
   canManage,
   canEdit,
-  isRefreshing,
-  divided,
-  topRoundedOnNarrow,
   lockedReason,
   editDisabledReason,
   onEdit,
@@ -749,9 +710,6 @@ function McpGatewayServerRow({
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
   readonly canEdit: boolean;
-  readonly isRefreshing: boolean;
-  readonly divided: boolean;
-  readonly topRoundedOnNarrow: boolean;
   /** Its settings are locked: no Edit or Remove, since Remove signs out before saving. */
   readonly lockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
@@ -762,7 +720,6 @@ function McpGatewayServerRow({
   readonly onRecheck: () => void;
 }) {
   const { t } = useTranslation();
-  const m = t;
   const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart);
   const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete);
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut);
@@ -816,7 +773,7 @@ function McpGatewayServerRow({
     server.signIn === "signed-in" ? (
       <Button
         variant="outline"
-        size="sm"
+        size="sm-touch"
         disabled={signingOut}
         aria-busy={signingOut}
         aria-label={t("Sign out of {server}", { server: server.name })}
@@ -827,7 +784,7 @@ function McpGatewayServerRow({
     ) : group === "needs-sign-in" ? (
       <Button
         variant={offersSignIn ? "default" : "outline"}
-        size="sm"
+        size="sm-touch"
         aria-label={t("Sign in to {server}", { server: server.name })}
         onClick={() => void begin()}
       >
@@ -836,7 +793,7 @@ function McpGatewayServerRow({
     ) : note?.kind === "unreachable" ? (
       <Button
         variant="outline"
-        size="sm"
+        size="sm-touch"
         aria-label={t("Check {server} again", { server: server.name })}
         onClick={onRecheck}
       >
@@ -844,30 +801,27 @@ function McpGatewayServerRow({
       </Button>
     ) : null;
 
-  const actions = !canManage ? null : (
-    <div className="flex items-center justify-end gap-1.5">
-      {signInControl}
-      {config === undefined ? (
-        <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
-      ) : (
-        <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
-          {onEdit && config.enabled === false && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!canEdit}
-              aria-label={t("Turn {server} back on for agents in Cox", { server: server.name })}
-              onClick={() =>
-                void save({
-                  environmentId,
-                  input: { patch: { mcpServers: { [server.name]: { ...config, enabled: true } } } },
-                })
-              }
-            >
-              <>{t("Turn on")}</>
-            </Button>
-          )}
-          {onEdit && (
+  const editControls =
+    canManage && config !== undefined ? (
+      <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
+        {onEdit && config.enabled === false && (
+          <Button
+            size="sm-touch"
+            variant="outline"
+            disabled={!canEdit}
+            aria-label={t("Turn {server} back on for agents in Cox", { server: server.name })}
+            onClick={() =>
+              void save({
+                environmentId,
+                input: { patch: { mcpServers: { [server.name]: { ...config, enabled: true } } } },
+              })
+            }
+          >
+            <>{t("Turn on")}</>
+          </Button>
+        )}
+        {onEdit && (
+          <span className="inline-flex shrink-0 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
             <Button
               size="icon-sm"
               variant="ghost"
@@ -877,49 +831,46 @@ function McpGatewayServerRow({
             >
               <PencilIcon aria-hidden />
             </Button>
-          )}
-          <RemoveMcpServer
-            environmentId={environmentId}
-            name={server.name}
-            source={{
-              transport: config.transport,
-              ...(project === undefined
-                ? {}
-                : { projectId: project.id, projectLabel: project.workspaceRoot }),
-            }}
-            disabled={!canEdit || lockedReason !== undefined}
-            compact
-          />
-        </EditControl>
-      )}
-    </div>
-  );
+          </span>
+        )}
+        <RemoveMcpServer
+          environmentId={environmentId}
+          name={server.name}
+          source={{
+            transport: config.transport,
+            ...(project === undefined
+              ? {}
+              : { projectId: project.id, projectLabel: project.workspaceRoot }),
+          }}
+          disabled={!canEdit || lockedReason !== undefined}
+          compact
+        />
+      </EditControl>
+    ) : null;
+
+  const control =
+    signInControl !== null || editControls !== null ? (
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto">
+        {signInControl}
+        {editControls}
+      </div>
+    ) : undefined;
 
   return (
     <>
-      <div
-        className={cn(
-          "grid min-h-10.5 items-center gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5",
-          canManage ? "grid-cols-[minmax(0,1fr)_auto] gap-x-3" : "grid-cols-1",
-          SUBGRID_ROW,
-          divided && "border-t border-border/50",
-          topRoundedOnNarrow && "@max-[42rem]/tools-table:rounded-t-xl",
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2">
+      <SettingsRow
+        title={
           <McpServerTitle
             name={server.name}
             icon={server.icon}
             command={config?.transport.type === "stdio"}
             dimmed={turnedOff}
           />
-          <div className="min-w-0 flex-1 truncate text-sm">{server.summary}</div>
-        </div>
-        <div className="flex items-center justify-end gap-1.5">
-          {signInControl}
-          {actions}
-        </div>
-      </div>
+        }
+        description={<ServerAddressText summary={server.summary} />}
+        status={note === null ? undefined : <McpServerNoteBadge note={note} />}
+        control={control}
+      />
       {dialog}
     </>
   );
@@ -1015,7 +966,12 @@ function mcpServerNoteCopy(
 function ServerAddressText({ summary }: { readonly summary: string }) {
   return (
     <SharedTooltipTrigger
-      render={<span className="block truncate font-mono text-xs leading-5 text-muted-foreground" />}
+      render={
+        <span
+          tabIndex={0}
+          className="block max-w-full truncate rounded-xs font-mono text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
       label={summary}
       align="start"
       variant="code"
@@ -1049,13 +1005,15 @@ function EditControl({
         }
         label={lockedReason}
       >
-        <span inert className="inline-flex">
+        <span inert className="inline-flex min-w-0 max-w-full items-center gap-2">
           {children}
         </span>
       </SharedTooltipTrigger>
     );
   }
-  if (disabledReason === undefined) return children;
+  if (disabledReason === undefined) {
+    return <span className="inline-flex min-w-0 max-w-full items-center gap-2">{children}</span>;
+  }
   return (
     <SharedTooltipTrigger
       render={
@@ -1069,7 +1027,7 @@ function EditControl({
       }
       label={disabledReason}
     >
-      <span inert className="inline-flex">
+      <span inert className="inline-flex min-w-0 max-w-full items-center gap-2">
         {children}
       </span>
     </SharedTooltipTrigger>
@@ -1122,7 +1080,7 @@ function AgentMcpServerRows({
   const turnedOff = (name: string) => (
     <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
       <Button
-        size="sm"
+        size="sm-touch"
         variant="outline"
         aria-label={turnOnAriaLabel(name)}
         disabled={!canSwitch}
@@ -1177,7 +1135,7 @@ function AgentMcpServerRows({
           title={<>{t("Couldn't read your agents' configs")}</>}
           description={<span role="alert">{query.error}</span>}
           control={
-            <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+            <Button variant="outline" size="sm-touch" onClick={() => query.refresh()}>
               <>{t("Try again")}</>
             </Button>
           }
@@ -1227,7 +1185,7 @@ function AgentMcpServerRows({
           if (value !== null) setAgentFilter(value);
         }}
       >
-        <div className="min-w-40">
+        <div className="min-w-40 max-sm:[&>[data-slot=select-trigger]]:min-h-11">
           <SelectTrigger aria-label={t("Show servers from")} size="sm">
             <SelectValue>
               {shown === "all" ? (
@@ -1251,14 +1209,16 @@ function AgentMcpServerRows({
       </Select>
     );
   const rows = servers.map((server) => {
-    const sources = server.sources
-      .map((source) =>
-        source.project === undefined ? source.agent : `${source.agent} · ${source.project}`,
-      )
-      .join(", ");
+    const compactSources = formatAgentSourcesCompact(server.sources);
+    const detailSources = formatAgentSourcesDetail(server.sources);
     const added = isAgentMcpServerInT3(server, configs);
     const off = isOff(server.name);
     const unsupported = server.transport === undefined;
+    const sourceText = added
+      ? t("Already in Cox. From {agents}.", { agents: compactSources })
+      : unsupported
+        ? t("Uses SSE, which Cox doesn't support. From {agents}.", { agents: compactSources })
+        : t("From {agents}.", { agents: compactSources });
     return (
       <SettingsRow
         key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
@@ -1271,33 +1231,44 @@ function AgentMcpServerRows({
           />
         }
         description={
-          server.transport === undefined ? undefined : mcpServerTransportSummary(server.transport)
+          server.transport === undefined ? undefined : (
+            <ServerAddressText summary={mcpServerTransportSummary(server.transport)} />
+          )
         }
         status={
-          off ? undefined : (
-            <span className="inline-flex flex-wrap items-center gap-1.5">
-              <AgentIcons sources={server.sources} />
-              {added
-                ? t("Already in Cox. From {agents}.", { agents: sources })
-                : unsupported
-                  ? t("Uses SSE, which Cox doesn't support. From {agents}.", { agents: sources })
-                  : t("From {agents}.", { agents: sources })}
-            </span>
-          )
+          <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <AgentIcons sources={server.sources} dimmed={off} />
+            <SharedTooltipTrigger
+              render={
+                <span
+                  tabIndex={0}
+                  className="min-w-0 cursor-default rounded-xs outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                />
+              }
+              label={detailSources}
+              align="start"
+              textFormat="pre"
+            >
+              {sourceText}
+            </SharedTooltipTrigger>
+            {off ? <span>{t("Turned off")}</span> : null}
+          </span>
         }
         control={
           off ? (
             turnedOff(server.name)
           ) : added || unsupported ? null : (
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label={t("Add {server} to Cox", { server: server.name })}
-              disabled={!canAdd}
-              onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
-            >
-              <>{t("Add to Cox")}</>
-            </Button>
+            <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
+              <Button
+                size="sm-touch"
+                variant="outline"
+                aria-label={t("Add {server} to Cox", { server: server.name })}
+                disabled={!canAdd}
+                onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
+              >
+                <>{t("Add to Cox")}</>
+              </Button>
+            </EditControl>
           )
         }
         serverScoped
@@ -1311,6 +1282,7 @@ function AgentMcpServerRows({
         <SettingsRow
           key={`off:${name}`}
           title={<McpServerTitle name={name} icon={undefined} command={false} dimmed />}
+          status={<span>{t("Turned off")}</span>}
           control={turnedOff(name)}
           serverScoped
         />
@@ -1333,7 +1305,7 @@ function McpServerTitle({
   readonly dimmed?: boolean;
 }) {
   return (
-    <span className="flex min-w-0 items-center gap-2">
+    <span className="flex min-w-0 max-w-full items-center gap-2">
       <McpServerIcon
         icon={icon}
         command={command}
@@ -1342,10 +1314,7 @@ function McpServerTitle({
       <SharedTooltipTrigger
         render={
           <span
-            className={cn(
-              "min-w-0 truncate text-sm leading-5 font-medium",
-              dimmed ? "text-muted-foreground" : "text-foreground",
-            )}
+            className={cn("min-w-0 truncate", dimmed ? "text-muted-foreground" : "text-foreground")}
           />
         }
         label={name}

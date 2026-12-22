@@ -173,7 +173,7 @@ function UserFileCard({
   const ctx = use(TimelineRowCtx);
   const pastedText = file.source?._tag === "pasted-text";
   const label = userMessageFileLabel(file);
-  const extension = /\.([a-z0-9]{1,8})$/i.exec(file.name)?.[1]?.toUpperCase() ?? "File";
+  const extension = /\.([a-z0-9]{1,8})$/i.exec(file.name)?.[1]?.toUpperCase() ?? t("File");
   const identity = (
     <>
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background/60">
@@ -188,7 +188,7 @@ function UserFileCard({
         </span>
         <span className="block text-xs text-muted-foreground tabular-nums">
           {file.downloadable === false ? (
-            "Sending…"
+            t("Sending…")
           ) : (
             <>
               {!pastedText && `${extension} · `}
@@ -220,7 +220,7 @@ function UserFileCard({
         <>
           <button
             type="button"
-            aria-label={`Preview ${label}`}
+            aria-label={t("Preview {name}", { name: label })}
             onClick={() => ctx.onFileOpen(file)}
             className="group/file focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
           >
@@ -231,17 +231,12 @@ function UserFileCard({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={`Download ${label}`}
+                aria-label={t("Download {name}", { name: label })}
                 onClick={() => ctx.onFileDownload(file)}
               />
             }
             side="top"
-            label={
-              <>
-                {t("Download")}
-                {label}
-              </>
-            }
+            label={t("Download {name}", { name: label })}
           >
             <DownloadIcon />
           </SharedTooltipTrigger>
@@ -562,7 +557,7 @@ function UserTimelineRow({
       : null,
     selectShellTitle,
   );
-  const senderLabel = senderShellTitle || "Agent";
+  const senderLabel = senderShellTitle || t("Agent");
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
@@ -837,7 +832,7 @@ function UserTimelineRow({
               <button
                 type="button"
                 className="block h-full w-full cursor-zoom-in"
-                aria-label={`Preview ${image.name}`}
+                aria-label={t("Preview {name}", { name: image.name })}
                 onClick={() => {
                   const preview = buildExpandedImagePreview(regularImages, image.id);
                   if (!preview) return;
@@ -1018,7 +1013,7 @@ function UserTimelineRow({
               ? senderLabel
               : userMessage.guestName === undefined
                 ? t("You")
-                : `${userMessage.guestName} (guest)`}
+                : t("{name} (guest)", { name: userMessage.guestName })}
           </MessageAuthorHeading>
         )}
         {folded ? (
@@ -1095,7 +1090,7 @@ function UserTimelineRow({
                           {file.downloadable === false || pastedText ? (
                             <span className="block text-xs text-muted-foreground tabular-nums">
                               {file.downloadable === false
-                                ? "Sending…"
+                                ? t("Sending…")
                                 : formatBytes(file.sizeBytes)}
                             </span>
                           ) : null}
@@ -1107,7 +1102,7 @@ function UserTimelineRow({
                         <div key={file.id} className="flex min-w-0 items-center gap-1">
                           <button
                             type="button"
-                            aria-label={`Preview ${label}`}
+                            aria-label={t("Preview {name}", { name: label })}
                             onClick={() => ctx.onFileOpen(file)}
                             className="focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
                           >
@@ -1119,17 +1114,12 @@ function UserTimelineRow({
                               <Button
                                 size="icon-xs"
                                 variant="ghost-muted"
-                                aria-label={`Download ${label}`}
+                                aria-label={t("Download {name}", { name: label })}
                                 onClick={() => ctx.onFileDownload(file)}
                               />
                             }
                             side="top"
-                            label={
-                              <>
-                                {t("Download")}
-                                {label}
-                              </>
-                            }
+                            label={t("Download {name}", { name: label })}
                           >
                             <DownloadIcon />
                           </SharedTooltipTrigger>
@@ -1225,10 +1215,12 @@ function UserMessageIntentMarker({
       label={
         <>
           {unread
-            ? "Waiting for the agent to read this. It reads steers between steps, after a running command finishes."
+            ? t(
+                "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
+              )
             : intent === "promoted_queued_to_steer"
-              ? "Originally queued, then promoted to steer the active turn"
-              : "Steered the active turn"}
+              ? t("Originally queued, then promoted to steer the active turn")
+              : t("Steered the active turn")}
         </>
       }
     >
@@ -1246,10 +1238,10 @@ function UserMessageWorkflowMarker({ workflow }: { readonly workflow: ComposerWo
       : [
           ...(workflow === "omp-workflowz"
             ? []
-            : [{ id: "omp-orchestrate", icon: NetworkIcon, label: "Orchestrate" }]),
+            : [{ id: "omp-orchestrate", icon: NetworkIcon, label: t("Orchestrate") }]),
           ...(workflow === "omp-orchestrate"
             ? []
-            : [{ id: "omp-workflowz", icon: WorkflowIcon, label: "Workflowz" }]),
+            : [{ id: "omp-workflowz", icon: WorkflowIcon, label: t("Workflowz") }]),
         ];
   return (
     <div
@@ -1309,6 +1301,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   markdownCwd: string | undefined;
   collapsible?: boolean;
 }) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
@@ -1364,7 +1357,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
                 data-scroll-anchor-ignore
                 onClick={() => setExpanded((value) => !value)}
               >
-                {expanded ? "Show less" : "Show full message"}
+                {expanded ? t("Show less") : t("Show full message")}
               </Button>
             </span>
           ) : null}

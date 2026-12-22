@@ -13,6 +13,7 @@ import {
 import { GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { Button, InlineButton } from "../ui/button";
@@ -49,6 +50,7 @@ function recoverySchedule(props: RecoveryProps) {
 }
 
 export function useUsageLimitRecoveryBannerItem(props: RecoveryProps | null) {
+  useTranslation();
   const displayAt = props ? recoverySchedule(props).displayAt : null;
   const passed = useDeadlinePassed(displayAt ? Date.parse(displayAt) : null);
   return props ? usageLimitRecoveryBannerItem(props, passed) : null;
@@ -68,20 +70,22 @@ export function usageLimitRecoveryBannerItem(
   const deadlinePassed = passed ?? (displayAt !== null && Date.parse(displayAt) <= Date.now());
   const resumesUpcoming = resumes && !deadlinePassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const verb = resumesUpcoming ? "Resumes" : deadlinePassed ? "Reset" : "Resets";
   const resetDescription =
     props.isRetry && deadlinePassed
-      ? "Waiting to retry"
+      ? translateCurrent("Waiting to retry")
       : shownAt
-        ? `${verb} ${formatUpcomingTimestamp(shownAt, timestampFormat)}`
-        : "Reset time unavailable; retry manually";
+        ? translateCurrent(
+            resumesUpcoming ? "Resumes {time}" : deadlinePassed ? "Reset {time}" : "Resets {time}",
+            { time: formatUpcomingTimestamp(shownAt, timestampFormat) },
+          )
+        : translateCurrent("Reset time unavailable; retry manually");
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
-      title: "Usage limit reached",
+      title: translateCurrent("Usage limit reached"),
       description: resetDescription,
       actions: recoveryActions,
     };
@@ -91,9 +95,11 @@ export function usageLimitRecoveryBannerItem(
     variant: "warning",
     group: "environment",
     icon: <OpenAI aria-hidden="true" />,
-    title: "ChatGPT usage limit reached",
+    title: translateCurrent("ChatGPT usage limit reached"),
     description: workspaceLimit
-      ? "You've reached your workspace's limit for using your ChatGPT plan in other apps."
+      ? translateCurrent(
+          "You've reached your workspace's limit for using your ChatGPT plan in other apps.",
+        )
       : resetDescription,
     actions: (
       <>
@@ -103,7 +109,7 @@ export function usageLimitRecoveryBannerItem(
         {recoveryActions}
         {workspaceLimit ? (
           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
-            Copy request for admin
+            {translateCurrent("Copy request for admin")}
           </Button>
         ) : (
           <ChatGptUsageButton size="xs" variant="ghost" />
@@ -114,6 +120,7 @@ export function usageLimitRecoveryBannerItem(
 }
 
 function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+  const { t } = useTranslation();
   const [pendingAction, setPendingAction] = useState<"resume" | "snooze" | null>(null);
   const pending = pendingAction !== null;
 
@@ -129,8 +136,8 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
       toastManager.add({
         type: "error",
-        title: "Could not snooze thread",
-        description: "The reset time has passed. Retry the thread manually.",
+        title: translateCurrent("Could not snooze thread"),
+        description: translateCurrent("The reset time has passed. Retry the thread manually."),
       });
       // The deadline timer can lag after a throttled tab or sleep; disable now.
       deadlineStore(Date.parse(resetAt)).refresh();
@@ -146,8 +153,11 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     } catch (cause) {
       toastManager.add({
         type: "error",
-        title: action === "resume" ? "Could not change auto-resume" : "Could not snooze thread",
-        description: cause instanceof Error ? cause.message : "An error occurred.",
+        title: translateCurrent(
+          action === "resume" ? "Could not change auto-resume" : "Could not snooze thread",
+        ),
+        description:
+          cause instanceof Error ? cause.message : translateCurrent("An error occurred."),
       });
     }
     setPendingAction(null);
@@ -157,19 +167,23 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
       <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
         {pendingAction === "resume"
-          ? "Saving..."
+          ? t("Saving...")
           : scheduled
-            ? "Cancel auto-resume"
+            ? t("Cancel auto-resume")
             : resetPassed
-              ? "Resume now"
-              : "Resume at reset"}
+              ? t("Resume now")
+              : t("Resume at reset")}
       </InlineButton>
       <InlineButton
         touchTarget="padded"
         disabled={pending || (!snoozed && resetPassed)}
         onClick={() => void toggle("snooze")}
       >
-        {pendingAction === "snooze" ? "Saving..." : snoozed ? "Wake now" : "Snooze until reset"}
+        {pendingAction === "snooze"
+          ? t("Saving...")
+          : snoozed
+            ? t("Wake now")
+            : t("Snooze until reset")}
       </InlineButton>
     </span>
   );

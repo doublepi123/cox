@@ -88,7 +88,9 @@ export function SnapShotContentsButton({
   const includesAccessibility = snapShotIncludesAccessibility(source);
   const ContentsIcon = includesAccessibility ? TextIcon : ImageIcon;
   const accessibilityDetails = snapShotAccessibilityDetails(source);
-  const tooltip = includesAccessibility ? "Accessibility data" : "No accessibility data";
+  const tooltip = translateUi(
+    includesAccessibility ? "Accessibility data" : "No accessibility data",
+  );
 
   return (
     <Popover>
@@ -98,7 +100,9 @@ export function SnapShotContentsButton({
             render={
               <Button
                 aria-label={
-                  includesAccessibility ? "View accessibility data" : "No accessibility data"
+                  includesAccessibility
+                    ? translateUi("View accessibility data")
+                    : translateUi("No accessibility data")
                 }
                 className={className}
                 onClick={(event) => event.stopPropagation()}
@@ -147,6 +151,7 @@ export function SnapShotAttachmentDetails({
   source: SnapShotSource;
   className?: string;
 }) {
+  const { t: translateUi } = useTranslation();
   return (
     <div
       className={cn(
@@ -169,7 +174,7 @@ export function SnapShotAttachmentDetails({
           </span>
         </div>
         <div className="truncate text-3xs leading-3.5 text-white/70">
-          {source.windowTitle || "Captured window"}
+          {source.windowTitle || translateUi("Captured window")}
         </div>
       </div>
     </div>

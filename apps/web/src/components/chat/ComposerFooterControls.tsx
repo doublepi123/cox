@@ -61,8 +61,8 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   const RuntimeModeIcon = runtimeModeOption.icon;
   const interactionModeTooltip =
     props.interactionMode === "plan"
-      ? "Plan mode. Click to return to normal build mode"
-      : "Default mode. Click to enter plan mode";
+      ? t("Plan mode. Click to return to normal build mode")
+      : t("Default mode. Click to enter plan mode");
 
   const interactionModeToggle = props.showInteractionModeToggle ? (
     <SharedTooltipTrigger
@@ -99,13 +99,17 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
           size === "xs" ? "sr-only" : "sr-only in-data-compact-phone:not-sr-only sm:not-sr-only"
         }
       >
-        {props.interactionMode === "plan" ? t("Plan") : "Build"}
+        {props.interactionMode === "plan" ? t("Plan") : t("Build")}
       </span>
     </SharedTooltipTrigger>
   ) : null;
 
   // The chip opens the same Permissions toggle used in the model picker and the overflow menu.
-  const permissionsTooltip = `Permissions: ${runtimeModeOption.label}. ${runtimeModeOption.description}`;
+  const runtimeModeLabel = t(runtimeModeOption.label);
+  const permissionsTooltip = t("Permissions: {label}. {description}", {
+    label: runtimeModeLabel,
+    description: t(runtimeModeOption.description),
+  });
   const permissionsChip = (
     <Menu
       open={open}
@@ -124,7 +128,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
                 size={size}
                 // Mirrors the model trigger's trailing pe-1 so the gaps on both sides of the chip match.
                 className="ps-1.5"
-                aria-label={`Permissions: ${runtimeModeOption.label}`}
+                aria-label={t("Permissions: {label}", { label: runtimeModeLabel })}
               />
             }
           />
@@ -142,7 +146,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
           data-composer-control-label
           className={accessDisplay === "icon" ? "sr-only" : undefined}
         >
-          {runtimeModeOption.label}
+          {runtimeModeLabel}
         </span>
       </SharedTooltipTrigger>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
@@ -212,12 +216,13 @@ export function ComposerPermissionsSection(props: {
       >
         {props.runtimeModeOptions.map((option) => {
           const OptionIcon = option.icon;
+          const optionLabel = t(option.label);
           return (
             <MenuPrimitive.RadioItem
               key={option.mode}
               value={option.mode}
-              label={option.label}
-              aria-label={option.label}
+              label={optionLabel}
+              aria-label={optionLabel}
               aria-describedby={`${descriptionId}-${option.mode}`}
               disabled={option.disabledReason !== undefined && option.mode !== props.runtimeMode}
               closeOnClick
@@ -246,7 +251,7 @@ export function ComposerPermissionsSection(props: {
               : "text-muted-foreground text-sm"
           }
         >
-          {shown.label}
+          {t(shown.label)}
         </span>
         {/* Two lines reserved so the menu does not shift while you preview modes. */}
         <span className="min-h-8 text-muted-foreground text-xs leading-4">

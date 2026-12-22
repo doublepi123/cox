@@ -2,9 +2,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useTranslation } from "../../i18n";
 import {
   CheckIcon,
+  ChevronRightIcon,
   CopyIcon,
   MoonIcon,
   PaintbrushIcon,
+  PaletteIcon,
   PenLineIcon,
   PlusIcon,
   SunIcon,
@@ -41,10 +43,12 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 import { searchableSetting } from "./settingsSearch";
+import { useSettingsSearchTarget, useSettingsSearchTargetId } from "./settingsLayout";
 import { useThemeEditorStore } from "./themeEditorStore";
 import {
   STANDARD_THEME_CARDS,
@@ -86,7 +90,6 @@ function downloadThemeFile(filename: string, contents: string): void {
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
-  // Delay revocation so browsers can open the download stream.
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
@@ -558,6 +561,31 @@ export function ThemeLibrary({
   const { t } = useTranslation();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
   const environmentThemes = useEnvironmentThemeDefinitions();
+  const searchTargetId = useSettingsSearchTargetId();
+  const themeTargetRef = useSettingsSearchTarget<HTMLDivElement>("theme");
+  const libraryTargetRef = useSettingsSearchTarget<HTMLDivElement>("theme-library");
+  const themeEditorOpen = useThemeEditorStore((store) => store.session !== null);
+  const [isLibraryOpen, setIsLibraryOpen] = useState(isImportOpen || themeEditorOpen);
+  const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
+  const [wasImportOpen, setWasImportOpen] = useState(isImportOpen);
+  const [wasThemeEditorOpen, setWasThemeEditorOpen] = useState(themeEditorOpen);
+  if (seenSearchTargetId !== searchTargetId) {
+    setSeenSearchTargetId(searchTargetId);
+    if (
+      searchTargetId !== null &&
+      (searchTargetId.startsWith("theme") || searchTargetId.startsWith("custom-theme"))
+    ) {
+      setIsLibraryOpen(true);
+    }
+  }
+  if (wasImportOpen !== isImportOpen) {
+    setWasImportOpen(isImportOpen);
+    if (isImportOpen) setIsLibraryOpen(true);
+  }
+  if (wasThemeEditorOpen !== themeEditorOpen) {
+    setWasThemeEditorOpen(themeEditorOpen);
+    if (themeEditorOpen) setIsLibraryOpen(true);
+  }
   const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
     theme: ThemeDefinition;
     collectionThemes: ReadonlyArray<ThemeDefinition>;
@@ -693,7 +721,7 @@ export function ThemeLibrary({
 
   const renderWireframe = (mode: ThemeMode) => (
     <ThemeWireframe
-      className="h-20 sm:h-[8.75rem]"
+      className="h-[4.5rem] sm:h-[7.375rem]"
       panes={
         mode === "system"
           ? [
@@ -706,7 +734,11 @@ export function ThemeLibrary({
   );
 
   const renderModeTiles = () => (
-    <div aria-label={t("Appearance mode")} className="grid w-full grid-cols-3 gap-3" role="group">
+    <div
+      aria-label={t("Appearance mode")}
+      className="grid w-full grid-cols-3 gap-2 sm:gap-3"
+      role="group"
+    >
       {(["system", "light", "dark"] as const).map((mode) => {
         const isActive = appearanceMode === mode;
         return (
@@ -718,24 +750,42 @@ export function ThemeLibrary({
             }
             aria-pressed={isActive}
             className={cn(
-              // The accent ring marks the picked tile; focus is a neutral ring set inside it with a gap.
-              "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-7 focus-visible:outline-foreground/60",
+              "group relative flex cursor-pointer flex-col items-stretch rounded-xl border p-1.5 pb-0 text-left outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-foreground/60 sm:p-2 sm:pb-0",
               isActive
-                ? "border-transparent bg-accent/30 ring-2 ring-inset ring-ring forced-colors:bg-[Highlight]"
-                : "border-border/70 bg-card/60 hover:bg-accent/10",
+                ? "border-primary bg-primary/10 ring-1 ring-primary/25 forced-colors:bg-[Highlight]"
+                : "border-border/70 bg-card/50 hover:border-border hover:bg-accent/10",
             )}
             key={mode}
             onClick={() => setMode(mode)}
             type="button"
           >
-            {renderWireframe(mode)}
+            <span className="relative block">
+              {renderWireframe(mode)}
+              {isActive ? (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm sm:right-2 sm:top-2 sm:size-5"
+                >
+                  <CheckIcon className="size-2.5 stroke-[2.8] sm:size-3" />
+                </span>
+              ) : null}
+            </span>
             <span
               className={cn(
-                "flex items-center justify-center text-xs font-medium",
+                "flex h-8 items-center gap-1.5 px-0.5 text-[11px] font-medium sm:h-10 sm:gap-2 sm:px-1.5 sm:text-xs",
                 isActive ? "text-foreground" : "text-muted-foreground",
               )}
             >
-              {mode === "system" ? t("System") : mode === "light" ? t("Light") : t("Dark")}
+              <span
+                aria-hidden
+                className={cn(
+                  "flex size-3.5 shrink-0 items-center justify-center rounded-full border",
+                  isActive ? "border-primary bg-primary" : "border-muted-foreground/60",
+                )}
+              />
+              <span className="truncate">
+                {mode === "system" ? t("System") : mode === "light" ? t("Light") : t("Dark")}
+              </span>
             </span>
           </button>
         );
@@ -867,38 +917,61 @@ export function ThemeLibrary({
   );
 
   return (
-    <div className="space-y-3">
-      <h3 className="flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4">
-        {t(searchableSetting("color-scheme").title)}
-      </h3>
-      {renderModeTiles()}
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4">
-        <h3 className="text-base font-semibold text-foreground">
-          {t(searchableSetting("theme").title)}
-        </h3>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              openThemeEditor({
-                editingThemeId: null,
-                seedThemeId: activeThemeForAppearance?.id ?? null,
-                seedName: null,
-                initialAppearance,
-              })
-            }
-          >
-            <PaintbrushIcon />
-            {t("Create theme")}
-          </Button>
-          <Button size="xs" variant="outline" onClick={() => onImportOpenChange(true)}>
-            <PlusIcon />
-            {t("Add theme")}
-          </Button>
+    <div className="space-y-3" ref={themeTargetRef} tabIndex={-1}>
+      <Collapsible open={isLibraryOpen} onOpenChange={setIsLibraryOpen}>
+        <div className="space-y-3">
+          <div className="space-y-2.5">
+            <div className="flex min-h-7 items-center justify-between gap-3 px-3 sm:px-4">
+              <h3 className="min-w-0 text-base font-semibold text-foreground">
+                {t(searchableSetting("color-scheme").title)}
+              </h3>
+              <CollapsibleTrigger variant="review-summary">
+                <PaletteIcon aria-hidden className="size-3.5 text-primary opacity-90" />
+                <span>{t("Themes")}</span>
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 opacity-60 transition-transform duration-150 motion-reduce:transition-none",
+                    isLibraryOpen && "rotate-90",
+                  )}
+                />
+              </CollapsibleTrigger>
+            </div>
+            {renderModeTiles()}
+          </div>
+          <CollapsiblePanel>
+            <div
+              className="min-w-0 space-y-3"
+              id="theme-library"
+              ref={libraryTargetRef}
+              tabIndex={-1}
+            >
+              <div className="flex min-h-8 flex-wrap items-center justify-end gap-2 px-3 sm:px-4">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    openThemeEditor({
+                      editingThemeId: null,
+                      seedThemeId: activeThemeForAppearance?.id ?? null,
+                      seedName: null,
+                      initialAppearance,
+                    })
+                  }
+                >
+                  <PaintbrushIcon />
+                  {t("Create theme")}
+                </Button>
+                <Button size="xs" variant="outline" onClick={() => onImportOpenChange(true)}>
+                  <PlusIcon />
+                  {t("Add theme")}
+                </Button>
+              </div>
+              {renderPairGrid()}
+            </div>
+          </CollapsiblePanel>
         </div>
-      </div>
-      {renderPairGrid()}
+      </Collapsible>
       <ThemeImportDialog
         onImportedMany={(importedThemes, { updated }) => {
           if (updated) refreshTheme();

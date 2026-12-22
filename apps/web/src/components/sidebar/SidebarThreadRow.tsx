@@ -209,10 +209,6 @@ function WorkingDurationLabel(props: { startedMs: number }) {
   );
 }
 
-function terminalProcessLabel(count: number): string {
-  return `${count} terminal ${count === 1 ? "process" : "processes"} running`;
-}
-
 export function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
@@ -410,7 +406,11 @@ function SidebarThreadTooltip({
               className={cn("size-3 shrink-0", terminalStatus.colorClass)}
             />
             <div className="min-w-0 truncate text-foreground/75">
-              {terminalProcessLabel(terminalProcessCount)}
+              {terminalProcessCount === 1
+                ? translateUi("1 terminal process running")
+                : translateUi("{count} terminal processes running", {
+                    count: terminalProcessCount,
+                  })}
             </div>
           </div>
         ) : null}
@@ -424,8 +424,8 @@ function SidebarThreadTooltip({
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
             <div className="min-w-0 truncate">
               {thread.runtime.lastErrorClass === "usage_limit"
-                ? "Usage limit reached"
-                : "Error occurred"}
+                ? translateUi("Usage limit reached")
+                : translateUi("Error occurred")}
             </div>
           </div>
         ) : null}
@@ -589,37 +589,19 @@ export function SortableThreadRow(
   return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
 }
 export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
-const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
-  pin: (
-    <>
-      <PinIcon aria-hidden className="size-3" />
-      Pin
-    </>
-  ),
-  unpin: (
-    <>
-      <PinOffIcon aria-hidden className="size-3" />
-      Unpin
-    </>
-  ),
-  settle: (
-    <>
-      <CircleCheckIcon aria-hidden className="size-3" />
-      Settle
-    </>
-  ),
-  unsettle: (
-    <>
-      <Undo2Icon aria-hidden className="size-3" />
-      Un-settle
-    </>
-  ),
-  wake: (
-    <>
-      <AlarmClockOffIcon aria-hidden className="size-3" />
-      Wake
-    </>
-  ),
+const dropVerbBadgeLabels: Record<SidebarDropVerb, string> = {
+  pin: "Pin",
+  unpin: "Unpin",
+  settle: "Settle",
+  unsettle: "Un-settle",
+  wake: "Wake",
+};
+const dropVerbBadgeIcons: Record<SidebarDropVerb, ReactNode> = {
+  pin: <PinIcon aria-hidden className="size-3" />,
+  unpin: <PinOffIcon aria-hidden className="size-3" />,
+  settle: <CircleCheckIcon aria-hidden className="size-3" />,
+  unsettle: <Undo2Icon aria-hidden className="size-3" />,
+  wake: <AlarmClockOffIcon aria-hidden className="size-3" />,
 };
 
 const TOP_STATUS_ICONS = {
@@ -1187,7 +1169,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         role="status"
         className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
       >
-        {dropVerbBadge[destinationVerb]}
+        {dropVerbBadgeIcons[destinationVerb]}
+        {t(dropVerbBadgeLabels[destinationVerb])}
       </span>
     ) : null;
 

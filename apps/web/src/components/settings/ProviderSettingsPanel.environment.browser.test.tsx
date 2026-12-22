@@ -304,7 +304,12 @@ describe("EnvironmentProviderSettings routing", () => {
   it("commits the provider health interval on Enter and preserves input focus", async () => {
     await setup();
     await using _screen = await render(panel());
+    const advanced = page.getByRole("button", { name: "Advanced" });
+    await expect.element(advanced).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(advanced);
+    await expect.element(advanced).toHaveAttribute("aria-expanded", "true");
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
+    await expect.element(input).toBeVisible();
     await input.fill("120");
     const writesBeforeEnter = state.updateSettings.mock.calls.length;
     for (const composition of [

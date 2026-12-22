@@ -99,6 +99,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { AgentProxySettingsRows } from "./AgentProxySettingsRows";
 import { ExpandableText } from "./ExpandableText";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
@@ -200,7 +201,7 @@ function providerEnvironmentDetail(environment: EnvironmentPresentation): string
 }
 
 const providerCardHeightClassName =
-  "@min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem]";
+  "@min-[48rem]/providers:h-[min(40rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[28rem]";
 
 function ProviderSettingsPlaceholder({
   deviceTabs,
@@ -347,6 +348,8 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
       !target.scoped &&
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
         searchTargetId === searchableSetting("provider-auto-update").id ||
+        searchTargetId === searchableSetting("agent-proxy").id ||
+        searchTargetId === searchableSetting("compact-idle-threads").id ||
         searchTargetId === searchableSetting("usage-providers").id) &&
       !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
@@ -390,7 +393,9 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
                           className="size-3.5 shrink-0"
                           aria-hidden
                         />
-                        <span className="max-w-40 truncate">{environment.label}</span>
+                        <span dir="auto" className="min-w-0 max-w-[min(10rem,42cqw)] truncate">
+                          {environment.label}
+                        </span>
                         {environment.connection.phase !== "connected" ? (
                           <ConnectionStatusDot
                             dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
@@ -1036,8 +1041,7 @@ export function EnvironmentProviderSettings({
           ) : null
         }
         headerAction={
-          // The ghost button's padding would inset its label, so pull the text to the card edge.
-          <div className="-me-2 flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 max-w-full items-center gap-2">
             <ProviderUpdatesAction />
             <SharedTooltipTrigger
               render={
@@ -1050,7 +1054,7 @@ export function EnvironmentProviderSettings({
                 >
                   <RefreshIcon refreshing={isRefreshingProviders} />
                   <span className="sr-only">{t("Refresh provider status")}</span>
-                  <span className="hidden min-w-0 truncate sm:inline">
+                  <span className="min-w-0 max-w-36 truncate sm:max-w-52">
                     {isRefreshingProviders ? (
                       t("Refreshing providers")
                     ) : (
@@ -1083,11 +1087,11 @@ export function EnvironmentProviderSettings({
           divided={false}
           className={cn(
             providerCardHeightClassName,
-            "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]",
+            "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[clamp(14rem,24%,17rem)_minmax(0,1fr)]",
           )}
         >
-          <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
-            <div className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1">
+          <div className="border-b border-border/50 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
+            <div className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1 [&_[data-slot=scroll-area-viewport]]:max-h-[min(14rem,32dvh)] @min-[48rem]/providers:[&_[data-slot=scroll-area-viewport]]:max-h-none">
               <ScrollArea scrollFade chainVerticalScroll>
                 <div className="divide-y divide-border/50">
                   {rows.map((row) => renderProviderInstance(row, "list"))}
@@ -1113,7 +1117,7 @@ export function EnvironmentProviderSettings({
             {selectedRow ? (
               <ScrollArea scrollFade chainVerticalScroll>
                 {/* Flat sections run dividers edge to edge and inset text like the list beside them. */}
-                <div className="space-y-6 py-4">
+                <div className="space-y-5 py-3 [&_[data-slot=settings-group]]:rounded-none [&_[data-slot=settings-group]]:border-x-0 [&_[data-slot=settings-group]]:border-t [&_[data-slot=settings-group]]:border-b-0 [&_[data-slot=settings-group]]:border-border/50 [&_[data-slot=settings-group]]:bg-transparent @min-[48rem]/providers:space-y-4">
                   {renderProviderInstance(selectedRow, "editor")}
                 </div>
               </ScrollArea>
@@ -1136,7 +1140,17 @@ export function EnvironmentProviderSettings({
         readOnly={readOnly}
       />
 
-      <SettingsSection title={t("Advanced")}>
+      <FoldedSettingsSection
+        id="provider-advanced"
+        title={t("Advanced")}
+        headerPlacement="outside"
+        targetIds={[
+          searchableSetting("provider-auto-update").id,
+          searchableSetting("provider-health-check-interval").id,
+          searchableSetting("agent-proxy").id,
+          searchableSetting("compact-idle-threads").id,
+        ]}
+      >
         <SettingsRow
           {...searchableSetting("provider-auto-update")}
           settingKeys={["autoUpdateProviders"]}
@@ -1243,7 +1257,7 @@ export function EnvironmentProviderSettings({
           updateSettings={updateSettings}
         />
         <CompactIdleThreadsRow />
-      </SettingsSection>
+      </FoldedSettingsSection>
 
       {isAddInstanceDialogOpen && !readOnly ? (
         <AddProviderInstanceDialog

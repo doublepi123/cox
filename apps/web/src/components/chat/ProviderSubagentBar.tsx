@@ -65,7 +65,10 @@ export function ProviderSubagentBar(props: {
         />
       </div>
       <span role="status" className="sr-only">
-        {`${modelDescription} subagent: ${announcement}`}
+        {translateUi("{model} subagent: {status}", {
+          model: modelDescription,
+          status: announcement,
+        })}
       </span>
       <span className="shrink-0 text-muted-foreground @max-[640px]/composer-surface:sr-only">
         {translateUi("Runs on its own")}

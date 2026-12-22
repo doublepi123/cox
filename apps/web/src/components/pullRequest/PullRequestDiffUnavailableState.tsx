@@ -56,7 +56,7 @@ export function PullRequestDiffUnavailableState({
           }}
         >
           <ExternalLinkIcon aria-hidden />
-          Open on {providerName}
+          {t("Open on {provider}", { provider: providerName })}
         </Button>
       </div>
       <details className="w-full max-w-lg text-xs text-muted-foreground">

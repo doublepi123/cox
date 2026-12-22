@@ -188,7 +188,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       : previewItem;
   const source: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",
-    name: item?.name ?? "Media",
+    name: item?.name ?? t("Media"),
     src: item?.src ?? null,
   };
   const openFile = source.onOpenFile;
@@ -243,7 +243,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   };
 
   if (!item) return null;
-  const mediaLabel = item.type === "video" ? "video" : "image";
   const isVideo = item.type === "video";
   const editTarget = editing && !isVideo ? item.edit : undefined;
   const imageUnavailable = item.src === null || failedImageSrc === item.src;
@@ -255,10 +254,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const showingAccessibilityDetails =
     Boolean(accessibilityDetails) && accessibilityDetailsSrc === item.src;
   const contentsLabel = showingAccessibilityDetails
-    ? "Show screenshot"
+    ? t("Show screenshot")
     : accessibilityDetails?.format === "json"
-      ? "Show accessibility JSON"
-      : "Show extracted text";
+      ? t("Show accessibility JSON")
+      : t("Show extracted text");
 
   return (
     <Dialog
@@ -302,8 +301,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         }}
       >
         <DialogTitle visuallyHidden>
-          {t("Expanded")}
-          {mediaLabel} preview
+          {isVideo ? t("Expanded video preview") : t("Expanded image preview")}
         </DialogTitle>
         {imageCount > 1 && (
           <Button
@@ -415,8 +413,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               <ExpandedMediaFailure>
                 <p>
                   {openOriginalLink
-                    ? "This image could not be loaded."
-                    : "Image unavailable. The file may have been moved or deleted."}
+                    ? t("This image could not be loaded.")
+                    : t("Image unavailable. The file may have been moved or deleted.")}
                 </p>
                 {openOriginalLink}
               </ExpandedMediaFailure>

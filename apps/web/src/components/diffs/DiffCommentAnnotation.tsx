@@ -44,8 +44,8 @@ export function DiffCommentAnnotation({
   onCancel,
   onComment,
   onDelete,
-  placeholder = "Add a comment…",
-  submitLabel = "Comment",
+  placeholder,
+  submitLabel,
   pending = false,
   secondaryAction,
   focusOnMount = true,
@@ -127,8 +127,8 @@ export function DiffCommentAnnotation({
         size="sm"
         dir={markdownProseDirection(displayedText)}
         value={displayedText}
-        placeholder={placeholder}
-        aria-label={`Comment on lines ${rangeLabel}`}
+        placeholder={placeholder ?? t("Add a comment…")}
+        aria-label={t("Comment on lines {range}", { range: rangeLabel })}
         onValueChange={onTextChange ?? setLocalDraftText}
         onFocus={(event) => {
           const end = event.currentTarget.value.length;
@@ -147,7 +147,9 @@ export function DiffCommentAnnotation({
         }}
       />
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
-        <span className="mr-auto text-3xs text-muted-foreground/70">{shortcut} to send</span>
+        <span className="mr-auto text-3xs text-muted-foreground/70">
+          {t("{shortcut} to send", { shortcut })}
+        </span>
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
           {t("Cancel")}
         </Button>
@@ -163,7 +165,7 @@ export function DiffCommentAnnotation({
           </Button>
         ) : null}
         <Button size="xs" disabled={pending || !trimmedText} onClick={() => onComment(trimmedText)}>
-          {submitLabel}
+          {submitLabel ?? t("Comment")}
         </Button>
       </div>
     </div>

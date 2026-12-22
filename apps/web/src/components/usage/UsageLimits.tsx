@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -46,6 +46,17 @@ import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 
+type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
+
+function localizeResetsIn(resetsIn: string | null, t: Translate): string | null {
+  if (resetsIn === null) return null;
+  if (resetsIn === "resets now") return t("resets now");
+  if (resetsIn === "Resets momentarily") return t("Resets momentarily");
+  const prefix = "resets in ";
+  const duration = resetsIn.startsWith(prefix) ? resetsIn.slice(prefix.length) : resetsIn;
+  return t("resets in {duration}", { duration });
+}
+
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
   ahead: { label: "Ahead of pace: spending faster than the window elapses", icon: TrendingUpIcon },
   on: { label: "On pace with the window", icon: GaugeIcon },
@@ -60,18 +71,14 @@ export function barColor(driver: ServerProvider["driver"]): string {
 }
 
 export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
+  const { t } = useTranslation();
   const Icon = PACE[pace].icon;
+  const label = t(PACE[pace].label);
   return (
     <SharedTooltipTrigger
-      render={
-        <span
-          role="img"
-          aria-label={PACE[pace].label}
-          className="inline-flex text-muted-foreground"
-        />
-      }
+      render={<span role="img" aria-label={label} className="inline-flex text-muted-foreground" />}
       side="top"
-      label={PACE[pace].label}
+      label={label}
     >
       <Icon className="size-3.5" aria-hidden />
     </SharedTooltipTrigger>
@@ -134,13 +141,30 @@ function WindowBar({
   const [barRef, paceMark] = usePaceMark(
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
-  const resetsIn = formatResetsIn(window, now);
+  const resetsIn = localizeResetsIn(formatResetsIn(window, now), t);
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)
     : null;
-  const summary = `${window.label}: ${t(showUsed ? "{count}% used" : "{count}% left", { count: displayed })}${
-    timeLeft === null ? "" : `, ${timeLeft}% of the window left`
-  }${resetsIn ? `, ${resetsIn}` : ""}`;
+  const usage = t(showUsed ? "{count}% used" : "{count}% left", { count: displayed });
+  let summary = t("{label}: {usage}", { label: window.label, usage });
+  if (timeLeft === null) {
+    if (resetsIn) {
+      summary = t("{label}: {usage}, {resetsIn}", { label: window.label, usage, resetsIn });
+    }
+  } else if (resetsIn) {
+    summary = t("{label}: {usage}, {timeLeft}% of the window left, {resetsIn}", {
+      label: window.label,
+      usage,
+      timeLeft,
+      resetsIn,
+    });
+  } else {
+    summary = t("{label}: {usage}, {timeLeft}% of the window left", {
+      label: window.label,
+      usage,
+      timeLeft,
+    });
+  }
 
   return (
     <SharedTooltipTrigger
@@ -226,7 +250,7 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
-        const resetsIn = formatResetsIn(window, now);
+        const resetsIn = localizeResetsIn(formatResetsIn(window, now), t);
         return (
           <Fragment key={window.id}>
             <span className="flex min-w-0 items-center gap-2 text-xs">
@@ -274,7 +298,7 @@ export function useResetCredit(
     const result = await consume({ environmentId, input });
     setBusy(false);
     if (result._tag === "Success") {
-      setStatus(result.value.warning ?? OUTCOME_TEXT[result.value.outcome]);
+      setStatus(result.value.warning ?? translateCurrent(OUTCOME_TEXT[result.value.outcome]));
       return;
     }
     setStatus(resetCreditFailureText(result));
@@ -327,12 +351,28 @@ export function resetCreditsSummary(
   const expiresIn = credits.nextExpiresAt
     ? formatDuration(Date.parse(credits.nextExpiresAt) - now)
     : null;
-  if (credits.availableCount === 0) return "No reset credits banked";
+  const count = credits.availableCount;
+  if (count === 0) return translateCurrent("No reset credits banked");
   if (compact)
-    return `${credits.availableCount} banked${expiresIn ? ` · expires in ${expiresIn}` : ""}`;
-  return `${credits.availableCount} ${credits.availableCount === 1 ? "reset credit" : "reset credits"} banked${
-    expiresIn ? ` · next expires in ${expiresIn}` : ""
-  }`;
+    return expiresIn
+      ? translateCurrent("{count} banked · expires in {duration}", {
+          count,
+          duration: expiresIn,
+        })
+      : translateCurrent("{count} banked", { count });
+  if (count === 1)
+    return expiresIn
+      ? translateCurrent("{count} reset credit banked · next expires in {duration}", {
+          count,
+          duration: expiresIn,
+        })
+      : translateCurrent("{count} reset credit banked", { count });
+  return expiresIn
+    ? translateCurrent("{count} reset credits banked · next expires in {duration}", {
+        count,
+        duration: expiresIn,
+      })
+    : translateCurrent("{count} reset credits banked", { count });
 }
 
 export function ResetCredits({
@@ -346,6 +386,7 @@ export function ResetCredits({
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
 }) {
+  const { t } = useTranslation();
   const { canManageProviders, confirming, setConfirming, busy, status, redeem } = useResetCredit(
     environmentId,
     input,
@@ -363,7 +404,7 @@ export function ResetCredits({
             if (readEnvironmentScope(environmentId, AuthProvidersManageScope)) setConfirming(true);
           }}
         >
-          {busy ? "Using…" : "Use reset"}
+          {busy ? t("Using…") : t("Use reset")}
         </Button>
       ) : null}
       {status ? <span className="text-foreground">{status}</span> : null}

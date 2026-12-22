@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
@@ -101,8 +101,10 @@ export function HtmlRenderFrame(props: {
                     } else
                       toastManager.add({
                         type: "error",
-                        title: "Page unavailable",
-                        description: "Reconnect to the environment and try again.",
+                        title: translateCurrent("Page unavailable"),
+                        description: translateCurrent(
+                          "Reconnect to the environment and try again.",
+                        ),
                       });
                   }}
                 />
@@ -124,7 +126,7 @@ export function HtmlRenderFrame(props: {
         </>
       ) : failed ? (
         <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-          Unable to load {title}
+          {t("Unable to load {title}", { title })}
         </p>
       ) : null}
     </div>

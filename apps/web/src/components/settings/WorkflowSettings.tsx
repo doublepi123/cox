@@ -66,7 +66,7 @@ export function WorkflowSkippedRunsRow() {
       resetAction={
         mixed || kept !== DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT ? (
           <SettingResetButton
-            label="Skipped runs kept"
+            label={t("Skipped runs kept")}
             onClick={() =>
               updateSettings({ workflowSkippedRunsKept: DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT })
             }

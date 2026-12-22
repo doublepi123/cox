@@ -6,7 +6,7 @@ import {
 } from "../../rightPanelStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup, TooltipProvider } from "../ui/tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -310,6 +310,7 @@ function RemoteSubagentRow(props: {
   readonly provider: ServerProvider | undefined;
   readonly reopened: ReadonlySet<NodeId>;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const environment = useEnvironment(props.agent.remoteChild.environmentId);
   const { remoteChild } = props.agent;
@@ -383,18 +384,20 @@ function RemoteSubagentRow(props: {
           <span
             className={`shrink-0 text-2xs tabular-nums ${failed ? "text-destructive" : "text-muted-foreground"}`}
           >
-            on {remoteChild.label} ·{" "}
+            {t("on {environment}", { environment: remoteChild.label })} ·{" "}
             {showElapsed ? (
               <AgentElapsed agent={timing} compact />
             ) : (
-              threadRelationshipStatusLabel(status)
+              t(threadRelationshipStatusLabel(status))
             )}
           </span>
         </TooltipTrigger>
         <TooltipPopup side="left">
           {environment === null
-            ? `Runs on ${remoteChild.label}. Connect to it to open the thread there.`
-            : `Open on ${remoteChild.label}`}
+            ? t("Runs on {environment}. Connect to it to open the thread there.", {
+                environment: remoteChild.label,
+              })
+            : t("Open on {environment}", { environment: remoteChild.label })}
         </TooltipPopup>
       </Tooltip>
     </li>
@@ -409,6 +412,7 @@ function DelegatedFromRow(props: {
   readonly delegatedFrom: OrchestrationV2DelegatedFrom;
   readonly fallbackLabel: string | undefined;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { delegatedFrom } = props;
   const environment = useEnvironment(delegatedFrom.environmentId);
@@ -447,13 +451,17 @@ function DelegatedFromRow(props: {
             </span>
           </span>
           {label ? (
-            <span className="shrink-0 text-2xs text-muted-foreground">on {label}</span>
+            <span className="shrink-0 text-2xs text-muted-foreground">
+              {t("on {environment}", { environment: label })}
+            </span>
           ) : null}
         </TooltipTrigger>
         <TooltipPopup side="left">
           {environment === null
-            ? `Delegated from ${label ?? "a linked environment"}. Connect to it to open the parent thread.`
-            : "Open parent agent"}
+            ? t("Delegated from {environment}. Connect to it to open the parent thread.", {
+                environment: label ?? t("a linked environment"),
+              })
+            : t("Open parent agent")}
         </TooltipPopup>
       </Tooltip>
     </li>
@@ -713,7 +721,7 @@ export function ThreadRelationshipsPanel(props: {
     if (result._tag === "Failure") {
       mergeErrorToastId.current = toastManager.add({
         type: "error",
-        title: "Could not merge back",
+        title: translateCurrent("Could not merge back"),
       });
       return;
     }
@@ -735,7 +743,7 @@ export function ThreadRelationshipsPanel(props: {
     if (result._tag === "Failure") {
       detachErrorToastId.current = toastManager.add({
         type: "error",
-        title: "Could not disconnect agent session",
+        title: translateCurrent("Could not disconnect agent session"),
       });
     }
   };
@@ -752,7 +760,7 @@ export function ThreadRelationshipsPanel(props: {
     });
     setStoppingId(null);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: "Could not stop subagent" });
+      toastManager.add({ type: "error", title: translateCurrent("Could not stop subagent") });
     }
   };
 
@@ -765,7 +773,7 @@ export function ThreadRelationshipsPanel(props: {
     });
     setStoppingId(null);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: "Could not stop workflow" });
+      toastManager.add({ type: "error", title: translateCurrent("Could not stop workflow") });
     }
   };
 
@@ -896,7 +904,7 @@ export function ThreadRelationshipsPanel(props: {
                 : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${trailingVisibilityClass}`
             }
           >
-            {threadRelationshipStatusLabel(parked ? "waiting" : rowStatus)}
+            {translateUi(threadRelationshipStatusLabel(parked ? "waiting" : rowStatus))}
           </span>
         ) : null}
       </>
@@ -957,7 +965,10 @@ export function ThreadRelationshipsPanel(props: {
                     size="sm"
                     variant="ghost"
                     part="primary"
-                    aria-label={`${threadTitle} ${threadRelationshipStatusLabel(rowStatus)}`}
+                    aria-label={translateUi("{title} {status}", {
+                      title: threadTitle,
+                      status: translateUi(threadRelationshipStatusLabel(rowStatus)),
+                    })}
                     onClick={() => openThread(threadId)}
                   />
                 }
@@ -975,8 +986,8 @@ export function ThreadRelationshipsPanel(props: {
                   part="secondary"
                   aria-label={
                     parentTitle
-                      ? `Merge back to ${parentTitle}`
-                      : "Merge back to source conversation"
+                      ? translateUi("Merge back to {title}", { title: parentTitle })
+                      : translateUi("Merge back to source conversation")
                   }
                   aria-disabled={!canMerge || busyAction !== null || undefined}
                   onClick={() => void merge()}
@@ -992,15 +1003,17 @@ export function ThreadRelationshipsPanel(props: {
               label={
                 <>
                   {latestMergeBackRun === null
-                    ? "Complete a run in this fork before merging it back"
+                    ? translateUi("Complete a run in this fork before merging it back")
                     : parentTitle
-                      ? `Merge this conversation back into ${parentTitle}`
-                      : "Merge this conversation back into its source"}
+                      ? translateUi("Merge this conversation back into {title}", {
+                          title: parentTitle,
+                        })
+                      : translateUi("Merge this conversation back into its source")}
                 </>
               }
             />
             <span className="shrink-0 border border-transparent ps-1 pe-2.5 text-2xs font-medium text-muted-foreground">
-              {threadRelationshipStatusLabel(rowStatus)}
+              {translateUi(threadRelationshipStatusLabel(rowStatus))}
             </span>
           </div>
         ) : (
@@ -1015,7 +1028,7 @@ export function ThreadRelationshipsPanel(props: {
                   variant="ghost"
                   part="icon"
                   tone="destructive"
-                  aria-label={`Stop subagent ${threadTitle}`}
+                  aria-label={translateUi("Stop subagent {title}", { title: threadTitle })}
                   disabled={stoppingId !== null}
                   onClick={() => void stopSubagent(threadId, agent)}
                 />

@@ -86,7 +86,7 @@ export function PullRequestMarkdownEditor({
       }}
     >
       <ToggleGroup
-        aria-label="Markdown editor mode"
+        aria-label={t("Markdown editor mode")}
         variant="segmented"
         value={[preview ? "preview" : "write"]}
         disabled={saving}
@@ -96,12 +96,12 @@ export function PullRequestMarkdownEditor({
         }}
       >
         <Toggle value="write">{t("Write")}</Toggle>
-        <Toggle value="preview">Preview</Toggle>
+        <Toggle value="preview">{t("Preview")}</Toggle>
       </ToggleGroup>
       {preview ? (
         <div className="rounded-lg border border-border/60 px-3 py-2">
           {empty ? (
-            <p className="text-xs text-muted-foreground">Nothing to preview.</p>
+            <p className="text-xs text-muted-foreground">{t("Nothing to preview.")}</p>
           ) : (
             <PullRequestMarkdown
               text={draft}
@@ -144,7 +144,7 @@ export function PullRequestMarkdownEditor({
             onSave(draft);
           }}
         >
-          {saving ? "Saving..." : t("Save")}
+          {saving ? t("Saving...") : t("Save")}
         </Button>
       </div>
     </div>

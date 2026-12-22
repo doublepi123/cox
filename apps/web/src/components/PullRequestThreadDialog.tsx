@@ -1,4 +1,4 @@
-import { useTranslation } from "../i18n";
+import { translateCurrent, useTranslation } from "../i18n";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -110,6 +110,7 @@ export function PullRequestThreadDialog({
       ? getSourceControlPresentationForKind(referenceForge.definition.kind)
       : getSourceControlPresentation(gitStatus?.sourceControlProvider);
   const terminology = sourceControlPresentation.terminology;
+  const kindLabel = t(terminology.singular);
   const SourceControlIcon = sourceControlPresentation.Icon;
 
   const parsedReference = parsePullRequestReference(reference);
@@ -175,7 +176,9 @@ export function PullRequestThreadDialog({
           message:
             error instanceof Error
               ? error.message
-              : `Failed to prepare ${terminology.singular} thread.`,
+              : translateCurrent("Failed to prepare {kind} thread.", {
+                  kind: translateCurrent(terminology.singular),
+                }),
         });
       }
       return;
@@ -193,9 +196,13 @@ export function PullRequestThreadDialog({
   const validationMessage = !referenceDirty
     ? null
     : reference.trim().length === 0
-      ? `Paste a ${terminology.singular} URL, checkout command, or enter 123 / #123.`
+      ? t("Paste a {kind} URL, checkout command, or enter 123 / #123.", {
+          kind: kindLabel,
+        })
       : parsedReference === null
-        ? `Use a ${terminology.singular} URL, checkout command, 123, or #123.`
+        ? t("Use a {kind} URL, checkout command, 123, or #123.", {
+            kind: kindLabel,
+          })
         : null;
   const errorMessage =
     validationMessage ??
@@ -226,22 +233,26 @@ export function PullRequestThreadDialog({
         <DialogHeader>
           <DialogTitle withIcon>
             <SourceControlIcon className="me-2 size-4" />
-            {t("Checkout")}
-            {terminology.singular}
+            {t("Checkout {kind}", { kind: kindLabel })}
           </DialogTitle>
           <DialogDescription>
-            Resolve a {sourceControlPresentation.providerName} {terminology.singular}, then create
-            the draft thread in the main repo or in a dedicated worktree.
+            {t(
+              "Resolve a {provider} {kind}, then create the draft thread in the main repo or in a dedicated worktree.",
+              {
+                provider: sourceControlPresentation.providerName,
+                kind: kindLabel,
+              },
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <label className="grid gap-1.5">
-            <span className="text-xs font-medium text-foreground capitalize">
-              {terminology.singular}
-            </span>
+            <span className="text-xs font-medium text-foreground capitalize">{kindLabel}</span>
             <Input
               ref={referenceInputRef}
-              placeholder={`${terminology.shortLabel} URL, checkout command, or #42`}
+              placeholder={t("{shortLabel} URL, checkout command, or #42", {
+                shortLabel: terminology.shortLabel,
+              })}
               value={reference}
               onChange={(event) => {
                 setReferenceDirty(true);
@@ -273,8 +284,11 @@ export function PullRequestThreadDialog({
                     {resolvedPullRequest.title}
                   </p>
                   <p className="truncate text-muted-foreground text-xs">
-                    #{resolvedPullRequest.number} · {resolvedPullRequest.headBranch} to{" "}
-                    {resolvedPullRequest.baseBranch}
+                    {t("#{number} · {headBranch} to {baseBranch}", {
+                      number: resolvedPullRequest.number,
+                      headBranch: resolvedPullRequest.headBranch,
+                      baseBranch: resolvedPullRequest.baseBranch,
+                    })}
                   </p>
                 </div>
                 <span className={cn("shrink-0 text-xs capitalize", statusTone)}>
@@ -287,7 +301,7 @@ export function PullRequestThreadDialog({
           {isResolving ? (
             <div className="flex items-center gap-2 text-muted-foreground text-xs">
               <Spinner size="sm" />
-              Resolving {terminology.singular}...
+              {t("Resolving {kind}...", { kind: kindLabel })}
             </div>
           ) : null}
 
@@ -316,7 +330,7 @@ export function PullRequestThreadDialog({
               preparePullRequestThreadAction.isPending
             }
           >
-            {preparingMode === "local" ? "Preparing local..." : "Local"}
+            {preparingMode === "local" ? t("Preparing local...") : t("Local")}
           </Button>
           <Button
             type="button"
@@ -331,7 +345,7 @@ export function PullRequestThreadDialog({
               preparePullRequestThreadAction.isPending
             }
           >
-            {preparingMode === "worktree" ? "Preparing worktree..." : "Worktree"}
+            {preparingMode === "worktree" ? t("Preparing worktree...") : t("Worktree")}
           </Button>
         </DialogFooter>
       </DialogPopup>

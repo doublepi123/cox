@@ -170,7 +170,7 @@ export function AppRouteModalClose({
         />
       }
       side="bottom"
-      label={"Close (Esc)"}
+      label={t("Close (Esc)")}
     >
       <XIcon />
     </SharedTooltipTrigger>

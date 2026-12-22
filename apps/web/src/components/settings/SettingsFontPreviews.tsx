@@ -1,4 +1,5 @@
 import { useTranslation } from "../../i18n";
+import type { CSSProperties } from "react";
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import { preloadPatchFile } from "@pierre/diffs/ssr";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,6 +14,11 @@ import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
 import { useRenderedAppearance, useTheme } from "../../hooks/useTheme";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
+import {
+  appearanceFontStack,
+  DEFAULT_CODE_FONT_STACK,
+  DEFAULT_SANS_FONT_STACK,
+} from "../../appearanceFonts";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { resolveShortcutCommand } from "~/keybindings";
@@ -24,24 +30,44 @@ const PREVIEW_SKILLS: ReadonlyArray<ServerProviderSkill> = [
   { name: "frontend-design", path: ".agents/skills/frontend-design/SKILL.md", enabled: true },
 ];
 
-const PROMPT_PREVIEW_TEXT =
-  "Use $frontend-design to fix the flaky test in " +
-  "[surface.test.ts](apps/web/src/terminal/ghostty/surface.test.ts) and align the header with " +
-  "[SettingsPanels.tsx](apps/web/src/components/settings/SettingsPanels.tsx) before shipping.";
+const PROMPT_PREVIEW_LINK = "[surface.test.ts](apps/web/src/terminal/ghostty/surface.test.ts)";
+
+type FontPreviewProps = {
+  readonly family?: string;
+  readonly size?: number;
+};
 
 function noop() {}
 
-export function PromptFontPreview() {
+export function PromptFontPreview({ family, size }: FontPreviewProps = {}) {
   const { t } = useTranslation();
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
-  const [prompt, setPrompt] = useState(PROMPT_PREVIEW_TEXT);
-  const [cursor, setCursor] = useState(PROMPT_PREVIEW_TEXT.length);
+  const defaultPrompt = t("Use $frontend-design to fix {link} and align the header.", {
+    link: PROMPT_PREVIEW_LINK,
+  });
+  const [prompt, setPrompt] = useState(defaultPrompt);
+  const [cursor, setCursor] = useState(defaultPrompt.length);
   const onChange = (nextValue: string, nextCursor: number) => {
     setPrompt(nextValue);
     setCursor(nextCursor);
   };
+  const fontStack =
+    family !== undefined ? appearanceFontStack(family, DEFAULT_SANS_FONT_STACK) : undefined;
+  const previewStyle = {
+    ...(fontStack !== undefined ? { "--font-composer": fontStack, fontFamily: fontStack } : {}),
+    ...(size !== undefined
+      ? {
+          "--font-size-prompt": `${size}px`,
+          "--font-size-prompt-touch": `max(${size}px, 16px)`,
+          fontSize: `${size}px`,
+        }
+      : {}),
+  } as CSSProperties;
   return (
-    <div className="mt-1 mb-2 rounded-lg border border-border bg-background px-3 py-2">
+    <div
+      className="min-w-0 max-w-full overflow-hidden rounded-md border border-border/60 bg-background px-2 py-1"
+      style={previewStyle}
+    >
       <ComposerPromptEditor
         ariaLabel={t("Prompt font preview")}
         editorRef={editorRef}
@@ -51,7 +77,7 @@ export function PromptFontPreview() {
         skills={PREVIEW_SKILLS}
         disabled={false}
         placeholder={t(DEFAULT_COMPOSER_PLACEHOLDER)}
-        className="max-h-42"
+        className="max-h-24"
         onChange={onChange}
         onPaste={noop}
       />
@@ -75,7 +101,13 @@ const DIFF_PREVIEW_PATCH = [
 function loadDiffPreviewHtml(theme: DiffThemeName): Promise<readonly string[]> {
   return preloadPatchFile({
     patch: DIFF_PREVIEW_PATCH,
-    options: { diffStyle: "unified", theme, preferredHighlighter: PREFERRED_HIGHLIGHTER },
+    options: {
+      diffStyle: "unified",
+      overflow: "wrap",
+      disableFileHeader: true,
+      theme,
+      preferredHighlighter: PREFERRED_HIGHLIGHTER,
+    },
   }).then((results) => results.map((result) => result.prerenderedHTML));
 }
 
@@ -106,7 +138,7 @@ function StaticDiffHtml({ html }: { html: string }) {
     bridge.textContent = DIFF_PREVIEW_THEME_BRIDGE;
     shadow.append(bridge);
   };
-  return <div ref={attachHtml} />;
+  return <div ref={attachHtml} className="block min-w-0 max-w-full overflow-hidden" />;
 }
 
 const diffPreviewHtmlAtom = Atom.family((theme: DiffThemeName) =>
@@ -116,7 +148,7 @@ const diffPreviewHtmlAtom = Atom.family((theme: DiffThemeName) =>
   ),
 );
 
-export function CodeFontPreview() {
+export function CodeFontPreview({ family, size }: FontPreviewProps = {}) {
   const resolvedTheme = useRenderedAppearance();
   const loadedHtml = AsyncResult.getOrElse(
     useAtomValue(diffPreviewHtmlAtom(useDiffThemeName(resolvedTheme))),
@@ -125,14 +157,38 @@ export function CodeFontPreview() {
   // An appearance switch keeps the previous theme's preview up while the new one renders.
   const [htmlByFile, setHtmlByFile] = useState(loadedHtml);
   if (loadedHtml !== null && loadedHtml !== htmlByFile) setHtmlByFile(loadedHtml);
+  const fontStack =
+    family !== undefined ? appearanceFontStack(family, DEFAULT_CODE_FONT_STACK) : undefined;
+  const previewStyle = {
+    ...(fontStack !== undefined
+      ? {
+          "--font-mono": fontStack,
+          "--diffs-font-family": fontStack,
+          fontFamily: fontStack,
+        }
+      : {}),
+    ...(size !== undefined
+      ? {
+          "--diffs-font-size": `${size}px`,
+          "--font-size-code": `${size}px`,
+          fontSize: `${size}px`,
+        }
+      : {}),
+  } as CSSProperties;
   if (htmlByFile === null)
     return (
-      <div className="mt-1 mb-2">
-        <Skeleton shape="card" height="8rem" />
+      <div
+        className="min-w-0 max-w-full overflow-hidden rounded-md border border-border/60 bg-background p-2"
+        style={previewStyle}
+      >
+        <Skeleton height="4.5rem" />
       </div>
     );
   return (
-    <div className="mt-1 mb-2 space-y-2">
+    <div
+      className="min-w-0 max-w-full space-y-2 overflow-hidden rounded-md border border-border/60 bg-background"
+      style={previewStyle}
+    >
       {htmlByFile.map((html) => (
         <StaticDiffHtml key={html} html={html} />
       ))}
@@ -144,15 +200,9 @@ const TERMINAL_PROMPT =
   "\x1b[1;32m→\x1b[0m \x1b[1;36mt3code\x1b[0m \x1b[1;34mgit:(\x1b[1;31mmain\x1b[1;34m)\x1b[0m \x1b[1;33m✗\x1b[0m ";
 const TERMINAL_PREVIEW_TRANSCRIPT =
   `${TERMINAL_PROMPT}vpr dev\r\n` +
-  "\r\n" +
   "  \x1b[1;32mVITE\x1b[0m \x1b[32mv7.1.1\x1b[0m  \x1b[2mready in\x1b[0m \x1b[1m1.24s\x1b[0m\r\n" +
-  "\r\n" +
-  "  \x1b[32m→\x1b[0m  \x1b[2mLocal:\x1b[0m    \x1b[4;36mhttp://127.0.0.1:5173/\x1b[0m\r\n" +
-  "  \x1b[32m→\x1b[0m  \x1b[2mNetwork:\x1b[0m  \x1b[4;36mhttp://192.168.1.24:5173/\x1b[0m\r\n" +
-  "\r\n" +
-  "  \x1b[32m✓ 85 passed\x1b[0m   \x1b[33m△ 2 warnings\x1b[0m   \x1b[31m✗ 0 failed\x1b[0m\r\n" +
-  "\r\n" +
-  "  \x1b[42;30m READY \x1b[0m \x1b[2mwatching for changes, press\x1b[0m \x1b[1mq\x1b[0m \x1b[2mto quit\x1b[0m\r\n" +
+  "  \x1b[32m→\x1b[0m  \x1b[2mLocal:\x1b[0m  \x1b[4;36mhttp://127.0.0.1:5173/\x1b[0m\r\n" +
+  "  \x1b[32m✓ 85 passed\x1b[0m  \x1b[33m△ 2 warnings\x1b[0m\r\n" +
   "\r\n" +
   TERMINAL_PROMPT;
 const TERMINAL_PREVIEW_ROWS = TERMINAL_PREVIEW_TRANSCRIPT.split("\r\n").length;
@@ -258,7 +308,7 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
       ref={mountSurface}
       // The preview fits its transcript; wheel input belongs to the Settings page.
       onWheelCapture={(event) => event.stopPropagation()}
-      className="relative mt-1 mb-2 h-52 overflow-hidden rounded-lg border border-border"
+      className="relative h-24 w-full min-w-0 max-w-full overflow-hidden rounded-md border border-border/60 bg-background"
       aria-label={t("Terminal font preview")}
     />
   );

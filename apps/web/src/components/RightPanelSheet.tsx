@@ -1,6 +1,7 @@
 import { type ReactNode, useRef } from "react";
 
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useTranslation } from "../i18n";
 import { useHistoryBackDismiss } from "../lib/historyBackDismiss";
 import { Sheet, SheetPopup, SheetTitle } from "./ui/sheet";
 
@@ -10,6 +11,7 @@ export function RightPanelSheet(props: {
   open: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const popupRef = useRef<HTMLDivElement>(null);
   useHistoryBackDismiss(coarsePointer && props.open, props.onClose);
@@ -35,7 +37,7 @@ export function RightPanelSheet(props: {
         data-workspace-right-panel=""
       >
         <div className="sr-only">
-          <SheetTitle>Workspace panel</SheetTitle>
+          <SheetTitle>{t("Workspace panel")}</SheetTitle>
         </div>
         {props.children}
       </SheetPopup>

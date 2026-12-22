@@ -158,7 +158,7 @@ export function OmpFallbackEditor({
                           })}
                           aria-invalid={unavailable || undefined}
                           disabled={readOnly}
-                          placeholder="provider/model"
+                          placeholder={t("provider/model")}
                           onChange={(event) =>
                             updateEntry(
                               index,
@@ -268,7 +268,7 @@ export function OmpFallbackEditor({
                   list={listId}
                   value={customDraft}
                   aria-label={t("Add fallback model")}
-                  placeholder="provider/model"
+                  placeholder={t("provider/model")}
                   onChange={(event) => setCustomDraft(event.target.value)}
                 />
               </label>
@@ -615,7 +615,7 @@ export function OmpRoleRow({
                     value={selectedTarget}
                     aria-label={t("Custom selector for {role}", { role })}
                     aria-invalid={cyclic || undefined}
-                    placeholder="provider/model or @role"
+                    placeholder={t("provider/model or @role")}
                     onChange={(event) =>
                       onSelectorChange(formatOmpSelector(event.target.value, level, modelSlugs))
                     }

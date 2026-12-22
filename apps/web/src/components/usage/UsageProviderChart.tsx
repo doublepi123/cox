@@ -429,6 +429,7 @@ export function UsageProviderChart({
   timeZone,
   hour12,
 }: UsageProviderChartProps) {
+  const { t } = useTranslation();
   const locale = useFormattingLocale() ?? new Intl.DateTimeFormat().resolvedOptions().locale;
   const periods = resolution === "hour" ? hours : days;
   const totals: readonly (DailyTotals | HourlyTotals)[] = resolution === "hour" ? hourly : daily;
@@ -542,17 +543,26 @@ export function UsageProviderChart({
       {/* The plot and its axes are hover-only; this carries the same figures for screen readers. */}
       <table className="sr-only">
         <caption>
-          {`${resolution === "hour" ? "Hourly" : "Daily"} ${metric === "tokens" ? "processed tokens" : "cost"} by provider`}
+          {t("{label} by provider", {
+            label:
+              resolution === "hour"
+                ? metric === "tokens"
+                  ? t("Hourly processed tokens")
+                  : t("Hourly cost")
+                : metric === "tokens"
+                  ? t("Daily processed tokens")
+                  : t("Daily cost"),
+          })}
         </caption>
         <thead>
           <tr>
-            <th scope="col">{resolution === "hour" ? "Hour" : "Day"}</th>
+            <th scope="col">{resolution === "hour" ? t("Hour") : t("Day")}</th>
             {providers.map((provider) => (
               <th key={provider} scope="col">
                 {PROVIDER_PRESENTATION[provider].label}
               </th>
             ))}
-            {providers.length > 1 ? <th scope="col">Total</th> : null}
+            {providers.length > 1 ? <th scope="col">{t("Total")}</th> : null}
           </tr>
         </thead>
         <tbody>

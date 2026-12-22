@@ -1,6 +1,6 @@
 import { translateCurrent, useTranslation } from "../../i18n";
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -21,6 +21,7 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
+import { cn } from "../../lib/utils";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -82,6 +83,8 @@ const CHAT_WIDTH_LABELS: Record<ChatWidth, string> = {
   full: "Full",
 };
 
+const CHAT_WIDTH_OPTIONS: ReadonlyArray<ChatWidth> = ["comfortable", "wide", "full"];
+
 const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string> = {
   chat: "Match chat",
   wide: CHAT_WIDTH_LABELS.wide,
@@ -92,6 +95,35 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
   label: "Word",
   bars: "Bars",
 };
+
+const CHAT_WIDTH_PREVIEW_WIDTH_CLASSES: Record<ChatWidth, string> = {
+  comfortable: "w-1/2",
+  wide: "w-3/4",
+  full: "w-full",
+};
+
+function ChatWidthPreview({ chatWidth }: { chatWidth: ChatWidth }) {
+  const { t } = useTranslation();
+  return (
+    <div
+      aria-label={`${t("Chat width")}: ${t(CHAT_WIDTH_LABELS[chatWidth])}`}
+      className="flex h-10 w-full min-w-0 items-stretch justify-center overflow-hidden rounded-lg border border-border bg-background p-1.5 shadow-xs/5"
+      role="img"
+    >
+      <div
+        aria-hidden
+        className={cn(
+          "flex min-w-0 flex-col justify-center gap-1 rounded-md bg-muted/60 px-2 transition-[width] duration-200 ease-out motion-reduce:transition-none",
+          CHAT_WIDTH_PREVIEW_WIDTH_CLASSES[chatWidth],
+        )}
+      >
+        <span className="h-0.5 w-3/4 rounded-full bg-muted-foreground/30" />
+        <span className="h-0.5 w-full rounded-full bg-muted-foreground/20" />
+        <span className="h-2 w-full rounded-sm bg-foreground/10" />
+      </div>
+    </div>
+  );
+}
 
 export function AppearanceSettingsPanel() {
   const { t } = useTranslation();
@@ -106,6 +138,7 @@ export function AppearanceSettingsPanel() {
     themeHalves,
   } = useTheme();
   const customThemes = useCustomThemes();
+  const chatWidthRadioName = useId();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -182,9 +215,9 @@ export function AppearanceSettingsPanel() {
             ) : null
           }
           control={
-            <div className="flex w-full items-center gap-3 sm:w-52">
+            <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-48">
               <output
-                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                className="inline-grid h-6 min-w-12 shrink-0 place-items-center rounded-md bg-muted px-1.5 font-mono text-xs leading-none font-medium tabular-nums text-foreground"
                 htmlFor="appearance-contrast"
               >
                 {settings.appearanceContrast}%
@@ -215,6 +248,120 @@ export function AppearanceSettingsPanel() {
         />
 
         <SettingsRow
+          {...searchableSetting("chat-width")}
+          description={t("Set how wide messages and the composer can grow on large screens.")}
+          resetAction={
+            settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? (
+              <SettingResetButton
+                label={t("chat width")}
+                onClick={() => updateSettings({ chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth })}
+              />
+            ) : null
+          }
+          control={
+            <div className="flex w-full min-w-0 flex-col gap-2 @min-[32rem]/settings-row:w-64">
+              <div
+                aria-label={t("Chat width")}
+                className="grid w-full min-w-0 grid-cols-3 gap-0.5 rounded-lg bg-input/40 p-0.5 @min-[32rem]/settings-row:flex @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:self-end"
+                role="radiogroup"
+              >
+                {CHAT_WIDTH_OPTIONS.map((value) => (
+                  <label
+                    className="relative inline-flex min-h-11 w-full min-w-0 shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-md border border-transparent px-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-background/55 hover:text-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs/10 has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring has-focus-visible:ring-offset-1 has-focus-visible:ring-offset-background sm:text-sm @min-[32rem]/settings-row:min-h-6 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:min-w-12 @min-[32rem]/settings-row:px-2.5"
+                    key={value}
+                  >
+                    <input
+                      checked={settings.chatWidth === value}
+                      className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
+                      name={chatWidthRadioName}
+                      onChange={() => updateSettings({ chatWidth: value })}
+                      type="radio"
+                      value={value}
+                    />
+                    <span>{t(CHAT_WIDTH_LABELS[value])}</span>
+                  </label>
+                ))}
+              </div>
+              <ChatWidthPreview chatWidth={settings.chatWidth} />
+            </div>
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("panel-animations")}
+          description={t("Set how fast panels open and close.")}
+          control={
+            <div className="grid w-full min-w-0 grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:grid-cols-[5rem_13rem]">
+              <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />
+              <div className="flex min-w-0 items-center gap-2">
+                <output
+                  className="inline-grid h-6 min-w-16 shrink-0 place-items-center rounded-md bg-muted px-1.5 font-mono text-xs leading-none font-medium tabular-nums text-foreground"
+                  htmlFor="panel-animation-duration"
+                >
+                  {settings.panelAnimationDurationMs} ms
+                </output>
+                <input
+                  aria-label={t("Panel animation duration")}
+                  className="settings-slider min-w-0 flex-1"
+                  id="panel-animation-duration"
+                  max={MAX_PANEL_ANIMATION_DURATION_MS}
+                  min={MIN_PANEL_ANIMATION_DURATION_MS}
+                  onChange={(event) => {
+                    const panelAnimationDurationMs = Number(event.currentTarget.value);
+                    if (
+                      Number.isInteger(panelAnimationDurationMs) &&
+                      panelAnimationDurationMs >= MIN_PANEL_ANIMATION_DURATION_MS &&
+                      panelAnimationDurationMs <= MAX_PANEL_ANIMATION_DURATION_MS
+                    ) {
+                      updateSettings({ panelAnimationDurationMs });
+                    }
+                  }}
+                  step={25}
+                  style={panelAnimationDurationSliderStyle}
+                  type="range"
+                  value={settings.panelAnimationDurationMs}
+                />
+              </div>
+            </div>
+          }
+          resetAction={
+            settings.panelAnimationDurationMs !==
+            DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs ? (
+              <SettingResetButton
+                label={t("panel animations")}
+                onClick={() =>
+                  updateSettings({
+                    panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
+                  })
+                }
+              />
+            ) : null
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("shared-panel-width")}
+          description={t(
+            "Use one right panel width in every thread. When off, each thread keeps its own width.",
+          )}
+          resetAction={
+            settings.sharedPanelWidth !== DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth ? (
+              <SettingResetButton
+                label={t("shared panel width")}
+                onClick={() =>
+                  updateSettings({ sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sharedPanelWidth}
+              onCheckedChange={(checked) => updateSettings({ sharedPanelWidth: Boolean(checked) })}
+              aria-label={t("Use the same right panel width in every thread")}
+            />
+          }
+        />
+
+        <SettingsRow
           {...searchableSetting("setting-glass-opacity")}
           description={t("Higher values make menus, dialogs, and the composer more solid.")}
           resetAction={
@@ -228,9 +375,9 @@ export function AppearanceSettingsPanel() {
             ) : null
           }
           control={
-            <div className="flex w-full items-center gap-3 sm:w-52">
+            <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-48">
               <output
-                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                className="inline-grid h-6 min-w-12 shrink-0 place-items-center rounded-md bg-muted px-1.5 font-mono text-xs leading-none font-medium tabular-nums text-foreground"
                 htmlFor="glass-opacity"
               >
                 {settings.glassOpacity}%
@@ -260,62 +407,6 @@ export function AppearanceSettingsPanel() {
           }
         />
 
-        <SettingsRow
-          {...searchableSetting("shared-panel-width")}
-          description={t(
-            "Use one right panel width in every thread. When off, each thread keeps its own width.",
-          )}
-          resetAction={
-            settings.sharedPanelWidth !== DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth ? (
-              <SettingResetButton
-                label={t("shared panel width")}
-                onClick={() =>
-                  updateSettings({ sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.sharedPanelWidth}
-              onCheckedChange={(checked) => updateSettings({ sharedPanelWidth: Boolean(checked) })}
-              aria-label={t("Use the same right panel width in every thread")}
-            />
-          }
-        />
-
-        <SettingsRow
-          {...searchableSetting("chat-width")}
-          description={t("Set how wide messages and the composer can grow on large screens.")}
-          resetAction={
-            settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? (
-              <SettingResetButton
-                label={t("chat width")}
-                onClick={() => updateSettings({ chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth })}
-              />
-            ) : null
-          }
-          control={
-            <div className="w-full sm:w-40">
-              <Select
-                value={settings.chatWidth}
-                onValueChange={(value) => {
-                  if (value === "comfortable" || value === "wide" || value === "full")
-                    updateSettings({ chatWidth: value });
-                }}
-              >
-                <SelectTrigger size="sm" fill aria-label={t("Chat width")}>
-                  <SelectValue>{t(CHAT_WIDTH_LABELS[settings.chatWidth])}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="comfortable">{t("Comfortable (default)")}</SelectItem>
-                  <SelectItem value="wide">{t("Wide")}</SelectItem>
-                  <SelectItem value="full">{t("Full")}</SelectItem>
-                </SelectPopup>
-              </Select>
-            </div>
-          }
-        />
         <SettingsRow
           {...searchableSetting("html-preview-width")}
           description={t(
@@ -420,62 +511,10 @@ export function AppearanceSettingsPanel() {
         />
         <AdvancedSettings
           targetIds={[
-            searchableSetting("panel-animations").id,
             searchableSetting("environment-identification").id,
             searchableSetting("composer-context").id,
           ]}
         >
-          <SettingsRow
-            {...searchableSetting("panel-animations")}
-            description={t("Set how fast panels open and close.")}
-            control={
-              <div className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 sm:w-auto sm:grid-cols-[7rem_13rem] sm:gap-4">
-                <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />
-                <div className="flex w-full items-center gap-3">
-                  <output
-                    className="min-w-16 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
-                    htmlFor="panel-animation-duration"
-                  >
-                    {settings.panelAnimationDurationMs} ms
-                  </output>
-                  <input
-                    aria-label={t("Panel animation duration")}
-                    className="settings-slider min-w-0 flex-1"
-                    id="panel-animation-duration"
-                    max={MAX_PANEL_ANIMATION_DURATION_MS}
-                    min={MIN_PANEL_ANIMATION_DURATION_MS}
-                    onChange={(event) => {
-                      const panelAnimationDurationMs = Number(event.currentTarget.value);
-                      if (
-                        Number.isInteger(panelAnimationDurationMs) &&
-                        panelAnimationDurationMs >= MIN_PANEL_ANIMATION_DURATION_MS &&
-                        panelAnimationDurationMs <= MAX_PANEL_ANIMATION_DURATION_MS
-                      ) {
-                        updateSettings({ panelAnimationDurationMs });
-                      }
-                    }}
-                    step={25}
-                    style={panelAnimationDurationSliderStyle}
-                    type="range"
-                    value={settings.panelAnimationDurationMs}
-                  />
-                </div>
-              </div>
-            }
-            resetAction={
-              settings.panelAnimationDurationMs !==
-              DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs ? (
-                <SettingResetButton
-                  label={t("panel animations")}
-                  onClick={() =>
-                    updateSettings({
-                      panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
-                    })
-                  }
-                />
-              ) : null
-            }
-          />
           <SettingsRow
             {...searchableSetting("environment-identification")}
             description={

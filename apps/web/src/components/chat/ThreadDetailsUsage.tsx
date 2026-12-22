@@ -223,15 +223,16 @@ function InstanceRows({
 }) {
   const { t: gt } = useTranslation();
   const notice = limitsNotice(limits);
-  if (notice) {
+  const noticeText = notice === null ? null : gt(notice);
+  if (noticeText !== null) {
     return (
       <UsageRow
         label={gt("Limits")}
         fill={null}
         tone={null}
         value={gt("Unavailable")}
-        description={[notice]}
-        tooltip={<span className="text-foreground">{notice}</span>}
+        description={[noticeText]}
+        tooltip={<span className="text-foreground">{noticeText}</span>}
       />
     );
   }
@@ -240,7 +241,7 @@ function InstanceRows({
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
 export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
-  const { t: translateUi } = useTranslation();
+  const { language, t: translateUi } = useTranslation();
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -271,21 +272,29 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
               ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}`
               : usedTokens
           }
-          ariaValue={used !== null ? `${used}% used` : `${usedTokens} tokens used`}
+          ariaValue={
+            used !== null
+              ? translateUi("{count}% used", { count: used })
+              : translateUi("{tokens} tokens used", { tokens: usedTokens })
+          }
           tooltip={
             <>
               <span className="text-foreground">
-                {used !== null ? `Context: ${used}% used` : `Context: ${usedTokens} tokens used`}
+                {used !== null
+                  ? translateUi("Context: {count}% used", { count: used })
+                  : translateUi("Context: {tokens} tokens used", { tokens: usedTokens })}
               </span>
               {maxTokens !== null ? (
                 <span className="text-muted-foreground">
-                  {usage.usedTokens.toLocaleString("en-US")} of {maxTokens.toLocaleString("en-US")}{" "}
-                  tokens
+                  {translateUi("{used} of {max} tokens", {
+                    used: usage.usedTokens.toLocaleString("en-US"),
+                    max: maxTokens.toLocaleString("en-US"),
+                  })}
                 </span>
               ) : null}
               {threshold !== null && threshold > 0 ? (
                 <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(null, threshold)}
+                  {formatContextWindowCompactionMessage(null, threshold, language)}
                 </span>
               ) : null}
             </>

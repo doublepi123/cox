@@ -3,7 +3,7 @@ import {
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { useTranslation } from "../i18n";
+import { translateCurrent, useTranslation } from "../i18n";
 import { Button } from "./ui/button";
 import {
   scopeProjectRef,
@@ -227,11 +227,13 @@ function resolveThreadPullRequestBadgePresentation({
   number,
   url,
   status,
+  t,
 }: {
   readonly badge: ThreadPullRequestBadge | null;
   readonly number?: number | undefined;
   readonly url?: string | undefined;
   readonly status: PrStatusIndicator | null;
+  readonly t: (key: string, values?: Readonly<Record<string, string | number>>) => string;
 }): ThreadPullRequestBadgePresentation | null {
   const terminology = changeRequestTerminologyForUrl(url);
   if (badge?.kind === "stack") {
@@ -239,20 +241,33 @@ function resolveThreadPullRequestBadgePresentation({
     return {
       Icon: PullRequestGlyph.stack,
       toneClassName: aggregate.toneClassName,
-      label: `Stack of ${badge.layers} ${terminology.plural}, ${aggregate.label.toLowerCase()}`,
+      label: t("Stack of {layers} {items}, {state}", {
+        layers: badge.layers,
+        items: terminology.plural,
+        state: t(aggregate.label.toLowerCase()),
+      }),
       text: badge.layers,
       more: badge.layers - 1,
     };
   }
   if (number === undefined || url === undefined) return null;
 
-  const tooltip = status?.tooltip ?? `${terminology.shortLabel} #${number}, status pending`;
+  const tooltip =
+    status?.tooltip ??
+    t("{label} #{number}, status pending", {
+      label: terminology.shortLabel,
+      number,
+    });
   if (badge?.kind === "pull-request" && badge.others > 0) {
     const aggregate = PULL_REQUEST_STATE_PRESENTATION[badge.state];
     return {
       Icon: aggregate.Icon,
       toneClassName: aggregate.toneClassName,
-      label: `${tooltip}, and ${badge.others} more linked; overall ${aggregate.label.toLowerCase()}`,
+      label: t("{tooltip}, and {count} more linked; overall {state}", {
+        tooltip,
+        count: badge.others,
+        state: t(aggregate.label.toLowerCase()),
+      }),
       text: `+${badge.others + 1}`,
       more: badge.others,
     };
@@ -291,7 +306,8 @@ export function ThreadPullRequestBadgeControl({
   onOpenPullRequest: (event: MouseEvent<HTMLElement>, url?: string) => void;
   side?: "top" | "right";
 }) {
-  const presentation = resolveThreadPullRequestBadgePresentation({ badge, number, url, status });
+  const { t } = useTranslation();
+  const presentation = resolveThreadPullRequestBadgePresentation({ badge, number, url, status, t });
   if (presentation === null) return null;
   return (
     <PullRequestBadge
@@ -456,7 +472,10 @@ export function ThreadPullRequestsMiniList({
                 <PullRequestGlyph.stack aria-hidden className="size-3 shrink-0" />
                 <span className="shrink-0 text-foreground">{t("Stack")}</span>
                 <span className="min-w-0 truncate">
-                  {lines.length} {changeRequestTerminologyForUrl(lines[0]!.link.url).plural}
+                  {t("{count} {items}", {
+                    count: lines.length,
+                    items: changeRequestTerminologyForUrl(lines[0]!.link.url).plural,
+                  })}
                 </span>
               </div>
               <ul
@@ -589,12 +608,24 @@ export function prStatusIndicator(
   const { shortLabel } = sourceControlClients.get(provider?.kind).changeRequest;
   const state = resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft === true });
 
-  const tooltipLead = `${shortLabel} #${pr.number} - ${state.label}`;
+  const tooltipLead = translateCurrent("{label} #{number} - {state}", {
+    label: shortLabel,
+    number: pr.number,
+    state: translateCurrent(state.label),
+  });
   return {
-    label: `${shortLabel} ${state.label.toLowerCase()}`,
+    label: translateCurrent("{label} {state}", {
+      label: shortLabel,
+      state: translateCurrent(state.label.toLowerCase()),
+    }),
     colorClass: state.toneClassName,
     Icon: state.Icon,
-    tooltip: `${tooltipLead}: ${pr.title}`,
+    tooltip: translateCurrent("{label} #{number} - {state}: {title}", {
+      label: shortLabel,
+      number: pr.number,
+      state: translateCurrent(state.label),
+      title: pr.title,
+    }),
     tooltipLead,
     tooltipTitle: pr.title,
     url: pr.url,
@@ -703,13 +734,16 @@ export function ThreadTerminalStatusButton({
   terminalIds: readonly string[];
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
 }) {
+  const { t } = useTranslation();
   const terminalId = terminalIds[0];
   if (terminalId === undefined) return null;
   const status = terminalStatusFromRunningIds(terminalIds);
   const label =
     terminalIds.length === 1
-      ? "1 terminal process running. Open terminal"
-      : `${terminalIds.length} terminal processes running. Open terminal`;
+      ? t("1 terminal process running. Open terminal")
+      : t("{count} terminal processes running. Open terminal", {
+          count: terminalIds.length,
+        });
   return (
     <SharedTooltipTrigger
       render={
@@ -751,18 +785,20 @@ function ThreadStatusLabel({
   status: ThreadStatusPill;
   compact?: boolean;
 }) {
+  const { t } = useTranslation();
+  const label = t(status.label);
   if (compact) {
     return (
       <SharedTooltipTrigger
         render={
           <span
             role="img"
-            aria-label={status.label}
+            aria-label={label}
             className={`inline-flex size-3.5 shrink-0 items-center justify-center ${status.colorClass}`}
           />
         }
         side="top"
-        label={status.label}
+        label={label}
       >
         <span
           className={`size-[9px] rounded-full ${status.dotClass} ${
@@ -778,24 +814,25 @@ function ThreadStatusLabel({
       render={
         <span
           role="img"
-          aria-label={status.label}
+          aria-label={label}
           className={`inline-flex items-center gap-1 text-3xs ${status.colorClass}`}
         />
       }
       side="top"
-      label={status.label}
+      label={label}
     >
       <span
         className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
           status.pulse ? "motion-safe:animate-status-pulse" : ""
         }`}
       />
-      <span className="hidden md:inline">{status.label}</span>
+      <span className="hidden md:inline">{label}</span>
     </SharedTooltipTrigger>
   );
 }
 
 export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummary }) {
+  const { t } = useTranslation();
   const { leaseLiveStatus, rowRef } = useSidebarRowSubscriptionLease(false);
   // A new ref callback would detach and reattach the row, and each reattach sets lease state.
   const statusRef = useStableCallback((node: HTMLSpanElement | null) =>
@@ -888,7 +925,10 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
       {pendingLink ? (
         <PullRequestGlyph.pullRequest
           className="size-3 text-muted-foreground"
-          aria-label={`${changeRequestTerminologyForUrl(pendingLink.url).shortLabel} #${pendingLink.number}, status pending`}
+          aria-label={t("{label} #{number}, status pending", {
+            label: changeRequestTerminologyForUrl(pendingLink.url).shortLabel,
+            number: pendingLink.number,
+          })}
         />
       ) : null}
       {threadStatus ? <ThreadStatusLabel status={threadStatus} /> : null}
@@ -897,6 +937,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
 }
 
 export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSummary }) {
+  const { t } = useTranslation();
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
@@ -905,9 +946,10 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
   const remoteEnvLabel = environment?.label ?? null;
-  const threadEnvironmentLabel = isRemoteThread ? (remoteEnvLabel ?? "Remote") : null;
+  const threadEnvironmentLabel = isRemoteThread ? (remoteEnvLabel ?? t("Remote")) : null;
   const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds);
+  const terminalStatusLabel = terminalStatus === null ? null : t(terminalStatus.label);
 
   if (!terminalStatus && !isRemoteThread) {
     return null;
@@ -920,12 +962,12 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           render={
             <span
               role="img"
-              aria-label={terminalStatus.label}
+              aria-label={terminalStatusLabel ?? undefined}
               className={`inline-flex items-center justify-center ${terminalStatus.colorClass}`}
             />
           }
           side="top"
-          label={terminalStatus.label}
+          label={terminalStatusLabel ?? undefined}
         >
           <TerminalIcon
             className={`size-3 ${terminalStatus.pulse ? "motion-safe:animate-status-pulse" : ""}`}
@@ -937,7 +979,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
         <SharedTooltipTrigger
           render={
             <span
-              aria-label={threadEnvironmentLabel ?? "Remote"}
+              aria-label={threadEnvironmentLabel ?? t("Remote")}
               className="inline-flex items-center justify-center"
             />
           }
@@ -993,6 +1035,7 @@ export function ThreadSearchPullRequestNumber({
     thread.branchPullRequest,
     thread.projectId,
   );
+  const { t } = useTranslation();
   const badge = useSharedThreadPullRequestBadge(
     thread.environmentId,
     thread.projectId,
@@ -1030,11 +1073,12 @@ export function ThreadSearchPullRequestNumber({
       ? url
       : match?.references.find((reference) => /^https?:\/\//.test(reference)),
     status: matchesCurrent ? prStatusIndicator(pr, linked?.sourceControlProvider) : null,
+    t,
   });
   if (presentation === null) return null;
   const label =
     number !== undefined && inGroup && badge?.kind === "stack"
-      ? `#${number}, ${presentation.label}`
+      ? t("#{number}, {state}", { number, state: presentation.label })
       : presentation.label;
   const state =
     badge && presentation.more > 0

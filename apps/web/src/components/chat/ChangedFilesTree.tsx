@@ -117,9 +117,9 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
                   type="button"
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={
-                    allDirectoriesExpanded ? "Collapse all folders" : "Expand all folders"
-                  }
+                  aria-label={t(
+                    allDirectoriesExpanded ? "Collapse all folders" : "Expand all folders",
+                  )}
                   data-scroll-anchor-ignore
                   onClick={() => {
                     onToggleAllDirectories();
@@ -128,7 +128,9 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
                 />
               }
               side="top"
-              label={<>{allDirectoriesExpanded ? "Collapse all folders" : "Expand all folders"}</>}
+              label={
+                <>{t(allDirectoriesExpanded ? "Collapse all folders" : "Expand all folders")}</>
+              }
             >
               <MorphIcon
                 className="size-3"
@@ -147,7 +149,7 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
               />
             }
             side="top"
-            label={"Open the full diff"}
+            label={t("Open the full diff")}
           >
             <FileDiffIcon className="size-3" />
             <span className="hidden @[24rem]/changed-files:inline">{t("Open diff")}</span>
@@ -187,8 +189,12 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
             variant="ghost-muted"
             onClick={() => onOpenTurnDiff(runId, firstFilePath)}
           >
-            {hiddenFileCount.toLocaleString()} more file{hiddenFileCount === 1 ? "" : "s"} in the
-            full diff
+            {t(
+              hiddenFileCount === 1
+                ? "{count} more file in the full diff"
+                : "{count} more files in the full diff",
+              { count: hiddenFileCount.toLocaleString() },
+            )}
           </Button>
         </div>
       )}

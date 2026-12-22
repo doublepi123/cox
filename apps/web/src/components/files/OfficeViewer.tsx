@@ -39,6 +39,11 @@ const NotebookPreview = lazy(() => import("./NotebookPreview"));
 
 type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
 
+type ViewerError = {
+  readonly message: string;
+  readonly localize: boolean;
+};
+
 const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
 
 export default function OfficeViewer(
@@ -59,7 +64,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   const { t } = useTranslation();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ViewerError | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
   const pendingPages = useRef(new Set<string>());
@@ -95,15 +100,15 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       type: "module",
     });
     workerRef.current = worker;
-    const fail = (message: string) => {
-      if (!controller.signal.aborted) setError(message);
+    const fail = (message: string, localize = false) => {
+      if (!controller.signal.aborted) setError({ message, localize });
       controller.abort();
       worker.terminate();
       if (timerRef.current) clearTimeout(timerRef.current);
     };
     const startTimeout = () =>
       setTimeout(
-        () => fail("This document took too long to preview. Open it in another app."),
+        () => fail("This document took too long to preview. Open it in another app.", true),
         30_000,
       );
     if (!props.allowLargeFile) timerRef.current = startTimeout();
@@ -112,7 +117,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       worker.postMessage({ type: "unlock", password }, []);
     };
     worker.addEventListener("error", () =>
-      fail("Could not load the Office viewer. Close the file and try again."),
+      fail("Could not load the Office viewer. Close the file and try again.", true),
     );
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
@@ -192,7 +197,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   if (error && downloadTooLarge)
     return (
       <FileSurfaceFailure
-        message={error}
+        message={error.localize ? t(error.message) : error.message}
         downloadSize={{ src: props.src, sizeBytes: downloadTooLarge?.sizeBytes }}
         onLoadAnyway={props.allowLargeFile ? undefined : props.onLoadAnyway}
       />
@@ -205,7 +210,8 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       >
         <p className="text-sm font-medium">{t("No preview for this file")}</p>
         <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-          {error} {t("Save it or open it in another app.")}
+          {error.localize ? t(error.message) : error.message}{" "}
+          {t("Save it or open it in another app.")}
         </p>
       </div>
     );
@@ -242,13 +248,57 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   const documentPage = previewDocument?.pages[page];
   const navigation = workbook ? "sheet" : (previewDocument?.navigation ?? "slide");
   const documentCount = previewDocument?.pages.length ?? 0;
-  const documentDetails = `${documentCount} ${navigation}${documentCount === 1 ? "" : "s"}`;
+  const documentDetails =
+    navigation === "sheet"
+      ? documentCount === 1
+        ? t("1 sheet")
+        : t("{count} sheets", { count: documentCount })
+      : navigation === "page"
+        ? documentCount === 1
+          ? t("1 page")
+          : t("{count} pages", { count: documentCount })
+        : documentCount === 1
+          ? t("1 slide")
+          : t("{count} slides", { count: documentCount });
+  const previousNavigationLabel =
+    navigation === "sheet"
+      ? t("Previous sheet")
+      : navigation === "page"
+        ? t("Previous page")
+        : t("Previous slide");
+  const nextNavigationLabel =
+    navigation === "sheet"
+      ? t("Next sheet")
+      : navigation === "page"
+        ? t("Next page")
+        : t("Next slide");
+  const documentSize =
+    fileSize === undefined ? null : fileSize === 0 ? t("0 bytes") : formatAttachmentSize(fileSize);
+  const documentDetailsWithSize =
+    documentSize === null ? documentDetails : `${documentDetails} · ${documentSize}`;
+  const sheetDetails =
+    props.kind === "ods" && sheet
+      ? fileSize === undefined
+        ? t("Sheet {page} of {count} · {rows} rows · {columns} columns", {
+            page: page + 1,
+            count,
+            rows: formatCount(sheet.rowCount),
+            columns: formatCount(sheet.columns),
+          })
+        : t("Sheet {page} of {count} · {rows} rows · {columns} columns · {size}", {
+            page: page + 1,
+            count,
+            rows: formatCount(sheet.rowCount),
+            columns: formatCount(sheet.columns),
+            size: fileSize === 0 ? t("0 bytes") : formatAttachmentSize(fileSize),
+          })
+      : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {count > 0 ? (
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
           <FileSurfaceAction
-            label={`Previous ${navigation}`}
+            label={previousNavigationLabel}
             disabled={page === 0}
             onPress={() => selectPage(page - 1)}
           >
@@ -262,7 +312,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
                   if (value !== null) selectPage(value);
                 }}
               >
-                <SelectTrigger aria-label="Sheet" size="xs">
+                <SelectTrigger aria-label={t("Sheet")} size="xs">
                   <SelectValue>{sheet?.name}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
@@ -276,11 +326,13 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
             </div>
           ) : (
             <span className="flex-1 text-center tabular-nums" aria-live="polite">
-              {navigation === "slide" ? "Slide" : "Page"} {page + 1} of {count}
+              {navigation === "slide"
+                ? t("Slide {page} of {count}", { page: page + 1, count })
+                : t("Page {page} of {count}", { page: page + 1, count })}
             </span>
           )}
           <FileSurfaceAction
-            label={`Next ${navigation}`}
+            label={nextNavigationLabel}
             disabled={page + 1 === count}
             onPress={() => selectPage(page + 1)}
           >
@@ -293,41 +345,42 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
           className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
           role="status"
         >
-          Sheet {page + 1} of {count} · {formatCount(sheet.rowCount)} rows ·{" "}
-          {formatCount(sheet.columns)} columns
-          {fileSize !== undefined
-            ? ` · ${fileSize === 0 ? "0 bytes" : formatAttachmentSize(fileSize)}`
-            : ""}
+          {sheetDetails}
         </div>
       ) : null}
       {documentPage ? (
         <>
           <FileSurfaceNotice>
-            Text and images. Layout and embedded objects may differ from the original.
+            {t("Text and images. Layout and embedded objects may differ from the original.")}
           </FileSurfaceNotice>
           <Suspense fallback={<FileSurfaceLoading />}>
             <DocumentPages
               html={documentPage.html}
               name={`${props.name}: ${documentPage.title}`}
-              details={`${documentDetails}${fileSize !== undefined ? ` · ${fileSize === 0 ? "0 bytes" : formatAttachmentSize(fileSize)}` : ""}`}
+              details={documentDetailsWithSize}
             />
           </Suspense>
         </>
       ) : sheet ? (
         <>
           <FileSurfaceNotice>
-            Cell values only. Charts, images, and formatting are not shown.
             {sheet.truncated
               ? props.kind === "ods"
-                ? " Limited to 500 rows and 50 columns."
-                : " Preview limited to 250,000 rows, 1,024 columns, and bounded cell text."
-              : ""}
+                ? t(
+                    "Cell values only. Charts, images, and formatting are not shown. Limited to 500 rows and 50 columns.",
+                  )
+                : t(
+                    "Cell values only. Charts, images, and formatting are not shown. Preview limited to 250,000 rows, 1,024 columns, and bounded cell text.",
+                  )
+              : t("Cell values only. Charts, images, and formatting are not shown.")}
           </FileSurfaceNotice>
           {sheet.rowCount === 0 ? (
             <p className="p-6 text-xs text-muted-foreground">
-              {sheet.truncated
-                ? "This sheet has values beyond the previewed columns."
-                : "This sheet is empty."}
+              {t(
+                sheet.truncated
+                  ? "This sheet has values beyond the previewed columns."
+                  : "This sheet is empty.",
+              )}
             </p>
           ) : (
             <PreviewPositionKey

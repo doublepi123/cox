@@ -1,6 +1,6 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipTrigger, TooltipPopup, TooltipProvider } from "../ui/tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -90,12 +90,14 @@ function ThreadServersList(props: ThreadServersPanelProps) {
       const url = resolveDiscoveredServerUrl(props.environmentId, server.url);
       await readLocalApi()
         ?.shell.openExternal(url)
-        .catch((error: unknown) => reportFailure("Unable to open in browser", error));
+        .catch((error: unknown) =>
+          reportFailure(translateCurrent("Unable to open in browser"), error),
+        );
       return;
     }
     const result = await openDiscoveredPort({ threadRef, port: server, openPreview });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure("Unable to open preview", squashAtomCommandFailure(result));
+      reportFailure(translateCurrent("Unable to open preview"), squashAtomCommandFailure(result));
     }
   };
 
@@ -108,7 +110,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     });
     setStoppingKey(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure("Could not stop server", squashAtomCommandFailure(result));
+      reportFailure(translateCurrent("Could not stop server"), squashAtomCommandFailure(result));
     }
   };
 
@@ -146,14 +148,19 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                       localhost:{server.port}
                     </span>
                     <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
-                      {[server.terminal === null ? "Agent" : "Terminal", server.processName]
+                      {[
+                        server.terminal === null ? translateUi("Agent") : translateUi("Terminal"),
+                        server.processName,
+                      ]
                         .filter(Boolean)
                         .join(" · ")}
                     </span>
                   </span>
                 </TooltipTrigger>
                 <TooltipPopup side="left">
-                  {translateUi("Open in the browser panel.")} {externalClickLabel} for your browser.
+                  {translateUi("Open in the browser panel. {click} for your browser.", {
+                    click: externalClickLabel,
+                  })}
                 </TooltipPopup>
               </Tooltip>
               {stoppable ? (
@@ -165,7 +172,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                         variant="ghost"
                         part="icon"
                         tone="destructive"
-                        aria-label={`Stop localhost:${server.port}`}
+                        aria-label={translateUi("Stop localhost:{port}", { port: server.port })}
                         disabled={stoppingKey !== null}
                         onClick={() => void stop(server)}
                       />

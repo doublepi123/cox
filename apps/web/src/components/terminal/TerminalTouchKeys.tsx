@@ -90,7 +90,9 @@ export function TerminalTouchKeys({
           onClick={(event) => modifiers.tap(modifier, event.timeStamp)}
         >
           {modifier === "ctrl" ? "Ctrl" : "Alt"}
-          {state[modifier] === "locked" ? <span className="ml-1 text-[10px]">lock</span> : null}
+          {state[modifier] === "locked" ? (
+            <span className="ml-1 text-[10px]">{t("lock")}</span>
+          ) : null}
         </button>
       ))}
       {TERMINAL_TOUCH_KEYS.map(({ id, label, text, icon: Icon, press }) => (
@@ -112,11 +114,11 @@ export function TerminalTouchKeys({
         onPointerDown={(event) => event.preventDefault()}
         onClick={onPaste}
       >
-        Paste
+        {t("Paste")}
       </button>
       <button
         type="button"
-        aria-label="Decrease terminal font size"
+        aria-label={t("Decrease terminal font size")}
         className={buttonClass}
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => setFontSize(fontSize - 1)}
@@ -125,7 +127,7 @@ export function TerminalTouchKeys({
       </button>
       <button
         type="button"
-        aria-label="Increase terminal font size"
+        aria-label={t("Increase terminal font size")}
         className={buttonClass}
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => setFontSize(fontSize + 1)}

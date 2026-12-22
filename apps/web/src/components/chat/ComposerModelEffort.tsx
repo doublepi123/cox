@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
@@ -115,11 +115,12 @@ export function describeComposerEffort(
       : null;
   // Without a reasoning select the whole label is the word; it already names speed and the rest.
   // Workflow levels such as Ultracode always show their name; the setting names every level.
-  const word = glyph
+  const wordLabel = glyph
     ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
     : display.label;
+  const word = wordLabel === null ? null : translateCurrent(wordLabel);
   return {
-    detail: display.label,
+    detail: translateCurrent(display.label),
     suffix: (
       <span
         data-composer-effort-suffix
@@ -143,7 +144,7 @@ export function describeComposerEffort(
             data-composer-secondary-trait
             className="max-w-24 truncate text-xs"
           >
-            {display.otherLabels.join(" · ")}
+            {display.otherLabels.map((label) => translateCurrent(label)).join(" · ")}
           </span>
         ) : null}
       </span>
@@ -301,8 +302,8 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
           const value = traits.currentLabel(descriptor);
           return value ? (
             <div key={descriptor.id}>
-              <div className={COLUMN_LABEL}>{descriptor.label}</div>
-              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">{value}</div>
+              <div className={COLUMN_LABEL}>{t(descriptor.label)}</div>
+              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">{t(value)}</div>
             </div>
           ) : null;
         })}
@@ -321,14 +322,14 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
       control.kind === "boolean"
         ? ([true, false] as const).map((value) => ({
             key: String(value),
-            label: value ? "On" : t("Off"),
+            label: value ? t("On") : t("Off"),
             selected: (control.descriptor.currentValue === true) === value,
             isDefault: false,
             onPick: () => traits.changeBoolean(descriptor.id, value),
           }))
         : selectableProviderOptionChoices(control.descriptor).map((option) => ({
             key: option.id,
-            label: option.label,
+            label: t(option.label),
             selected: option.id === traits.selectValue(control.descriptor),
             isDefault: option.isDefault,
             onPick: () => traits.changeSelect(control.descriptor, option.id),
@@ -337,7 +338,7 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
     return (
       <div key={descriptor.id} className="flex flex-col gap-1.5">
         <div className="flex items-baseline gap-2 px-0.5 text-xs">
-          <span className="font-medium text-muted-foreground">{descriptor.label}</span>
+          <span className="font-medium text-muted-foreground">{t(descriptor.label)}</span>
           {selected?.isDefault ? (
             <span className="ms-auto text-muted-foreground/70">{t("Default")}</span>
           ) : null}
@@ -345,7 +346,7 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
         {locked ? (
           <div className="px-0.5 text-muted-foreground/80 text-xs">{ULTRATHINK_IN_BODY_NOTE}</div>
         ) : null}
-        <div role="radiogroup" aria-label={descriptor.label} className={SHEET_TRACK}>
+        <div role="radiogroup" aria-label={t(descriptor.label)} className={SHEET_TRACK}>
           {choices.map((choice) => (
             <SegmentRow
               key={choice.key}
@@ -388,14 +389,14 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
         <div
           key={descriptor.id}
           role="radiogroup"
-          aria-label={descriptor.label}
+          aria-label={t(descriptor.label)}
           className="flex flex-col gap-0.5 max-sm:gap-0"
         >
-          {isEffort ? null : <div className={COLUMN_LABEL}>{descriptor.label}</div>}
+          {isEffort ? null : <div className={COLUMN_LABEL}>{t(descriptor.label)}</div>}
           {([true, false] as const).map((value) => (
             <ColumnRow
               key={String(value)}
-              label={value ? "On" : t("Off")}
+              label={value ? t("On") : t("Off")}
               selected={(control.descriptor.currentValue === true) === value}
               level={isEffort}
               onPick={() => traits.changeBoolean(descriptor.id, value)}
@@ -412,10 +413,10 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
       <div
         key={descriptor.id}
         role="radiogroup"
-        aria-label={selectDescriptor.label}
+        aria-label={t(selectDescriptor.label)}
         className="flex flex-col gap-0.5 max-sm:gap-0"
       >
-        {isEffort ? null : <div className={COLUMN_LABEL}>{selectDescriptor.label}</div>}
+        {isEffort ? null : <div className={COLUMN_LABEL}>{t(selectDescriptor.label)}</div>}
         {locked ? (
           <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
             {ULTRATHINK_IN_BODY_NOTE}
@@ -424,7 +425,7 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
         {selectableProviderOptionChoices(selectDescriptor).map((option) => (
           <ColumnRow
             key={option.id}
-            label={option.label}
+            label={t(option.label)}
             selected={option.id === value}
             description={option.description}
             isDefault={option.isDefault}
@@ -456,12 +457,14 @@ function OptionMenuRow({
   readonly traits: TraitsSelection;
   readonly tabStop: boolean;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const choices = selectableProviderOptionChoices(descriptor);
   const value = traits.selectValue(descriptor);
   const current = choices.find((choice) => choice.id === value)?.label ?? "";
+  const currentLabel = current ? t(current) : "";
   const close = () => {
     setOpen(false);
     triggerRef.current?.focus();
@@ -487,7 +490,10 @@ function OptionMenuRow({
             type="button"
             data-effort-row
             tabIndex={tabStop ? 0 : -1}
-            aria-label={`${descriptor.label}: ${current}`}
+            aria-label={t("{label}: {value}", {
+              label: t(descriptor.label),
+              value: currentLabel,
+            })}
             className={cn(COLUMN_ROW, "h-auto py-1 data-popup-open:bg-foreground/[0.09]")}
             onKeyDown={(event) => {
               if (event.key !== "ArrowRight") return;
@@ -499,8 +505,8 @@ function OptionMenuRow({
         }
       >
         <span className="flex min-w-0 flex-1 flex-col text-left">
-          <span className="truncate text-muted-foreground text-xs">{descriptor.label}</span>
-          <span className="truncate">{current}</span>
+          <span className="truncate text-muted-foreground text-xs">{t(descriptor.label)}</span>
+          <span className="truncate">{currentLabel}</span>
         </span>
         <ChevronRightIcon
           aria-hidden="true"
@@ -533,7 +539,7 @@ function OptionMenuRow({
         }}
       >
         <MenuRadioGroup
-          aria-label={descriptor.label}
+          aria-label={t(descriptor.label)}
           value={value}
           onValueChange={(next: string) => {
             if (next !== value) traits.changeSelect(descriptor, next);
@@ -542,9 +548,9 @@ function OptionMenuRow({
           {choices.map((choice) => (
             <MenuRadioItem key={choice.id} value={choice.id} closeOnClick>
               <span className="flex items-center gap-3">
-                <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+                <span className="min-w-0 flex-1 truncate">{t(choice.label)}</span>
                 {choice.isDefault ? (
-                  <span className="text-muted-foreground text-xs">Default</span>
+                  <span className="text-muted-foreground text-xs">{t("Default")}</span>
                 ) : null}
                 <MenuRadioItemIndicator />
               </span>
@@ -575,6 +581,7 @@ function NoEffortRow() {
 
 /** The model picker's effort column: the selected model's levels and its other options. */
 export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | null }) {
+  const { t } = useTranslation();
   const picker = use(DockedPickerContext);
   if (picker.layout === "sheet") {
     return (
@@ -598,7 +605,9 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
       {/* Matches the search row's box, so one rule runs across the top of the popup. */}
       <div className="shrink-0 px-3 pt-2.5 max-sm:pt-1.5">
         <div className="flex h-8.25 -translate-y-px items-center gap-2 border-b border-border/70 pb-1.5 text-sm max-sm:h-7 max-sm:pb-1">
-          <span className="text-muted-foreground">{effort?.descriptor.label ?? "Effort"}</span>
+          <span className="text-muted-foreground">
+            {effort ? t(effort.descriptor.label) : t("Effort")}
+          </span>
           {visibility?.modelIsUnavailable ? null : (
             <span
               className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
@@ -665,7 +674,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
   return (
     <div
       role="radiogroup"
-      aria-label={speedSelect?.label ?? fastToggle?.label}
+      aria-label={speedSelect ? t(speedSelect.label) : fastToggle ? t(fastToggle.label) : undefined}
       className={sheet ? cn(SHEET_TRACK, "p-0.5") : "flex rounded-lg bg-input/40 p-0.5"}
     >
       {speedSelect
@@ -674,7 +683,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
               key={option.id}
               checked={option.id === traits.selectValue(speedSelect)}
               speed={serviceTierSpeed(option)}
-              label={option.label}
+              label={t(option.label)}
               description={option.description}
               onPick={() => traits.changeSelect(speedSelect, option.id)}
             />
@@ -685,7 +694,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
                 key={String(value)}
                 checked={(fastToggle.currentValue === true) === value}
                 speed={value ? "fast" : null}
-                label={value ? "Fast" : t("Standard")}
+                label={value ? t("Fast") : t("Standard")}
                 onPick={() => traits.changeBoolean(fastToggle.id, value)}
               />
             ))
@@ -696,6 +705,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
 
 /** Permissions change rarely, so the footer names the mode and nests the choice in a menu. */
 function UltracodeControl(props: { traits: TraitsSelectionInput }) {
+  const { t } = useTranslation();
   const traits = useTraitsSelection(props.traits);
   const sheet = use(DockedPickerContext).layout === "sheet";
   const { ultracodeToggle } = splitSpeed(traits.selectDescriptors, traits.booleanDescriptors);
@@ -710,7 +720,7 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
       onClick={() => traits.changeBoolean(ultracodeToggle.id, !on)}
     >
       <WorkflowIcon aria-hidden="true" className="size-3" />
-      {ultracodeToggle.label}
+      {t(ultracodeToggle.label)}
     </button>
   );
 }
@@ -720,12 +730,14 @@ function PermissionsMenu(props: {
   options: ReadonlyArray<RuntimeModeOption>;
   onChange: (mode: RuntimeMode) => void;
 }) {
+  const { t } = useTranslation();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const sheet = use(DockedPickerContext).layout === "sheet";
   const current = props.options.find((option) => option.mode === props.runtimeMode);
   if (!current) return null;
   const CurrentIcon = current.icon;
+  const currentLabel = t(current.label);
   return (
     <Menu
       open={menuOpen}
@@ -740,7 +752,7 @@ function PermissionsMenu(props: {
             ref={triggerRef}
             type="button"
             data-composer-permissions-trigger
-            aria-label={`Permissions: ${current.label}`}
+            aria-label={t("Permissions: {mode}", { mode: currentLabel })}
             className={cn(
               "ms-auto flex cursor-pointer items-center gap-1.5 text-muted-foreground outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground",
               sheet ? "h-10 rounded-xl px-3 text-[0.8125rem]" : "h-7 rounded-md px-2 text-xs",
@@ -749,7 +761,7 @@ function PermissionsMenu(props: {
         }
       >
         <CurrentIcon aria-hidden="true" className="size-3.5" />
-        {current.label}
+        {currentLabel}
         <ChevronUpIcon aria-hidden="true" className="size-3" />
       </MenuTrigger>
       <MenuPopup

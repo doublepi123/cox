@@ -28,8 +28,7 @@ export function HtmlRenderDialog(props: {
         initialFocus={previewRef}
       >
         <DialogTitle visuallyHidden>
-          {t("Expanded")}
-          {props.title} preview
+          {t("Expanded {title} preview", { title: props.title })}
         </DialogTitle>
         <div className="relative w-[92vw]">
           <span className="inline-flex min-w-0 absolute right-0 -top-10 z-20">

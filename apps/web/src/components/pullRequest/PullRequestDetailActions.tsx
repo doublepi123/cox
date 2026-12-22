@@ -113,6 +113,7 @@ export function PullRequestCheckoutMenu({
   /** The host's word for a change request, as in "pull request". */
   term: string;
 }) {
+  const { t } = useTranslation();
   return (
     <Menu>
       <SharedTooltipTrigger
@@ -123,35 +124,35 @@ export function PullRequestCheckoutMenu({
               <Button
                 size="xs"
                 variant="outline"
-                aria-label={handoff?.startsWith("checkout") ? "Checking out..." : "Check out"}
+                aria-label={handoff?.startsWith("checkout") ? t("Checking out...") : t("Check out")}
               >
                 <GitBranchIcon aria-hidden className="size-3.5" />
                 <span className="@max-[35rem]/pr-header:hidden">
-                  {handoff?.startsWith("checkout") ? "Checking out..." : "Check out"}
+                  {handoff?.startsWith("checkout") ? t("Checking out...") : t("Check out")}
                 </span>
                 <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
               </Button>
             }
           />
         }
-        label={<>Check out this {term}</>}
+        label={t("Check out this {term}", { term })}
       />
       <MenuPopup align="end" side="bottom">
         <MenuItem disabled={!canPrepareWorktree} onClick={() => onCheckout("worktree")}>
           <GitBranchIcon className="mt-1 size-3.5 shrink-0 self-start" />
           <span className="flex min-w-0 flex-col">
-            <span>In a separate worktree</span>
+            <span>{t("In a separate worktree")}</span>
             <span className="text-xs text-muted-foreground">
-              Its own folder and thread. Nothing you have open moves.
+              {t("Its own folder and thread. Nothing you have open moves.")}
             </span>
           </span>
         </MenuItem>
         <MenuItem disabled={!canCheckoutHere} onClick={() => onCheckout("local")}>
           <FolderGit2Icon className="mt-1 size-3.5 shrink-0 self-start" />
           <span className="flex min-w-0 flex-col">
-            <span>In this repository</span>
+            <span>{t("In this repository")}</span>
             <span className="text-xs text-muted-foreground">
-              Switches the branch you are working in.
+              {t("Switches the branch you are working in.")}
             </span>
           </span>
         </MenuItem>
@@ -177,6 +178,7 @@ export function PullRequestResolveConflictsButton({
   unavailable: boolean;
   onResolve: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <SharedTooltipTrigger
       render={
@@ -186,17 +188,17 @@ export function PullRequestResolveConflictsButton({
             variant="destructive-outline"
             disabled={handoff !== null || unavailable}
             onClick={onResolve}
-            aria-label={handoff === "conflicts" ? "Preparing..." : "Resolve conflicts"}
+            aria-label={handoff === "conflicts" ? t("Preparing...") : t("Resolve conflicts")}
           >
             <PullRequestGlyph.conflicting aria-hidden className="size-3.5" />
             <span className="@max-[30rem]/pr-header:hidden">
-              {handoff === "conflicts" ? "Preparing..." : "Resolve conflicts"}
+              {handoff === "conflicts" ? t("Preparing...") : t("Resolve conflicts")}
             </span>
           </Button>
         </span>
       }
       side="top"
-      label={handoff === "conflicts" ? "Preparing..." : "Resolve conflicts"}
+      label={handoff === "conflicts" ? t("Preparing...") : t("Resolve conflicts")}
     />
   );
 }
@@ -244,12 +246,9 @@ export function PullRequestPrimaryAction({
             </Badge>
           }
           side="top"
-          label={
-            <>
-              {armedAutoMergeLabel}: the host will merge this on its own once its requirements are
-              met
-            </>
-          }
+          label={t("{label}: the host will merge this on its own once its requirements are met", {
+            label: armedAutoMergeLabel,
+          })}
         />
       ) : null}
       {primaryAction === "resolve" ? (
@@ -291,9 +290,9 @@ export function PullRequestPrimaryAction({
                   : {})}
                 aria-label={
                   pendingAction === "enable-auto-merge"
-                    ? "Enabling..."
+                    ? t("Enabling...")
                     : inlineConfirm.isArmed("enable-auto-merge")
-                      ? "Confirm auto-merge?"
+                      ? t("Confirm auto-merge?")
                       : pendingAutoMergeLabel
                 }
               >
@@ -309,9 +308,9 @@ export function PullRequestPrimaryAction({
                     </span>
                     <span className="col-start-1 row-start-1">
                       {pendingAction === "enable-auto-merge"
-                        ? "Enabling..."
+                        ? t("Enabling...")
                         : inlineConfirm.isArmed("enable-auto-merge")
-                          ? "Confirm auto-merge?"
+                          ? t("Confirm auto-merge?")
                           : autoMergeButtonLabel}
                     </span>
                   </span>
@@ -323,9 +322,9 @@ export function PullRequestPrimaryAction({
           label={
             mergeBlockedReason ??
             (pendingAction === "enable-auto-merge"
-              ? "Enabling..."
+              ? t("Enabling...")
               : inlineConfirm.isArmed("enable-auto-merge")
-                ? "Confirm auto-merge?"
+                ? t("Confirm auto-merge?")
                 : pendingAutoMergeLabel)
           }
         />
@@ -338,12 +337,9 @@ export function PullRequestPrimaryAction({
             </Badge>
           }
           side="top"
-          label={
-            <>
-              {armedAutoMergeLabel}: the host will merge this on its own once its requirements are
-              met
-            </>
-          }
+          label={t("{label}: the host will merge this on its own once its requirements are met", {
+            label: armedAutoMergeLabel,
+          })}
         />
       ) : primaryAction === "merge" ? (
         <SharedTooltipTrigger
@@ -360,9 +356,9 @@ export function PullRequestPrimaryAction({
                   : {})}
                 aria-label={
                   pendingAction === "merge"
-                    ? "Merging..."
+                    ? t("Merging...")
                     : inlineConfirm.isArmed("merge")
-                      ? "Confirm merge?"
+                      ? t("Confirm merge?")
                       : selectedMergeMethodLabel
                 }
               >
@@ -378,9 +374,9 @@ export function PullRequestPrimaryAction({
                     </span>
                     <span className="col-start-1 row-start-1">
                       {pendingAction === "merge"
-                        ? "Merging..."
+                        ? t("Merging...")
                         : inlineConfirm.isArmed("merge")
-                          ? "Confirm merge?"
+                          ? t("Confirm merge?")
                           : selectedMergeMethodLabel}
                     </span>
                   </span>
@@ -392,9 +388,9 @@ export function PullRequestPrimaryAction({
           label={
             mergeBlockedReason ??
             (pendingAction === "merge"
-              ? "Merging..."
+              ? t("Merging...")
               : inlineConfirm.isArmed("merge")
-                ? "Confirm merge?"
+                ? t("Confirm merge?")
                 : selectedMergeMethodLabel)
           }
         />
@@ -420,6 +416,7 @@ export function PullRequestApproveWorkflowsButton({
   pendingAction: PullRequestAction | null;
   perform: PerformPullRequestAction;
 }) {
+  const { t } = useTranslation();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
   return (
@@ -433,26 +430,26 @@ export function PullRequestApproveWorkflowsButton({
             {...inlineConfirm.props("approve-workflows", () => void perform("approve-workflows"))}
             aria-label={
               pendingAction === "approve-workflows"
-                ? "Approving..."
+                ? t("Approving...")
                 : inlineConfirm.isArmed("approve-workflows")
-                  ? "Confirm approve?"
-                  : "Approve workflows to run"
+                  ? t("Confirm approve?")
+                  : t("Approve workflows to run")
             }
           >
             <PlayIcon aria-hidden className="size-3.5" />
             <span className="inline-grid">
               <span aria-hidden className="invisible col-start-1 row-start-1">
-                Approve workflows to run
+                {t("Approve workflows to run")}
               </span>
               <span aria-hidden className="invisible col-start-1 row-start-1">
-                Confirm approve?
+                {t("Confirm approve?")}
               </span>
               <span className="col-start-1 row-start-1">
                 {pendingAction === "approve-workflows"
-                  ? "Approving..."
+                  ? t("Approving...")
                   : inlineConfirm.isArmed("approve-workflows")
-                    ? "Confirm approve?"
-                    : "Approve workflows to run"}
+                    ? t("Confirm approve?")
+                    : t("Approve workflows to run")}
               </span>
             </span>
           </Button>
@@ -461,10 +458,10 @@ export function PullRequestApproveWorkflowsButton({
       side="top"
       label={
         pendingAction === "approve-workflows"
-          ? "Approving..."
+          ? t("Approving...")
           : inlineConfirm.isArmed("approve-workflows")
-            ? "Confirm approve?"
-            : "Approve workflows to run"
+            ? t("Confirm approve?")
+            : t("Approve workflows to run")
       }
     />
   );

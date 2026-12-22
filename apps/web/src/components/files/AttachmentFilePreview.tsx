@@ -30,7 +30,7 @@ import { createPortal } from "react-dom";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { textDirection } from "~/textDirection";
-import { useFormattingLocale, useTranslation } from "~/i18n";
+import { translateCurrent, useFormattingLocale, useTranslation } from "~/i18n";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { MorphIcon } from "~/components/MorphIcon";
@@ -90,10 +90,20 @@ function renderedToggleLabel(
   mode: "markdown" | "mermaid" | "html" | "table",
   rendered: boolean,
 ): string {
-  if (mode === "mermaid") return rendered ? "Show Mermaid source" : "Show rendered diagram";
-  if (mode === "markdown") return rendered ? "Show markdown source" : "Show rendered markdown";
-  if (mode === "table") return rendered ? "Show source" : "Show table";
-  return rendered ? "Show HTML source" : "Show rendered page";
+  if (mode === "mermaid") {
+    return rendered
+      ? translateCurrent("Show Mermaid source")
+      : translateCurrent("Show rendered diagram");
+  }
+  if (mode === "markdown") {
+    return rendered
+      ? translateCurrent("Show markdown source")
+      : translateCurrent("Show rendered markdown");
+  }
+  if (mode === "table") {
+    return rendered ? translateCurrent("Show source") : translateCurrent("Show table");
+  }
+  return rendered ? translateCurrent("Show HTML source") : translateCurrent("Show rendered page");
 }
 
 // Removing a video leaves its download open. React can reattach the ref in the same commit.
@@ -230,7 +240,7 @@ export function AttachmentFilePreview(props: {
         setLocalUrl({ file, url: local.url });
       },
       () => {
-        if (!disposed) setError(t("The attachment is unavailable."));
+        if (!disposed) setError(translateCurrent("The attachment is unavailable."));
       },
     );
     return () => {
@@ -250,13 +260,19 @@ export function AttachmentFilePreview(props: {
     void refresh()
       .then((url) => {
         if (cancelled) return;
-        if (!url) throw new Error("Reconnect to the environment and try again.");
+        if (!url) {
+          throw new Error(translateCurrent("Reconnect to the environment and try again."));
+        }
         authorizedAt.current = Date.now();
         setRemoteUrl(url);
       })
       .catch((cause: unknown) => {
         if (!cancelled)
-          setError(cause instanceof Error ? cause.message : "The attachment is unavailable.");
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : translateCurrent("The attachment is unavailable."),
+          );
       });
     return () => {
       cancelled = true;
@@ -282,7 +298,9 @@ export function AttachmentFilePreview(props: {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
         const target = await refresh();
         if (controller.signal.aborted) return;
-        if (!target) throw new Error("Reconnect to the environment and try again.");
+        if (!target) {
+          throw new Error(translateCurrent("Reconnect to the environment and try again."));
+        }
         authorizedAt.current = Date.now();
         if (target !== url) {
           setRemoteUrl(target);
@@ -305,7 +323,7 @@ export function AttachmentFilePreview(props: {
         setContentError(
           isFilePreviewDecodeError(cause)
             ? cause
-            : thrownErrorMessage(cause, "Could not load this file."),
+            : thrownErrorMessage(cause, translateCurrent("Could not load this file.")),
         );
     });
     return () => controller.abort();
@@ -349,8 +367,9 @@ export function AttachmentFilePreview(props: {
         const cause = Cause.squash(result.cause);
         toastManager.add({
           type: "error",
-          title: "Could not save file",
-          description: cause instanceof Error ? cause.message : "Please try again.",
+          title: translateCurrent("Could not save file"),
+          description:
+            cause instanceof Error ? cause.message : translateCurrent("Please try again."),
         });
       }
       setSaving(false);
@@ -450,7 +469,11 @@ export function AttachmentFilePreview(props: {
       threadRef={props.threadRef}
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-    <AudioPreview src={url} name={props.name} onError={() => setError("Unable to load audio.")} />
+    <AudioPreview
+      src={url}
+      name={props.name}
+      onError={() => setError(translateCurrent("Unable to load audio."))}
+    />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
@@ -460,7 +483,7 @@ export function AttachmentFilePreview(props: {
         src={url}
         aria-label={props.name}
         className="max-h-full max-w-full"
-        onError={() => setError("Unable to load video.")}
+        onError={() => setError(translateCurrent("Unable to load video."))}
       />
     </div>
   ) : kind === "image" ? (
@@ -495,7 +518,9 @@ export function AttachmentFilePreview(props: {
 
   const breadcrumb = (
     <div className="flex min-w-0 flex-1 items-center text-xs">
-      <span className="shrink-0 px-0.5 text-muted-foreground">{props.origin ?? "Attachment"}</span>
+      <span className="shrink-0 px-0.5 text-muted-foreground">
+        {props.origin ?? t("Attachment")}
+      </span>
       <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
       <span
         aria-current="page"
@@ -552,8 +577,10 @@ export function AttachmentFilePreview(props: {
             if (!copy) {
               toastManager.add({
                 type: "error",
-                title: "Could not copy file",
-                description: "Wait for the file to finish loading before copying.",
+                title: translateCurrent("Could not copy file"),
+                description: translateCurrent(
+                  "Wait for the file to finish loading before copying.",
+                ),
               });
               return;
             }
@@ -562,8 +589,9 @@ export function AttachmentFilePreview(props: {
               .catch((cause: unknown) =>
                 toastManager.add({
                   type: "error",
-                  title: "Could not copy file",
-                  description: cause instanceof Error ? cause.message : "Try again.",
+                  title: translateCurrent("Could not copy file"),
+                  description:
+                    cause instanceof Error ? cause.message : translateCurrent("Try again."),
                 }),
               );
           }}
@@ -578,7 +606,7 @@ export function AttachmentFilePreview(props: {
       ) : null}
       {url ? (
         <FileSurfaceAction
-          label={saving ? "Preparing file…" : "Save file"}
+          label={saving ? t("Preparing file…") : t("Save file")}
           disabled={saving}
           onPress={save}
         >
@@ -603,7 +631,7 @@ export function AttachmentFilePreview(props: {
         </FileSurfaceAction>
       ) : null}
       {props.onRemove ? (
-        <FileSurfaceAction label="Remove from draft" onPress={props.onRemove}>
+        <FileSurfaceAction label={t("Remove from draft")} onPress={props.onRemove}>
           <Trash2Icon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
@@ -629,9 +657,12 @@ export function AttachmentFilePreview(props: {
       )}
       {visibleContent?.truncated ? (
         <FileSurfaceNotice>
-          Preview limited to the first 1 MB
-          {props.sizeBytes > 0 ? ` of a ${sizeFormat.format(props.sizeBytes)} byte file` : ""}. Save
-          the file to read it in full.
+          {props.sizeBytes > 0
+            ? t(
+                "Preview limited to the first 1 MB of a {size} byte file. Save the file to read it in full.",
+                { size: sizeFormat.format(props.sizeBytes) },
+              )
+            : t("Preview limited to the first 1 MB. Save the file to read it in full.")}
         </FileSurfaceNotice>
       ) : null}
       {body}

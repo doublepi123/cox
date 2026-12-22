@@ -240,7 +240,7 @@ export function EnvironmentModelServices({
                     className={cn(
                       "group flex min-h-11 w-full min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-left outline-hidden transition-[background-color,color,box-shadow] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring min-[641px]:w-auto min-[641px]:min-w-60",
                       active
-                        ? "bg-background text-foreground shadow-xs/10 ring-1 ring-border/70"
+                        ? "bg-background text-foreground shadow-xs/10"
                         : "text-muted-foreground hover:bg-background/65 hover:text-foreground",
                     )}
                   >
@@ -254,17 +254,24 @@ export function EnvironmentModelServices({
                     >
                       <Layers3Icon className="size-4" aria-hidden="true" />
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{service.name}</span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="min-w-0 text-sm leading-5 font-medium [overflow-wrap:anywhere]">
+                          {service.name}
+                        </span>
+                        {active ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[0.6875rem] leading-4 font-medium text-primary">
+                            <CheckIcon className="size-3.5" aria-hidden="true" />
+                            {t("Current")}
+                          </span>
+                        ) : null}
+                      </span>
                       <span className="block text-xs text-muted-foreground">
                         {t(service.models.length === 1 ? "{name} model" : "{name} models", {
                           name: service.models.length,
                         })}
                       </span>
                     </span>
-                    {active ? (
-                      <CheckIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                    ) : null}
                   </button>
                   {!readOnly ? (
                     <div className="flex shrink-0 items-center gap-0.5">
@@ -670,9 +677,27 @@ function ModelServiceEditor({
           void run(() => save(fetchOnSave));
         }}
       >
-        <div className="space-y-6 p-4 sm:space-y-5 sm:p-5 lg:p-6">
-          <div className="grid gap-5 sm:grid-cols-2 sm:gap-4">
-            <label className="grid gap-2 text-sm font-medium">
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 border-b border-border/60 bg-muted/10 px-4 py-3 sm:px-5 lg:col-span-2 lg:px-6">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-xs font-medium text-muted-foreground">{t("Model service")}</p>
+            <h3 className="min-w-0 text-base leading-6 font-semibold break-all">
+              {name.trim() || service?.name || t("Add model service")}
+            </h3>
+            {baseUrl.trim() || service?.baseUrl ? (
+              <p className="min-w-0 font-mono text-xs text-muted-foreground break-all">
+                {baseUrl.trim() || service?.baseUrl}
+              </p>
+            ) : null}
+          </div>
+          {service ? (
+            <span className="inline-flex shrink-0 items-center rounded-full bg-primary/10 px-2 py-0.5 text-[0.6875rem] leading-4 font-medium text-primary">
+              {t("Current")}
+            </span>
+          ) : null}
+        </div>
+        <div className="min-w-0 space-y-6 p-4 sm:space-y-5 sm:p-5 lg:p-6">
+          <div className="grid min-w-0 gap-5 sm:grid-cols-2 sm:gap-4">
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
               {t("Service name")}
               <Input
                 value={name}
@@ -681,7 +706,7 @@ function ModelServiceEditor({
                 required
               />
             </label>
-            <label className="grid gap-2 text-sm font-medium">
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
               {t("API URL")}
               <Input
                 value={baseUrl}
@@ -693,7 +718,7 @@ function ModelServiceEditor({
               />
             </label>
           </div>
-          <label className="grid gap-2 text-sm font-medium">
+          <label className="grid min-w-0 gap-2 text-sm font-medium">
             {t("API key")}
             <SecretInput
               value={apiKey}
@@ -713,9 +738,9 @@ function ModelServiceEditor({
             </label>
           ) : null}
         </div>
-        <div className="space-y-5 p-4 sm:p-5 lg:border-l lg:border-border/60 lg:bg-muted/10 lg:p-6">
+        <div className="min-w-0 space-y-5 p-4 sm:p-5 lg:border-l lg:border-border/60 lg:bg-muted/10 lg:p-6">
           {legacy ? (
-            <fieldset className="space-y-2">
+            <fieldset className="min-w-0 space-y-2">
               <legend className="text-sm font-medium">{t("API protocol")}</legend>
               <p className="text-sm">
                 {serviceProtocols.map((entry) => MODEL_SERVICE_PROTOCOL_LABELS[entry]).join(" / ")}
@@ -739,10 +764,10 @@ function ModelServiceEditor({
               ) : null}
             </fieldset>
           ) : (
-            <label className="grid gap-1.5 text-sm font-medium">
+            <label className="grid min-w-0 gap-1.5 text-sm font-medium">
               <span>{t("API protocol")}</span>
               <select
-                className="min-h-11 min-w-0 rounded-md border border-input bg-background px-2 font-normal"
+                className="min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 font-normal"
                 disabled={readOnly || busy}
                 value={protocol}
                 onChange={(event) => setProtocol(event.target.value as ModelServiceProtocol)}
@@ -755,7 +780,7 @@ function ModelServiceEditor({
               </select>
             </label>
           )}
-          <label className="grid gap-2 text-sm font-medium">
+          <label className="grid min-w-0 gap-2 text-sm font-medium">
             <span className="flex items-center justify-between gap-3">
               {t("Model-list path")}
               <span className="text-xs font-normal text-muted-foreground">{t("Automatic")}</span>
@@ -770,8 +795,8 @@ function ModelServiceEditor({
               {t("Optional path on the same service, such as /v1/models.")}
             </span>
           </label>
-          <details className="rounded-lg border border-border/60 bg-muted/15 px-3 py-2.5 open:pb-3">
-            <summary className="cursor-pointer text-sm font-medium">
+          <details className="rounded-lg bg-muted/25 px-3 py-2.5 open:pb-3">
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">
               {t("Additional request headers")}
             </summary>
             <label className="mt-2 grid gap-1.5 text-sm">
@@ -789,7 +814,7 @@ function ModelServiceEditor({
               </span>
             </label>
           </details>
-          <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2.5 text-sm">
+          <label className="flex min-h-11 min-w-0 w-fit cursor-pointer items-center gap-2.5 text-sm">
             <Checkbox
               checked={enabled}
               disabled={readOnly || busy}
@@ -802,11 +827,11 @@ function ModelServiceEditor({
             disabled={readOnly || busy}
             onChange={setRecovery}
           />
-          <label className="grid gap-2 text-sm font-medium">
+          <label className="grid min-w-0 gap-2 text-sm font-medium">
             {t("Encrypted reasoning replay")}
             <select
               aria-label={t("Encrypted reasoning replay")}
-              className="min-h-10 min-w-0 rounded-md border border-input bg-background px-2"
+              className="min-h-10 w-full min-w-0 rounded-md border border-input bg-background px-2"
               value={encryptedReasoningReplay ?? "preserve"}
               disabled={readOnly || busy}
               onChange={(event) =>
@@ -824,7 +849,7 @@ function ModelServiceEditor({
           </label>
         </div>
         {!readOnly ? (
-          <div className="grid gap-2 lg:col-span-2 lg:border-t lg:border-border/60 lg:p-5 lg:pt-5">
+          <div className="grid gap-2 lg:col-span-2 lg:border-t lg:border-border/60 lg:p-5 lg:pt-5 max-sm:[&_button]:min-h-11">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">
                 {t(
@@ -946,12 +971,12 @@ function ModelServiceEditor({
           onImport={importModels}
         />
       ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-muted/10 px-4 py-4 sm:px-5 lg:px-6">
-        <h3 className="text-sm font-medium">
+      <div className="flex flex-col gap-3 border-t border-border/60 bg-muted/10 px-4 py-4 sm:px-5 lg:px-6 min-[641px]:flex-row min-[641px]:items-center min-[641px]:justify-between">
+        <h3 className="shrink-0 text-sm font-medium">
           {t("Models")} ({models.length})
         </h3>
         {service && !readOnly ? (
-          <div className="flex min-w-0 max-w-full flex-wrap gap-2 max-sm:[&_button]:min-h-11">
+          <div className="grid w-full min-w-0 grid-cols-2 gap-2 max-sm:[&_button]:h-auto max-sm:[&_button]:min-h-11 max-sm:[&_button]:w-full max-sm:[&_button]:py-2 max-sm:[&_button]:text-sm max-sm:[&_button]:whitespace-normal min-[641px]:flex min-[641px]:w-auto min-[641px]:max-w-full min-[641px]:flex-wrap min-[641px]:justify-end">
             {previewing ? (
               <Button size="sm" variant="outline" onClick={() => previewRequest.current?.cancel()}>
                 {t("Cancel fetch")}
@@ -997,7 +1022,7 @@ function ModelServiceEditor({
                 {t("Test all models")}
               </Button>
             )}
-            <div className="flex min-w-0 max-w-full">
+            <div className="col-span-2 flex min-w-0 max-w-full max-sm:w-full">
               <Button
                 size="sm-multiline"
                 fill
@@ -1054,7 +1079,7 @@ function ModelServiceEditor({
           </p>
         ) : null}
         {service && !readOnly && unlistedCount > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/60 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-background/60 p-3 max-sm:[&_button]:min-h-11 max-sm:[&_button]:w-full">
             <div className="min-w-0 flex-1 space-y-1">
               <p className="text-sm">
                 {t("{count} models are no longer listed by the service.", { count: unlistedCount })}
@@ -1158,7 +1183,7 @@ function ModelServiceEditor({
         {models.length ? (
           <div
             className={cn(
-              "min-w-0 divide-y divide-border rounded-lg border border-border/60 bg-background/60 px-3",
+              "min-w-0 divide-y divide-border/60 rounded-lg bg-background/45 px-3",
               (modelEditor === null || modelEditor === "new") && "max-h-96 overflow-y-auto",
             )}
           >
@@ -1169,7 +1194,7 @@ function ModelServiceEditor({
                 className="grid min-w-0 gap-3 py-3 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11"
               >
                 <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
-                  <p className="break-all text-sm">
+                  <p className="min-w-0 text-sm font-medium break-all">
                     {!model.name || model.name === model.id
                       ? modelServiceDisplayName(model.id)
                       : model.name}
@@ -1347,7 +1372,7 @@ function ModelServiceEditor({
             ))}
           </div>
         ) : (
-          <p className="rounded-lg border border-dashed border-border/70 px-4 py-5 text-sm text-muted-foreground">
+          <p className="rounded-lg bg-muted/40 px-4 py-5 text-sm text-muted-foreground">
             {t("Fetch models or add them manually before binding an agent.")}
           </p>
         )}
@@ -1605,38 +1630,42 @@ function ModelServiceEditor({
         </AlertDialogPopup>
       </AlertDialog>
       {service && !readOnly ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-4 py-3 sm:px-5 lg:px-6">
-          <p className="text-xs text-muted-foreground">
-            {t("Bound agents: {count}", { count: bound })}
-          </p>
-          <Button
-            size="touch"
-            variant="outline"
-            disabled={busy || bound > 0}
-            onClick={() => {
-              if (!deleteArmed) {
-                setDeleteArmed(true);
-                return;
-              }
-              void run(async () => {
-                const problem = commandError(
-                  await update({
-                    environmentId,
-                    input: { patch: { modelServices: { [id]: null } } },
-                  }),
-                );
-                if (!problem) onDeleted();
-                return problem;
-              });
-            }}
-          >
-            {t(deleteArmed ? "Confirm removal" : "Remove service")}
-          </Button>
-          {bound > 0 ? (
+        <div className="flex flex-col gap-3 border-t border-border/60 px-4 py-3 sm:px-5 lg:px-6 min-[641px]:flex-row min-[641px]:items-center min-[641px]:justify-between">
+          <div className="min-w-0 space-y-1">
             <p className="text-xs text-muted-foreground">
-              {t("Unbind agents before removing this service.")}
+              {t("Bound agents: {count}", { count: bound })}
             </p>
-          ) : null}
+            {bound > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {t("Unbind agents before removing this service.")}
+              </p>
+            ) : null}
+          </div>
+          <div className="self-start min-[641px]:self-auto">
+            <Button
+              size="touch"
+              variant="outline"
+              disabled={busy || bound > 0}
+              onClick={() => {
+                if (!deleteArmed) {
+                  setDeleteArmed(true);
+                  return;
+                }
+                void run(async () => {
+                  const problem = commandError(
+                    await update({
+                      environmentId,
+                      input: { patch: { modelServices: { [id]: null } } },
+                    }),
+                  );
+                  if (!problem) onDeleted();
+                  return problem;
+                });
+              }}
+            >
+              {t(deleteArmed ? "Confirm removal" : "Remove service")}
+            </Button>
+          </div>
         </div>
       ) : null}
     </div>
@@ -1727,7 +1756,7 @@ function ModelEditor({
       aria-label={
         model ? t("Edit model {model}", { model: model.name ?? model.id }) : t("Add model")
       }
-      className="min-w-0 space-y-3 rounded-lg border border-primary/30 bg-muted/20 p-3"
+      className="min-w-0 space-y-3 border-t border-border/60 pt-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (
@@ -1816,7 +1845,7 @@ function ModelEditor({
         });
       }}
     >
-      <h4 className="break-words text-sm font-medium">
+      <h4 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
         {model ? t("Edit model {model}", { model: model.name ?? model.id }) : t("Add model")}
       </h4>
       {error ? (
@@ -1824,7 +1853,7 @@ function ModelEditor({
           {error}
         </p>
       ) : null}
-      <label className="grid gap-1 text-sm">
+      <label className="grid min-w-0 gap-1 text-sm">
         {t("Model ID")}
         <Input
           value={id}
@@ -1834,17 +1863,17 @@ function ModelEditor({
           disabled={busy}
         />
       </label>
-      <label className="grid gap-1 text-sm">
+      <label className="grid min-w-0 gap-1 text-sm">
         {t("Display name")}
         <Input value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
       </label>
-      <fieldset className="space-y-2">
+      <fieldset className="min-w-0 space-y-2">
         <legend className="text-sm font-medium">{t("Token pricing")}</legend>
-        <label className="grid gap-1 text-sm">
+        <label className="grid min-w-0 gap-1 text-sm">
           {t("Price source")}
           <select
             aria-label={t("Price source")}
-            className="min-h-11 min-w-0 rounded-md border border-input bg-background px-2"
+            className="min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-2"
             value={manualPrice ? "manual" : "models-dev"}
             disabled={busy}
             onChange={(event) => setManualPrice(event.target.value === "manual")}
@@ -1858,9 +1887,9 @@ function ModelEditor({
             <p className="text-xs text-muted-foreground">
               {t("USD per 1M tokens. Blank cache rates use the input rate.")}
             </p>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-2 sm:grid-cols-2">
               {USAGE_PRICE_FIELDS.map(({ key }) => (
-                <label className="grid gap-1 text-sm" key={key}>
+                <label className="grid min-w-0 gap-1 text-sm" key={key}>
                   {t(MODEL_PRICE_LABELS[key])}
                   <Input
                     inputMode="decimal"
@@ -1886,8 +1915,8 @@ function ModelEditor({
           </p>
         )}
       </fieldset>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <label className="grid min-w-0 gap-1 text-sm">
           {t("Context window")}
           <Input
             value={context}
@@ -1897,7 +1926,7 @@ function ModelEditor({
             disabled={busy}
           />
         </label>
-        <label className="grid gap-1 text-sm">
+        <label className="grid min-w-0 gap-1 text-sm">
           {t("Maximum output tokens")}
           <Input
             value={output}
@@ -1908,8 +1937,8 @@ function ModelEditor({
           />
         </label>
       </div>
-      <div className="grid gap-1">
-        <label className="grid gap-1 text-sm">
+      <div className="grid min-w-0 gap-1">
+        <label className="grid min-w-0 gap-1 text-sm">
           {t("Reasoning levels")}
           <Input
             value={reasoning}
@@ -1922,8 +1951,8 @@ function ModelEditor({
           {t("Comma-separated levels supported by this channel. Leave blank if unknown.")}
         </p>
       </div>
-      <div className="grid gap-1">
-        <label className="grid gap-1 text-sm">
+      <div className="grid min-w-0 gap-1">
+        <label className="grid min-w-0 gap-1 text-sm">
           {t("Service tiers")}
           <Input
             value={serviceTiers}
@@ -1938,15 +1967,15 @@ function ModelEditor({
           )}
         </p>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
         {[
           { label: "Image input", value: images, set: setImages },
           { label: "Tool calling", value: tools, set: setTools },
         ].map((field) => (
-          <label key={field.label} className="grid gap-1 text-sm">
+          <label key={field.label} className="grid min-w-0 gap-1 text-sm">
             {t(field.label)}
             <select
-              className="min-h-10 rounded-md border border-input bg-background px-2"
+              className="min-h-10 w-full min-w-0 rounded-md border border-input bg-background px-2"
               value={field.value}
               onChange={(event) => field.set(event.target.value)}
               disabled={busy}
@@ -1958,11 +1987,11 @@ function ModelEditor({
           </label>
         ))}
       </div>
-      <label className="grid gap-1 text-sm">
+      <label className="grid min-w-0 gap-1 text-sm">
         {t("Model encrypted reasoning replay")}
         <select
           aria-label={t("Model encrypted reasoning replay")}
-          className="min-h-10 min-w-0 rounded-md border border-input bg-background px-2"
+          className="min-h-10 w-full min-w-0 rounded-md border border-input bg-background px-2"
           value={encryptedReasoningReplay ?? ""}
           disabled={busy}
           onChange={(event) =>
@@ -1986,7 +2015,7 @@ function ModelEditor({
         </span>
       </label>
       {defaults.length > 1 ? (
-        <fieldset disabled={busy} className="grid gap-1 sm:grid-cols-2">
+        <fieldset disabled={busy} className="grid min-w-0 gap-1 sm:grid-cols-2">
           <legend className="text-sm">{t("Supported protocols")}</legend>
           {defaults.map((protocol) => (
             <label
@@ -2008,7 +2037,7 @@ function ModelEditor({
           ))}
         </fieldset>
       ) : null}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2 max-sm:[&_button]:h-auto max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 max-sm:[&_button]:w-full">
         <Button
           size="sm"
           type="submit"

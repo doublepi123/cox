@@ -3,6 +3,7 @@ import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useTranslation } from "../../i18n";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { InlineButton } from "../ui/button";
 
@@ -36,6 +37,7 @@ export function SnoozedThreadStatusLine(props: {
   readonly actionDisabled: boolean;
   readonly onAction: () => void;
 }) {
+  const { t } = useTranslation();
   const nowMinute = useNowMinute();
   // Same rounding as the sidebar's snoozed shelf, so both read the same hour.
   const snoozeWake =
@@ -45,9 +47,13 @@ export function SnoozedThreadStatusLine(props: {
   return (
     <ThreadStatusLine
       icon={<AlarmClockIcon />}
-      label={snoozeWake && snoozeWake !== "now" ? `Snoozed, ${snoozeWake} left` : "Snoozed"}
+      label={
+        snoozeWake && snoozeWake !== "now"
+          ? t("Snoozed, {time} left", { time: snoozeWake })
+          : t("Snoozed")
+      }
       clockMinute={nowMinute}
-      actionLabel={props.isUnsnoozing ? "Waking..." : "Wake now"}
+      actionLabel={props.isUnsnoozing ? t("Waking...") : t("Wake now")}
       actionDisabled={props.actionDisabled}
       onAction={props.onAction}
     />
@@ -60,16 +66,21 @@ export function SettledThreadStatusLine(props: {
   readonly actionDisabled: boolean;
   readonly onAction: () => void;
 }) {
+  const { t, language } = useTranslation();
   const nowMinute = useNowMinute();
   const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   return (
     <ThreadStatusLine
       icon={<CheckCircle2Icon />}
       label={
-        props.settledAt ? `Settled ${formatRelativeTimeLabel(props.settledAt, nowMs)}` : "Settled"
+        props.settledAt
+          ? t("Settled {time}", {
+              time: formatRelativeTimeLabel(props.settledAt, nowMs, language),
+            })
+          : t("Settled")
       }
       clockMinute={nowMinute}
-      actionLabel={props.isUnsettling ? "Un-settling..." : "Un-settle"}
+      actionLabel={props.isUnsettling ? t("Un-settling...") : t("Un-settle")}
       actionDisabled={props.actionDisabled}
       onAction={props.onAction}
     />

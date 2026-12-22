@@ -158,6 +158,7 @@ import {
 } from "../markdownFileHostPath";
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 
+import { translateCurrent, useTranslation } from "../i18n";
 import { readLocalApi } from "../localApi";
 import { cn } from "../lib/utils";
 import { openContextMenuFromKeyboard } from "../contextMenuSource";
@@ -302,12 +303,13 @@ function CodexArtifactTemplateCard(props: {
   readonly template: CodexArtifactTemplate;
   readonly onUse?: ((template: CodexArtifactTemplate) => void) | undefined;
 }) {
+  const { t } = useTranslation();
   const Icon = ARTIFACT_TEMPLATE_ICON_BY_KIND[props.template.artifactKind];
   const presentationLabel = codexArtifactTemplatePresentationLabel(props.template.artifactKind);
   return (
     <div
       role="group"
-      aria-label={`${props.template.displayName} template`}
+      aria-label={t("{name} template", { name: props.template.displayName })}
       dir={textDirection(props.template.displayName)}
       data-chat-markdown-artifact-template
       className="my-[0.65rem] flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card/60 px-3 py-2.5 text-foreground shadow-xs"
@@ -326,7 +328,7 @@ function CodexArtifactTemplateCard(props: {
           <div className="truncate text-sm font-medium text-foreground">
             {props.template.displayName}
           </div>
-          <div className="text-xs text-muted-foreground">{presentationLabel}</div>
+          <div className="text-xs text-muted-foreground">{t(presentationLabel)}</div>
         </div>
       </div>
       {props.onUse ? (
@@ -337,7 +339,7 @@ function CodexArtifactTemplateCard(props: {
           variant="outline"
           onClick={() => props.onUse?.(props.template)}
         >
-          Use template
+          {t("Use template")}
         </Button>
       ) : null}
     </div>
@@ -796,14 +798,14 @@ function useChatMarkdownState(
       },
       (error: unknown) => {
         if (mediaRequestId.current !== requestId) return;
-        let description =
+        const description =
           error instanceof Error
             ? error.message
-            : "The file could not be loaded. It may have been moved or deleted.";
+            : translateCurrent("The file could not be loaded. It may have been moved or deleted.");
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Media unavailable",
+            title: translateCurrent("Media unavailable"),
             description,
           }),
         );
@@ -840,7 +842,9 @@ function useChatMarkdownState(
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       return Promise.resolve(
         AsyncResult.failure<void, Error>(
-          Cause.fail(new Error("This connection cannot reveal files on this environment.")),
+          Cause.fail(
+            new Error(translateCurrent("This connection cannot reveal files on this environment.")),
+          ),
         ),
       );
     }
@@ -916,7 +920,7 @@ function useChatMarkdownState(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
             new BrowserPreviewUnavailableError({
-              message: "Preview access is unavailable for this client.",
+              message: translateCurrent("Preview access is unavailable for this client."),
             }),
           ),
         ),
@@ -930,7 +934,7 @@ function useChatMarkdownState(
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: "Unable to open link in browser",
+              title: translateCurrent("Unable to open link in browser"),
               description: error.message,
             }),
           );
@@ -946,7 +950,7 @@ function useChatMarkdownState(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
             new BrowserPreviewUnavailableError({
-              message: "Environment is not connected.",
+              message: translateCurrent("Environment is not connected."),
             }),
           ),
         ),
@@ -1333,6 +1337,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   blockquote: function MarkdownBlockquote({ node: _node, children, ...props }) {
+    const { t } = useTranslation();
     const alertKind = String((props as Record<string, unknown>)["data-alert"] ?? "");
     const alert = GITHUB_ALERT_PRESENTATIONS[alertKind];
     if (!alert) {
@@ -1351,7 +1356,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           className={cn("flex items-center gap-1.5 font-medium", alert.titleClassName)}
         >
           <alert.Icon aria-hidden className="size-3.5 shrink-0" />
-          {alert.label}
+          {t(alert.label)}
         </p>
         {children}
       </div>
@@ -1394,6 +1399,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   input: function MarkdownInput({ node, type, checked, disabled, ...props }) {
     const { onTaskListChange } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    const { t } = useTranslation();
     const start = taskCheckboxOffset(node);
     const markerOffset =
       start !== undefined && Number.isSafeInteger(start) ? taskListMarkerOffset(text, start) : null;
@@ -1413,7 +1419,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         {...props}
         type="checkbox"
         name="markdown-task"
-        aria-label="Toggle task"
+        aria-label={t("Toggle task")}
         checked={checked === true}
         onChange={(event) =>
           onTaskListChange({ markerOffset, checked: event.currentTarget.checked })
@@ -1422,6 +1428,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
+    const { t } = useTranslation();
     const {
       canOperateHost,
       canOperatePreview,
@@ -1452,8 +1459,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open link in browser",
-            description: cause instanceof Error ? cause.message : "An error occurred.",
+            title: translateCurrent("Unable to open link in browser"),
+            description:
+              cause instanceof Error ? cause.message : translateCurrent("An error occurred."),
           }),
         );
       });
@@ -1479,7 +1487,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return environmentId ? (
         <MarkdownThreadLink environmentId={environmentId} link={threadLink} label={label} />
       ) : (
-        <span>{label ?? "Thread"}</span>
+        <span>{label ?? t("Thread")}</span>
       );
     }
     const contextReference = href ? parseComposerContextHref(href) : null;
@@ -1686,9 +1694,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
                       type: "error",
                       title:
                         operation === "link-pull-request-to-thread"
-                          ? "Unable to link pull request"
-                          : "Unable to unlink pull request",
-                      description: cause instanceof Error ? cause.message : "The request failed.",
+                          ? translateCurrent("Unable to link pull request")
+                          : translateCurrent("Unable to unlink pull request"),
+                      description:
+                        cause instanceof Error
+                          ? cause.message
+                          : translateCurrent("The request failed."),
                     }),
                   );
                 }
@@ -1825,6 +1836,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   img: function MarkdownImage({ node, title, src, alt, ...props }) {
+    const { t } = useTranslation();
     const {
       expandMedia,
       cwd,
@@ -1874,7 +1886,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const name =
         (filePath ?? classifiedSrc.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1) ||
         altText ||
-        "Audio";
+        t("Audio");
       if (imageSource._tag !== "Direct" && !(filePath && threadRef)) {
         return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind="audio" />;
       }
@@ -2047,6 +2059,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   pre: function MarkdownPre({ node, children, ...props }) {
+    const { t } = useTranslation();
     const {
       resolvedTheme,
       diffThemeName,
@@ -2103,7 +2116,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
           onExpand={(src) =>
             expandMedia({
-              images: [{ src, name: "Mermaid diagram", mimeType: "image/svg+xml" }],
+              images: [{ src, name: t("Mermaid diagram"), mimeType: "image/svg+xml" }],
               index: 0,
             })
           }
@@ -2155,12 +2168,13 @@ function PreviewableMarkdownFence({
   isStreaming: boolean;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const [showPreview, setShowPreview] = useState(false);
   const rendered = showPreview && !isStreaming;
   const { agentDirectories, cwd, expandMedia, headingLevelOffset, resolvedTheme, threadRef } = use(
     ChatMarkdownRendererContext,
   );
-  const label = rendered ? "Show markdown source" : "Show rendered markdown";
+  const label = rendered ? t("Show markdown source") : t("Show rendered markdown");
 
   return (
     <MarkdownCodeBlock

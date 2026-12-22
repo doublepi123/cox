@@ -58,7 +58,7 @@ export function projectMcpServerConfigs(
 }
 
 /**
- * The Labs gateway being off is stated once for the section, so rows still group by whether T3
+ * The gateway being off is stated once for the section, so rows still group by whether T3
  * holds a sign-in or can sign in once the gateway is on.
  */
 export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup {
@@ -159,7 +159,7 @@ export function groupMcpServers(servers: ReadonlyArray<McpGatewayServer>): {
   return { groups, showGroupHeaders };
 }
 
-/** Which OAuth-backed servers are affected while the Labs MCP gateway switch is off. */
+/** Which OAuth-backed servers are affected while the MCP gateway switch is off. */
 export function gatewayOffImpact(
   enabled: boolean,
   servers: ReadonlyArray<McpGatewayServer>,

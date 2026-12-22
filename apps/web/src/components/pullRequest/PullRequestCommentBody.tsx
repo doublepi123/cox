@@ -2,6 +2,7 @@ import { useId, useRef, useState, type ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { useTranslation } from "../../i18n";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { observeResize } from "~/lib/observeResize";
 import { LRUCache } from "~/lib/lruCache";
@@ -13,6 +14,7 @@ export function PullRequestCommentBody({
   expandedKey,
   ...props
 }: ComponentProps<typeof PullRequestMarkdown> & { expandedKey: string }) {
+  const { t } = useTranslation();
   const [expanded, setExpandedState] = useState(() => expandedComments.get(expandedKey) ?? false);
   const setExpanded = (next: boolean) => {
     expandedComments.set(expandedKey, next, 8 + expandedKey.length * 2);
@@ -59,7 +61,7 @@ export function PullRequestCommentBody({
               setExpanded(!expanded);
             }}
           >
-            {expanded ? "Show less" : "Show full comment"}
+            {expanded ? t("Show less") : t("Show full comment")}
           </Button>
         </span>
       ) : null}

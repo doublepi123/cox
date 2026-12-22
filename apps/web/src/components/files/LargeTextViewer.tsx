@@ -3,7 +3,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { toastManager } from "~/components/ui/toast";
-import { useFormattingLocale, useTranslation } from "~/i18n";
+import { translateCurrent, useFormattingLocale, useTranslation } from "~/i18n";
 import { useClientSettings } from "~/hooks/useSettings";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import { previewFailureText } from "./previewFailureMessages";
@@ -183,12 +183,14 @@ export default function LargeTextViewer(props: {
       });
       engine.addEventListener("error", () => {
         if (controller.signal.aborted) return;
-        copyPending.current?.reject(new Error("The text viewer stopped."));
+        copyPending.current?.reject(new Error(translateCurrent("The text viewer stopped.")));
         copyPending.current = null;
         setError({
           type: "error",
           operation: "open",
-          message: t("Could not load the text viewer. Close the file and try again."),
+          message: translateCurrent(
+            "Could not load the text viewer. Close the file and try again.",
+          ),
         });
       });
       engine.postMessage(
@@ -261,7 +263,7 @@ export default function LargeTextViewer(props: {
     return () => {
       controller.abort();
       clearTimeout(prefixTimer);
-      copyPending.current?.reject(new Error("Preview closed."));
+      copyPending.current?.reject(new Error(translateCurrent("Preview closed.")));
       copyPending.current = null;
       worker.current?.terminate();
       worker.current = null;
@@ -344,6 +346,27 @@ export default function LargeTextViewer(props: {
     );
   if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
   const header = props.delimiter ? pages.get(0)?.[0] : undefined;
+  const rowCount = countFormat.format(
+    Math.max(0, meta.count - (props.delimiter && meta.count ? 1 : 0)),
+  );
+  const columnCount = countFormat.format(meta.count ? meta.columns : 0);
+  const sizeLabel =
+    meta.sizeBytes === undefined
+      ? null
+      : meta.sizeBytes === 0
+        ? t("0 bytes")
+        : formatAttachmentSize(meta.sizeBytes);
+  const summary = props.delimiter
+    ? sizeLabel
+      ? t("{count} rows · {columns} columns · {size}", {
+          count: rowCount,
+          columns: columnCount,
+          size: sizeLabel,
+        })
+      : t("{count} rows · {columns} columns", { count: rowCount, columns: columnCount })
+    : sizeLabel
+      ? t("{count} lines · {size}", { count: rowCount, size: sizeLabel })
+      : t("{count} lines", { count: rowCount });
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
@@ -351,18 +374,7 @@ export default function LargeTextViewer(props: {
         role="status"
       >
         {/* Counts appear once indexing ends; the prefix count alone would understate the file. */}
-        {meta.complete ? (
-          <>
-            {countFormat.format(Math.max(0, meta.count - (props.delimiter && meta.count ? 1 : 0)))}{" "}
-            {props.delimiter ? "rows" : "lines"}
-            {props.delimiter
-              ? ` · ${countFormat.format(meta.count ? meta.columns : 0)} columns`
-              : ""}
-            {meta.sizeBytes !== undefined
-              ? ` · ${meta.sizeBytes === 0 ? "0 bytes" : formatAttachmentSize(meta.sizeBytes)}`
-              : null}
-          </>
-        ) : null}
+        {meta.complete ? summary : null}
       </div>
       {!meta.complete ? (
         <div className="pointer-events-none absolute right-4 bottom-3 z-20">
@@ -371,7 +383,7 @@ export default function LargeTextViewer(props: {
       ) : null}
       {meta.columnsTruncated ? (
         <FileSurfaceNotice>
-          Showing the first 1,024 columns. Source and Save retain every column.
+          {t("Showing the first 1,024 columns. Source and Save retain every column.")}
         </FileSurfaceNotice>
       ) : null}
       {meta.count > 0 ? (
@@ -395,7 +407,7 @@ export default function LargeTextViewer(props: {
         />
       ) : (
         <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
-          This file is empty.
+          {t("This file is empty.")}
         </div>
       )}
     </div>

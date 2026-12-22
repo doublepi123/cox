@@ -63,10 +63,10 @@ export function PullRequestTitleEditor({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: "The title could not be saved",
+        title: t("The title could not be saved"),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          "The host refused the new title.",
+          t("The host refused the new title."),
         ),
       });
       return;
@@ -93,7 +93,7 @@ export function PullRequestTitleEditor({
         {canEditPullRequestChangeRequest(detail) ? (
           <PullRequestEditButton
             ref={editButtonRef}
-            aria-label="Edit title"
+            aria-label={t("Edit title")}
             onClick={() => setTitleScope({ pullRequestKey, text: detail.title })}
           />
         ) : null}
@@ -117,7 +117,9 @@ export function PullRequestTitleEditor({
         disabled={titleSaving}
         value={titleDraft}
         dir={textDirection(titleDraft) ?? "auto"}
-        aria-label={`${capitalizeTerm(sourceControlClients.get(detail.provider).changeRequest.singular)} title`}
+        aria-label={t("{term} title", {
+          term: capitalizeTerm(sourceControlClients.get(detail.provider).changeRequest.singular),
+        })}
         onChange={(event) => setTitleScope({ pullRequestKey, text: event.target.value })}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -137,7 +139,7 @@ export function PullRequestTitleEditor({
           disabled={!canWriteSourceControl || titleSaving || titleDraft.trim().length === 0}
           onClick={() => void saveTitle(titleDraft)}
         >
-          {titleSaving ? "Saving..." : t("Save")}
+          {titleSaving ? t("Saving...") : t("Save")}
         </Button>
       </div>
     </div>

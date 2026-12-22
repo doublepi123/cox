@@ -13,6 +13,7 @@ import { useProjectIconFallbacks } from "~/state/projects";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { environmentThreadShells } from "~/state/threads";
+import { useTranslation } from "../i18n";
 import { textDirection } from "~/textDirection";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -32,6 +33,7 @@ export function ThreadContextChip(props: {
   unreadable?: boolean;
   onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
+  const { t } = useTranslation();
   const { environmentId, threadId } = props.record;
   const threadRef = { environmentId, threadId };
   const shellAtom = environmentThreadShells.quietThreadShellAtom(threadRef);
@@ -69,7 +71,7 @@ export function ThreadContextChip(props: {
                 onAuxClick={props.onOpen}
               />
             }
-            aria-label={`Thread, ${title}`}
+            aria-label={t("Thread, {title}", { title })}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
           >

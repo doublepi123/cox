@@ -531,7 +531,7 @@ function CleanupSection() {
             <Button
               variant="destructive-outline"
               size="sm-touch"
-              className="max-sm:w-full"
+              fill
               disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
               onClick={() => void deleteNow()}
             >

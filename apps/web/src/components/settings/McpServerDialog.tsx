@@ -4,6 +4,7 @@ import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
+import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -37,6 +38,11 @@ type Mode =
   | { readonly kind: "add" }
   | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
   | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer };
+
+const TOUCH_INPUT_CLASS =
+  "max-sm:[&_[data-slot=input-control]]:h-11 max-sm:[&_[data-slot=input]]:h-11";
+const TOUCH_TOGGLE_CLASS =
+  "max-sm:[&_[data-slot=toggle]]:h-11 max-sm:[&_[data-slot=toggle]]:min-h-11";
 
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
@@ -105,7 +111,6 @@ function McpServerForm({
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const m = t;
   const formId = useId();
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
@@ -214,21 +219,23 @@ function McpServerForm({
             />
           </Field>
           {mode.kind === "add" ? (
-            <ToggleGroup
-              aria-label={t("How Cox reaches it")}
-              value={[draft.kind]}
-              onValueChange={(values) => {
-                const kind = values[0];
-                if (kind === "stdio" || kind === "http") update({ kind });
-              }}
-            >
-              <ToggleGroupItem value="stdio">
-                <>{t("Command")}</>
-              </ToggleGroupItem>
-              <ToggleGroupItem value="http">
-                <>{t("URL")}</>
-              </ToggleGroupItem>
-            </ToggleGroup>
+            <div className={TOUCH_TOGGLE_CLASS}>
+              <ToggleGroup
+                aria-label={t("How Cox reaches it")}
+                value={[draft.kind]}
+                onValueChange={(values) => {
+                  const kind = values[0];
+                  if (kind === "stdio" || kind === "http") update({ kind });
+                }}
+              >
+                <ToggleGroupItem value="stdio">
+                  <>{t("Command")}</>
+                </ToggleGroupItem>
+                <ToggleGroupItem value="http">
+                  <>{t("URL")}</>
+                </ToggleGroupItem>
+              </ToggleGroup>
+            </div>
           ) : null}
           {http ? (
             <Field label={<>{t("URL")}</>} problem={problem?.field === "url" ? problem : undefined}>
@@ -261,6 +268,7 @@ function McpServerForm({
                 <Textarea
                   value={draft.args}
                   rows={3}
+                  autoComplete="off"
                   spellCheck={false}
                   onChange={(event) => update({ args: event.target.value })}
                 />
@@ -274,7 +282,7 @@ function McpServerForm({
               </Label>
               <Button
                 type="button"
-                size="sm"
+                size="sm-touch"
                 variant="outline"
                 onClick={() => update({ variables: [...draft.variables, newVariableDraft()] })}
               >
@@ -310,23 +318,25 @@ function McpServerForm({
                 <Label render={<span />}>
                   <>{t("Client registration")}</>
                 </Label>
-                <ToggleGroup
-                  aria-label={t("Client registration")}
-                  value={[draft.oauth.manual ? "manual" : "automatic"]}
-                  onValueChange={(values) => {
-                    const choice = values[0];
-                    if (choice === "automatic" || choice === "manual") {
-                      update({ oauth: { ...draft.oauth, manual: choice === "manual" } });
-                    }
-                  }}
-                >
-                  <ToggleGroupItem value="automatic">
-                    <>{t("Automatic")}</>
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="manual">
-                    <>{t("Manual")}</>
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                <div className={TOUCH_TOGGLE_CLASS}>
+                  <ToggleGroup
+                    aria-label={t("Client registration")}
+                    value={[draft.oauth.manual ? "manual" : "automatic"]}
+                    onValueChange={(values) => {
+                      const choice = values[0];
+                      if (choice === "automatic" || choice === "manual") {
+                        update({ oauth: { ...draft.oauth, manual: choice === "manual" } });
+                      }
+                    }}
+                  >
+                    <ToggleGroupItem value="automatic">
+                      <>{t("Automatic")}</>
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="manual">
+                      <>{t("Manual")}</>
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
               </div>
               <p className="text-xs text-muted-foreground">
                 {draft.oauth.manual ? (
@@ -433,10 +443,16 @@ function McpServerForm({
         </form>
       </DialogPanel>
       <DialogFooter variant="bare">
-        <Button variant="outline" onClick={onClose}>
+        <Button size="touch" variant="outline" onClick={onClose}>
           <>{t("Cancel")}</>
         </Button>
-        <Button type="submit" form={formId} disabled={saving || removed} aria-busy={saving}>
+        <Button
+          size="touch"
+          type="submit"
+          form={formId}
+          disabled={saving || removed}
+          aria-busy={saving}
+        >
           {mode.kind === "edit" ? <>{t("Save")}</> : <>{t("Add server")}</>}
         </Button>
       </DialogFooter>
@@ -454,7 +470,7 @@ function Field({
   readonly children: React.ReactNode;
 }) {
   return (
-    <label className="grid gap-1.5 text-sm">
+    <label className={cn("grid gap-1.5 text-sm", TOUCH_INPUT_CLASS)}>
       <span className="font-medium">{label}</span>
       {children}
       {problem === undefined ? null : <ProblemText problem={problem} />}
@@ -518,7 +534,7 @@ function VariableRow({
   const { t } = useTranslation();
   const saved = keepsSavedValue(variable);
   return (
-    <div className="grid gap-1">
+    <div className={cn("grid gap-1", TOUCH_INPUT_CLASS)}>
       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
         <div className="sm:w-44 sm:shrink-0">
           <Input
@@ -542,15 +558,17 @@ function VariableRow({
             spellCheck={false}
             placeholder={saved ? t("Saved. Type to replace it.") : t("Value")}
             aria-label={
-              http
-                ? t("Value of header {name}", { name: variable.name })
-                : t("Value of {name}", { name: variable.name })
+              variable.name.trim()
+                ? http
+                  ? t("Value of header {name}", { name: variable.name })
+                  : t("Value of {name}", { name: variable.name })
+                : t("Value")
             }
             aria-invalid={problem?.reason === "value"}
             onChange={(event) => onChange({ value: event.target.value })}
           />
         </div>
-        <label className="flex shrink-0 items-center gap-2 text-sm">
+        <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm max-sm:min-h-11 max-sm:min-w-11">
           <Checkbox
             checked={variable.sensitive}
             // A saved secret becomes plain text only once its value is typed again.
@@ -559,15 +577,23 @@ function VariableRow({
           />
           <>{t("Secret")}</>
         </label>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost-destructive"
-          aria-label={http ? t("Remove header") : t("Remove variable")}
-          onClick={onRemove}
-        >
-          <XIcon aria-hidden />
-        </Button>
+        <span className="inline-flex shrink-0 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost-destructive"
+            aria-label={
+              variable.name.trim()
+                ? t("Remove {name}", { name: variable.name })
+                : http
+                  ? t("Remove header")
+                  : t("Remove variable")
+            }
+            onClick={onRemove}
+          >
+            <XIcon aria-hidden />
+          </Button>
+        </span>
       </div>
       {problem === undefined ? null : <ProblemText problem={problem} />}
     </div>

@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useFormattingLocale, useTranslation } from "../../i18n";
+import { translateCurrent, useFormattingLocale, useTranslation } from "../../i18n";
 import {
   capitalizeTerm,
   sourceControlClients,
@@ -70,8 +70,6 @@ import {
   PullRequestDiffStat,
   PullRequestMetaLine,
   PullRequestReviewOutcomeIcon,
-  pullRequestReviewOutcomeLabel,
-  pullRequestReviewOutcomeStaleLabel,
   pullRequestReviewOutcomeToneClassName,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
@@ -182,14 +180,26 @@ function ActorTimelineMarker({
   );
 }
 
+const REVIEW_STATE_LABEL_KEYS: Readonly<Record<string, string>> = {
+  approved: "Approved",
+  "changes-requested": "Changes requested",
+  commented: "Commented",
+  dismissed: "Dismissed",
+  pending: "Pending",
+};
+
 function friendlyReviewState(value: string): string {
   const words = value.toLowerCase().replaceAll("_", " ").replaceAll("-", " ");
   return words.replace(/^\w/u, (letter) => letter.toUpperCase());
 }
 
 function ReviewStateBadge({ state }: { state: string }) {
+  const { t } = useTranslation();
+  const labelKey = REVIEW_STATE_LABEL_KEYS[state.trim().toLowerCase().replaceAll("_", "-")] ?? null;
   return (
-    <span className="text-3xs font-medium text-muted-foreground">{friendlyReviewState(state)}</span>
+    <span className="text-3xs font-medium text-muted-foreground">
+      {labelKey === null ? friendlyReviewState(state) : t(labelKey)}
+    </span>
   );
 }
 
@@ -200,6 +210,7 @@ function AddToChatButton({
   comment: PullRequestComment;
   reactions: ReactionSurface;
 }) {
+  const { t } = useTranslation();
   const onAddToChat = reactions.onAddToChat;
   return onAddToChat === undefined ? null : (
     <span className="-mt-1 shrink-0">
@@ -208,11 +219,11 @@ function AddToChatButton({
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            aria-label="Add to chat"
+            aria-label={t("Add to chat")}
             onClick={() => onAddToChat(comment)}
           />
         }
-        label={"Add to chat"}
+        label={t("Add to chat")}
       >
         <MessageSquarePlusIcon className="size-3" />
       </SharedTooltipTrigger>
@@ -226,12 +237,13 @@ type OpenOnHost = (
 ) => void;
 
 function OpenOnHostButton({ url, onOpen }: { url: string | null; onOpen: OpenOnHost }) {
+  const { t } = useTranslation();
   return url === null ? null : (
     <span className="inline-flex min-w-0 -mr-1 shrink-0">
       <Button
         size="icon-xs"
         variant="ghost-muted"
-        aria-label="Open activity on host"
+        aria-label={t("Open activity on host")}
         onClick={(event) => onOpen(url, event)}
       >
         <ExternalLinkIcon className="size-3" />
@@ -273,7 +285,7 @@ function ConversationCard({
     });
     setSaving(false);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: "Could not save the comment" });
+      toastManager.add({ type: "error", title: translateCurrent("Could not save the comment") });
       return;
     }
     setEditing(false);
@@ -392,6 +404,7 @@ function ConversationGroup({
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
+  const { t } = useTranslation();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const [open, setOpenState] = useState(
     () =>
@@ -420,11 +433,15 @@ function ConversationGroup({
           <CollapsibleTrigger variant="review-thread" emphasized={open}>
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-semibold">
-                {formatCount(events.length)} {events.length === 1 ? "comment" : "comments"}
+                {events.length === 1
+                  ? t("{count} comment", { count: formatCount(events.length) })
+                  : t("{count} comments", { count: formatCount(events.length) })}
               </span>
               <span className="block truncate text-3xs text-muted-foreground">
-                {formatCount(actors.length)} {actors.length === 1 ? "author" : "authors"} ·{" "}
-                <RelativeTime timestamp={first.at} />
+                {actors.length === 1
+                  ? t("{count} author", { count: formatCount(actors.length) })
+                  : t("{count} authors", { count: formatCount(actors.length) })}{" "}
+                · <RelativeTime timestamp={first.at} />
               </span>
             </span>
             <ChevronDownIcon
@@ -513,10 +530,10 @@ function ReviewThreadEvent({
         {thread.isResolved ? (
           <span className="inline-flex shrink-0 items-center gap-1 font-medium text-success-foreground">
             <CircleCheckIcon aria-hidden className="size-3" />
-            Resolved
+            {t("Resolved")}
           </span>
         ) : null}
-        {dismissed ? <span className="shrink-0 font-medium">Review dismissed</span> : null}
+        {dismissed ? <span className="shrink-0 font-medium">{t("Review dismissed")}</span> : null}
         {thread.isOutdated ? <span className="shrink-0 font-medium">{t("Outdated")}</span> : null}
         {expanded ? null : (
           <span className="shrink-0">
@@ -524,7 +541,10 @@ function ReviewThreadEvent({
             {replyCount > 0 ? (
               <>
                 {" "}
-                · {formatCount(replyCount)} {replyCount === 1 ? "reply" : "replies"}
+                ·{" "}
+                {replyCount === 1
+                  ? t("{count} reply", { count: formatCount(replyCount) })
+                  : t("{count} replies", { count: formatCount(replyCount) })}
               </>
             ) : null}
           </span>
@@ -578,11 +598,12 @@ function CommitEvent({
   event: PullRequestTimelineEvent;
   onOpen: (oid: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
       className="group relative mb-5 block w-full cursor-pointer rounded-sm pl-12 text-left outline-none [contain-intrinsic-block-size:48px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      aria-label={`View commit ${event.id}`}
+      aria-label={t("View commit {id}", { id: event.id })}
       onClick={() => onOpen(event.id)}
     >
       <ActorTimelineMarker
@@ -595,7 +616,7 @@ function CommitEvent({
             className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary"
             dir={event.body ? textDirection(event.body) : undefined}
           >
-            {event.body ?? "Untitled commit"}
+            {event.body ?? t("Untitled commit")}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">
             <code className="font-mono">{event.id.slice(0, 7)}</code>
@@ -617,21 +638,22 @@ function CommitEvent({
 }
 
 function LifecycleEvent({ event, term }: { event: PullRequestTimelineEvent; term: string }) {
+  const { t } = useTranslation();
   const title = capitalizeTerm(term);
   const presentation =
     event.kind === "opened"
       ? {
           icon: <PullRequestGlyph.pullRequest className="size-3.5" />,
-          label: `${title} opened`,
+          label: t("{term} opened", { term: title }),
         }
       : event.kind === "merged"
         ? {
             icon: <PullRequestGlyph.merged className="size-3.5" />,
-            label: `${title} merged`,
+            label: t("{term} merged", { term: title }),
           }
         : {
             icon: <PullRequestGlyph.closed className="size-3.5" />,
-            label: `${title} closed`,
+            label: t("{term} closed", { term: title }),
           };
 
   return (
@@ -665,6 +687,15 @@ function ReviewVerdictEvent({
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
+  const { t } = useTranslation();
+  const outcomeLabel = t(
+    outcome === "approved"
+      ? "Approved"
+      : outcome === "changes-requested"
+        ? "Changes requested"
+        : "Review dismissed",
+  );
+  const staleLabel = t("{label} earlier changes", { label: outcomeLabel });
   return (
     <div
       data-pr-link-target={
@@ -697,10 +728,10 @@ function ReviewVerdictEvent({
                   )}
                 />
               }
-              label={pullRequestReviewOutcomeStaleLabel(outcome)}
+              label={staleLabel}
             >
-              {pullRequestReviewOutcomeLabel(outcome)}
-              {stale ? <span className="sr-only">, before the latest commits</span> : null}
+              {outcomeLabel}
+              {stale ? <span className="sr-only">{t(", before the latest commits")}</span> : null}
             </SharedTooltipTrigger>
           </h2>
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -774,6 +805,7 @@ export function PullRequestTimelineTab({
   onAddToChat?: (subject: PullRequestChatSubject) => void;
   onRefresh: () => void;
 }) {
+  const { t } = useTranslation();
   const events = buildPullRequestTimeline(detail);
   const location = parsePullRequestAnchor(revealUrl);
   const [linked, setLinked] = useState<{ anchor: string; count: number } | null>(() =>
@@ -938,7 +970,7 @@ export function PullRequestTimelineTab({
       >
         <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground">
           <PullRequestGlyph.pullRequest className="mb-2 size-5" />
-          <p className="text-xs">No activity yet.</p>
+          <p className="text-xs">{t("No activity yet.")}</p>
         </div>
       </div>
     );

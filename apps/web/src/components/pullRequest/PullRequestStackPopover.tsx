@@ -1,4 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useTranslation } from "../../i18n";
 
 import type { EnvironmentId, PullRequestRef, PullRequestStackMembership } from "@t3tools/contracts";
 import { useState } from "react";
@@ -20,6 +21,7 @@ function StackBody({
   onSelect: (reference: PullRequestRef) => void;
   stackNumber: number;
 }) {
+  const { t } = useTranslation();
   const query = usePullRequestStack(environmentId, reference);
   if (query.data !== null) {
     return (
@@ -29,7 +31,9 @@ function StackBody({
           notice={query.notice}
           stale={!!query.error}
         />
-        {query.error ? <MenuItem onClick={query.refresh}>Retry stack refresh</MenuItem> : null}
+        {query.error ? (
+          <MenuItem onClick={query.refresh}>{t("Retry stack refresh")}</MenuItem>
+        ) : null}
         <PullRequestStackLayers stack={query.data} reference={reference} onSelect={onSelect} />
       </>
     );
@@ -39,7 +43,7 @@ function StackBody({
       <PullRequestStackHeader number={stackNumber} />
       <MenuGroupLabel>
         {query.error ??
-          (query.isPending ? "Loading stack…" : "This pull request is no longer in a stack.")}
+          (query.isPending ? t("Loading stack…") : t("This pull request is no longer in a stack."))}
       </MenuGroupLabel>
     </>
   );
@@ -56,6 +60,7 @@ export function PullRequestStackPopover({
   membership: PullRequestStackMembership;
   onSelect: (reference: PullRequestRef) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
     <Menu open={open} onOpenChange={setOpen}>
@@ -70,7 +75,11 @@ export function PullRequestStackPopover({
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs font-normal text-muted-foreground"
               />
             }
-            aria-label={`Stack ${membership.number}, layer ${membership.position} of ${membership.size}`}
+            aria-label={t("Stack #{number}, layer {position} of {size}", {
+              number: membership.number,
+              position: membership.position,
+              size: membership.size,
+            })}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
           >
@@ -78,11 +87,11 @@ export function PullRequestStackPopover({
             {membership.position}/{membership.size}
           </MenuTrigger>
         }
-        label={
-          <>
-            View stack #{membership.number}, layer {membership.position} of {membership.size}
-          </>
-        }
+        label={t("View stack #{number}, layer {position} of {size}", {
+          number: membership.number,
+          position: membership.position,
+          size: membership.size,
+        })}
       />
       <MenuPopup
         align="start"

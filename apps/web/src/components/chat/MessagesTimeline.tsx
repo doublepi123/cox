@@ -71,7 +71,6 @@ import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
-  ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
   MessageSquareIcon,
@@ -1510,7 +1509,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
             detail={
               parentThreadLink.environmentLabel === undefined
                 ? parentThreadLink.title
-                : `${parentThreadLink.title} on ${parentThreadLink.environmentLabel}`
+                : translateUi("{title} on {environment}", {
+                    title: parentThreadLink.title,
+                    environment: parentThreadLink.environmentLabel,
+                  })
             }
             icon={parentThreadLink.sideChat ? MessagesSquareIcon : BotIcon}
             {...(parentThreadLink.open === undefined
@@ -1884,7 +1886,9 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
             aria-label={translateUi("Load earlier turns")}
             onClick={() => props.onLoadEarlier()}
           >
-            {props.loading ? "Loading earlier turns…" : "Load earlier turns"}
+            {props.loading
+              ? translateUi("Loading earlier turns…")
+              : translateUi("Load earlier turns")}
           </TimelineHistoryDivider>
         ) : null}
         {props.error !== null ? (
@@ -2131,17 +2135,24 @@ function ContextCompactionTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "context-compaction" }>;
 }) {
+  const { t: translateUi } = useTranslation();
   const Icon = row.failed ? CircleAlertIcon : Minimize2Icon;
   const content = (
     <>
       {row.tokenCounts ? (
         <>
-          {row.title ?? "Context compacted"}{" "}
+          {row.title ?? translateUi("Context compacted")}{" "}
           <span className="ml-1 text-muted-foreground text-xs tabular-nums">
-            ({row.tokenCounts.before}
-            <ArrowRightIcon aria-hidden="true" className="mx-0.5 inline size-3 align-[-0.125em]" />
-            {row.tokenCounts.after} tokens)
-            {row.tokenCounts.saved ? ` (-${row.tokenCounts.saved})` : null}
+            {row.tokenCounts.saved
+              ? translateUi("({before} → {after} tokens) (-{saved})", {
+                  before: row.tokenCounts.before,
+                  after: row.tokenCounts.after,
+                  saved: row.tokenCounts.saved,
+                })
+              : translateUi("({before} → {after} tokens)", {
+                  before: row.tokenCounts.before,
+                  after: row.tokenCounts.after,
+                })}
           </span>
         </>
       ) : (
@@ -2195,6 +2206,7 @@ function useDeferredWorkLoading(
   row: { expanded: boolean; deferredWorkItemIds?: ReadonlyArray<string> },
   onToggle: () => void,
 ) {
+  const { t: translateUi } = useTranslation();
   const ctx = use(TimelineRowCtx);
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
   const ref = parseScopedThreadKey(ctx.routeThreadKey);
@@ -2219,7 +2231,7 @@ function useDeferredWorkLoading(
   useEffect(() => {
     if (row.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
   }, [row.expanded, anchorsKey, environmentId, threadId]);
-  const error = anchorsKey && failed ? "Couldn't load work. Click to retry." : null;
+  const error = anchorsKey && failed ? translateUi("Couldn't load work. Click to retry.") : null;
   const loading = ref !== null && row.expanded && anchorsKey !== "" && !failed;
   const toggle = () => {
     setFailed(false);

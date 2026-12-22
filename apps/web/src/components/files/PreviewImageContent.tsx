@@ -116,7 +116,7 @@ export default function PreviewImageContent(props: {
         <span className="tabular-nums">
           {natural.width
             ? `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
-            : "Loading image…"}
+            : t("Loading image…")}
         </span>
         <div className="flex flex-wrap items-center gap-1">
           <FileSurfaceAction
@@ -135,14 +135,14 @@ export default function PreviewImageContent(props: {
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
-            label="Fit image"
+            label={t("Fit image")}
             pressed={zoom === null}
             onPress={() => setZoom(null)}
           >
             <ScanIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
-            label="Actual image size"
+            label={t("Actual image size")}
             pressed={zoom === 1}
             onPress={() => setZoom(1)}
           >
@@ -160,7 +160,7 @@ export default function PreviewImageContent(props: {
         >
           <button
             type="button"
-            aria-label={`Zoom ${props.name}`}
+            aria-label={t("Zoom {name}", { name: props.name })}
             className="shrink-0 cursor-zoom-in"
             onClick={() => setExpanded(true)}
           >

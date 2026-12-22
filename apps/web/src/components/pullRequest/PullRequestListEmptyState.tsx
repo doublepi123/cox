@@ -83,7 +83,7 @@ export function PullRequestListEmptyState({
         <EmptyHeader>
           <EmptyTitle>{t("No projects in this workspace")}</EmptyTitle>
           <EmptyDescription>
-            Add a project, and the pull requests from its repository appear here.
+            {t("Add a project, and the pull requests from its repository appear here.")}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -97,7 +97,12 @@ export function PullRequestListEmptyState({
   }
 
   if (searching) {
-    return <PullRequestListGhost rows={5} caption={`Searching every host for “${shownQuery}”`} />;
+    return (
+      <PullRequestListGhost
+        rows={5}
+        caption={t("Searching every host for “{query}”", { query: shownQuery })}
+      />
+    );
   }
 
   if (query.length > 0) {
@@ -105,19 +110,21 @@ export function PullRequestListEmptyState({
       <Empty>
         <BranchMark joined={false} />
         <EmptyHeader>
-          <EmptyTitle>Nothing matches “{shownQuery}”</EmptyTitle>
+          <EmptyTitle>{t("Nothing matches “{query}”", { query: shownQuery })}</EmptyTitle>
           <EmptyDescription>
-            The hosts were searched for it. Try fewer words, or search by number, author or branch.
+            {t(
+              "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
+            )}
           </EmptyDescription>
         </EmptyHeader>
         <div className="flex flex-wrap justify-center gap-2">
           <Button size="sm" variant="outline" onClick={onClearQuery}>
             <SearchIcon className="size-3.5" />
-            Clear search
+            {t("Clear search")}
           </Button>
           <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
             <RefreshIcon size="sm" refreshing={refreshing} />
-            {refreshing ? t("Checking...") : "Check again"}
+            {refreshing ? t("Checking...") : t("Check again")}
           </Button>
         </div>
       </Empty>
@@ -128,22 +135,24 @@ export function PullRequestListEmptyState({
     <Empty>
       <BranchMark joined={false} />
       <EmptyHeader>
-        <EmptyTitle>{filtered ? "Nothing under these filters" : "No pull requests"}</EmptyTitle>
+        <EmptyTitle>
+          {filtered ? t("Nothing under these filters") : t("No pull requests")}
+        </EmptyTitle>
         <EmptyDescription>
           {filtered
-            ? "Widen the state, involvement or project filter to see more."
-            : "Pull requests from every project in this workspace appear here."}
+            ? t("Widen the state, involvement or project filter to see more.")
+            : t("Pull requests from every project in this workspace appear here.")}
         </EmptyDescription>
       </EmptyHeader>
       <div className="flex flex-wrap justify-center gap-2">
         {canLoadMore ? (
           <Button size="sm" variant="outline" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? "Loading..." : "Load more pull requests"}
+            {loadingMore ? t("Loading...") : t("Load more pull requests")}
           </Button>
         ) : null}
         <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
           <RefreshIcon size="sm" refreshing={refreshing} />
-          {refreshing ? t("Checking...") : "Check again"}
+          {refreshing ? t("Checking...") : t("Check again")}
         </Button>
       </div>
     </Empty>

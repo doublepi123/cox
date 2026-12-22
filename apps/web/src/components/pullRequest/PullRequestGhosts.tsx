@@ -45,11 +45,6 @@ function GhostBar({ className }: { className?: string | undefined }) {
 
 const TITLE_WIDTHS = ["w-3/5", "w-2/5", "w-1/2", "w-2/3", "w-2/5", "w-3/5", "w-1/2"];
 const META_WIDTHS = ["w-2/5", "w-1/3", "w-2/5", "w-1/4", "w-1/3", "w-2/5", "w-1/3"];
-const DEFAULT_DETAIL_TABS = [
-  { value: "summary", label: "Summary" },
-  { value: "timeline", label: "Timeline" },
-  { value: "code", label: "Code" },
-] as const;
 
 export function PullRequestListGhost({
   rows = 7,
@@ -60,10 +55,11 @@ export function PullRequestListGhost({
   caption?: string;
   ariaLabel?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       role="status"
-      aria-label={ariaLabel ?? caption ?? "Loading pull requests"}
+      aria-label={ariaLabel ?? caption ?? t("Loading pull requests")}
       className="space-y-0.5"
     >
       {/* Outside the pulse so the explanation stays readable. */}
@@ -98,7 +94,7 @@ export function PullRequestDetailGhost({
   summary,
   actions,
   checkoutCommand,
-  tabs = DEFAULT_DETAIL_TABS,
+  tabs,
   activeTab,
   number,
   onBack,
@@ -120,6 +116,11 @@ export function PullRequestDetailGhost({
   const { t } = useTranslation();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const openLink = useOpenLink(threadRef);
+  const resolvedTabs = tabs ?? [
+    { value: "summary", label: t("Summary") },
+    { value: "timeline", label: t("Timeline") },
+    { value: "code", label: t("Code") },
+  ];
   const seed = summary
     ? {
         ...entry,
@@ -142,12 +143,14 @@ export function PullRequestDetailGhost({
   const checkout = checkoutCommand ?? null;
   const changedFiles = summary?.changedFiles ?? null;
   const selectedTab =
-    tabs.find((item) => item.value === activeTab)?.value ?? tabs[0]?.value ?? "summary";
+    resolvedTabs.find((item) => item.value === activeTab)?.value ??
+    resolvedTabs[0]?.value ??
+    "summary";
 
   return (
     <div
       role="status"
-      aria-label={`Loading ${terminology.singular}`}
+      aria-label={t("Loading {term}", { term: terminology.singular })}
       className={cn(
         "flex h-full min-h-0 flex-col overflow-hidden bg-background",
         !seed && "motion-safe:animate-skeleton",
@@ -162,7 +165,7 @@ export function PullRequestDetailGhost({
                   size="icon-micro"
                   variant="ghost-muted"
                   onClick={onBack}
-                  aria-label="Back to this thread's pull requests"
+                  aria-label={t("Back to this thread's pull requests")}
                 >
                   <ArrowLeftIcon aria-hidden className="size-3.5" />
                 </Button>
@@ -176,7 +179,10 @@ export function PullRequestDetailGhost({
                   onAuxClick={(event) => {
                     if (event.button === 1) void openLink(seed.url, { event }).catch(console.error);
                   }}
-                  aria-label={`Open ${terminology.singular} #${seed.number} on host`}
+                  aria-label={t("Open {term} #{number} on host", {
+                    term: terminology.singular,
+                    number: seed.number,
+                  })}
                 >
                   <span className={statePresentation?.toneClassName}>#{seed.number}</span>
                   <ExternalLinkIcon aria-hidden className="size-2.5" />
@@ -196,7 +202,9 @@ export function PullRequestDetailGhost({
             size="icon-xs"
             variant="ghost"
             disabled
-            aria-label={`${capitalizeTerm(terminology.singular)} actions loading`}
+            aria-label={t("{term} actions loading", {
+              term: capitalizeTerm(terminology.singular),
+            })}
           >
             <EllipsisIcon aria-hidden className="size-4" />
           </Button>
@@ -204,7 +212,7 @@ export function PullRequestDetailGhost({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={`Collapse ${terminology.singular} panel`}
+              aria-label={t("Collapse {term} panel", { term: terminology.singular })}
               onClick={onClose}
             >
               <PanelRightIcon aria-hidden className="size-3.5" />
@@ -242,7 +250,7 @@ export function PullRequestDetailGhost({
               updated={
                 seed ? (
                   <span>
-                    updated <RelativeTime timestamp={seed.updatedAt} />
+                    {t("updated")} <RelativeTime timestamp={seed.updatedAt} />
                   </span>
                 ) : (
                   <GhostBar className="h-3 w-16" />
@@ -253,9 +261,9 @@ export function PullRequestDetailGhost({
                   <PullRequestCopyableCode
                     key={checkout}
                     value={checkout}
-                    target={`${terminology.singular} checkout command`}
-                    copyLabel="Copy checkout command"
-                    copiedLabel="Checkout command copied"
+                    target={t("{term} checkout command", { term: terminology.singular })}
+                    copyLabel={t("Copy checkout command")}
+                    copiedLabel={t("Checkout command copied")}
                     className="ml-auto font-mono"
                     tooltipSide="bottom"
                     {...(onCheckoutError ? { onError: onCheckoutError } : {})}
@@ -278,9 +286,9 @@ export function PullRequestDetailGhost({
                   <PullRequestCopyableCode
                     key={seed.headBranch}
                     value={seed.headBranch}
-                    target="branch name"
-                    copyLabel={`Copy ${terminology.singular} branch`}
-                    copiedLabel="Branch name copied"
+                    target={t("branch name")}
+                    copyLabel={t("Copy {term} branch", { term: terminology.singular })}
+                    copiedLabel={t("Branch name copied")}
                     className="min-w-0 font-mono"
                   />
                 ) : (
@@ -291,7 +299,9 @@ export function PullRequestDetailGhost({
                 changedFiles === null ? (
                   <GhostBar className="h-3 w-10" />
                 ) : (
-                  `${formatCount(changedFiles)} ${changedFiles === 1 ? "file" : "files"}`
+                  t(changedFiles === 1 ? "{count} file" : "{count} files", {
+                    count: formatCount(changedFiles),
+                  })
                 )
               }
               diffStat={
@@ -309,7 +319,7 @@ export function PullRequestDetailGhost({
           </div>
         </div>
 
-        <PullRequestDetailTabBar tabs={tabs} value={selectedTab} inert>
+        <PullRequestDetailTabBar tabs={resolvedTabs} value={selectedTab} inert>
           {checksPresentation ? (
             <PullRequestChecksStatusLine
               className={checksPresentation.toneClassName}
@@ -339,7 +349,7 @@ export function PullRequestDetailGhost({
               </span>
               <span className="flex min-w-0 items-center gap-1.5 text-foreground">
                 <GhostBar className="h-3 w-10" />
-                <Button size="icon-xs" variant="ghost" disabled aria-label="Reviewers loading">
+                <Button size="icon-xs" variant="ghost" disabled aria-label={t("Reviewers loading")}>
                   <UserPlusIcon aria-hidden className="size-3.5" />
                 </Button>
               </span>
@@ -366,7 +376,7 @@ export function PullRequestDetailGhost({
                     <GhostBar className="h-4.5 w-20" />
                   </>
                 )}
-                <Button size="icon-xs" variant="ghost" disabled aria-label="Labels loading">
+                <Button size="icon-xs" variant="ghost" disabled aria-label={t("Labels loading")}>
                   <TagIcon aria-hidden className="size-3.5" />
                 </Button>
               </span>
@@ -400,10 +410,11 @@ export function PullRequestDetailGhost({
 }
 
 export function PullRequestPeopleGhost({ rows = 4 }: { rows?: number }) {
+  const { t } = useTranslation();
   return (
     <div
       role="status"
-      aria-label="Loading people"
+      aria-label={t("Loading people")}
       className="motion-safe:animate-skeleton space-y-1 p-1"
     >
       {Array.from({ length: rows }, (_, index) => (
@@ -417,10 +428,11 @@ export function PullRequestPeopleGhost({ rows = 4 }: { rows?: number }) {
 }
 
 export function PullRequestTimelineGhost({ rows = 6 }: { rows?: number }) {
+  const { t } = useTranslation();
   return (
     <div
       role="status"
-      aria-label="Loading timeline"
+      aria-label={t("Loading timeline")}
       className="motion-safe:animate-skeleton px-4 py-5"
     >
       <div className="relative ml-2 border-l border-border/70 pl-5">
@@ -443,10 +455,11 @@ export function PullRequestConversationGhost({
   rows?: number;
   terminology: ChangeRequestTerminology;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       role="status"
-      aria-label={`Loading ${terminology.singular} conversation`}
+      aria-label={t("Loading {term} conversation", { term: terminology.singular })}
       className="motion-safe:animate-skeleton space-y-4 py-2"
     >
       {Array.from({ length: rows }, (_, index) => (

@@ -680,8 +680,9 @@ export function BranchToolbarBranchSelector({
               icon={<SourceControlIcon className="size-3.5 shrink-0 text-muted-foreground" />}
               title={
                 <span className="truncate font-medium">
-                  {t("Checkout")}
-                  {sourceControlPresentation.terminology.singular}
+                  {t("Checkout {kind}", {
+                    kind: sourceControlPresentation.terminology.singular,
+                  })}
                 </span>
               }
               description={
@@ -811,7 +812,7 @@ export function BranchToolbarBranchSelector({
               )
             }
             disabled={isInitialBranchesLoadPending || isBranchActionPending}
-            aria-label={`Branch: ${triggerLabel}`}
+            aria-label={t("Branch: {branch}", { branch: triggerLabel })}
           >
             <GitBranchIcon
               className={cn(
@@ -843,7 +844,9 @@ export function BranchToolbarBranchSelector({
             status={displayedPrStatus}
             project={activeProject}
             label={panelPrLabel}
-            openAriaLabel={prUrl ?? `Open ${sourceControlPresentation.terminology.singular}`}
+            openAriaLabel={
+              prUrl ?? t("Open {kind}", { kind: sourceControlPresentation.terminology.singular })
+            }
             onOpen={(event) => openPrLink(event, prUrl)}
             onActed={() => branchStatusQuery.refresh()}
             composerTarget={composerTarget}

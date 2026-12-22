@@ -426,7 +426,7 @@ describe("ScheduledTasksSettings", () => {
     await using _screen = await render(<ScheduledTasksSettings />);
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("未连接： Laptop (离线), Secondary (离线)");
+      .toHaveTextContent("未连接：Laptop（离线）, Secondary（离线）");
   });
 
   it("keeps a linked task's unsaved edits across a disconnect and reconnect", async () => {

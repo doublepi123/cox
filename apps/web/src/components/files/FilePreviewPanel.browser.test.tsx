@@ -2263,7 +2263,9 @@ it("groups a truncated workspace preview byte count with the app locale", async 
     truncated: true,
   };
   await using screen = await render(filePreview("flow.mmd"));
-  await expect.element(screen.getByText(/2,345,678 byte file/)).toBeVisible();
+  await expect
+    .element(screen.getByText(/预览限制为文件的前 1 MB（共 2,345,678 字节）。/))
+    .toBeVisible();
   expect(format).toHaveBeenCalledWith("zh");
 });
 

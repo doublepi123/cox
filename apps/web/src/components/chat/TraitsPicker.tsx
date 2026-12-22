@@ -428,9 +428,9 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
               {index > 0 ? <MenuDivider /> : null}
               <MenuGroup>
                 <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
-                  {descriptor.label}
+                  {t(descriptor.label)}
                 </div>
-                <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">{value}</div>
+                <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">{t(value)}</div>
               </MenuGroup>
             </div>
           );
@@ -446,11 +446,11 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
           {index > 0 ? <MenuDivider /> : null}
           <MenuGroup>
             <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
-              {descriptor.label}
+              {t(descriptor.label)}
             </div>
             {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
               <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
-                {ULTRATHINK_IN_BODY_NOTE}
+                {t(ULTRATHINK_IN_BODY_NOTE)}
               </div>
             ) : null}
             <MenuRadioGroup
@@ -467,12 +467,12 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
                 >
                   <span className="flex w-full min-w-0 flex-col">
                     <span className="flex min-w-0 items-center gap-1">
-                      <span className="min-w-0 truncate">{option.label}</span>
+                      <span className="min-w-0 truncate">{t(option.label)}</span>
                       {option.isDefault ? <DefaultBadge /> : null}
                     </span>
                     {option.description ? (
                       <span className="max-w-56 text-pretty text-muted-foreground/80 text-xs">
-                        {option.description}
+                        {t(option.description)}
                       </span>
                     ) : null}
                   </span>
@@ -487,7 +487,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
           {index > 0 || selectDescriptors.length > 0 ? <MenuDivider /> : null}
           <MenuGroup>
             <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
-              {descriptor.label}
+              {t(descriptor.label)}
             </div>
             <MenuRadioGroup
               value={descriptor.currentValue === true ? "on" : "off"}
@@ -496,7 +496,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
               {(["on", "off"] as const).map((value) => (
                 <MenuRadioItem key={value} value={value} hideIndicator closeOnClick={closeOnClick}>
                   <span className="flex w-full min-w-0 items-center justify-between gap-3">
-                    <span>{value === "on" ? "On" : t("Off")}</span>
+                    <span>{value === "on" ? t("On") : t("Off")}</span>
                   </span>
                 </MenuRadioItem>
               ))}
@@ -518,14 +518,28 @@ export const TraitsPicker = memo(function TraitsPicker({
   hidden?: boolean;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation();
   const [isMenuOpen, setIsMenuOpen] = useComposerMenuState(hidden || disabled);
   const traits = useTraitsSelection(props);
   if (!traits.hasAnyControls) {
     return null;
   }
+  const localizedDescriptors = traits.descriptors.map((descriptor) =>
+    descriptor.type === "select"
+      ? {
+          ...descriptor,
+          label: t(descriptor.label),
+          options: descriptor.options.map((option) => ({
+            ...option,
+            label: t(option.label),
+            ...(option.description === undefined ? {} : { description: t(option.description) }),
+          })),
+        }
+      : { ...descriptor, label: t(descriptor.label) },
+  );
   const { label } = buildTraitsTriggerDisplay({
     provider: props.provider,
-    descriptors: traits.descriptors,
+    descriptors: localizedDescriptors,
     primarySelectDescriptorId: traits.primarySelectDescriptor?.id ?? null,
     ultrathinkPromptControlled: traits.ultrathinkPromptControlled,
     modelSelection:
@@ -534,7 +548,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         : null,
     reportedModelSelection: props.reportedModelSelection,
   });
-  const triggerLabel = label || translateCurrent("Session options");
+  const triggerLabel = label ? t(label) : t("Session options");
   const isCodexStyle = props.provider === "codex";
 
   return (

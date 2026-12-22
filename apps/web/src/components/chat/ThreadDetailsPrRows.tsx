@@ -21,6 +21,7 @@ import { useProjects } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
+import { useTranslation } from "../../i18n";
 
 import { MorphIcon } from "~/components/MorphIcon";
 import { prStatusIndicator, useLinkedPullRequestStatus } from "../ThreadStatusIndicators";
@@ -87,6 +88,7 @@ export function ThreadDetailsPrRows({
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
+  const { t } = useTranslation();
   const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
@@ -130,7 +132,7 @@ export function ThreadDetailsPrRows({
           // Chevrons, not plus and minus: the plus already means "add" in this card.
           icon={expanded ? ChevronUp : ChevronDown}
         />
-        {expanded ? "Show less" : `Show ${rest.length} more`}
+        {expanded ? t("Show less") : t("Show {count} more", { count: rest.length })}
       </ThreadDetailsControl>
       {expanded ? (
         <div data-thread-details-pr-list className="flex flex-col">

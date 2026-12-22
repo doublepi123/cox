@@ -1,5 +1,6 @@
 import { textDirection } from "~/textDirection";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { translateCurrent, useTranslation } from "../../../i18n";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { observeResize } from "~/lib/observeResize";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -50,6 +51,7 @@ export default function Spreadsheet(props: {
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
+  const { t } = useTranslation();
   const { onError, bytes: source, onDetails } = props;
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
   const picking = useRef<AbortController | null>(null);
@@ -79,7 +81,7 @@ export default function Spreadsheet(props: {
     void engine
       .call("open", { bytes }, { transfer: [bytes], signal: controller.signal })
       .then(async (value) => {
-        if (!value) throw new Error("This workbook has no visible sheets.");
+        if (!value) throw new Error(translateCurrent("This workbook has no visible sheets."));
         let opened: Opened = { ...value, engine };
         let error = resume?.error;
         if (resume?.sheet === value.layout.info.activeSheet)
@@ -119,7 +121,6 @@ export default function Spreadsheet(props: {
           };
         const focusGrid = opened.target !== undefined && root?.ownerDocument.activeElement === root;
         setPreview({ opened: { ...opened, focusGrid }, error });
-        onDetails(`${value.tabs.length} sheets`);
       })
       .catch(fail);
     return () => {
@@ -127,7 +128,7 @@ export default function Spreadsheet(props: {
       picking.current?.abort();
       engine.close();
     };
-  }, [source, onDetails, onError, resume]);
+  }, [source, onError, resume]);
   const show = (sheet: number, target?: CellAddr) => {
     if (!preview) return;
     const { opened } = preview;
@@ -159,11 +160,15 @@ export default function Spreadsheet(props: {
           setRestart({ source, sheet: opened.layout.info.activeSheet, error });
       });
   };
+  const sheetCount = preview?.opened.tabs.length;
+  useEffect(() => {
+    if (sheetCount !== undefined) onDetails(t("{count} sheets", { count: sheetCount }));
+  }, [onDetails, sheetCount, t]);
   if (!preview) return <FileSurfaceLoading />;
   const { opened, error } = preview;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
+      {error ? <FileSurfaceNotice>{t(error)}</FileSurfaceNotice> : null}
       <SpreadsheetGrid
         key={opened.layout.info.activeSheet}
         scroller={sheetView}
@@ -180,7 +185,7 @@ export default function Spreadsheet(props: {
       />
       <div
         role="tablist"
-        aria-label="Sheets"
+        aria-label={t("Sheets")}
         className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border px-2"
         onKeyDown={(event) => {
           if (
@@ -250,6 +255,7 @@ function SpreadsheetGrid(props: {
     selectedRef,
     scroller,
   } = props;
+  const { t } = useTranslation();
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const [notice, setNotice] = useState("");
@@ -718,7 +724,7 @@ function SpreadsheetGrid(props: {
           role="status"
           className="absolute inset-x-3 bottom-3 rounded-md bg-background p-2 text-xs text-foreground shadow-md"
         >
-          {notice}
+          {t(notice)}
         </div>
       ) : null}
     </div>

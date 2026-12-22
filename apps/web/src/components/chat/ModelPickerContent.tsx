@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -212,7 +212,7 @@ function ProviderSetupRetryButton(props: {
     serverEnvironment.refreshProviders.permissionAtom(props.environmentId),
   );
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    label: "Refresh provider status",
+    label: t("Refresh provider status"),
   });
   const [isRefreshing, setIsRefreshing] = useState(false);
   if (!canRefresh) return null;
@@ -268,7 +268,9 @@ function ModelPickerProviderNotices({
                     onOpenProviderSetup?.(entry.instanceId);
                   }}
                 >
-                  {setupEntries.length > 1 ? `Set up ${entry.displayName}` : "Open provider setup"}
+                  {setupEntries.length > 1
+                    ? t("Set up {provider}", { provider: entry.displayName })
+                    : t("Open provider setup")}
                 </InlineButton>
                 {environmentId !== null ? (
                   <ProviderSetupRetryButton
@@ -948,7 +950,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       setSearchQuery("");
       handleSelectInstance(next);
       announce(
-        next === "favorites" ? "Favorites" : (entryByInstanceId.get(next)?.displayName ?? next),
+        next === "favorites"
+          ? translateCurrent("Favorites")
+          : (entryByInstanceId.get(next)?.displayName ?? next),
         "model-picker",
       );
       return;
@@ -973,7 +977,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     const name = flatModels.find(
       (item) => item.slug === selectedSlug && item.instanceId === model.instanceId,
     )?.name;
-    announce(`Model: ${name ?? selectedSlug}`, "model-picker");
+    announce(translateCurrent("Model: {name}", { name: name ?? selectedSlug }), "model-picker");
   };
 
   return (
@@ -1022,7 +1026,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               ? {
                   disabledInstanceIds: lockedDisabledInstanceIds,
                   getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
-                    `${entry.displayName} is unavailable in this thread. Start a new thread to switch providers.`,
+                    t(
+                      "{provider} is unavailable in this thread. Start a new thread to switch providers.",
+                      { provider: entry.displayName },
+                    ),
                 }
               : {})}
           />
@@ -1041,7 +1048,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               ? {
                   disabledInstanceIds: lockedDisabledInstanceIds,
                   getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
-                    `${entry.displayName} is unavailable in this thread. Start a new thread to switch providers.`,
+                    t(
+                      "{provider} is unavailable in this thread. Start a new thread to switch providers.",
+                      { provider: entry.displayName },
+                    ),
                 }
               : {})}
           />
@@ -1204,7 +1214,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       layout="model"
                     >
                       <span className="text-sm leading-snug text-muted-foreground group-hover:text-foreground group-data-highlighted:text-foreground">
-                        {legacySection.isExpanded ? "Show less" : "Show more"}
+                        {legacySection.isExpanded ? t("Show less") : t("Show more")}
                       </span>
                     </ComboboxItem>
                   );
@@ -1266,7 +1276,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               environmentId={props.environmentId}
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}
-              emptyLabel={favoritesOnly && !isSearching ? "No favorites yet" : "No models found"}
+              emptyLabel={
+                favoritesOnly && !isSearching ? t("No favorites yet") : t("No models found")
+              }
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />

@@ -41,6 +41,7 @@ export function PullRequestChangeBreakdownStat({
   eager?: boolean;
   formatCount?: (count: number) => string;
 }) {
+  const { t } = useTranslation();
   const [requested, setRequested] = useState(eager);
   const query = useEnvironmentQuery(
     requested ? pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }) : null,
@@ -72,7 +73,7 @@ export function PullRequestChangeBreakdownStat({
           />
         </TooltipPopup>
       ) : query.isPending ? (
-        <TooltipPopup side="bottom">Loading breakdown</TooltipPopup>
+        <TooltipPopup side="bottom">{t("Loading breakdown")}</TooltipPopup>
       ) : null}
     </Tooltip>
   );
@@ -121,7 +122,7 @@ function ChangeBreakdownGrid({
         return additions === 0 && deletions === 0 ? null : (
           <BreakdownRow
             key={kind}
-            label={KIND_LABELS[kind]}
+            label={t(KIND_LABELS[kind])}
             additions={additions}
             deletions={deletions}
             formatCount={formatCount}

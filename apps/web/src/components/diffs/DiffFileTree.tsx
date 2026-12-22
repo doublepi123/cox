@@ -255,13 +255,17 @@ export function DiffFileTree({
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                aria-label={allDirectoriesExpanded ? "Collapse all folders" : "Expand all folders"}
+                aria-label={
+                  allDirectoriesExpanded ? t("Collapse all folders") : t("Expand all folders")
+                }
                 onClick={() =>
                   setAllDirectoriesExpanded(model, directoryPaths, !allDirectoriesExpanded)
                 }
               />
             }
-            label={<>{allDirectoriesExpanded ? "Collapse all folders" : "Expand all folders"}</>}
+            label={
+              <>{allDirectoriesExpanded ? t("Collapse all folders") : t("Expand all folders")}</>
+            }
           >
             <MorphIcon
               className="size-3.5"

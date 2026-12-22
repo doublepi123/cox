@@ -55,7 +55,7 @@ import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { RelativeTime } from "~/components/RelativeTime";
+import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -108,15 +108,14 @@ function ChecksGlyph({
 }: {
   state: NonNullable<ThreadPullRequestLink["snapshot"]>["checksState"] & string;
 }) {
+  const { t } = useTranslation();
   const presentation = pullRequestChecksStatePresentation(state);
+  const label = t(presentation.label);
   return (
-    <SharedTooltipTrigger
-      render={<span className="inline-flex shrink-0" />}
-      label={presentation.label}
-    >
+    <SharedTooltipTrigger render={<span className="inline-flex shrink-0" />} label={label}>
       <presentation.Icon
         role="img"
-        aria-label={presentation.label}
+        aria-label={label}
         className={cn("size-3.5", presentation.toneClassName)}
       />
     </SharedTooltipTrigger>
@@ -138,7 +137,7 @@ function LinkRowImpl({
   onUnlink: (link: ThreadPullRequestLink) => void;
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const openPrLink = useOpenPrLink(threadRef);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
@@ -146,6 +145,7 @@ function LinkRowImpl({
     ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
     : undefined;
   const { link, depth, stack } = line;
+  const linkedRelative = useRelativeTimeState(link.linkedAt, language);
   const snapshot = link.snapshot;
   const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
     restoreDetail: true,
@@ -186,7 +186,7 @@ function LinkRowImpl({
       {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
       {status === null ? (
         <PullRequestGlyph.pullRequest
-          aria-label="Waiting for host state"
+          aria-label={t("Waiting for host state")}
           className="size-4 shrink-0 text-muted-foreground"
         />
       ) : (
@@ -225,9 +225,17 @@ function LinkRowImpl({
             <SharedTooltipTrigger
               render={<span className={PULL_REQUEST_ROW_NUMBER_CLASS} />}
               label={
-                <>
-                  {SOURCE_LABELS[link.source]} · <RelativeTime timestamp={link.linkedAt} />
-                </>
+                linkedRelative.status === "relative"
+                  ? t(
+                      linkedRelative.suffix === null
+                        ? "{source} · {time}"
+                        : "{source} · {time} ago",
+                      {
+                        source: t(SOURCE_LABELS[link.source]),
+                        time: linkedRelative.value,
+                      },
+                    )
+                  : t(SOURCE_LABELS[link.source])
               }
             >
               #{link.number}
@@ -240,14 +248,11 @@ function LinkRowImpl({
                 {watching ? (
                   <SharedTooltipTrigger
                     render={<span className="inline-flex shrink-0" />}
-                    label={
-                      <>
-                        Watching: the agent wakes when checks finish, someone comments, or the
-                        branch conflicts
-                      </>
-                    }
+                    label={t(
+                      "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
+                    )}
                   >
-                    <EyeIcon role="img" aria-label="Watching" className="size-3.5" />
+                    <EyeIcon role="img" aria-label={t("Watching")} className="size-3.5" />
                   </SharedTooltipTrigger>
                 ) : null}
                 {checksState ? <ChecksGlyph state={checksState} /> : null}
@@ -282,11 +287,15 @@ function LinkRowImpl({
                     <span className="inline-flex shrink-0 items-center gap-0.5 text-foreground/70" />
                   }
                   label={
-                    <>
-                      {stack.kind === "native"
-                        ? `${sourceControlClients.hostLabelForChangeRequestUrl(link.url)} stack of ${stack.size}: merging a layer lands the ones below it.`
-                        : `${stack.size} ${linkHost.changeRequest.plural} chained by base branch.`}
-                    </>
+                    stack.kind === "native"
+                      ? t("{host} stack of {count}: merging a layer lands the ones below it.", {
+                          host: sourceControlClients.hostLabelForChangeRequestUrl(link.url),
+                          count: stack.size,
+                        })
+                      : t("{count} {kind} chained by base branch.", {
+                          count: stack.size,
+                          kind: linkHost.changeRequest.plural,
+                        })
                   }
                 >
                   <PullRequestGlyph.stack aria-hidden className="size-3" />
@@ -353,7 +362,7 @@ function LinkRowImpl({
                 <Button
                   variant="ghost"
                   size="icon-micro"
-                  aria-label={`Actions for #${link.number}`}
+                  aria-label={t("Actions for {name}", { name: `#${link.number}` })}
                 >
                   <MoreHorizontalIcon className="size-3.5" />
                 </Button>
@@ -377,12 +386,12 @@ function LinkRowImpl({
             {onSetWatching !== null && open ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
                 {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {watching ? "Stop watching" : "Watch for changes"}
+                {watching ? t("Stop watching") : t("Watch for changes")}
               </MenuItem>
             ) : null}
             <MenuItem onClick={() => onUnlink(link)}>
               <PullRequestGlyph.unlink className="size-3.5" />
-              {link.source === "stack" ? "Dismiss from thread" : "Unlink from thread"}
+              {link.source === "stack" ? t("Dismiss from thread") : t("Unlink from thread")}
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -452,12 +461,13 @@ const linkedLiveStatusesAtom = Atom.family((key: string) => {
 });
 
 export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const { t } = useTranslation();
   const configs = useServerConfigs();
   if (configs.get(threadRef.environmentId) === undefined) {
     return (
       <PullRequestsUnavailableState
-        title="Linked pull requests unavailable"
-        error="This environment does not support multiple linked pull requests."
+        title={t("Linked pull requests unavailable")}
+        error={t("This environment does not support multiple linked pull requests.")}
       />
     );
   }
@@ -465,13 +475,14 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 }
 
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const thread = useQuietThreadShell(threadRef);
   const projects = useProjects();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
   const rawLinks = thread?.pullRequests ?? [];
   const links = visibleThreadPullRequests(rawLinks);
   const lastSynced = latestSyncedAt(links);
+  const syncedRelative = useRelativeTimeState(lastSynced, language);
   const linkCount = links.length;
   const speedMode = usePullRequestSpeedMode();
   const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
@@ -566,10 +577,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
-        <p className="text-sm font-medium">No linked pull requests</p>
+        <p className="text-sm font-medium">{t("No linked pull requests")}</p>
         <p className="max-w-60 text-xs text-muted-foreground">
-          Pull requests the agent opens from this thread land here. Link one yourself from a URL or
-          a number.
+          {t(
+            "Pull requests the agent opens from this thread land here. Link one yourself from a URL or a number.",
+          )}
         </p>
         <Button size="sm" variant="outline" onClick={openLinkDialog}>
           <PlusIcon className="size-3.5" />
@@ -607,11 +619,15 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         />
         <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
           <span className="flex min-w-0 flex-wrap gap-x-2">
-            <span>{linkCount} linked</span>
-            <span>{openCount} open</span>
+            <span>{t("{count} linked", { count: linkCount })}</span>
+            <span>{t("{count} open", { count: openCount })}</span>
             {lastSynced ? (
               <span>
-                synced <RelativeTime timestamp={lastSynced} />
+                {syncedRelative.status === "relative"
+                  ? t(syncedRelative.suffix === null ? "synced {time}" : "synced {time} ago", {
+                      time: syncedRelative.value,
+                    })
+                  : t("synced")}
               </span>
             ) : null}
           </span>

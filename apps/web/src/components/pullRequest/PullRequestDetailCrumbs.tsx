@@ -1,4 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useTranslation } from "../../i18n";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -36,6 +37,7 @@ const ROW_CLASS_NAME =
   "col-start-1 row-start-1 flex min-w-0 items-center gap-1 text-sm text-muted-foreground transition-[opacity,transform] ease-out motion-reduce:transform-none motion-reduce:transition-none sm:text-xs";
 
 function BackButton({ onBack, focusable }: { onBack: () => void; focusable: boolean }) {
+  const { t } = useTranslation();
   return (
     <Tooltip>
       <span className="inline-flex min-w-0 -ml-1.5">
@@ -46,14 +48,14 @@ function BackButton({ onBack, focusable }: { onBack: () => void; focusable: bool
               variant="ghost-muted"
               {...(focusable ? {} : { tabIndex: -1 })}
               onClick={onBack}
-              aria-label="Back to this thread's pull requests"
+              aria-label={t("Back to this thread's pull requests")}
             >
               <ArrowLeftIcon aria-hidden className="size-3.5" />
             </Button>
           }
         />
       </span>
-      <TooltipPopup side="top">Back to pull requests</TooltipPopup>
+      <TooltipPopup side="top">{t("Back to pull requests")}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -71,6 +73,7 @@ function NumberLink({
   openOnHostText: string;
   focusable: boolean;
 }) {
+  const { t } = useTranslation();
   const openLink = useOpenLink(threadRef);
   return (
     <SharedTooltipTrigger
@@ -87,7 +90,10 @@ function NumberLink({
             "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 hover:underline",
             toneClassName,
           )}
-          aria-label={`Open ${sourceControlClients.get(detail.provider).changeRequest.singular} #${detail.number} on host`}
+          aria-label={t("Open {term} #{number} on host", {
+            term: sourceControlClients.get(detail.provider).changeRequest.singular,
+            number: detail.number,
+          })}
         >
           #{detail.number}
           <ExternalLinkIcon aria-hidden className="size-2.5" />
@@ -120,6 +126,7 @@ export function PullRequestDetailCrumbs({
   openOnHostText: string;
   onBack: (() => void) | undefined;
 }) {
+  const { t } = useTranslation();
   const openLink = useOpenLink(threadRef);
   const ready = detail !== null && toneClassName !== null;
   return (
@@ -162,7 +169,11 @@ export function PullRequestDetailCrumbs({
               }
               side="top"
               label={
-                <>{repositoryUrl ? `Open ${detail.repository} repository` : detail.repository}</>
+                <>
+                  {repositoryUrl
+                    ? t("Open {repository} repository", { repository: detail.repository })
+                    : detail.repository}
+                </>
               }
             />
             <NumberLink

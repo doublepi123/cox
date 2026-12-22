@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useTranslation } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 import { Spinner } from "~/components/ui/spinner";
 import type {
   PullRequestActor,
@@ -78,19 +78,19 @@ export function reviewDecisionPresentation(decision: PullRequestReviewDecision) 
     case "approved":
       return {
         Icon: UserCheckIcon,
-        label: "Approved",
+        label: translateCurrent("Approved"),
         toneClassName: CHECK_STATUS_PRESENTATION.success.toneClassName,
       };
     case "changes-requested":
       return {
         Icon: UserRoundXIcon,
-        label: "Changes requested",
+        label: translateCurrent("Changes requested"),
         toneClassName: "text-amber-600/90 dark:text-amber-400/80",
       };
     case "review-required":
       return {
         Icon: UserRoundIcon,
-        label: "Awaiting review",
+        label: translateCurrent("Awaiting review"),
         toneClassName: "text-muted-foreground/60",
       };
   }
@@ -103,15 +103,17 @@ export function PullRequestReviewDecisionGlyph({
   decision: PullRequestReviewDecision;
   labeled?: boolean;
 }) {
+  const { t } = useTranslation();
   const presentation = reviewDecisionPresentation(decision);
+  const label = t(presentation.label);
   return (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0 items-center gap-1" />}
       disabled={labeled}
-      label={presentation.label}
+      label={label}
     >
       <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
-      <span className={labeled ? undefined : "sr-only"}>{presentation.label}</span>
+      <span className={labeled ? undefined : "sr-only"}>{label}</span>
     </SharedTooltipTrigger>
   );
 }
@@ -121,7 +123,8 @@ export function resolvePullRequestState(input: {
   readonly isDraft: boolean;
 }): PullRequestStatePresentation {
   const key = input.state === "open" && input.isDraft ? "draft" : input.state;
-  return PULL_REQUEST_STATE_PRESENTATION[key];
+  const presentation = PULL_REQUEST_STATE_PRESENTATION[key];
+  return { ...presentation, label: translateCurrent(presentation.label) };
 }
 
 export interface PullRequestConflictPresentation {
@@ -140,7 +143,9 @@ export function resolvePullRequestConflict(input: {
     return null;
   }
   return {
-    label: input.baseBranch ? `Conflicts with ${input.baseBranch}` : "Has conflicts",
+    label: input.baseBranch
+      ? translateCurrent("Conflicts with {branch}", { branch: input.baseBranch })
+      : translateCurrent("Has conflicts"),
     toneClassName: "text-destructive",
     Icon: PullRequestGlyph.conflicting,
   };
@@ -155,15 +160,14 @@ export function PullRequestStateGlyph({
   isDraft: boolean;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const presentation = resolvePullRequestState({ state, isDraft });
+  const label = t(presentation.label);
   return (
-    <SharedTooltipTrigger
-      render={<span className="inline-flex shrink-0" />}
-      label={presentation.label}
-    >
+    <SharedTooltipTrigger render={<span className="inline-flex shrink-0" />} label={label}>
       <presentation.Icon
         role="img"
-        aria-label={presentation.label}
+        aria-label={label}
         className={cn("size-4 shrink-0", presentation.toneClassName, className)}
       />
     </SharedTooltipTrigger>
@@ -183,6 +187,7 @@ export function PullRequestConflictGlyph({
   baseBranch?: string;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const presentation = resolvePullRequestConflict({
     state,
     isDraft,
@@ -190,14 +195,12 @@ export function PullRequestConflictGlyph({
     ...(baseBranch === undefined ? {} : { baseBranch }),
   });
   if (presentation === null) return null;
+  const label = t(presentation.label);
   return (
-    <SharedTooltipTrigger
-      render={<span className="inline-flex shrink-0" />}
-      label={presentation.label}
-    >
+    <SharedTooltipTrigger render={<span className="inline-flex shrink-0" />} label={label}>
       <presentation.Icon
         role="img"
-        aria-label={presentation.label}
+        aria-label={label}
         className={cn("size-4 shrink-0", presentation.toneClassName, className)}
       />
     </SharedTooltipTrigger>
@@ -236,9 +239,11 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
 export function pullRequestCheckStatusLabel(
   check: Pick<PullRequestCheck, "status" | "url">,
 ): string {
-  return isWorkflowApprovalCheck(check)
-    ? "Awaiting approval"
-    : CHECK_STATUS_PRESENTATION[check.status].label;
+  return translateCurrent(
+    isWorkflowApprovalCheck(check)
+      ? "Awaiting approval"
+      : CHECK_STATUS_PRESENTATION[check.status].label,
+  );
 }
 
 export function PullRequestCheckStatusIcon({ status }: { status: PullRequestCheckStatus }) {
@@ -273,7 +278,8 @@ const CHECKS_STATE_PRESENTATION = {
 >;
 
 export function pullRequestChecksStatePresentation(state: PullRequestChecksState) {
-  return CHECKS_STATE_PRESENTATION[state];
+  const presentation = CHECKS_STATE_PRESENTATION[state];
+  return { ...presentation, label: translateCurrent(presentation.label) };
 }
 
 export function pullRequestChecksState(
@@ -343,7 +349,9 @@ export function pullRequestReviewOutcomeRingClassName(
 }
 
 export function pullRequestReviewOutcomeStaleLabel(outcome: PullRequestReviewOutcome): string {
-  return `${REVIEW_OUTCOME_PRESENTATION[outcome].label} earlier changes`;
+  return translateCurrent("{label} earlier changes", {
+    label: translateCurrent(REVIEW_OUTCOME_PRESENTATION[outcome].label),
+  });
 }
 
 export function PullRequestReviewOutcomeIcon({
@@ -385,7 +393,7 @@ export function PullRequestReviewOutcomeAvatarBadge({
 }
 
 export function pullRequestReviewOutcomeLabel(outcome: PullRequestReviewOutcome): string {
-  return REVIEW_OUTCOME_PRESENTATION[outcome].label;
+  return translateCurrent(REVIEW_OUTCOME_PRESENTATION[outcome].label);
 }
 
 export function PullRequestReviewOutcomeBadge({
@@ -395,12 +403,13 @@ export function PullRequestReviewOutcomeBadge({
   outcome: PullRequestReviewOutcome;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const presentation = REVIEW_OUTCOME_PRESENTATION[outcome];
   return (
     <Badge size="sm" variant={presentation.badgeVariant} className={className}>
       <span className="inline-flex items-baseline gap-1">
         <presentation.Icon aria-hidden className="size-3 self-center" />
-        <span>{presentation.label}</span>
+        <span>{t(presentation.label)}</span>
       </span>
     </Badge>
   );
@@ -453,6 +462,7 @@ export function PullRequestActorLabel({
   profileUrl?: string | null;
   threadRef?: ScopedThreadRef | null;
 }) {
+  const { t } = useTranslation();
   const openLink = useOpenLink(threadRef);
   const login = actor?.login ?? "ghost";
   const label = (
@@ -480,7 +490,7 @@ export function PullRequestActorLabel({
                 href={profileUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`Open ${login}'s profile`}
+                aria-label={t("Open {login}'s profile", { login })}
               />
             }
           />
@@ -492,7 +502,7 @@ export function PullRequestActorLabel({
       label={
         <>
           {actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
-          {profileUrl ? " · Open profile" : ""}
+          {profileUrl ? <> · {t("Open profile")}</> : ""}
         </>
       }
     >
@@ -580,7 +590,7 @@ export function pullRequestChecksCountLabel(
 }
 
 export function summarizePullRequestChecks(checks: ReadonlyArray<PullRequestCheck>): string {
-  if (checks.length === 0) return "No checks reported";
+  if (checks.length === 0) return translateCurrent("No checks reported");
   const actionRequired = checks.filter((check) => check.status === "action-required");
   const workflowApprovalRequired = actionRequired.filter(isWorkflowApprovalCheck).length;
   const otherActionRequired = actionRequired.length - workflowApprovalRequired;
@@ -589,16 +599,52 @@ export function summarizePullRequestChecks(checks: ReadonlyArray<PullRequestChec
   ).length;
   const pending = checks.filter((check) => check.status === "pending").length;
   const passed = checks.filter((check) => check.status === "success").length;
-  if (failed > 0) return `${failed} of ${checks.length} failing`;
+  if (failed > 0) {
+    return translateCurrent("{failed} of {total} failing", {
+      failed,
+      total: checks.length,
+    });
+  }
   if (workflowApprovalRequired > 0 && otherActionRequired > 0) {
-    return `${workflowApprovalRequired} ${workflowApprovalRequired === 1 ? "workflow" : "workflows"} and ${otherActionRequired} ${otherActionRequired === 1 ? "check" : "checks"} awaiting action`;
+    const key =
+      workflowApprovalRequired === 1
+        ? otherActionRequired === 1
+          ? "{workflows} workflow and {checks} check awaiting action"
+          : "{workflows} workflow and {checks} checks awaiting action"
+        : otherActionRequired === 1
+          ? "{workflows} workflows and {checks} check awaiting action"
+          : "{workflows} workflows and {checks} checks awaiting action";
+    return translateCurrent(key, {
+      workflows: workflowApprovalRequired,
+      checks: otherActionRequired,
+    });
   }
   if (workflowApprovalRequired > 0) {
-    return `${workflowApprovalRequired} ${workflowApprovalRequired === 1 ? "workflow" : "workflows"} awaiting approval`;
+    return translateCurrent(
+      workflowApprovalRequired === 1
+        ? "{workflows} workflow awaiting approval"
+        : "{workflows} workflows awaiting approval",
+      { workflows: workflowApprovalRequired },
+    );
   }
   if (otherActionRequired > 0) {
-    return `${otherActionRequired} ${otherActionRequired === 1 ? "check" : "checks"} awaiting action`;
+    return translateCurrent(
+      otherActionRequired === 1
+        ? "{checks} check awaiting action"
+        : "{checks} checks awaiting action",
+      { checks: otherActionRequired },
+    );
   }
-  if (pending > 0) return `${pending} of ${checks.length} running`;
-  return passed === checks.length ? "All checks passed" : `${passed} of ${checks.length} passing`;
+  if (pending > 0) {
+    return translateCurrent("{pending} of {total} running", {
+      pending,
+      total: checks.length,
+    });
+  }
+  return passed === checks.length
+    ? translateCurrent("All checks passed")
+    : translateCurrent("{passed} of {total} passing", {
+        passed,
+        total: checks.length,
+      });
 }

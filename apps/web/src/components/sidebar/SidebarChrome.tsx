@@ -108,9 +108,10 @@ export function SidebarBrandWidthProbe({
   );
 }
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+  const { t } = useTranslation();
   return (
     <Link
-      aria-label="Cox home"
+      aria-label={t("Cox home")}
       className={cn(
         "relative z-10 flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:ml-[var(--workspace-titlebar-content-left)]",
         onBackdrop ? "text-white" : "text-foreground",

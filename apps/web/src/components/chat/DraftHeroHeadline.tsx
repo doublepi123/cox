@@ -250,7 +250,7 @@ export function DraftHeroHeadline({
           }
         >
           <DraftProjectName
-            value={isScratchDraft ? t("No project") : (activeProjectTitle ?? "Choose a project")}
+            value={isScratchDraft ? t("No project") : (activeProjectTitle ?? t("Choose a project"))}
             singleLine
           />
         </TooltipTrigger>
@@ -330,7 +330,7 @@ export function DraftHeroHeadline({
       onClick={openAddProject}
       className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-muted-foreground/35 border-b border-dotted text-muted-foreground/60 transition-colors hover:border-muted-foreground/60 hover:text-muted-foreground/80 focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <DraftProjectName value={activeProjectTitle ?? "Add a project"} singleLine />
+      <DraftProjectName value={activeProjectTitle ?? t("Add a project")} singleLine />
     </button>
   );
 
@@ -371,10 +371,13 @@ export function DraftHeroHeadline({
     );
   }
 
+  const startSentence = t("{project} to start", { project: "\u0000" });
+  const [startBefore = "", startAfter = ""] = startSentence.split("\u0000");
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
       {hasResolvedProject && !isScratchDraft ? (
-        <DraftHeroProjectHeading projectName={activeProjectTitle ?? "Choose a project"}>
+        <DraftHeroProjectHeading projectName={activeProjectTitle ?? t("Choose a project")}>
           {projectSelector}
         </DraftHeroProjectHeading>
       ) : (
@@ -382,7 +385,11 @@ export function DraftHeroHeadline({
           {isScratchDraft ? (
             <>{t("What should we work on?")}</>
           ) : canChooseProject ? (
-            <>{projectSelector} to start</>
+            <>
+              {startBefore}
+              {projectSelector}
+              {startAfter}
+            </>
           ) : (
             <>{t("Add a project to start")}</>
           )}

@@ -1,6 +1,7 @@
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { type EnvironmentContextRecord, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 
+import { useTranslation } from "../i18n";
 import { useEnvironment } from "~/state/environments";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -13,6 +14,7 @@ export function EnvironmentContextChip(props: {
   record: Pick<EnvironmentContextRecord, "environmentId" | "label">;
   copyMarkdown?: string;
 }) {
+  const { t } = useTranslation();
   const environment = useEnvironment(props.record.environmentId);
   const label = environment?.label.trim() || props.record.label;
   return (
@@ -21,7 +23,7 @@ export function EnvironmentContextChip(props: {
         <ContextChip
           kind="environment"
           tabIndex={0}
-          aria-label={`Machine, ${label}`}
+          aria-label={t("Machine, {label}", { label })}
           data-markdown-copy={props.copyMarkdown}
         >
           <EnvironmentMachineIcon
@@ -31,7 +33,7 @@ export function EnvironmentContextChip(props: {
         </ContextChip>
       }
       side="top"
-      label={<>{environment ? "Cox environment" : "Machine not in this app"}</>}
+      label={<>{t(environment ? "Cox environment" : "Machine not in this app")}</>}
     />
   );
 }

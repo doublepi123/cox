@@ -1,9 +1,10 @@
+import { translateCurrent } from "../../i18n";
 import { type ChatFileAttachment, type ChatImageAttachment } from "../../types";
 import type { ComposerContextRecord, KnownComposerContextRecord } from "@t3tools/contracts";
 import { asKnownContextRecord } from "~/lib/composerContextRecords";
 
 export function userMessageFileLabel(file: Pick<ChatFileAttachment, "name" | "source">) {
-  return file.source?._tag === "pasted-text" ? "Pasted text" : file.name;
+  return file.source?._tag === "pasted-text" ? translateCurrent("Pasted text") : file.name;
 }
 
 const LONE_IMAGE_MAX_HEIGHT_PX = 192;
