@@ -31,6 +31,7 @@ import { it } from "vite-plus/test";
 import { OmpAdapterDriver } from "./adapter.ts";
 import {
   assertExpectedOmpVersion,
+  nativeFixtureDirectory,
   nativeOmpLauncher,
   ompNativeEnvironment,
 } from "./ompNativeTestkit.ts";
@@ -164,7 +165,7 @@ it.skipIf(!nativeOmpLauncher)(
       await Effect.runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "omp-native-fixture-" });
+          const temporary = yield* nativeFixtureDirectory("omp-native-fixture-");
           const agent = path.join(temporary, "agent");
           workspace = path.join(temporary, "workspace");
           yield* fs.makeDirectory(agent);

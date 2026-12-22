@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Native fixtures own child process lifecycle for the omp CLI.
 import { spawn, type ChildProcess } from "node:child_process";
+import { rm } from "node:fs/promises";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { delimiter, dirname, join, win32 } from "node:path";
 
 const npmLauncher = process.env.COX_OMP_NPM_TEST_LAUNCHER;
@@ -10,6 +13,13 @@ if (npmLauncher && !process.env.COX_OMP_BUN_PATH) throw new Error("The npm launc
 if (process.env.COX_OMP_NATIVE_EXPECTED_VERSION && !nativeOmpLauncher) {
   throw new Error("Native OMP version requested without a launcher");
 }
+
+export const nativeFixtureDirectory = Effect.fnUntraced(function* (prefix: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* Effect.acquireRelease(fs.makeTempDirectory({ prefix }), (directory) =>
+    Effect.promise(() => rm(directory, { recursive: true, force: true, maxRetries: 10 })),
+  );
+});
 
 export function ompNativeEnvironment(home: string, agent: string): NodeJS.ProcessEnv {
   const bun = npmLauncher && process.env.COX_OMP_BUN_PATH;

@@ -26,7 +26,11 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "vite-plus/test";
 import { OmpAdapterDriver } from "./adapter.ts";
-import { nativeOmpLauncher, ompNativeEnvironment } from "./ompNativeTestkit.ts";
+import {
+  nativeFixtureDirectory,
+  nativeOmpLauncher,
+  ompNativeEnvironment,
+} from "./ompNativeTestkit.ts";
 
 const ModelRequest = Schema.Struct({
   model: Schema.String,
@@ -85,7 +89,7 @@ it.skipIf(!nativeOmpLauncher)(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "omp-compact-native-" });
+          const temporary = yield* nativeFixtureDirectory("omp-compact-native-");
           const agent = path.join(temporary, "agent");
           const workspace = path.join(temporary, "workspace");
           yield* fs.makeDirectory(agent);
