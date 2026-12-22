@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.102 — 2026-12-22
+
 - Development, CI and Desktop 0.2.54 move to Node.js 26.15.1 LTS. Update older desktop clients before upgrading their local backend. Separately managed services need a separate Node update. The npm server's Node range is unchanged.
 - Preserve model options as JSON arrays when migrating older databases on Node.js 26.15.1.
 
