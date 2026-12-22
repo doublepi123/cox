@@ -26,8 +26,10 @@ import { LANGUAGE_STORAGE_KEY, parseLanguagePreference } from "../../i18n/langua
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { serverEnvironment } from "../../state/server";
-import { environmentThreadDetails } from "../../state/threads";
-import { ThreadSessionUsageSummary } from "./ThreadSessionUsageSummary";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { environmentProjects } from "../../state/projects";
+import { page as browserPage, userEvent } from "vite-plus/test/browser";
+import { ThreadSessionOverview } from "./ThreadSessionOverview";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import { formatThreadUsageTokens } from "./ThreadUsageAmount";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
@@ -99,6 +101,7 @@ function projection(subagents: ReadonlyArray<OrchestrationV2Subagent>, withMainU
             id: "turn",
             turnTokenUsage: {
               inputTokens: 1000,
+              cachedInputTokens: 200,
               outputTokens: 500,
               usageStatus: "complete",
               models: ["test-model"],
@@ -140,7 +143,15 @@ function page(children: ReactElement) {
 function usagePanels() {
   return page(
     <>
-      <ThreadSessionUsageSummary environmentId={environmentId} threadId={threadId} />
+      <ThreadSessionOverview
+        environmentId={environmentId}
+        threadId={threadId}
+        projectTitle="Cox"
+        showProject
+        contextWindow={null}
+        settingsControl={null}
+        workspaceControls={null}
+      />
       <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />
     </>,
   );
@@ -172,7 +183,7 @@ it.each(["light", "dark"] as const)(
     const container = document.createElement("div");
     container.style.width = "320px";
     await using screen = await render(usagePanels(), { container });
-    await expect.element(screen.getByRole("heading", { name: "Session usage" })).toBeVisible();
+    await expect.element(screen.getByText("Usage", { exact: true })).toBeVisible();
     const summary = container.querySelector("[data-thread-session-usage]")!;
     expect(summary.textContent).toContain("1.7K Tokens");
     expect(summary.textContent).toContain("≈$0.0044");
@@ -220,6 +231,17 @@ it("keeps small costs and history gaps truthful without inventing missing usage"
 it("mounts session usage before version control in ThreadDetailsPanel and skips drafts", async () => {
   using _language = languageScope();
   using _usage = usageScope(projection([agent("estimated")], true));
+  using _project = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(
+    Atom.make({
+      id: "project",
+      title: "Cox",
+      workspaceRoot: "/repo",
+      trackedFolders: [],
+    }) as never,
+  );
+  using _config = vi
+    .spyOn(serverEnvironment, "configValueAtom")
+    .mockReturnValue(Atom.make({ scratchWorkspaceRoot: "/scratch" }) as never);
   const previous = getClientSettings();
   using _settings = {
     [Symbol.dispose]: () => __setClientSettingsForTests(previous),
@@ -228,7 +250,10 @@ it("mounts session usage before version control in ThreadDetailsPanel and skips 
     ...previous,
     threadDetailsOrder: ["environment", "branch"],
     threadDetailsItems: Object.fromEntries(
-      THREAD_DETAILS_ITEMS.map((item) => [item.id, item.id === "branch"]),
+      THREAD_DETAILS_ITEMS.map((item) => [
+        item.id,
+        item.id === "branch" || item.id === "openIn" || item.id === "workspace",
+      ]),
     ),
   });
   const props = {
@@ -244,11 +269,11 @@ it("mounts session usage before version control in ThreadDetailsPanel and skips 
     preferredScriptId: null,
     keybindings: [],
     availableEditors: [],
-    showOpenInPicker: false,
+    showOpenInPicker: true,
     openInShortcutEnabled: false,
-    gitCwd: null,
-    isGitRepo: false,
-    offersWorkspaceModes: false,
+    gitCwd: "/repo",
+    isGitRepo: true,
+    offersWorkspaceModes: true,
     envLocked: true,
     availableEnvironments: [],
     onEnvModeChange: vi.fn(),
@@ -278,8 +303,213 @@ it("mounts session usage before version control in ThreadDetailsPanel and skips 
   expect(summary.compareDocumentPosition(versionControl) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
     Node.DOCUMENT_POSITION_FOLLOWING,
   );
+  await browserPage.getByText("Cox", { exact: true }).click();
+  await expect
+    .element(document.querySelector<HTMLElement>("[data-thread-panel-run-context]")!)
+    .toBeVisible();
+  await browserPage.getByRole("button", { name: "Session settings" }).click();
+  await expect.element(browserPage.getByText("Context window", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
   await screen.rerender(<ThreadDetailsPanel {...props} draftId={"draft" as never} />);
   expect(document.querySelector("[data-thread-session-usage]")).toBeNull();
+  await expect
+    .element(document.querySelector<HTMLElement>("[data-workspace-controls]")!)
+    .toBeVisible();
+  await expect.element(browserPage.getByRole("button", { name: "Session settings" })).toBeVisible();
+});
+
+it("renders and captures a compact Chinese overview with context, cache and subagents", async () => {
+  using _language = languageScope();
+  using _theme = themeScope("light");
+  const first = agent("estimated", {
+    execution: { usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 } },
+  });
+  const second = agent("small", {
+    status: "completed",
+    result: "Done",
+    completedAt: now,
+    execution: { usage: { totalTokens: 10, costUsd: 0.00005 } },
+  });
+  const failed = agent("failed-long-title", {
+    title:
+      "Review authorization and migration logic with a very long task title that must stay readable",
+    status: "failed",
+    result: "Authorization validation failed",
+    completedAt: now,
+    execution: { currentTool: "grep · authorization", usage: { totalTokens: 90, costUsd: 0.0123 } },
+  });
+  const waiting = agent("waiting", {
+    title: "Wait for approval",
+    status: "waiting",
+    execution: { currentTool: "bash · pnpm test", usage: { totalTokens: 80, costUsd: 0.02 } },
+  });
+  const fixed = agent("fixed", {
+    title: "Fix authorization checks",
+    status: "completed",
+    result: "Fixed all authorization checks",
+    completedAt: now,
+    execution: { usage: { totalTokens: 120, costUsd: 0.12 } },
+  });
+  const noResult = agent("no-result", {
+    title: "Verify generated files",
+    status: "completed",
+    completedAt: now,
+    execution: { usage: { totalTokens: 20, costUsd: 0.05 } },
+  });
+  const regression = agent("regression", {
+    title: "Add regression tests",
+    status: "completed",
+    result: "Added regression tests",
+    completedAt: now,
+    execution: { usage: { totalTokens: 30, costUsd: 0.25 } },
+  });
+  using _usage = usageScope(
+    projection([first, second, failed, waiting, fixed, noResult, regression], true),
+  );
+  using _shell = vi
+    .spyOn(environmentThreadShells, "threadShellAtom")
+    .mockReturnValue(Atom.make({ source: { branch: "main" } }) as never);
+  setLanguagePreference("zh");
+  const previous = getClientSettings();
+  using _settings = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(previous),
+  };
+  __setClientSettingsForTests({
+    ...previous,
+    threadDetailsOrder: ["environment", "branch", "subagents"],
+    threadDetailsItems: Object.fromEntries(
+      THREAD_DETAILS_ITEMS.map((item) => [
+        item.id,
+        item.id === "branch" || item.id === "subagents" || item.id === "context",
+      ]),
+    ),
+  });
+  const props = {
+    anchor: { current: null },
+    handle: PopoverCreateHandle(),
+    environmentId,
+    threadId,
+    projectId: ProjectId.make("project"),
+    worktreePath: null,
+    isServerThread: false,
+    activeProjectName: "Cox",
+    activeProjectScripts: undefined,
+    preferredScriptId: null,
+    keybindings: [],
+    availableEditors: [],
+    showOpenInPicker: false,
+    openInShortcutEnabled: false,
+    gitCwd: null,
+    isGitRepo: false,
+    offersWorkspaceModes: false,
+    envLocked: true,
+    availableEnvironments: [],
+    onEnvModeChange: vi.fn(),
+    envMode: "local",
+    startFromOrigin: false,
+    onStartFromOriginChange: vi.fn(),
+    composerDraftTarget: { environmentId, threadId },
+    onComposerFocusRequest: vi.fn(),
+    onRunProjectScript: vi.fn(),
+    usage: {
+      providerInstanceId: null,
+      model: null,
+      sources: [],
+      contextWindow: {
+        usedTokens: 64_000,
+        usedPercentage: 64,
+        maxTokens: 100_000,
+        remainingTokens: 36_000,
+        remainingPercentage: 36,
+        updatedAt: "2026-12-22T00:00:00.000Z",
+      },
+    },
+    computerTiming: null,
+    taskList: null,
+    onAddProjectScript: vi.fn(),
+    onUpdateProjectScript: vi.fn(),
+    onDeleteProjectScript: vi.fn(),
+  } as ComponentProps<typeof ThreadDetailsPanel>;
+  const ref = { environmentId, threadId };
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(ref, "popover", true));
+  using _panel = {
+    [Symbol.dispose]: () => useRightPanelStore.getState().setThreadPanelOpen(ref, "popover", false),
+  };
+  await browserPage.viewport(320, 900);
+  await using _viewport = { [Symbol.asyncDispose]: async () => browserPage.viewport(1280, 900) };
+  await using _screen = await render(<ThreadDetailsPanel {...props} />);
+  await expect
+    .element(document.querySelector<HTMLElement>("[data-session-overview]")!)
+    .toBeVisible();
+  await expect
+    .element(document.querySelector<HTMLElement>("[data-session-context]")!)
+    .toBeVisible();
+  expect(document.querySelectorAll("[data-session-context]")).toHaveLength(1);
+  expect(document.querySelectorAll("[data-session-cache]")).toHaveLength(1);
+  expect(document.querySelector("#thread-details-context-heading")).toBeNull();
+  expect(document.querySelector("[data-session-cache] .ms-auto")?.textContent).toBe("20.0%");
+  expect(document.querySelector('[data-subagent-usage="estimated"]')).not.toBeNull();
+  expect(document.querySelectorAll("[data-subagent-id]")).toHaveLength(5);
+  await browserPage.getByRole("button", { name: "显示 2 个已完成子任务" }).click();
+  expect(document.querySelectorAll("[data-subagent-id]")).toHaveLength(7);
+  expect(document.querySelector('[data-subagent-usage="small"]')).not.toBeNull();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
+  await act(() =>
+    __setClientSettingsForTests({
+      ...getClientSettings(),
+      threadDetailsItems: { ...getClientSettings().threadDetailsItems, context: false },
+    }),
+  );
+  await _screen.rerender(<ThreadDetailsPanel {...props} />);
+  await expect.element(document.querySelector<HTMLElement>("[data-session-context]")).toBeNull();
+  await expect.element(document.querySelector<HTMLElement>("[data-session-cache]")).toBeNull();
+  const overview = document.querySelector<HTMLElement>("[data-session-overview]")!;
+  expect(overview.getBoundingClientRect().width).toBeLessThanOrEqual(320);
+});
+
+it("keeps an unknown context limit indeterminate without compaction claims", async () => {
+  using _language = languageScope();
+  using _usage = usageScope(projection([]));
+  await using screen = await render(
+    <ThreadSessionOverview
+      environmentId={environmentId}
+      threadId={threadId}
+      projectTitle={undefined}
+      showProject={false}
+      contextWindow={{
+        usedTokens: 100,
+        usedPercentage: null,
+        maxTokens: null,
+        remainingTokens: null,
+        remainingPercentage: null,
+        autoCompactThreshold: 50,
+        updatedAt: "2026-12-22T00:00:00.000Z",
+      }}
+      settingsControl={null}
+      workspaceControls={null}
+    />,
+  );
+  const bar = screen.getByRole("progressbar");
+  await expect.element(bar).not.toHaveAttribute("aria-valuenow");
+  await expect.element(bar).not.toHaveAttribute("title");
+  expect(screen.container.textContent).not.toContain("automatically compact");
+});
+
+it("omits empty project rows and workspace disclosures", async () => {
+  using _language = languageScope();
+  await using screen = await render(
+    <ThreadSessionOverview
+      environmentId={environmentId}
+      threadId={threadId}
+      projectTitle={undefined}
+      showProject={false}
+      contextWindow={null}
+      settingsControl={null}
+      workspaceControls={null}
+    />,
+  );
+  expect(screen.container.textContent).not.toContain("—");
+  expect(screen.container.querySelector("[data-workspace-controls]")).toBeNull();
 });
 
 it("hides the session summary when no usage is available", async () => {

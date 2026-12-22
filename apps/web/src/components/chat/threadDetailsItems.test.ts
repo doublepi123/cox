@@ -29,15 +29,22 @@ describe("thread details items", () => {
     ).toBe(false);
   });
   it.each([
-    { legacy: false, items: {}, usage: false, context: false, repositories: true },
+    { legacy: false, items: {}, usage: false, context: true, repositories: true },
     { legacy: true, items: {}, usage: true, context: true, repositories: true },
     { legacy: true, items: { usage: false }, usage: false, context: true, repositories: true },
     {
       legacy: false,
       items: { usage: true, retired: false, gitActions: false },
       usage: true,
-      context: false,
+      context: true,
       repositories: false,
+    },
+    {
+      legacy: false,
+      items: { context: false },
+      usage: false,
+      context: false,
+      repositories: true,
     },
   ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({

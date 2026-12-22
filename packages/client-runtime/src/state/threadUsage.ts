@@ -183,12 +183,23 @@ export function summarizeThreadUsage(projection: UsageProjection, settings?: Pri
     (projection.attempts ?? []).map((attempt) => [attempt.id, models.get(attempt.runId)]),
   );
   const turns: ThreadUsageAmount[] = [];
+  let measuredInput = 0;
+  let cacheReads = 0;
   for (const turn of projection.providerTurns ?? []) {
     const usage = turn.turnTokenUsage;
     if (usage?.localCommand || turn.promptDropped) continue;
     if (!usage || usage.usageStatus === "unavailable") {
       turns.push({ ...empty, partial: true });
       continue;
+    }
+    const { inputTokens, cachedInputTokens, cacheCreationTokens = 0 } = usage;
+    if (
+      inputTokens !== undefined &&
+      cachedInputTokens !== undefined &&
+      cachedInputTokens + cacheCreationTokens <= inputTokens
+    ) {
+      measuredInput += inputTokens;
+      cacheReads += cachedInputTokens;
     }
     const model = usage.models?.length
       ? usage.models.length === 1
@@ -203,5 +214,6 @@ export function summarizeThreadUsage(projection: UsageProjection, settings?: Pri
   const main = sum(turns);
   const subagents = sum(children);
   const total = sum([...turns, ...children]);
-  return { total, main, subagents, byAgent };
+  const cacheReadPercent = measuredInput > 0 ? (cacheReads / measuredInput) * 100 : null;
+  return { total, main, subagents, byAgent, cacheReadPercent };
 }

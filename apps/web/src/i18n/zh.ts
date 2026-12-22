@@ -5960,4 +5960,7 @@ export const zh = {
   "Main session": "主会话",
   Partial: "部分统计",
   Estimated: "预估",
+  "Session settings": "会话设置",
+  "Context used": "已用上下文",
+  "Prompt cache": "提示缓存",
 } as const;

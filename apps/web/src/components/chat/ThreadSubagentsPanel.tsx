@@ -55,8 +55,8 @@ import { cn } from "../../lib/utils";
 import { formatContextWindowCost } from "./ContextWindowMeter.logic";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
 import { subagentInstanceSupportsNativeConsole } from "./nativeProviderFeatures.logic";
-import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { textDirection } from "~/textDirection";
 import { formatSubagentActivityEntry, presentSubagentActivity } from "./subagentActivity";
 import { hasThreadUsageAmount, ThreadUsageAmountView } from "./ThreadUsageAmount";
@@ -290,6 +290,8 @@ function SubagentInstanceRow({
     }[agent.status],
   );
   const activity = presentSubagentActivity(agent, t);
+  const activityText =
+    agent.status === "completed" && !agent.result?.trim() ? null : activity?.text;
   const usageAmount = subagentUsageAmount(agent, settings);
   const activityProgress =
     !terminal &&
@@ -305,18 +307,24 @@ function SubagentInstanceRow({
   );
   const content = (
     <>
-      <ProviderInstanceIcon
-        driverKind={agent.driver}
-        displayName={entry?.displayName ?? agent.driver}
-        accentColor={entry?.accentColor}
-        acpRegistryIconUrl={entry?.acpRegistryIconUrl}
-        showBadge={entry?.accentColor !== undefined}
-        badgeContent="none"
-        className="mt-0.5 size-4 shrink-0"
-        iconClassName="size-4"
-      />
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "inline-flex size-3.5 shrink-0 items-center justify-center",
+              running
+                ? "text-info"
+                : waiting
+                  ? "text-warning"
+                  : agent.status === "failed"
+                    ? "text-destructive"
+                    : agent.status === "completed"
+                      ? "text-success"
+                      : "text-muted-foreground",
+            )}
+          >
+            <StatusIcon aria-hidden className={cn("size-3.5", running && "animate-spin")} />
+          </span>
           <span
             className="min-w-0 flex-1 truncate font-medium text-foreground"
             title={title}
@@ -324,30 +332,25 @@ function SubagentInstanceRow({
           >
             {title}
           </span>
-          <span
-            id={`${detailsId}-status`}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 text-2xs",
-              running
-                ? "text-info"
-                : waiting
-                  ? "text-warning"
-                  : agent.status === "failed"
-                    ? "text-destructive"
-                    : "text-muted-foreground",
-            )}
-          >
-            <StatusIcon aria-hidden className={cn("size-3", running && "animate-spin")} />
+          {hasThreadUsageAmount(usageAmount) ? (
+            <span
+              className="shrink-0 text-2xs text-muted-foreground"
+              data-subagent-usage={agent.id}
+            >
+              <ThreadUsageAmountView amount={usageAmount} />
+            </span>
+          ) : null}
+          <span id={`${detailsId}-status`} className="sr-only">
             {statusLabel}
           </span>
         </div>
-        <div className="flex min-w-0 items-center gap-2 text-2xs text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-2 ps-5.5 text-2xs text-muted-foreground">
           <span
             id={`${detailsId}-model`}
             className="min-w-0 flex-1 truncate"
             title={entry?.displayName ?? agent.driver}
           >
-            {agent.role ? `${agent.role} · ` : null}
+            {agent.role && agent.role !== title ? `${agent.role} · ` : null}
             {entry?.displayName ?? agent.driver}
             {" · "}
             {agent.model ? modelLabel : t("Model not reported")}
@@ -374,19 +377,19 @@ function SubagentInstanceRow({
             />
           ) : null}
         </div>
-        {hasThreadUsageAmount(usageAmount) ? (
-          <div className="min-w-0 text-2xs text-muted-foreground" data-subagent-usage={agent.id}>
-            <ThreadUsageAmountView amount={usageAmount} />
+        {activityText || (!terminal && agent.completionPercent !== undefined) ? (
+          <div className="flex min-w-0 items-baseline gap-2 ps-5.5 text-2xs text-muted-foreground">
+            <span
+              className={cn("min-w-0 flex-1 truncate", activity?.isError && "text-destructive")}
+              title={activityText ?? undefined}
+            >
+              {!terminal && agent.completionPercent !== undefined
+                ? `${agent.completionPercent}% `
+                : null}
+              {activityText}
+              {activityProgress}
+            </span>
           </div>
-        ) : null}
-        {activity || (!terminal && agent.completionPercent !== undefined) ? (
-          <p className="truncate text-2xs text-muted-foreground" title={activity?.text}>
-            {!terminal && agent.completionPercent !== undefined
-              ? `${agent.completionPercent}% `
-              : null}
-            {activity?.text}
-            {activityProgress}
-          </p>
         ) : null}
       </div>
     </>
@@ -440,11 +443,11 @@ function SubagentInstanceRow({
   );
 }
 
-export function ThreadSubagentsPanel(
-  props:
-    | { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
-    | { readonly threadRef: ScopedThreadRef },
-) {
+type ThreadSubagentsPanelProps =
+  | { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
+  | { readonly threadRef: ScopedThreadRef };
+
+function ThreadSubagentsPanelContent(props: ThreadSubagentsPanelProps) {
   const environmentId = "threadRef" in props ? props.threadRef.environmentId : props.environmentId;
   const threadId = "threadRef" in props ? props.threadRef.threadId : props.threadId;
   const isRightPanel = "threadRef" in props;
@@ -462,6 +465,8 @@ export function ThreadSubagentsPanel(
     childShellsComplete,
   });
   const agents = deriveVisibleSubagentInstances(thread?.projection.subagents ?? [], goneChildren);
+  const [groupExpanded, setGroupExpanded] = useState(true);
+  const [showCompleted, setShowCompleted] = useState(false);
   if (agents.length === 0) {
     return isRightPanel ? (
       <div
@@ -474,40 +479,75 @@ export function ThreadSubagentsPanel(
   }
   const activeCount = agents.filter((agent) => isActiveSubagentStatus(agent.status)).length;
   const recentCount = agents.length - activeCount;
+  const title = t(recentCount > 0 ? "Subagents" : "Active subagents");
+  const completed = agents.filter((agent) => agent.status === "completed");
+  const completedSlots = Math.max(0, 5 - (agents.length - completed.length));
+  const canCollapseCompleted = completed.length > completedSlots;
+  const hiddenCompleted =
+    canCollapseCompleted && !showCompleted
+      ? new Set(completed.slice(completedSlots).map((agent) => agent.id))
+      : new Set<string>();
+  const visibleAgents = groupExpanded
+    ? agents.filter((agent) => !hiddenCompleted.has(agent.id))
+    : [];
   const section = (
     <ThreadDetailsSection
       headingId={`thread-details-subagents-${threadId}`}
-      title={t(recentCount > 0 ? "Subagents" : "Active subagents")}
+      title={title}
+      showHeading={false}
+      separated={false}
       data-thread-subagents-panel
-      actions={
-        <span
-          className="rounded-full bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground"
-          aria-label={
-            recentCount > 0
-              ? t("{active} active subagents, {recent} recent subagents", {
-                  active: activeCount,
-                  recent: recentCount,
-                })
-              : t("{count} active subagents", { count: activeCount })
-          }
-        >
-          {agents.length}
-        </span>
-      }
     >
-      <ul className="max-h-64 min-w-0 overflow-y-auto overscroll-contain">
-        {agents.map((agent) => (
-          <SubagentInstanceRow
-            key={agent.id}
-            agent={agent}
-            environmentId={environmentId}
-            projection={thread?.projection ?? null}
-            providers={providers}
-            settings={settings}
-            threadId={threadId}
-          />
-        ))}
-      </ul>
+      <CollapsibleSectionHeader
+        variant="panel"
+        expanded={groupExpanded}
+        onClick={() => setGroupExpanded((value) => !value)}
+        accessory={
+          <span
+            className="shrink-0 text-2xs tabular-nums text-muted-foreground"
+            aria-label={
+              recentCount > 0
+                ? t("{active} active subagents, {recent} recent subagents", {
+                    active: activeCount,
+                    recent: recentCount,
+                  })
+                : t("{count} active subagents", { count: activeCount })
+            }
+          >
+            {agents.length}
+          </span>
+        }
+      >
+        <span className="font-semibold text-foreground">{title}</span>
+      </CollapsibleSectionHeader>
+      {groupExpanded ? (
+        <ul className="max-h-64 min-w-0 overflow-y-auto overscroll-contain">
+          {visibleAgents.map((agent) => (
+            <SubagentInstanceRow
+              key={agent.id}
+              agent={agent}
+              environmentId={environmentId}
+              projection={thread?.projection ?? null}
+              providers={providers}
+              settings={settings}
+              threadId={threadId}
+            />
+          ))}
+        </ul>
+      ) : null}
+      {groupExpanded && canCollapseCompleted ? (
+        <button
+          type="button"
+          aria-expanded={showCompleted}
+          onClick={() => setShowCompleted((value) => !value)}
+          className="ms-2.5 flex min-h-6 items-center gap-1 rounded px-1 text-2xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {showCompleted
+            ? t("Hide completed tasks")
+            : t("Show {count} completed", { count: completed.length - completedSlots })}
+          <ChevronDownIcon aria-hidden className={cn("size-3", showCompleted && "rotate-180")} />
+        </button>
+      ) : null}
     </ThreadDetailsSection>
   );
   return isRightPanel ? (
@@ -515,4 +555,12 @@ export function ThreadSubagentsPanel(
   ) : (
     section
   );
+}
+
+export function ThreadSubagentsPanel(props: ThreadSubagentsPanelProps) {
+  const key =
+    "threadRef" in props
+      ? `${props.threadRef.environmentId}:${props.threadRef.threadId}`
+      : `${props.environmentId}:${props.threadId}`;
+  return <ThreadSubagentsPanelContent key={key} {...props} />;
 }

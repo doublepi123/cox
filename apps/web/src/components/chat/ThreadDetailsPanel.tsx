@@ -25,13 +25,9 @@ import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import { OmoDagPanel } from "./OmoDagPanel";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
-import { ThreadSessionUsageSummary } from "./ThreadSessionUsageSummary";
+import { ThreadSessionOverview } from "./ThreadSessionOverview";
 import { ThreadTasksPanel } from "./ThreadTasksPanel";
-import {
-  ThreadDetailsContext,
-  ThreadDetailsUsage,
-  type ThreadDetailsUsageInput,
-} from "./ThreadDetailsUsage";
+import { ThreadDetailsUsage, type ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
@@ -210,13 +206,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       {(density) => {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
-          environment: density === "full" && visible.environment,
+          environment: density === "full" && visible.environment && machine !== undefined,
           workspace: density === "full" && visible.workspace,
-          openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
+          openIn: visible.openIn && props.showOpenInPicker,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: offersGit && folderIsRepo && visible.branch,
-          // Without a branch selector, linked pull requests still need somewhere to show.
-          pullRequests: !(offersGit && folderIsRepo) && visible.branch,
           // A plain folder that tracks repositories is not asked to become one itself.
           git:
             props.gitCwd !== null &&
@@ -228,20 +222,29 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         const sections = {
           environment: (
-            <>
-              {!props.draftId ? (
-                <ThreadSessionUsageSummary
-                  environmentId={props.environmentId}
-                  threadId={props.threadId}
-                />
-              ) : null}
-              {show.environment || show.workspace || show.openIn || show.scripts ? (
-                <ThreadDetailsSection
-                  headingId="thread-details-workspace-heading"
-                  title={t("Workspace")}
-                  separated={false}
-                  showHeading={false}
+            <ThreadSessionOverview
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              projectTitle={props.activeProjectName ?? project?.title}
+              showProject={show.environment || visible.workspace}
+              contextWindow={visible.context ? props.usage.contextWindow : null}
+              draft={props.draftId !== undefined}
+              settingsControl={
+                <ThreadDetailsControl
+                  size="icon-xs"
+                  variant="ghost"
+                  part="icon"
+                  aria-label={t("Session settings")}
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setMenuPosition({ x: rect.left, y: rect.bottom });
+                  }}
                 >
+                  <SlidersHorizontalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                </ThreadDetailsControl>
+              }
+              workspaceControls={
+                show.environment || show.workspace || show.openIn || show.scripts ? (
                   <div className="flex flex-col">
                     {show.environment && machine ? (
                       <span
@@ -267,7 +270,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                         showGitControls={props.offersWorkspaceModes}
                       />
                     ) : null}
-
                     {show.openIn ? (
                       <OpenInPicker
                         openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
@@ -297,12 +299,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                       />
                     ) : null}
                   </div>
-                </ThreadDetailsSection>
-              ) : null}
-            </>
+                ) : null
+              }
+            />
           ),
           branch:
-            show.branch || show.pullRequests || show.git || show.repositories ? (
+            show.branch || show.git || show.repositories ? (
               <ThreadDetailsSection
                 headingId="thread-details-version-control-heading"
                 title={t("Version Control")}
@@ -395,10 +397,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               {props.computerTiming && <ComputerRunTimingSection timing={props.computerTiming} />}
             </>
           ) : null,
-          context:
-            visible.context && props.usage.contextWindow ? (
-              <ThreadDetailsContext usage={props.usage.contextWindow} />
-            ) : null,
+          context: null,
         };
         return (
           <>

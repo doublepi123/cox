@@ -272,6 +272,8 @@ it("keeps native task details and terminal output available without a child thre
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await expect.element(toggle).toHaveAccessibleDescription("Running Native OMO · raw-model-name");
   await userEvent.tab();
+  await expect.element(screen.getByRole("button", { name: /Active subagents/ })).toHaveFocus();
+  await userEvent.tab();
   await expect.element(toggle).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(details.hidden).toBe(false);
@@ -491,6 +493,32 @@ it("retains native completed, failed, cancelled and interrupted rows with truthf
   expect(details.querySelectorAll("dd")[2]?.textContent).toBe(error);
 });
 
+it("resets group and completed disclosures when switching threads", async () => {
+  using _language = languageScope();
+  state.subagents = [
+    nativeAgent(),
+    ...Array.from({ length: 6 }, (_, index) =>
+      nativeAgent({
+        id: NodeId.make(`done-${index}`),
+        title: `Done ${index}`,
+        status: "completed",
+        completedAt: DateTime.makeUnsafe("2026-11-01T00:02:00Z"),
+      }),
+    ),
+  ];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  expect(screen.container.querySelectorAll("[data-subagent-id]")).toHaveLength(5);
+  await screen.getByRole("button", { name: /^Subagents/ }).click();
+  expect(screen.container.querySelectorAll("[data-subagent-id]")).toHaveLength(0);
+  await screen.rerender(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={ThreadId.make("other")} />,
+  );
+  expect(screen.container.querySelectorAll("[data-subagent-id]")).toHaveLength(5);
+  await expect.element(screen.getByRole("button", { name: "Show 2 completed" })).toBeVisible();
+});
+
 it("caps terminal OMO history at 20 while retaining active rows and nonduplicate workflow counts", async () => {
   using _language = languageScope();
   state.subagents = [
@@ -520,6 +548,8 @@ it("caps terminal OMO history at 20 while retaining active rows and nonduplicate
   await expect
     .element(screen.getByLabelText("3 active subagents, 20 recent subagents"))
     .toBeVisible();
+  expect(screen.container.querySelectorAll("[data-subagent-id]")).toHaveLength(5);
+  await screen.getByRole("button", { name: "Show 18 completed" }).click();
   expect(
     Array.from(screen.container.querySelectorAll("[data-subagent-id]"), (row) =>
       row.getAttribute("data-subagent-id"),

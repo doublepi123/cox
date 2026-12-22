@@ -42,6 +42,36 @@ const usage = {
 const agent = { id: NodeId.make("worker"), model: "alpha" };
 
 describe("thread usage", () => {
+  it("weights prompt cache reads by measured main-session input, excluding writes and child work", () => {
+    const summary = summarizeThreadUsage({
+      ...projection,
+      providerTurns: [
+        turn(usage),
+        turn({ ...usage, inputTokens: 3000, cachedInputTokens: 2700 }),
+        turn({ ...usage, cachedInputTokens: undefined }),
+        turn({ ...usage, localCommand: true }),
+        { ...turn(usage), promptDropped: true },
+      ],
+      subagents: [
+        { ...agent, execution: { usage: { inputTokens: 200, cachedInputTokens: 8000 } } },
+      ],
+    });
+    expect(summary.cacheReadPercent).toBe(80);
+  });
+
+  it("distinguishes zero cache hits from absent or inconsistent measurements", () => {
+    const percent = (inputTokens: number, cachedInputTokens?: number) =>
+      summarizeThreadUsage({
+        ...projection,
+        providerTurns: [turn({ ...usage, inputTokens, cachedInputTokens, cacheCreationTokens: 0 })],
+      }).cacheReadPercent;
+    expect(percent(1000, 0)).toBe(0);
+    expect(percent(1000, 998)).toBeCloseTo(99.8);
+    expect(percent(0, 0)).toBeNull();
+    expect(percent(1000)).toBeNull();
+    expect(percent(1000, 1001)).toBeNull();
+  });
+
   it("adds main turns and native agent usage without counting reasoning, cache or ledger extras twice", () => {
     const summary = summarizeThreadUsage(
       {

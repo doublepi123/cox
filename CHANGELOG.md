@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Thread details group session usage, context and prompt cache information together. Project actions and completed subagents take less space, with details available on demand.
 - With agent memory and project knowledge tools enabled, Cox prompts agents to check relevant memories and save reusable corrections, lasting preferences and confirmed solutions. Saving requires full access in Default mode.
 
 ## 0.2.105 — 2026-12-22

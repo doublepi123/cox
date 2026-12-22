@@ -6181,4 +6181,7 @@ export const en = {
   "Main session": "Main session",
   Partial: "Partial",
   Estimated: "Estimated",
+  "Session settings": "Session settings",
+  "Context used": "Context used",
+  "Prompt cache": "Prompt cache",
 } as const;
