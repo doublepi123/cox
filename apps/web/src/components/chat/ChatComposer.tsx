@@ -4015,11 +4015,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               !isEditingQueuedMessage &&
               !isComposerApprovalState &&
               !activePendingProgress ? (
-                <div data-composer-workflows="" className="flex flex-wrap gap-1.5 pb-1.5">
+                <div
+                  data-composer-workflows=""
+                  className={`flex flex-wrap ${compactPhone ? "gap-2" : "gap-1.5 pb-1.5"}`}
+                >
                   <ProviderWorkflowStarter
                     provider={selectedProvider === "omp" ? "omp" : "omo"}
                     value={composerDraft.nativeWorkflow}
                     disabled={prompt.trimStart().startsWith("/")}
+                    compactPhone={compactPhone}
                     onChange={(value) => {
                       setNativeWorkflow(composerDraftTarget, value);
                       scheduleComposerFocus();

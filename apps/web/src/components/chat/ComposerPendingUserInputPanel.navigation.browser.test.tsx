@@ -744,23 +744,67 @@ it("offers attachment paths for free text but not OMP choices or typed fields", 
 
 it("offers OMP keywords on a phone draft but not while answering a question", async () => {
   await using _viewport = await mobileSoftwareKeyboardScope();
+  await page.viewport(320, 844);
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(threadRef, "Existing draft");
   await using screen = await render(<MobileChatComposerFixture omp request={null} />);
   const workflowz = screen.getByRole("button", { name: "Workflowz" });
   const orchestrate = screen.getByRole("button", { name: "Orchestrate" });
-  await workflowz.click();
-  await orchestrate.click();
-  const store = useComposerDraftStore.getState();
-  expect(store.getComposerDraft(threadRef)?.nativeWorkflow).toBe("omp-both");
-  expect(store.getComposerDraft(threadRef)?.prompt).toBe("");
-  expect(screen.getByTestId("composer-editor").element().textContent).not.toMatch(
-    /orchestrate|workflowz/,
-  );
-  for (const button of [orchestrate, workflowz]) {
-    await expect.element(button).toHaveAttribute("aria-pressed", "true");
-    const bounds = button.element().getBoundingClientRect();
+  await expect.element(workflowz).toBeVisible();
+  await expect.element(orchestrate).toBeVisible();
+  await expect.element(workflowz).toBeEnabled();
+  await expect.element(orchestrate).toBeEnabled();
+  await document.fonts.ready;
+
+  const geometry = () => ({
+    workflowz: workflowz.element().getBoundingClientRect(),
+    orchestrate: orchestrate.element().getBoundingClientRect(),
+  });
+  const baseline = geometry();
+  const [left, right] =
+    baseline.workflowz.left <= baseline.orchestrate.left
+      ? [baseline.workflowz, baseline.orchestrate]
+      : [baseline.orchestrate, baseline.workflowz];
+  expect(window.innerWidth).toBe(320);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
+  for (const bounds of Object.values(baseline)) {
     expect(bounds.left).toBeGreaterThanOrEqual(0);
     expect(bounds.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(bounds.width).toBeGreaterThanOrEqual(44);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
   }
+  expect(baseline.workflowz.top).toBeCloseTo(baseline.orchestrate.top, 0);
+  expect(right.left - left.right).toBeGreaterThanOrEqual(8);
+
+  const expectStableGeometry = () => {
+    const current = geometry();
+    for (const name of ["workflowz", "orchestrate"] as const) {
+      for (const key of ["left", "top", "width", "height"] as const) {
+        expect(current[name][key]).toBeCloseTo(baseline[name][key], 0);
+      }
+    }
+  };
+
+  const transitions = [
+    { click: workflowz, pressed: [true, false] as const, nativeWorkflow: "omp-workflowz" },
+    { click: orchestrate, pressed: [true, true] as const, nativeWorkflow: "omp-both" },
+    { click: workflowz, pressed: [false, true] as const, nativeWorkflow: "omp-orchestrate" },
+    { click: orchestrate, pressed: [false, false] as const, nativeWorkflow: undefined },
+  ];
+  for (const transition of transitions) {
+    await transition.click.click();
+    await expect.element(workflowz).toHaveAttribute("aria-pressed", String(transition.pressed[0]));
+    await expect
+      .element(orchestrate)
+      .toHaveAttribute("aria-pressed", String(transition.pressed[1]));
+    expect(store.getComposerDraft(threadRef)?.nativeWorkflow).toBe(transition.nativeWorkflow);
+    expectStableGeometry();
+  }
+
+  const editor = screen.getByTestId("composer-editor").element();
+  expect(store.getComposerDraft(threadRef)?.prompt).toBe("Existing draft");
+  expect(editor.textContent).toBe("Existing draft");
+
   await screen.rerender(<MobileChatComposerFixture omp />);
   await expect.element(workflowz).not.toBeInTheDocument();
   await expect.element(orchestrate).not.toBeInTheDocument();
