@@ -20,6 +20,7 @@ import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
   makeThreadLiveEventCoalescer,
+  type ThreadLiveInput,
 } from "./ThreadLiveEventCoalescer.ts";
 
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
@@ -29,6 +30,10 @@ const threadId = ThreadId.make("thread-coalescer-test");
 const runId = RunId.make("run-coalescer-test");
 const now = DateTime.makeUnsafe("2026-01-01T00:00:01.000Z");
 const encodeEvent = JSON.stringify;
+const encodedBytes = (events: ReadonlyArray<ThreadEvent>) =>
+  events.reduce((sum, event) => sum + Buffer.byteLength(encodeEvent(event)), 0);
+const sequencesOf = (items: ReadonlyArray<ThreadLiveInput>) =>
+  items.map((item) => (item.kind === "event" ? item.sequence : item.kind));
 
 function makeToolActivity(
   sequence: number,
@@ -478,6 +483,185 @@ describe("ThreadLiveEventCoalescer", () => {
           expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
         }),
       ),
+  );
+
+  it.effect("replaces unsent streamed updates across flush windows while pulls are stalled", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const coalescer = yield* makeThreadLiveEventCoalescer();
+        const first = [makeStreamingMessage(1, { text: "A" }), makeTextItem(2, { text: "A" })];
+        const second = [makeStreamingMessage(3, { text: "AB" }), makeTextItem(4, { text: "AB" })];
+        const latest = [makeStreamingMessage(5, { text: "ABC" }), makeTextItem(6, { text: "ABC" })];
+        yield* coalescer.offerAll(first);
+        yield* TestClock.adjust("50 millis");
+        yield* coalescer.offerAll(second);
+        yield* TestClock.adjust("50 millis");
+        yield* coalescer.offerAll(latest);
+        yield* TestClock.adjust("50 millis");
+        expect(yield* coalescer.usage).toEqual({
+          retainedItems: 2,
+          retainedSerializedBytes: encodedBytes(latest),
+        });
+        yield* coalescer.end;
+        expect(yield* coalescer.stream.pipe(Stream.runCollect)).toEqual(latest);
+        expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps the in-flight batch charged while coalescing stalled updates until the next pull",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const coalescer = yield* makeThreadLiveEventCoalescer();
+          const delivered = [
+            makeStreamingMessage(1, { text: "A" }),
+            makeTextItem(2, { text: "A" }),
+          ];
+          yield* coalescer.offerAll(delivered);
+          yield* TestClock.adjust("50 millis");
+          const pull = yield* Stream.toPull(coalescer.stream);
+          expect(yield* pull).toEqual(delivered);
+
+          const updated = [
+            makeStreamingMessage(3, { text: "AB" }),
+            makeTextItem(4, { text: "AB" }),
+          ];
+          const latest = [
+            makeStreamingMessage(5, { text: "ABC" }),
+            makeTextItem(6, { text: "ABC" }),
+          ];
+          yield* coalescer.offerAll(updated);
+          yield* TestClock.adjust("50 millis");
+          yield* coalescer.offerAll(latest);
+          yield* TestClock.adjust("50 millis");
+          expect(yield* coalescer.usage).toEqual({
+            retainedItems: 4,
+            retainedSerializedBytes: encodedBytes(delivered) + encodedBytes(latest),
+          });
+          expect(yield* pull).toEqual(latest);
+          expect(yield* coalescer.usage).toEqual({
+            retainedItems: 2,
+            retainedSerializedBytes: encodedBytes(latest),
+          });
+          yield* coalescer.end;
+          yield* pull.pipe(Effect.result);
+          expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
+        }),
+      ),
+  );
+
+  it.effect("delivers repeated replacements immediately after a flush without a new window", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const coalescer = yield* makeThreadLiveEventCoalescer();
+        const first = [makeStreamingMessage(1, { text: "A" }), makeTextItem(2, { text: "A" })];
+        const second = [makeStreamingMessage(3, { text: "AB" }), makeTextItem(4, { text: "AB" })];
+        const latest = [makeStreamingMessage(5, { text: "ABC" }), makeTextItem(6, { text: "ABC" })];
+        yield* coalescer.offerAll(first);
+        yield* TestClock.adjust("50 millis");
+        yield* coalescer.offerAll(second);
+        yield* coalescer.offerAll(latest);
+        const pull = yield* Stream.toPull(coalescer.stream);
+        const fiber = yield* pull.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("0 millis");
+        const exit = fiber.pollUnsafe();
+        expect(exit?._tag).toBe("Success");
+        if (exit !== undefined && exit._tag === "Success") {
+          expect(sequencesOf(exit.value)).toEqual([5, 6]);
+        }
+        yield* coalescer.end;
+      }),
+    ),
+  );
+
+  it.effect(
+    "waits for a fresh window after draining a flushed replacement without stale wakeups or starvation",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const coalescer = yield* makeThreadLiveEventCoalescer();
+          const first = [makeStreamingMessage(1, { text: "A" }), makeTextItem(2, { text: "A" })];
+          const replacement = [
+            makeStreamingMessage(3, { text: "AB" }),
+            makeTextItem(4, { text: "AB" }),
+          ];
+          const next = [makeStreamingMessage(5, { text: "ABC" }), makeTextItem(6, { text: "ABC" })];
+          const latest = [
+            makeStreamingMessage(7, { text: "ABCD" }),
+            makeTextItem(8, { text: "ABCD" }),
+          ];
+          yield* coalescer.offerAll(first);
+          yield* TestClock.adjust("50 millis");
+          yield* coalescer.offerAll(replacement);
+          const pull = yield* Stream.toPull(coalescer.stream);
+          const drained = yield* pull.pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* TestClock.adjust("0 millis");
+          const drainedExit = drained.pollUnsafe();
+          expect(drainedExit?._tag).toBe("Success");
+          if (drainedExit !== undefined && drainedExit._tag === "Success") {
+            expect(sequencesOf(drainedExit.value)).toEqual([3, 4]);
+          }
+
+          const waiting = yield* pull.pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* TestClock.adjust("0 millis");
+          expect(waiting.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("20 millis");
+          expect(waiting.pollUnsafe()).toBeUndefined();
+
+          yield* coalescer.offerAll(next);
+          yield* TestClock.adjust("0 millis");
+          expect(waiting.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("20 millis");
+          expect(waiting.pollUnsafe()).toBeUndefined();
+          yield* coalescer.offerAll(latest);
+          yield* TestClock.adjust("0 millis");
+          expect(waiting.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("10 millis");
+          expect(waiting.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("20 millis");
+          yield* TestClock.adjust("0 millis");
+          const nextExit = waiting.pollUnsafe();
+          expect(nextExit?._tag).toBe("Success");
+          if (nextExit !== undefined && nextExit._tag === "Success") {
+            expect(sequencesOf(nextExit.value)).toEqual([7, 8]);
+          }
+          yield* coalescer.end;
+        }),
+      ),
+  );
+
+  it.effect("does not coalesce stalled updates across synchronization or completion barriers", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const coalescer = yield* makeThreadLiveEventCoalescer();
+        const beforeMarker = makeStreamingMessage(1, { text: "H" });
+        const marker = { kind: "synchronized" } as const;
+        const afterMarker = makeStreamingMessage(2, { text: "Hello" });
+        const completed = makeStreamingMessage(3, { streaming: false, text: "Hello!" });
+        const afterCompletion = makeStreamingMessage(4, { text: "Again" });
+        const expected = [beforeMarker, marker, afterMarker, completed, afterCompletion];
+
+        yield* coalescer.offer(beforeMarker);
+        yield* TestClock.adjust("50 millis");
+        yield* coalescer.offer(marker);
+        yield* coalescer.offer(afterMarker);
+        yield* TestClock.adjust("50 millis");
+        yield* coalescer.offer(completed);
+        yield* coalescer.offer(afterCompletion);
+        yield* TestClock.adjust("50 millis");
+        expect(yield* coalescer.usage).toEqual({
+          retainedItems: 5,
+          retainedSerializedBytes:
+            encodedBytes(expected.filter((item): item is ThreadEvent => item.kind === "event")) +
+            Buffer.byteLength(encodeEvent({ kind: "synchronized" })),
+        });
+        yield* coalescer.end;
+        expect(yield* coalescer.stream.pipe(Stream.runCollect)).toEqual(expected);
+        expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
+      }),
+    ),
   );
 
   it.effect("keeps the flush timer alive when an offer's shorter scope closes", () =>

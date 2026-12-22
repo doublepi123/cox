@@ -3234,6 +3234,8 @@ export const zh = {
   "Connecting to the server...": "正在连接服务器…",
   "Connection interrupted. Reconnecting automatically. Your draft stays here until you send it.":
     "连接已中断，正在自动重连。草稿会留在输入框里，需要你自己再发送。",
+  "Syncing missed events...": "正在同步错过的消息…",
+  "Retry now": "立即重试",
   "Not connected: message not sent": "未连接：消息没有发出",
   "Your draft is still in the composer. It is not sent automatically. Send it again after the connection returns.":
     "草稿还在输入框里，不会自动发送。连接恢复后请再发送一次。",

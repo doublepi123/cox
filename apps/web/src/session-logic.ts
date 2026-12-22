@@ -472,6 +472,54 @@ export function providerErrorPresentation(
   };
 }
 
+const AVAILABILITY_PROBE_WORD = /^[A-Za-z0-9_@%+=:,./][A-Za-z0-9_@%+=:,./-]*$/;
+
+function isSafeAvailabilityProbeWord(word: string | undefined): word is string {
+  return word !== undefined && AVAILABILITY_PROBE_WORD.test(word);
+}
+
+function isAvailabilityProbeSegment(segment: string): boolean {
+  const tokens = segment.trim().split(/\s+/);
+  if (tokens.length === 2) {
+    return tokens[0] === "which" && isSafeAvailabilityProbeWord(tokens[1]);
+  }
+  if (tokens.length === 3) {
+    return tokens[0] === "command" && tokens[1] === "-v" && isSafeAvailabilityProbeWord(tokens[2]);
+  }
+  return false;
+}
+
+function isSafeHelpSegment(segment: string): boolean {
+  const tokens = segment.trim().split(/\s+/);
+  return (
+    tokens.length === 2 &&
+    isSafeAvailabilityProbeWord(tokens[0]) &&
+    (tokens[1] === "--help" || tokens[1] === "-h")
+  );
+}
+
+function isMissingCommandProbe(command: string): boolean {
+  const segments = command.split(";").map((segment) => segment.trim());
+  if (segments.length === 0 || segments.some((segment) => segment.length === 0)) return false;
+  const final = segments.at(-1);
+  if (final === undefined || !isAvailabilityProbeSegment(final)) return false;
+  return segments
+    .slice(0, -1)
+    .every((segment) => isAvailabilityProbeSegment(segment) || isSafeHelpSegment(segment));
+}
+
+function hasAvailabilityMissExit(body: string): boolean {
+  const lines = body.replace(/<\/system-notice>\s*$/, "").split(/\r?\n/);
+  let final = lines.length - 1;
+  while (final >= 0 && lines[final]!.trim().length === 0) final--;
+  if (final < 0 || lines[final]!.trim() !== "[exit code 1]") return false;
+  return !lines
+    .slice(0, final)
+    .some((line) =>
+      /(?:\[exit code |Process exited with code |Command failed with exit code )/.test(line),
+    );
+}
+
 function systemNoticePresentation(
   item: Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
 ) {
@@ -483,21 +531,34 @@ function systemNoticePresentation(
     .split(/\r?\n/, 1)[0]!
     .replace(/<\/system-notice>\s*$/, "")
     .trim();
-  const single = /^Background job ([\w.-]+)(?: \(.*\))? has completed\.$/.exec(header);
+  const single = /^Background job ([\w.-]+)(?: \((.*)\))? has completed\.$/.exec(header);
   const batch = /^(\d+) background jobs have completed\./.exec(header);
   if (!single && !batch) return { ...ordinary, label: header || translateCurrent("System notice") };
+  const taskResultFailed = /<task-result\b[^>]*\bstatus="(?!completed")[^"]+"/.test(body);
   const failed =
     item.level === "error" ||
     item.status === "failed" ||
-    /<task-result\b[^>]*\bstatus="(?!completed")[^"]+"/.test(body) ||
+    taskResultFailed ||
     /^(?:\[exit code |Process exited with code |Command failed with exit code )[1-9]/m.test(body);
+  const commandAvailabilityMiss =
+    failed &&
+    single !== null &&
+    single[2] !== undefined &&
+    item.level !== "warning" &&
+    item.level !== "error" &&
+    item.status === "completed" &&
+    !item.mcpSignIn &&
+    !taskResultFailed &&
+    isMissingCommandProbe(single[2]) &&
+    hasAvailabilityMissExit(body);
+  const failing = failed && !commandAvailabilityMiss;
   const label = single
     ? translateCurrent(
-        failed ? "Background job failed: {name}" : "Background job finished: {name}",
+        failing ? "Background job failed: {name}" : "Background job finished: {name}",
         { name: single[1]! },
       )
     : translateCurrent(
-        failed ? "Background jobs finished with errors" : "{count} background jobs finished",
+        failing ? "Background jobs finished with errors" : "{count} background jobs finished",
         { count: batch![1]! },
       );
   if (
@@ -508,7 +569,7 @@ function systemNoticePresentation(
   ) {
     return { ...ordinary, label };
   }
-  return { label, sourceActivityKind: failed ? "runtime.error" : "task.completed" };
+  return { label, sourceActivityKind: failing ? "runtime.error" : "task.completed" };
 }
 
 function projectedWorkEntry(row: OrchestrationV2ProjectedTurnItem, locale?: string): WorkLogEntry {

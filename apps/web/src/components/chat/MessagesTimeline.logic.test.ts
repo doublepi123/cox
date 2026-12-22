@@ -581,6 +581,174 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it.each([
+    "lsp --help; which apply_patch",
+    "which apply_patch",
+    "lsp --help; command -v apply_patch",
+    "which lsp; lsp --help; which apply_patch",
+  ])("keeps a completed availability probe miss neutral (%s)", (command) => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems[0]!;
+    const message = `<system-notice>\nBackground job lsp-1 (${command}) has completed.\nResume your work using the result below.\nUsage: lsp [options]\n[exit code 1]\n</system-notice>`;
+    const notice: OrchestrationV2ProjectedTurnItem = {
+      ...source,
+      sourceItemId: TurnItemId.make("lsp-1"),
+      item: {
+        type: "system_notice",
+        id: TurnItemId.make("lsp-1"),
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        threadId: fixture.threadId,
+        ordinal: 1,
+        startedAt: null,
+        updatedAt: DateTime.makeUnsafe(fixture.time(1)),
+        completedAt: DateTime.makeUnsafe(fixture.time(1)),
+        runId: fixture.runId,
+        status: "completed",
+        level: "info",
+        message,
+      },
+    };
+    const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [notice],
+      optimisticMessages: [],
+    });
+    if (entry?.kind !== "work") throw new Error("Expected a notice work entry");
+    expect(entry.entry.label).toBe("Background job finished: lsp-1");
+    expect(entry.entry.sourceActivityKind).toBe("task.completed");
+    expect(entry.entry.structuredPayload).toMatchObject({ type: "system_notice", message });
+    expect(workEntryDisplayIndicatesToolFailure(entry.entry)).toBe(false);
+  });
+
+  it.each([
+    {
+      name: "other exit code",
+      command: "lsp --help; which apply_patch",
+      output: "Usage: lsp [options]\n[exit code 2]",
+      level: "info" as const,
+      status: "completed" as const,
+      expectedLabel: "Background job failed: lsp-1",
+      expectedSourceActivityKind: "runtime.error",
+    },
+    {
+      name: "mixed command",
+      command: "npm test; which apply_patch",
+      output: "[exit code 1]",
+      level: "info" as const,
+      status: "completed" as const,
+      expectedLabel: "Background job failed: lsp-1",
+      expectedSourceActivityKind: "runtime.error",
+    },
+    {
+      name: "probe before another command",
+      command: "lsp --help; which apply_patch; echo done",
+      output: "[exit code 1]",
+      level: "info" as const,
+      status: "completed" as const,
+      expectedLabel: "Background job failed: lsp-1",
+      expectedSourceActivityKind: "runtime.error",
+    },
+    {
+      name: "explicit command failure",
+      command: "lsp --help; which apply_patch",
+      output: "Command failed with exit code 1",
+      level: "info" as const,
+      status: "completed" as const,
+      expectedLabel: "Background job failed: lsp-1",
+      expectedSourceActivityKind: "runtime.error",
+    },
+    {
+      name: "task-result failure",
+      command: "lsp --help; which apply_patch",
+      output: '<task-result id="lsp-1" status="failed">\n</task-result>\n[exit code 1]',
+      level: "info" as const,
+      status: "completed" as const,
+      expectedLabel: "Background job failed: lsp-1",
+      expectedSourceActivityKind: "runtime.error",
+    },
+    {
+      name: "warning level",
+      command: "lsp --help; which apply_patch",
+      output: "[exit code 1]",
+      level: "warning" as const,
+      status: "completed" as const,
+      expectedLabel: "Background job failed: lsp-1",
+      expectedSourceActivityKind: "runtime.warning",
+    },
+    {
+      name: "error level",
+      command: "lsp --help; which apply_patch",
+      output: "[exit code 1]",
+      level: "error" as const,
+      status: "completed" as const,
+      expectedLabel: "Background job failed: lsp-1",
+      expectedSourceActivityKind: "runtime.warning",
+    },
+    {
+      name: "failed status",
+      command: "lsp --help; which apply_patch",
+      output: "[exit code 1]",
+      level: "info" as const,
+      status: "failed" as const,
+      expectedLabel: "Background job failed: lsp-1",
+      expectedSourceActivityKind: "runtime.warning",
+    },
+    {
+      name: "batch",
+      command: null,
+      output: "[exit code 1]",
+      level: "info" as const,
+      status: "completed" as const,
+      expectedLabel: "Background jobs finished with errors",
+      expectedSourceActivityKind: "runtime.error",
+    },
+  ])(
+    "keeps background job failures alarming ($name)",
+    ({ command, output, level, status, expectedLabel, expectedSourceActivityKind }) => {
+      const fixture = makeStreamingTimelineFixture();
+      const source = fixture.visibleTurnItems[0]!;
+      const header =
+        command === null
+          ? "2 background jobs have completed."
+          : `Background job lsp-1 (${command}) has completed.`;
+      const message = `<system-notice>\n${header}\nResume your work using the result below.\n${output}\n</system-notice>`;
+      const notice: OrchestrationV2ProjectedTurnItem = {
+        ...source,
+        sourceItemId: TurnItemId.make("lsp-1"),
+        item: {
+          type: "system_notice",
+          id: TurnItemId.make("lsp-1"),
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          threadId: fixture.threadId,
+          ordinal: 1,
+          startedAt: null,
+          updatedAt: DateTime.makeUnsafe(fixture.time(1)),
+          completedAt: DateTime.makeUnsafe(fixture.time(1)),
+          runId: fixture.runId,
+          status,
+          level,
+          message,
+        },
+      };
+      const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [notice],
+        optimisticMessages: [],
+      });
+      if (entry?.kind !== "work") throw new Error("Expected a notice work entry");
+      expect(entry.entry.label).toBe(expectedLabel);
+      expect(entry.entry.sourceActivityKind).toBe(expectedSourceActivityKind);
+    },
+  );
+
   it.each(["running", "completed", "superseded"] as const)(
     "keeps system notices visible as non-failing warnings through %s work",
     (state) => {

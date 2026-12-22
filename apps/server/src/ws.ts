@@ -196,6 +196,7 @@ import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
 } from "./orchestration-v2/ThreadLiveEventCoalescer.ts";
+import { LiveStreamBufferError } from "./orchestration-v2/LiveStreamBudget.ts";
 import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
@@ -1070,6 +1071,18 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
     ),
 );
 
+const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
+const isLiveBufferOverflowCause = (cause: unknown): boolean => {
+  const seen = new Set<unknown>();
+  let current: unknown = cause;
+  while (current !== null && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    if (isLiveStreamBufferError(current)) return true;
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return false;
+};
+
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
   function* (
     input: {
@@ -1137,6 +1150,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
                 threadId: input.threadId,
                 message: `Failed while streaming orchestration V2 thread ${input.threadId}`,
                 cause,
+                ...(isLiveBufferOverflowCause(cause) ? { liveBufferOverflow: true as const } : {}),
               }),
           ),
         );

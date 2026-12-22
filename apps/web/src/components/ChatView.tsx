@@ -3781,6 +3781,16 @@ export default function ChatView(props: ChatViewProps) {
     (threadStreamError !== null && visibleThreadError === threadStreamError)
       ? null
       : delayedThreadSyncPhase;
+  const localConnectionBanner = systemComposerBannerItems.find(
+    (item) => item.id === "local-connection",
+  );
+  const localConnectionBannerVisible =
+    localConnectionBanner !== undefined &&
+    (isDraftHeroState ||
+      (composerMounted &&
+        (pendingUserInputs.length === 0 ||
+          localConnectionBanner.variant === "error" ||
+          localConnectionBanner.variant === "warning")));
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
@@ -4052,7 +4062,8 @@ export default function ChatView(props: ChatViewProps) {
               activeEnvironment?.connection.phase === "connecting" ||
               activeEnvironment?.connection.phase === "offline"
             }
-            syncing={threadSyncPhase !== null}
+            syncing={threadSyncPhase !== null && !activeEnvironmentUnavailable}
+            localConnectionBannerVisible={localConnectionBannerVisible}
           />
           <ThreadFindCanvas
             findOptions={{

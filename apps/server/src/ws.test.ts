@@ -182,6 +182,7 @@ import * as ServerSettings from "./serverSettings.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 
 import * as EventSink from "./orchestration-v2/EventSink.ts";
+import { LiveStreamBufferError } from "./orchestration-v2/LiveStreamBudget.ts";
 import * as EventStore from "./orchestration-v2/EventStore.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -513,6 +514,68 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
       ],
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+const streamFailureCases: ReadonlyArray<
+  readonly [name: string, makeCause: (overflow: LiveStreamBufferError) => unknown, marked: boolean]
+> = [
+  ["direct live buffer overflow", (overflow) => overflow, true],
+  [
+    "event sink stream error wrapping live buffer overflow",
+    (overflow) => new EventSink.EventSinkStreamError({ cause: overflow }),
+    true,
+  ],
+  [
+    "orchestrator stream error wrapping live buffer overflow",
+    (overflow) =>
+      new Orchestrator.OrchestratorDomainEventStreamError({
+        cause: new EventSink.EventSinkStreamError({ cause: overflow }),
+      }),
+    true,
+  ],
+  [
+    "event sink stream error wrapping another error",
+    () => new EventSink.EventSinkStreamError({ cause: new Error("database unavailable") }),
+    false,
+  ],
+  [
+    "unrelated error mentioning the live buffer",
+    () => new Error("LiveStreamBufferError: the live event buffer is full"),
+    false,
+  ],
+];
+
+it.effect.each(streamFailureCases)(
+  "thread stream failure marks only a real live buffer overflow: %s",
+  ([, makeCause, marked]) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:stream-overflow-marker");
+      const overflow = new LiveStreamBufferError({
+        message: "The live event buffer is full. Resume from the last received sequence.",
+      });
+      const cause = makeCause(overflow);
+      const error = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 0,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap(Stream.runDrain),
+        Effect.flip,
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.fail(cause),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+          latestAgentSequence: () => Effect.succeed(1),
+          getAgentReplayStats: () =>
+            Effect.succeed({ eventCount: 0, rawPayloadBytes: 0, hasCreateEvent: false }),
+          readAgentEvents: () => Stream.empty,
+        } as unknown as OrchestrationEventStore.OrchestrationEventStore["Service"]),
+      );
+      assert.strictEqual(error._tag, "OrchestrationV2GetThreadProjectionError");
+      assert.strictEqual(error.cause, cause);
+      assert.strictEqual(error.liveBufferOverflow === true, marked);
+    }),
 );
 
 it.effect("shell groups read distinct threads once and keep each event's own sequence", () =>

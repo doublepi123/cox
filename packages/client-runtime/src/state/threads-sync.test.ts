@@ -4,6 +4,7 @@ import {
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ProjectedTurnItem,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -350,6 +351,13 @@ const snapshot = (
 });
 
 const synchronized = (): OrchestrationV2ThreadStreamItem => ({ kind: "synchronized" });
+
+const liveBufferOverflowError = () =>
+  new OrchestrationV2GetThreadProjectionError({
+    threadId: THREAD_ID,
+    message: "The live event buffer is full. Resume from the last received sequence.",
+    liveBufferOverflow: true,
+  });
 
 const PENDING_QUESTION = {
   id: RuntimeRequestId.make("question"),
@@ -3227,6 +3235,149 @@ describe("EnvironmentThreads", () => {
 
       expect(Option.isNone(recovered.error)).toBe(true);
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+    }),
+  );
+
+  it.effect("quietly resyncs from the last applied sequence after a live buffer overflow", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* Queue.offerAll(harness.inputs, [
+        titleUpdated("Before overflow", CACHED_SNAPSHOT_SEQUENCE + 1),
+        synchronized(),
+      ]);
+      yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          value.status === "live" &&
+          Option.getOrNull(value.data)?.thread.title === "Before overflow",
+      );
+      yield* Queue.clear(harness.observed);
+      yield* Queue.offer(harness.inputs, liveBufferOverflowError());
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("250 millis");
+      const statesBeforeRetry: Array<EnvironmentThreadState> = [];
+      while (true) {
+        const next = yield* Queue.take(harness.observed);
+        statesBeforeRetry.push(next);
+        if (next.status === "synchronizing" && Option.isNone(next.error)) break;
+      }
+      expect(statesBeforeRetry.some((state) => Option.isSome(state.error))).toBe(false);
+      yield* awaitSubscriptionCount(harness, 2);
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
+      yield* Queue.offerAll(harness.inputs, [
+        titleUpdated("After resync", CACHED_SNAPSHOT_SEQUENCE + 2),
+        synchronized(),
+      ]);
+      const recovered = yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          value.status === "live" && Option.getOrNull(value.data)?.thread.title === "After resync",
+      );
+      expect(Option.isNone(recovered.error)).toBe(true);
+    }),
+  );
+
+  it.effect("applies a snapshot fallback after a live buffer overflow", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* Queue.offer(harness.inputs, synchronized());
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* Queue.clear(harness.observed);
+      yield* Queue.offer(harness.inputs, liveBufferOverflowError());
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("250 millis");
+      const received: Array<EnvironmentThreadState> = [];
+      while (true) {
+        const next = yield* Queue.take(harness.observed);
+        received.push(next);
+        if (next.status === "synchronizing" && Option.isNone(next.error)) break;
+      }
+      expect(received.some((state) => Option.isSome(state.error))).toBe(false);
+      yield* awaitSubscriptionCount(harness, 2);
+      const snapshotSequence = CACHED_SNAPSHOT_SEQUENCE + 50;
+      yield* Queue.offerAll(harness.inputs, [
+        snapshot(
+          {
+            ...BASE_PROJECTION,
+            thread: { ...BASE_PROJECTION.thread, title: "Snapshot fallback" },
+          },
+          snapshotSequence,
+        ),
+        synchronized(),
+      ]);
+      const recovered = yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          value.status === "live" &&
+          Option.getOrNull(value.data)?.thread.title === "Snapshot fallback",
+      );
+      expect(Option.isNone(recovered.error)).toBe(true);
+      expect(recovered.sequence).toBe(snapshotSequence);
+    }),
+  );
+
+  it.effect("surfaces repeated live buffer overflows that make no progress", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* Queue.offer(harness.inputs, synchronized());
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* Queue.clear(harness.observed);
+      yield* Queue.offer(harness.inputs, liveBufferOverflowError());
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("250 millis");
+      const firstRetryStates: Array<EnvironmentThreadState> = [];
+      while (true) {
+        const next = yield* Queue.take(harness.observed);
+        firstRetryStates.push(next);
+        if (next.status === "synchronizing" && Option.isNone(next.error)) break;
+      }
+      expect(firstRetryStates.some((state) => Option.isSome(state.error))).toBe(false);
+      yield* awaitSubscriptionCount(harness, 2);
+      yield* Queue.offer(harness.inputs, synchronized());
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* Queue.offer(harness.inputs, liveBufferOverflowError());
+      const failed = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.error),
+      );
+      expect(Option.isSome(failed.error)).toBe(true);
+      expect(Option.getOrThrow(failed.data)).toEqual(BASE_PROJECTION);
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+      yield* TestClock.adjust("250 millis");
+      yield* awaitSubscriptionCount(harness, 3);
+      yield* Queue.offerAll(harness.inputs, [
+        titleUpdated("Recovered", CACHED_SNAPSHOT_SEQUENCE + 1),
+        synchronized(),
+      ]);
+      const recovered = yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          value.status === "live" && Option.getOrNull(value.data)?.thread.title === "Recovered",
+      );
+      expect(Option.isNone(recovered.error)).toBe(true);
+    }),
+  );
+
+  it.effect("treats an unmarked projection error as a normal failure", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* Queue.offerAll(harness.inputs, [
+        synchronized(),
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: THREAD_ID,
+          message: "LiveStreamBufferError: the live event buffer is full",
+        }),
+      ]);
+      const failed = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.error),
+      );
+      expect(Option.getOrThrow(failed.error)).toBe(
+        "LiveStreamBufferError: the live event buffer is full",
+      );
+      expect(Option.getOrThrow(failed.data)).toEqual(BASE_PROJECTION);
     }),
   );
 

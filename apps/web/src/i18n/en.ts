@@ -3449,6 +3449,8 @@ export const en = {
   "Connecting to the server...": "Connecting to the server...",
   "Connection interrupted. Reconnecting automatically. Your draft stays here until you send it.":
     "Connection interrupted. Reconnecting automatically. Your draft stays here until you send it.",
+  "Syncing missed events...": "Syncing missed events...",
+  "Retry now": "Retry now",
   "Not connected: message not sent": "Not connected: message not sent",
   "Your draft is still in the composer. It is not sent automatically. Send it again after the connection returns.":
     "Your draft is still in the composer. It is not sent automatically. Send it again after the connection returns.",

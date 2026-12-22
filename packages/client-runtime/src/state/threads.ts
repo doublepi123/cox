@@ -2,6 +2,7 @@ import {
   isOrchestrationV2WorkActive,
   isListedThreadLineage,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
   type EnvironmentId as EnvironmentIdType,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
@@ -25,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -83,6 +85,17 @@ import {
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
 const MAX_TEXT_DELTA_RESYNCS = 2;
+const MAX_LIVE_BUFFER_OVERFLOW_FAILURES_WITHOUT_PROGRESS = 2;
+const isOrchestrationV2GetThreadProjectionError = Schema.is(
+  OrchestrationV2GetThreadProjectionError,
+);
+const isLiveBufferOverflowFailure = (cause: Cause.Cause<unknown>): boolean =>
+  cause.reasons.some(
+    (reason) =>
+      reason._tag === "Fail" &&
+      isOrchestrationV2GetThreadProjectionError(reason.error) &&
+      reason.error.liveBufferOverflow === true,
+  );
 
 export function resolveListedAncestorThreadRef(
   ref: ScopedThreadRef,
@@ -1731,6 +1744,33 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Effect.andThen(Effect.sleep(delay)),
     );
   });
+  let liveBufferOverflowFailuresWithoutProgress = 0;
+  let lastLiveBufferOverflowSequence: number | undefined;
+  const handleExpectedFailure = Effect.fn("EnvironmentThreadState.handleExpectedFailure")(
+    function* (cause: Cause.Cause<unknown>) {
+      if (!isLiveBufferOverflowFailure(cause)) {
+        yield* setStreamError(formatThreadError(cause));
+        return;
+      }
+      const sequence = yield* SubscriptionRef.get(lastSequence);
+      if (
+        lastLiveBufferOverflowSequence === undefined ||
+        sequence > lastLiveBufferOverflowSequence
+      ) {
+        liveBufferOverflowFailuresWithoutProgress = 1;
+      } else {
+        liveBufferOverflowFailuresWithoutProgress += 1;
+      }
+      lastLiveBufferOverflowSequence = sequence;
+      if (
+        liveBufferOverflowFailuresWithoutProgress <
+        MAX_LIVE_BUFFER_OVERFLOW_FAILURES_WITHOUT_PROGRESS
+      ) {
+        return;
+      }
+      yield* setStreamError(formatThreadError(cause));
+    },
+  );
   const followThread = (): Effect.Effect<
     void,
     never,
@@ -1870,7 +1910,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* backOffAfterDefect;
           yield* Queue.offer(resubscribes, undefined);
         }),
-        onExpectedFailure: (cause) => setStreamError(formatThreadError(cause)),
+        onExpectedFailure: handleExpectedFailure,
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
       },
