@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  formatSubagentDisplayTitle,
   subagentCardDetail,
   subagentCardPreview,
   subagentDetailPreview,
 } from "./subagentDisplay.ts";
+
+it("never falls back to a raw template heading when the task record is unavailable", () => {
+  expect(formatSubagentDisplayTitle("# Target", "# Change\n1. Fix validation")).toBe(
+    "Fix validation",
+  );
+  expect(formatSubagentDisplayTitle("# Target", "")).toBe("Subagent");
+  expect(formatSubagentDisplayTitle("# Context")).toBe("Subagent");
+  expect(formatSubagentDisplayTitle("Subagent: Audit cache")).toBe("Audit cache");
+});
 
 describe("subagentDetailPreview", () => {
   it("prefers progress for live work and results for settled work", () => {

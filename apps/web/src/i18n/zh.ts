@@ -5946,4 +5946,14 @@ export const zh = {
   "GitHub is unavailable. Checking the npm Registry for Codex.":
     "GitHub 暂时不可用。正在通过 npm Registry 检查 Codex。",
   "Downloading Codex from the npm Registry.": "正在从 npm Registry 下载 Codex。",
+  "Reading {target}": "正在读取 {target}",
+  "Read {target}": "已读取 {target}",
+  "Editing {target}": "正在编辑 {target}",
+  "Edited {target}": "已编辑 {target}",
+  "Writing {target}": "正在写入 {target}",
+  "Wrote {target}": "已写入 {target}",
+  "Searching {target}": "正在搜索 {target}",
+  "Searched {target}": "已搜索 {target}",
+  "Running {target}": "正在运行 {target}",
+  "Ran {target}": "已运行 {target}",
 } as const;

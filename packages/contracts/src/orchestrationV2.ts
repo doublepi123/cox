@@ -1256,6 +1256,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
+  taskTarget: Schema.optional(TrimmedNonEmptyString),
   title: Schema.NullOr(Schema.String),
   model: Schema.NullOr(Schema.String),
   modelSelection: Schema.optional(ModelSelection),

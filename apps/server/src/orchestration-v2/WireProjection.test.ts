@@ -806,6 +806,23 @@ describe("compactItemBodies wire projection", () => {
     expect(projectTurnItemForDetail(item)).toMatchObject({ prompt, result: item.result });
   });
 
+  it("keeps the operation and target for disambiguation after compacting Workpool sections", () => {
+    const prompt = `<workpool pool="review">\n${"Follow the pool instructions. ".repeat(20)}\n## Item 1\n# Target\n- src/auth.go\n# Change\n1. Fix validation\n# Verification\n- Run tests\n</workpool>`;
+    for (const title of ["task", "# Target", "Explicit review"]) {
+      const record = makeSubagentRecord({ title, prompt });
+      const page = compactHistoryPageForWire({ items: [], subagents: [record] });
+      expect(page.subagents?.[0]).toMatchObject({
+        title,
+        prompt: title === "Explicit review" ? "" : "Fix validation",
+        taskTarget: "auth.go",
+        promptOmitted: true,
+      });
+      expect(projectTurnItemForDetail(makeSubagentItem({ title, prompt }))).toMatchObject({
+        prompt,
+      });
+    }
+  });
+
   it("keeps the text after a long Markdown link in a settled subagent result preview", () => {
     const result = `See [the report](https://example.com/${"a".repeat(400)}) for the cache eviction fix.`;
     const compacted = projectTurnItemForWire(makeSubagentItem({ result }), {

@@ -6167,4 +6167,14 @@ export const en = {
   "GitHub is unavailable. Checking the npm Registry for Codex.":
     "GitHub is unavailable. Checking the npm Registry for Codex.",
   "Downloading Codex from the npm Registry.": "Downloading Codex from the npm Registry.",
+  "Reading {target}": "Reading {target}",
+  "Read {target}": "Read {target}",
+  "Editing {target}": "Editing {target}",
+  "Edited {target}": "Edited {target}",
+  "Writing {target}": "Writing {target}",
+  "Wrote {target}": "Wrote {target}",
+  "Searching {target}": "Searching {target}",
+  "Searched {target}": "Searched {target}",
+  "Running {target}": "Running {target}",
+  "Ran {target}": "Ran {target}",
 } as const;

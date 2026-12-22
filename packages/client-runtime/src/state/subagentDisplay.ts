@@ -9,6 +9,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import {
   isSubagentAssignmentTemplate,
+  isSubagentTemplateHeading,
   subagentTaskObjective,
   subagentTaskTitle,
 } from "@t3tools/shared/subagentTask";
@@ -56,12 +57,9 @@ export function formatSubagentDisplayTitle(
   prompt?: string,
   role?: string | null,
 ): string {
-  const resolved =
-    prompt === undefined
-      ? isSubagentAssignmentTemplate(title)
-        ? (subagentTaskTitle(null, title) ?? title)
-        : title
-      : (subagentTaskTitle(title, prompt, role) ?? title);
+  const wrapped = isSubagentAssignmentTemplate(title);
+  const fallback = wrapped || isSubagentTemplateHeading(title) ? "Subagent" : title;
+  const resolved = subagentTaskTitle(title, prompt ?? (wrapped ? title : ""), role) ?? fallback;
   const displayTitle = resolved.replace(/^Subagent:\s*/i, "");
   const path = /^\/root\/(?:[^/]+\/)*([^/]+)\/?$/u.exec(displayTitle);
   if (path === null) return displayTitle;

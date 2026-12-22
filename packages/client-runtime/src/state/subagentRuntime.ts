@@ -12,7 +12,9 @@ import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
   isSubagentAssignmentTemplate,
+  isSubagentTemplateHeading,
   subagentTaskObjective,
+  subagentTaskTarget,
   subagentTaskTitle,
 } from "@t3tools/shared/subagentTask";
 import { mFallback, msg } from "gt-i18n";
@@ -151,9 +153,14 @@ function normalizeRole(role: string | null | undefined): string | null {
 
 function genericTitleRole(title: string | null | undefined, role?: string | null): string | null {
   const direct = normalizeRole(role);
-  if (direct !== null) return direct;
+  if (direct !== null && !isSubagentTemplateHeading(direct)) return direct;
   const trimmed = title?.trim() ?? "";
-  if (trimmed.length === 0 || isSubagentAssignmentTemplate(trimmed)) return null;
+  if (
+    trimmed.length === 0 ||
+    isSubagentAssignmentTemplate(trimmed) ||
+    isSubagentTemplateHeading(trimmed)
+  )
+    return null;
   if (subagentTaskTitle(trimmed, "") !== null) return null;
   return normalizeRole(trimmed.replace(/^Subagent:\s*/i, ""));
 }
@@ -178,14 +185,40 @@ function resolvedTaskTitle(input: {
   if (parsed !== null) {
     return title.length > 0 && parsed === title ? parsed : promptTitle(parsed);
   }
-  return promptTitle(`Subagent ${input.ordinal}`);
+  return input.role ? `${input.role} #${input.ordinal}` : `Subagent ${input.ordinal}`;
+}
+
+function distinguishTitles(
+  titles: string[],
+  batch: (index: number) => string,
+  target: (index: number) => string | null,
+): string[] {
+  const groups = new Map<string, number[]>();
+  for (const [index, title] of titles.entries()) {
+    const key = `${batch(index)}\0${title}`;
+    const group = groups.get(key);
+    if (group) group.push(index);
+    else groups.set(key, [index]);
+  }
+  for (const indices of groups.values()) {
+    if (indices.length < 2) continue;
+    const targets = indices.map(target);
+    const unique = new Set(targets);
+    for (const [position, index] of indices.entries()) {
+      const file = targets[position];
+      const suffix = file && file !== titles[index] ? ` · ${file}` : "";
+      const ordinal = !suffix || unique.size !== targets.length ? ` #${position + 1}` : "";
+      titles[index] += suffix + ordinal;
+    }
+  }
+  return titles;
 }
 
 function workflowMembersToRuntime(
   coordinator: RuntimeSubagent,
   workflow: OrchestrationV2SubagentWorkflow,
 ): ReadonlyArray<RuntimeSubagent> {
-  return workflow.agents.map((agent, position) => {
+  const members = workflow.agents.map((agent, position) => {
     const status =
       (agent.state === "queued" || agent.state === "running") &&
       isTerminalSubagentStatus(coordinator.status)
@@ -249,6 +282,12 @@ function workflowMembersToRuntime(
       updatedAt: completedAt ?? startedAt ?? coordinator.firstSeenAt,
     } satisfies RuntimeSubagent;
   });
+  const titles = distinguishTitles(
+    members.map((member) => member.title),
+    (index) => String(members[index]!.phaseIndex),
+    (index) => subagentTaskTarget(workflow.agents[index]!.prompt ?? ""),
+  );
+  return members.map((member, index) => ({ ...member, title: titles[index]! }));
 }
 
 export function promptTitle(prompt: string): string {
@@ -264,6 +303,10 @@ export function promptTitle(prompt: string): string {
 
 type ProjectedSubagentInput = {
   readonly id: string;
+  readonly parentNodeId?: string;
+  readonly runId?: string | null;
+  readonly origin?: OrchestrationV2Subagent["origin"];
+  readonly taskTarget?: string | undefined;
   readonly title: string | null;
   readonly role?: string | null | undefined;
   readonly objective?: string | null | undefined;
@@ -280,10 +323,37 @@ type ProjectedSubagentInput = {
   readonly updatedAt: DateTime.Utc;
 };
 
-export function projectSubagentSource(
-  subagent: ProjectedSubagentInput,
-  ordinal: number,
+const batchTitles = new WeakMap<ReadonlyArray<ProjectedSubagentInput>, readonly string[]>();
+
+function titlesForBatch(sources: ReadonlyArray<ProjectedSubagentInput>): readonly string[] {
+  const cached = batchTitles.get(sources);
+  if (cached) return cached;
+  const titles = distinguishTitles(
+    sources.map((source, index) =>
+      resolvedTaskTitle({
+        title: source.title,
+        prompt: source.prompt,
+        role: genericTitleRole(source.title, source.role),
+        ordinal: index + 1,
+      }),
+    ),
+    (index) => {
+      const source = sources[index]!;
+      if (source.origin === "app_owned" && !source.runId) return `unbatched:${source.id}`;
+      return `${source.runId ?? ""}\0${source.parentNodeId ?? ""}`;
+    },
+    (index) => sources[index]!.taskTarget ?? subagentTaskTarget(sources[index]!.prompt),
+  );
+  batchTitles.set(sources, titles);
+  return titles;
+}
+
+export function projectSubagentAt(
+  sources: ReadonlyArray<ProjectedSubagentInput>,
+  index: number,
 ): ReadonlyArray<RuntimeSubagent> {
+  const subagent = sources[index];
+  if (!subagent) return [];
   const updatedAt = DateTime.formatIso(subagent.updatedAt);
   const startedAt = subagent.startedAt === null ? null : DateTime.formatIso(subagent.startedAt);
   const firstSeenAt = startedAt ?? updatedAt;
@@ -293,12 +363,7 @@ export function projectSubagentSource(
   const coordinator = {
     id: subagent.id,
     kind: workflow === undefined ? "subagent" : "workflow",
-    title: resolvedTaskTitle({
-      title: subagent.title,
-      prompt: subagent.prompt,
-      role,
-      ordinal,
-    }),
+    title: titlesForBatch(sources)[index]!,
     role,
     objective: resolvedTaskObjective(subagent.objective, subagent.prompt),
     model: subagent.model,
@@ -341,7 +406,7 @@ export function projectSubagentSource(
 export function projectedSubagentsToRuntime(
   subagents: ReadonlyArray<ProjectedSubagentInput>,
 ): ReadonlyArray<RuntimeSubagent> {
-  return subagents.flatMap((subagent, index) => projectSubagentSource(subagent, index + 1));
+  return subagents.flatMap((_, index) => projectSubagentAt(subagents, index));
 }
 
 export interface ActiveSubagentInstance extends RuntimeSubagent {
@@ -374,10 +439,11 @@ function visibleInstanceFromRuntime(
 }
 
 function visibleInstancesFromSource(
-  source: ProjectedSubagentInstance,
-  ordinal: number,
+  sources: ReadonlyArray<ProjectedSubagentInstance>,
+  index: number,
 ): ReadonlyArray<VisibleSubagentInstance> {
-  const agents = projectSubagentSource(source, ordinal);
+  const source = sources[index]!;
+  const agents = projectSubagentAt(sources, index);
   const members = agents.filter((agent) => agent.kind === "workflow_agent");
   return (members.length > 0 ? members : agents).map((agent) =>
     visibleInstanceFromRuntime(agent, source),
@@ -386,10 +452,12 @@ function visibleInstancesFromSource(
 
 export function deriveActiveSubagentInstances(
   subagents: ReadonlyArray<ProjectedSubagentInstance>,
+  goneChildren?: ReadonlySet<string>,
 ): ReadonlyArray<VisibleSubagentInstance> {
   return subagents.flatMap((source, index) => {
+    if (source.childThreadId && goneChildren?.has(source.childThreadId)) return [];
     if (!isActiveSubagentStatus(source.status)) return [];
-    const active = projectSubagentSource(source, index + 1).filter((agent) =>
+    const active = projectSubagentAt(subagents, index).filter((agent) =>
       isActiveSubagentStatus(agent.status),
     );
     const members = active.filter((agent) => agent.kind === "workflow_agent");
@@ -401,11 +469,13 @@ export function deriveActiveSubagentInstances(
 
 export function deriveVisibleSubagentInstances(
   subagents: ReadonlyArray<ProjectedSubagentInstance>,
+  goneChildren?: ReadonlySet<string>,
 ): ReadonlyArray<VisibleSubagentInstance> {
   const recentNative = subagents
-    .map((source, index) => ({ source, ordinal: index + 1 }))
+    .map((source, index) => ({ source, index }))
     .filter(
       ({ source }) =>
+        !(source.childThreadId && goneChildren?.has(source.childThreadId)) &&
         (source.driver === "omo" || source.driver === "omp") &&
         source.origin === "provider_native" &&
         isTerminalSubagentStatus(source.status),
@@ -417,9 +487,9 @@ export function deriveVisibleSubagentInstances(
         a.source.id.localeCompare(b.source.id),
     )
     .slice(0, 20)
-    .flatMap(({ source, ordinal }) => visibleInstancesFromSource(source, ordinal))
+    .flatMap(({ index }) => visibleInstancesFromSource(subagents, index))
     .slice(0, 20);
-  return [...deriveActiveSubagentInstances(subagents), ...recentNative];
+  return [...deriveActiveSubagentInstances(subagents, goneChildren), ...recentNative];
 }
 
 export function deriveWorkflowGroups(

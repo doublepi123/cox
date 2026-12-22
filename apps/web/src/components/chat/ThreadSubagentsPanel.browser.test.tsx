@@ -195,6 +195,36 @@ it("uses the timeline task title and secondary role while keeping the full promp
   await expect.element(screen.getByText(/Complete assignment thoroughly/)).toBeVisible();
 });
 
+it("reuses operation titles and localized tool objects in the right panel", async () => {
+  using _language = languageScope();
+  const prompt = `Complete assignment thoroughly:\n<workpool pool="audit">\nFollow instructions.\n## Item 1\n\n# Target\n- src/auth.go\n# Change\n1. Modify authorization validation logic.\n</workpool>`;
+  state.subagents = [
+    nativeAgent({
+      title: "scout",
+      prompt,
+      execution: {
+        streaming: "call",
+        currentTool: "edit · src/auth.go",
+        recentActivity: [{ summary: "read · src/auth.go" }],
+      },
+    }),
+  ];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  const toggle = screen.getByRole("button", {
+    name: "Details for subagent Modify authorization validation logic.",
+  });
+  await expect.element(toggle).toBeVisible();
+  await expect.element(screen.getByText("Editing src/auth.go", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Preparing a tool call");
+  await toggle.click();
+  await expect.element(screen.getByText("Read src/auth.go", { exact: true })).toBeVisible();
+  await act(() => setLanguagePreference("zh"));
+  await expect.element(screen.getByText("正在编辑 src/auth.go", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("已读取 src/auth.go", { exact: true })).toBeVisible();
+});
+
 it("keeps a right-to-left agent title's opening words", async () => {
   const title = "مراجعة ملفات الترحيل";
   state.subagents = [agent({ title })];
@@ -342,10 +372,14 @@ it("keeps OMP execution details visible after the child exits, even without a co
     },
   ];
   await screen.rerender(<ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />);
+  await expect.element(toggle.getByText("Verified all paths", { exact: true })).toBeVisible();
+  const details = document.getElementById(toggle.element().getAttribute("aria-controls")!)!;
+  expect(Array.from(details.querySelectorAll("dd"), (value) => value.textContent)).toContain(
+    "Verified all paths",
+  );
   await act(() => setLanguagePreference("zh"));
   await expect.element(screen.getByText("思考强度")).toBeVisible();
   await expect.element(screen.getByText("总 token: 52")).toBeVisible();
-  await expect.element(screen.getByText("Verified all paths")).toBeVisible();
   expect(screen.getByTestId("subagent-console").query()).toBeNull();
 });
 
@@ -451,7 +485,7 @@ it("retains native completed, failed, cancelled and interrupted rows with truthf
   expect(details.querySelectorAll("dd")[1]?.textContent).toBe("Not reported");
   expect(details.querySelectorAll("dd")[2]?.textContent).toBe(error);
   expect(details.querySelector("script")).toBeNull();
-  await expect.element(screen.getByText(error, { exact: true })).toBeVisible();
+  await expect.element(toggle.getByText(error, { exact: true })).toBeVisible();
   await act(() => setLanguagePreference("zh"));
   await expect.element(screen.getByText("失败", { exact: true })).toBeVisible();
   expect(details.querySelectorAll("dd")[2]?.textContent).toBe(error);

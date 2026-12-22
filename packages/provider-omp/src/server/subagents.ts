@@ -63,6 +63,20 @@ function nonEmpty(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
+function clearCurrentTool(progress: PiRpcRecord | undefined) {
+  if (progress === undefined) return undefined;
+  const {
+    currentTool: _currentTool,
+    currentToolArgs: _currentToolArgs,
+    currentToolArgsKey: _currentToolArgsKey,
+    currentToolIntent: _currentToolIntent,
+    currentToolStartMs: _currentToolStartMs,
+    currentToolCommands: _currentToolCommands,
+    ...rest
+  } = progress;
+  return rest;
+}
+
 function mergeProgress(previous: PiRpcRecord | undefined, next: PiRpcRecord | undefined) {
   if (previous === undefined || next === undefined) return next ?? previous;
   const progress = { ...next };
@@ -144,16 +158,36 @@ export class OmpSubagents {
       return;
     if (event.type === "subagent_event" && previous !== undefined) {
       const native = ompRecord(payload.event);
-      if (native.type !== "message_end") return;
-      const message = ompRecord(native.message);
-      if (message.role !== "assistant" && message.role !== "toolResult") return;
       const messages = this.live.get(id) ?? new OmpSubagentMessages();
-      messages.observe(
-        message,
-        message.role === "assistant" ? ompSubagentMessageText(message) : "",
-      );
+      let finishedTool: string | undefined;
+      if (native.type === "message_end") {
+        const message = ompRecord(native.message);
+        if (message.role !== "assistant" && message.role !== "toolResult") return;
+        messages.observe(
+          message,
+          message.role === "assistant" ? ompSubagentMessageText(message) : "",
+        );
+        if (message.role === "toolResult" && typeof message.toolName === "string")
+          finishedTool = message.toolName;
+      } else if (native.type === "tool_execution_start") {
+        messages.observeToolStart(native);
+      } else if (native.type === "tool_execution_end") {
+        messages.observeToolEnd(native);
+        if (typeof native.toolName === "string") finishedTool = native.toolName;
+      } else {
+        return;
+      }
       this.live.set(id, messages);
-      const updated = { ...previous, lastUpdate: updatedAt };
+      const currentTool = ompRecord(previous.progress).currentTool;
+      const staleCurrentTool =
+        finishedTool !== undefined &&
+        currentTool === finishedTool &&
+        !messages.hasActiveTool(finishedTool);
+      const updated: OmpSubagent = {
+        ...previous,
+        lastUpdate: updatedAt,
+        ...(staleCurrentTool ? { progress: clearCurrentTool(previous.progress) } : {}),
+      };
       this.agents.set(id, updated);
       return updated;
     }

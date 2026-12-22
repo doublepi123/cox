@@ -55,6 +55,7 @@ import { subagentInstanceSupportsNativeConsole } from "./nativeProviderFeatures.
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { textDirection } from "~/textDirection";
+import { formatSubagentActivityEntry, presentSubagentActivity } from "./subagentActivity";
 
 const EMPTY_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
@@ -196,7 +197,7 @@ function NativeSubagentDetails({ agent }: { readonly agent: VisibleSubagentInsta
                       {new Date(entry.at).toLocaleTimeString(locale)} ·{" "}
                     </time>
                   ) : null}
-                  {entry.summary}
+                  {formatSubagentActivityEntry(entry, t)}
                   {entry.isError ? ` · ${t("Failed")}` : null}
                 </li>
               );
@@ -251,14 +252,6 @@ function SubagentInstanceRow({
   const running = agent.status === "running";
   const waiting = agent.status === "waiting";
   const terminal = isTerminalSubagentStatus(agent.status);
-  const activity =
-    agent.streaming === "thinking"
-      ? t("Thinking")
-      : agent.streaming === "text"
-        ? t("Writing a response")
-        : agent.streaming === "call"
-          ? t("Preparing a tool call")
-          : null;
   const expandable = agent.origin === "provider_native" && agent.childThreadId === null;
   const supportsConsole =
     agent.kind === "subagent" &&
@@ -290,6 +283,14 @@ function SubagentInstanceRow({
       interrupted: "Interrupted",
     }[agent.status],
   );
+  const activity = presentSubagentActivity(agent, t);
+  const activityProgress =
+    !terminal &&
+    (agent.streaming === "thinking" || agent.streaming === "text") &&
+    agent.progress &&
+    agent.progress !== activity?.text
+      ? ` · ${agent.progress}`
+      : "";
   const className = cn(
     "group flex min-w-0 items-start gap-2.5 rounded-lg px-2.5 py-2 text-xs",
     (agent.childThreadId || expandable) &&
@@ -366,15 +367,13 @@ function SubagentInstanceRow({
             />
           ) : null}
         </div>
-        {!terminal && (agent.progress || activity || agent.completionPercent !== undefined) ? (
-          <p
-            className="truncate text-2xs text-muted-foreground"
-            title={agent.progress ?? undefined}
-          >
-            {agent.completionPercent === undefined ? null : `${agent.completionPercent}% `}
-            {activity}
-            {activity && agent.progress ? " · " : null}
-            {agent.progress}
+        {activity || (!terminal && agent.completionPercent !== undefined) ? (
+          <p className="truncate text-2xs text-muted-foreground" title={activity?.text}>
+            {!terminal && agent.completionPercent !== undefined
+              ? `${agent.completionPercent}% `
+              : null}
+            {activity?.text}
+            {activityProgress}
           </p>
         ) : null}
       </div>
@@ -449,11 +448,7 @@ export function ThreadSubagentsPanel(
     shells: childShells,
     childShellsComplete,
   });
-  const agents = deriveVisibleSubagentInstances(
-    (thread?.projection.subagents ?? []).filter(
-      (subagent) => subagent.childThreadId === null || !goneChildren.has(subagent.childThreadId),
-    ),
-  );
+  const agents = deriveVisibleSubagentInstances(thread?.projection.subagents ?? [], goneChildren);
   if (agents.length === 0) {
     return isRightPanel ? (
       <div

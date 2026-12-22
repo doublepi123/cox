@@ -13,6 +13,7 @@ import {
   deriveVisibleSubagentInstances,
   deriveWorkflowGroups,
   isWorkflowScriptMessage,
+  projectSubagentAt,
   projectedSubagentsToRuntime,
   promptTitle,
   resolveWorkflowOpening,
@@ -286,8 +287,8 @@ describe("deriveVisibleSubagentInstances", () => {
       }),
     ]);
     expect(visible.map((agent) => [agent.id, agent.title, agent.role])).toEqual([
-      ["new", "Subagent 2", "scout"],
-      ["old", "Subagent 1", "worker"],
+      ["new", "scout #2", "scout"],
+      ["old", "worker #1", "worker"],
     ]);
   });
 
@@ -623,7 +624,7 @@ describe("subagent task titles and objectives", () => {
   ].join("\n");
 
   it("extracts the same stable title and complete objective for live and compacted history", () => {
-    const [live, compacted] = projectedSubagentsToRuntime([
+    const [live] = projectedSubagentsToRuntime([
       subagent({
         id: "live",
         title: "scout",
@@ -632,6 +633,8 @@ describe("subagent task titles and objectives", () => {
         progress: "Reading files",
         result: "Done",
       }),
+    ]);
+    const [compacted] = projectedSubagentsToRuntime([
       subagent({
         id: "history",
         title: "scout",
@@ -669,6 +672,46 @@ describe("subagent task titles and objectives", () => {
     expect(visible[0]).toMatchObject({ title: task, role: "scout", objective });
   });
 
+  it("disambiguates matching operations in their original batch across projection, filtering and history", () => {
+    const files = ["auth.go", "trigger.go", "events.go"];
+    const sources = files.map((file, index) =>
+      instance({
+        id: file,
+        title: "task",
+        runId: "review",
+        parentNodeId: "pool",
+        origin: "provider_native",
+        driver: ProviderDriverKind.make("omp"),
+        prompt: `<workpool pool="review">\n## Item 1\n# Target\n- src/${file}\n# Change\n1. Fix validation\n# Verification\n- Run tests\n</workpool>`,
+        childThreadId: index === 0 ? "gone" : null,
+      }),
+    );
+    const titles = files.map((file) => `Fix validation · ${file}`);
+    expect(projectedSubagentsToRuntime(sources).map((agent) => agent.title)).toEqual(titles);
+    expect(projectSubagentAt(sources, 1)[0]?.title).toBe(titles[1]);
+    const history = sources.map((source, index) => ({
+      ...source,
+      status: index === 2 ? ("completed" as const) : source.status,
+      prompt: "Fix validation",
+      taskTarget: files[index],
+    }));
+    expect(
+      deriveVisibleSubagentInstances(history, new Set(["gone"])).map((agent) => agent.title),
+    ).toEqual(titles.slice(1));
+    const other = { ...sources[0]!, id: "separate", parentNodeId: "other" };
+    expect(projectSubagentAt([...history, other], 3)[0]?.title).toBe("Fix validation");
+  });
+
+  it("uses ordinals when titles and targets collide, without deriving a role from a heading", () => {
+    const sources = ["a", "b"].map((id) =>
+      subagent({ id, title: "# Target", prompt: "# Change\nReview policy" }),
+    );
+    expect(projectedSubagentsToRuntime(sources).map(({ title, role }) => [title, role])).toEqual([
+      ["Review policy #1", null],
+      ["Review policy #2", null],
+    ]);
+  });
+
   it("falls back to stable ordinals while preserving roles and never treats templates as roles", () => {
     const agents = projectedSubagentsToRuntime([
       subagent({ id: "a", title: "scout", prompt: "" }),
@@ -681,9 +724,9 @@ describe("subagent task titles and objectives", () => {
       subagent({ id: "d", title: prompt, prompt: "Do the real work." }),
     ]);
     expect(agents.map((agent) => agent.title)).toEqual([
-      "Subagent 1",
-      "Subagent 2",
-      "Subagent 3",
+      "scout #1",
+      "worker #2",
+      "explore #3",
       "Do the real work.",
     ]);
     expect(agents.map((agent) => agent.role)).toEqual(["scout", "worker", "explore", null]);
@@ -711,7 +754,7 @@ describe("subagent task titles and objectives", () => {
       objective,
     });
     expect(runtime[2]).toMatchObject({ title: "alpha:two", role: null });
-    expect(runtime[3]).toMatchObject({ title: "Subagent 3", role: "worker" });
+    expect(runtime[3]).toMatchObject({ title: "worker #3", role: "worker" });
   });
 
   it("numbers generic workflow members without colliding zero- and one-based indexes", () => {
@@ -726,8 +769,25 @@ describe("subagent task titles and objectives", () => {
       }),
     ]);
     expect(runtime.slice(1).map((agent) => [agent.title, agent.role])).toEqual([
-      ["Subagent 1", "worker"],
-      ["Subagent 2", "scout"],
+      ["worker #1", "worker"],
+      ["scout #2", "scout"],
+    ]);
+  });
+
+  it("distinguishes members with matching labels only within their workflow phase", () => {
+    const agents = ["auth.go", "policy.go", "auth.go"].map((file, index) =>
+      member({
+        index,
+        label: "Check validation",
+        prompt: `# Files\n- src/${file}`,
+        phaseIndex: index === 2 ? 2 : 1,
+      }),
+    );
+    const runtime = projectedSubagentsToRuntime([subagent({ workflow: { phases: [], agents } })]);
+    expect(runtime.slice(1).map((agent) => agent.title)).toEqual([
+      "Check validation · auth.go",
+      "Check validation · policy.go",
+      "Check validation",
     ]);
   });
 

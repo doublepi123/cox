@@ -268,7 +268,11 @@ it("loads the complete historical prompt and result only after expansion", async
     prompt: workpool(objective),
     result: "Full result\nAll producers verified.",
   });
-  using _records = mockRecords([record(item)]);
+  using _records = mockRecords([
+    record(item, {
+      execution: { recentActivity: [{ summary: "read · src/auth.go" }] },
+    }),
+  ]);
   await using screen = await render(
     view(
       batchRow([item]),
@@ -281,6 +285,8 @@ it("loads the complete historical prompt and result only after expansion", async
   await expect
     .element(screen.getByText("Full result\nAll producers verified.", { exact: true }))
     .toBeVisible();
+  await expect.element(screen.getByText("Read src/auth.go", { exact: true })).toBeVisible();
+  expect(screen.getByText("Reading src/auth.go", { exact: true }).query()).toBeNull();
   expect(detailRequests).toContainEqual({
     threadId,
     itemId: item.id,
@@ -298,6 +304,7 @@ it("prioritizes live intent and current tools over latest-first OMP activity", a
     progress: "stale completed progress",
     result: null,
   });
+  const currentWithFailure = subagent("current-with-failure");
   const records = [
     record(intent, {
       execution: {
@@ -323,19 +330,95 @@ it("prioritizes live intent and current tools over latest-first OMP activity", a
         recentActivity: [{ summary: "stale completed activity" }],
       },
     }),
+    record(currentWithFailure, {
+      execution: {
+        currentTool: "write · src/new.go",
+        recentActivity: [
+          { summary: "write · src/new.go", at: "2026-11-01T10:09:00.000Z", isError: true },
+        ],
+      },
+    }),
   ];
   using _records = mockRecords(records);
   await using screen = await render(
-    view(batchRow([intent, tool, latest, completed]), context(new Set(), vi.fn(), vi.fn())),
+    view(
+      batchRow([intent, tool, latest, completed, currentWithFailure]),
+      context(new Set(), vi.fn(), vi.fn()),
+    ),
   );
   await expect.element(screen.getByText("Thinking", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("current tool summary", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("newest activity", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Completed", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Writing src/new.go", { exact: true })).toBeVisible();
+  const currentRow = screen.getByRole("button", {
+    name: "Details for subagent Task current-with-failure",
+  });
+  expect(currentRow.element().querySelector("[data-subagent-activity]")?.className).not.toContain(
+    "text-destructive",
+  );
+  expect(screen.getByText("10:09", { exact: true }).query()).toBeNull();
+  expect(screen.container.textContent).not.toContain("write · src/new.go");
   expect(screen.container.textContent).not.toContain("activity behind intent");
   expect(screen.container.textContent).not.toContain("activity behind current tool");
   expect(screen.container.textContent).not.toContain("oldest activity");
   expect(screen.container.textContent).not.toContain("stale completed");
+});
+
+it("keeps three Workpool operations distinct with tool objects in a narrow compact batch", async () => {
+  using _language = languageScope();
+  const firstPrompt = workpool(
+    "# Target\n- src/auth.go\n# Change\n1. Modify authorization validation logic.",
+  );
+  const secondPrompt = workpool(
+    "# Target\n- src/auth_test.go\n# Change\n1. Add authorization regression tests.",
+  );
+  const thirdPrompt = workpool(
+    "# Target\n- src/session/authz.go\n# Change\n1. Modify authorization validation logic.",
+  );
+  const items = [
+    subagent("auth", { prompt: firstPrompt }),
+    subagent("auth-test", { prompt: secondPrompt }),
+    subagent("session-auth", { prompt: thirdPrompt }),
+  ];
+  using _records = mockRecords([
+    record(items[0]!, {
+      execution: { streaming: "call", currentTool: "edit · src/auth.go" },
+    }),
+    record(items[1]!, {
+      execution: { streaming: "call", currentTool: "write · src/auth_test.go" },
+    }),
+    record(items[2]!, {
+      execution: { streaming: "call", currentTool: "bash · go test ./src/auth" },
+    }),
+  ]);
+  setLanguagePreference("zh");
+  const container = document.createElement("div");
+  container.style.width = "320px";
+  await using screen = await render(view(batchRow(items), context(new Set(), vi.fn(), vi.fn())), {
+    container,
+  });
+  const sharedTitle = "Modify authorization validation logic. · auth.go";
+  await expect.element(screen.getByText(sharedTitle, { exact: true }).first()).toBeVisible();
+  await expect
+    .element(screen.getByText("Add authorization regression tests.", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("Modify authorization validation logic. · authz.go", { exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByText("正在编辑 src/auth.go", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("正在写入 src/auth_test.go", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("正在运行 go test ./src/auth", { exact: true }))
+    .toBeVisible();
+  expect(screen.getByText("# Target", { exact: true }).query()).toBeNull();
+  expect(screen.container.textContent).not.toContain("正在准备调用工具");
+  await screen.getByRole("button", { name: "紧凑视图" }).click();
+  await expect.element(screen.getByText(sharedTitle, { exact: true }).first()).toBeVisible();
+  expect(container.querySelectorAll('[data-v2-item-type="subagent"]')).toHaveLength(3);
+  expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth + 1);
 });
 
 it("uses the original projection ordinal for an untitled fallback", async () => {
@@ -347,7 +430,7 @@ it("uses the original projection ordinal for an untitled fallback", async () => 
     view(batchRow([unnamed]), context(new Set(), vi.fn(), vi.fn())),
   );
   await expect
-    .element(screen.getByRole("button", { name: "Details for subagent Subagent 2" }))
+    .element(screen.getByRole("button", { name: "Details for subagent scout #2" }))
     .toBeVisible();
 });
 

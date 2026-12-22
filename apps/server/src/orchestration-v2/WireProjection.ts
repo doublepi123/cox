@@ -21,7 +21,7 @@ import {
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
-import { subagentTaskTitle } from "@t3tools/shared/subagentTask";
+import { subagentTaskTarget, subagentTaskTitle } from "@t3tools/shared/subagentTask";
 import {
   compactDynamicToolOutput,
   omitToolOutputImageData,
@@ -128,7 +128,7 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
   } else if (value.prompt.length > COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS) {
     const preview = hasTaskTitle
       ? value.prompt
-      : (subagentTaskTitle(value.title, value.prompt) ?? value.prompt);
+      : (subagentTaskTitle(value.title, value.prompt) ?? "");
     nextPrompt = compactSingleLinePreview(preview, COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS);
     nextPromptOmitted = true;
   }
@@ -167,7 +167,10 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
 }
 
 function compactSubagentRecordForWire(subagent: OrchestrationV2Subagent): OrchestrationV2Subagent {
-  return compactSettledSubagentBodies(subagent);
+  const compacted = compactSettledSubagentBodies(subagent);
+  if (compacted.prompt === subagent.prompt || subagent.taskTarget) return compacted;
+  const taskTarget = subagentTaskTarget(subagent.prompt);
+  return taskTarget ? { ...compacted, taskTarget } : compacted;
 }
 
 function omitCheckpointRecordFiles(

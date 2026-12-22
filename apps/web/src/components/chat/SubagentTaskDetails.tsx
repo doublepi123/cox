@@ -24,6 +24,7 @@ import { formatFullTimestamp } from "../../timestampFormat";
 import { InlineButton } from "../ui/button";
 import { AgentElapsed } from "./AgentElapsed";
 import { formatContextWindowCost } from "./ContextWindowMeter.logic";
+import { formatSubagentActivityEntry } from "./subagentActivity";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { TurnItemDetailStatus } from "./V2ItemInspector";
 import { WorkLogDetails } from "./WorkLog";
@@ -236,7 +237,7 @@ function SubagentTaskDetailContent({
                     </time>
                   ) : null}
                   <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-                    {entry.summary}
+                    {formatSubagentActivityEntry(entry, t)}
                   </span>
                   {entry.isError ? <span>{t("Failed")}</span> : null}
                 </li>

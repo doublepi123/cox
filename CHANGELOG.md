@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Oh My Pi Workpool tasks now use the requested change instead of headings like `# Target`. Matching titles in a batch include a file name or number, including after reopening a thread. Live tool activity shows the operation and target when they can be safely identified.
+
 ## 0.2.104 — 2026-12-22
 
 - Agent memory is now on by default for projects without saved knowledge settings. Personal memories are shared across memory-enabled projects on the same server. Saved opt-outs are preserved; repository sharing remains off by default.

@@ -3,7 +3,7 @@ import { textDirection } from "~/textDirection";
 import { RUN_STOPPED_BY_PROVIDER_REASON, RUN_STOPPED_BY_USER_REASON } from "@t3tools/contracts";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
-import { projectSubagentSource } from "@t3tools/client-runtime/state/subagentRuntime";
+import { projectSubagentAt } from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
@@ -79,6 +79,7 @@ import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
 import { SubagentTaskDetails } from "./SubagentTaskDetails";
+import { presentSubagentActivity } from "./subagentActivity";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -443,7 +444,7 @@ function SubagentTimelineLink(props: {
     const agent = agents[index]!;
     return {
       agent,
-      runtime: projectSubagentSource(agent, index + 1)[0] ?? null,
+      runtime: projectSubagentAt(agents, index)[0] ?? null,
     };
   });
   const agent = projected?.agent ?? null;
@@ -490,27 +491,23 @@ function SubagentTimelineLink(props: {
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
   const failed = (status ?? liveStatus) === "failed";
-  const latestActivity = runtimeAgent?.recentActivity.find((entry) => entry.summary.trim());
-  const liveIntent = settled
-    ? null
-    : runtimeAgent?.streaming === "thinking"
-      ? t("Thinking")
-      : runtimeAgent?.streaming === "text"
-        ? t("Writing a response")
-        : runtimeAgent?.streaming === "call"
-          ? t("Preparing a tool call")
-          : null;
+  const activity = presentSubagentActivity(
+    {
+      status: liveStatus,
+      streaming: runtimeAgent?.streaming,
+      lastToolName: runtimeAgent?.lastToolName ?? null,
+      recentActivity: runtimeAgent?.recentActivity ?? [],
+      progress: progress ?? null,
+      result: result ?? null,
+      error: failed ? result : null,
+    },
+    t,
+  );
   const activityTime =
-    !settled && latestActivity?.at
-      ? formatShortTimestamp(latestActivity.at, ctx?.timestampFormat ?? "locale")
+    !settled && activity?.at
+      ? formatShortTimestamp(activity.at, ctx?.timestampFormat ?? "locale")
       : null;
-  const rawDetail = failed
-    ? result || (latestActivity?.isError ? latestActivity.summary : null) || t("Failed")
-    : liveStatus === "completed"
-      ? result || t("Completed")
-      : settled
-        ? result || statusLabel
-        : liveIntent || runtimeAgent?.lastToolName || latestActivity?.summary || progress || result;
+  const rawDetail = activity?.text ?? null;
   const detail =
     rawDetail && !GENERIC_CHILD_END.test(rawDetail) ? plainDetail(rawDetail) || null : null;
   const timing = {
@@ -527,12 +524,15 @@ function SubagentTimelineLink(props: {
         data-subagent-activity
         className={cn(
           "min-w-0 flex-1 truncate",
-          (failed || (latestActivity?.isError && !settled)) && "text-destructive-foreground",
+          (failed || (activity?.isError && !settled)) && "text-destructive-foreground",
         )}
       >
         {activityTime ? (
           <>
-            <time dateTime={latestActivity?.at} className="text-muted-foreground tabular-nums">
+            <time
+              dateTime={activity?.at ?? undefined}
+              className="text-muted-foreground tabular-nums"
+            >
               {activityTime}
             </time>
             <span aria-hidden> · </span>
@@ -684,7 +684,7 @@ function SubagentTimelineLink(props: {
           modelSelection={agent?.modelSelection}
           status={liveStatus}
           result={agent?.result ?? props.result}
-          progress={agent?.progress ?? props.progress}
+          progress={rawDetail ?? agent?.progress ?? props.progress}
         />
       </ThreadHoverCardPopup>
     </Tooltip>
