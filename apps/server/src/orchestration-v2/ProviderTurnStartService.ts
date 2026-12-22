@@ -1786,6 +1786,8 @@ export const layer: Layer.Layer<
               { thread: projection.thread, run, message, promptText },
               projects,
               config.stateDir,
+              resolvedRuntimePolicy.runtimeMode === "full-access" &&
+                projection.thread.interactionMode === "default",
             ),
         !compactionMessageIds.has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })

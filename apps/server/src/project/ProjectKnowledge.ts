@@ -470,7 +470,7 @@ export function readKnowledgeForTurn(
       entries.push({ ...plan, body });
     }
     if (snapshot.memoryEnabled) entries.push(...(await loadPersonal(paths.personal)));
-    if (!entries.length) return null;
+    if (!entries.length && !(snapshot.memoryEnabled && snapshot.toolsEnabled)) return null;
     const index = indexEntries(entries);
     const selected = { ...snapshot, entries, pins: pins.filter((pin) => index.has(pin.entryId)) };
     checkSnapshotSize(selected);

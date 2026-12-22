@@ -66,6 +66,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { modelServiceReadableId } from "@t3tools/shared/modelServices";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
+import { SAVE_MEMORY } from "./knowledgeContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -2584,7 +2585,12 @@ effectIt.effect.each([
         }),
       );
       expect(harness.startTurn.mock.calls.map(([turn]) => turn.message.text)).toEqual([
-        withInlineContext(context, "What is the main thread doing?"),
+        withInlineContext(
+          [context, sideChat.parentRuntimeMode === "full-access" ? SAVE_MEMORY : ""]
+            .filter(Boolean)
+            .join("\n\n"),
+          "What is the main thread doing?",
+        ),
       ]);
       expect(harness.projection().contextHandoffs).toMatchObject([
         {

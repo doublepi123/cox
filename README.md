@@ -200,7 +200,9 @@ a proposed plan with a link back to the conversation.
 - **Memory.** **Agent memory** is on by default. Turn it off in **Knowledge settings**. Saved settings are preserved. **Project**
   stays in this project; **About you** is shared across memory-enabled projects on this Cox
   server. Only titles enter context automatically. Cox filters out instruction-like memories;
-  agents with tool access can look up the full text of other memories. Don't store secrets.
+  agents with tool access can look up the full text of other memories. When project knowledge
+  tools are also on, agents are asked to save a memory on their own when you correct how they
+  work, state a lasting preference or confirm an approach worked. Don't store secrets.
 - **Agent access.** The **Project knowledge tools** switch is on by default, independently of
   pins and memory. These tools require a private thread in a registered project, not a scratch
   thread. `cox_project_knowledge_read` can search even unpinned entries. `cox_project_knowledge_write`

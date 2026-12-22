@@ -7,7 +7,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 
-import { acceptsKnowledge, knowledgeContext } from "./knowledgeContext.ts";
+import { acceptsKnowledge, knowledgeContext as renderContext } from "./knowledgeContext.ts";
+
+const knowledgeContext = (data: KnowledgeSnapshot, id: ThreadId) => renderContext(data, id, true);
 
 const threadId = ThreadId.make("thread:notes");
 const other = ThreadId.make("thread:other");
@@ -99,6 +101,25 @@ it("only includes enabled, safe memory titles and does not suggest disabled tool
   expect(context).not.toContain(unsafe.title);
   expect(context).not.toContain("tools");
   expect(knowledgeContext({ ...data, memoryEnabled: false }, other)).toBe("");
+});
+
+it("asks agents to save memories only when memory and tools are enabled", () => {
+  const data = { ...snapshot, entries: [], pins: [], memoryEnabled: true };
+  const context = knowledgeContext(data, threadId);
+  expect(context).toContain("cox_project_knowledge_write");
+  expect(context).not.toContain("check the full memory");
+  const populated = knowledgeContext({ ...data, entries: [memory] }, threadId);
+  const readOnly = renderContext({ ...data, entries: [memory] }, threadId, false);
+  expect(readOnly).toContain("cox_project_knowledge_read");
+  expect(readOnly).not.toContain("cox_project_knowledge_write");
+  expect(populated).toContain("check the full memory");
+  expect(populated).toContain("cox_project_knowledge_write");
+  expect(populated).not.toContain(memory.body);
+  expect(knowledgeContext({ ...data, toolsEnabled: false }, threadId)).toBe("");
+  expect(knowledgeContext({ ...data, memoryEnabled: false }, threadId)).toBe("");
+  expect(
+    knowledgeContext({ ...data, entries: [memory], toolsEnabled: false }, threadId),
+  ).not.toContain("cox_project_knowledge_write");
 });
 
 it("bounds escaped document excerpts without promoting commands or swallowing later pins", () => {

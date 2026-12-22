@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- With agent memory and project knowledge tools enabled, Cox prompts agents to check relevant memories and save reusable corrections, lasting preferences and confirmed solutions. Saving requires full access in Default mode.
+
 ## 0.2.105 — 2026-12-22
 
 - Thread details now show token usage and USD costs for the session, the main agent and individual subagents. Estimated costs use configured model prices. Partial totals are marked, and missing prices are not shown as zero.

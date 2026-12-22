@@ -54,10 +54,12 @@ describe("Project knowledge", () => {
     const repo = Path.join(scope.workspaceRoot, ".cox");
     await Fs.writeFile(Path.join(repo, "notes-todos.json"), "not valid JSON");
     await Fs.writeFile(Path.join(repo, "plans"), "not a directory");
-    expect(await readKnowledgeForTurn(scope, threadId)).toBeNull();
+    expect(await readKnowledgeForTurn(scope, threadId)).toMatchObject({ entries: [], pins: [] });
     expect(
       await readKnowledgeForTurn({ ...scope, projectId: other.projectId }, threadId),
-    ).toBeNull();
+    ).toMatchObject({ entries: [], pins: [], memoryEnabled: true, toolsEnabled: true });
+    await save(other, { type: "settings", toolsEnabled: false });
+    expect(await readKnowledgeForTurn(other, threadId)).toBeNull();
   });
 
   it("loads only thread pins and enabled memories, including current Markdown and repository edits", async ({
