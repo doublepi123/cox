@@ -163,7 +163,7 @@ it.skipIf(!nativeOmpLauncher)(
       }
     } finally {
       await running?.stop();
-      await rm(home, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true, maxRetries: 10 });
     }
   },
 );

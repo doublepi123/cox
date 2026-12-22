@@ -34,6 +34,7 @@ export function ompNativeEnvironment(home: string, agent: string): NodeJS.Proces
     TMP: home,
     PATH: bun ? `${dirname(bun)}${delimiter}${path}` : path,
     PI_CODING_AGENT_DIR: agent,
+    OMP_DAEMON_IDLE_GRACE_MS: "250",
     XDG_CONFIG_HOME: home,
     XDG_DATA_HOME: home,
     XDG_CACHE_HOME: join(home, "cache"),

@@ -178,7 +178,7 @@ it.skipIf(!nativeOmpLauncher)(
       assert.equal(state.autoCompactionEnabled, false);
     } finally {
       await running?.stop();
-      await rm(home, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true, maxRetries: 10 });
     }
   },
 );
@@ -295,7 +295,7 @@ it.skipIf(!nativeOmpLauncher)(
       );
     } finally {
       await running?.stop();
-      await rm(home, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true, maxRetries: 10 });
     }
   },
 );
