@@ -5,6 +5,7 @@ import {
   resolveAssistantCitationRange,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
+import { translateCurrent } from "../../i18n";
 import { toastManager } from "../ui/toast";
 import { observeResize } from "~/lib/observeResize";
 
@@ -200,8 +201,8 @@ function observeAssistantCitationSource({
             request.onComplete();
             toastManager.add({
               type: "warning",
-              title: "Could not open the cited response",
-              description: "Click the citation to try again.",
+              title: translateCurrent("Could not open the cited response"),
+              description: translateCurrent("Click the citation to try again."),
             });
           },
         );
@@ -213,8 +214,10 @@ function observeAssistantCitationSource({
       if (!range) {
         toastManager.add({
           type: "warning",
-          title: "The quoted text has changed",
-          description: "Showing the source response. The saved quote is unchanged.",
+          title: translateCurrent("The quoted text has changed"),
+          description: translateCurrent(
+            "Showing the source response. The saved quote is unchanged.",
+          ),
         });
       }
     }

@@ -143,7 +143,8 @@ async function submitQueuedRunEdit(input: {
     await awaitAttachmentUploads(files.map((file) => file.id));
     validateFiles();
     const uploaded = getUploadedAttachments({ environmentId, images: files });
-    if (uploaded === null) throw new Error("Retry or remove failed uploads before saving.");
+    if (uploaded === null)
+      throw new Error(translateCurrent("Retry or remove failed uploads before saving."));
     return uploaded;
   };
   try {
@@ -201,9 +202,13 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    return result._tag === "Failure" ? "Could not save the edited queued message." : null;
+    return result._tag === "Failure"
+      ? translateCurrent("Could not save the edited queued message.")
+      : null;
   } catch (error) {
-    return error instanceof Error ? error.message : "Could not save the edited queued message.";
+    return error instanceof Error
+      ? error.message
+      : translateCurrent("Could not save the edited queued message.");
   }
 }
 
@@ -405,15 +410,21 @@ export function useQueuedRunEdit(input: {
           const title = appAtomRegistry.get(
             environmentThreadShells.threadShellAtom(threadRef),
           )?.title;
-          const where = title === undefined ? "" : ` in “${title}”`;
+          const description =
+            recovery === "kept"
+              ? title === undefined
+                ? translateCurrent("Your unsaved edit was kept in the composer.")
+                : translateCurrent("Your unsaved edit in “{title}” was kept in the composer.", {
+                    title,
+                  })
+              : title === undefined
+                ? translateCurrent("Your unsaved edit was discarded.")
+                : translateCurrent("Your unsaved edit in “{title}” was discarded.", { title });
           toastManager.add(
             stackedThreadToast({
               type: recovery === "kept" ? "info" : "warning",
-              title: "Queued message is no longer queued",
-              description:
-                recovery === "kept"
-                  ? `Your unsaved edit${where} was kept in the composer.`
-                  : `Your unsaved edit${where} was discarded.`,
+              title: translateCurrent("Queued message is no longer queued"),
+              description,
             }),
           );
         },
@@ -543,7 +554,9 @@ export function useQueuedRunEdit(input: {
     ) {
       setThreadError(
         editing.threadId,
-        `A message can have at most ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} attachments.`,
+        translateCurrent("A message can have at most {count} attachments.", {
+          count: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        }),
       );
       return;
     }

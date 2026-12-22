@@ -20,6 +20,7 @@ import {
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { translateCurrent } from "../../i18n";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
@@ -76,13 +77,14 @@ export function composerPromptLink(input: {
 export async function copyPromptLink(link: string): Promise<void> {
   try {
     if (!(await writeTextToClipboard(link))) return;
-    toastManager.add({ type: "success", title: "Prompt link copied" });
+    toastManager.add({ type: "success", title: translateCurrent("Prompt link copied") });
   } catch (error) {
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: "Could not copy the prompt link",
-        description: error instanceof Error ? error.message : "An error occurred.",
+        title: translateCurrent("Could not copy the prompt link"),
+        description:
+          error instanceof Error ? error.message : translateCurrent("An error occurred."),
       }),
     );
   }

@@ -31,6 +31,7 @@ import { sourceControlEnvironment } from "./sourceControl";
 import { useAtomCommand } from "./use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "./vcs";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
+import { translateCurrent } from "../i18n";
 
 export type SourceControlActionKind =
   | "init"
@@ -117,7 +118,7 @@ function useAction<
           input.scope,
           {
             operation,
-            label: input.label,
+            label: translateCurrent(input.label),
           },
           execute,
         );

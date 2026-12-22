@@ -23,6 +23,7 @@ import {
 import { create } from "zustand";
 import { useRef, useState, type RefObject, type SetStateAction } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { translateCurrent } from "../../i18n";
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { switchComposerToDefaultAfterPlanApproval } from "../../planApprovalComposerMode";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -315,7 +316,9 @@ export function usePendingThreadRequests(input: {
       const error = squashAtomCommandFailure(result);
       setThreadError(
         activeThreadId,
-        error instanceof Error ? error.message : "Failed to submit approval decision.",
+        error instanceof Error
+          ? error.message
+          : translateCurrent("Failed to submit approval decision."),
       );
     }
     setRespondingRequestIds((existing) => existing.filter((id) => id !== requestId));
@@ -367,7 +370,7 @@ export function usePendingThreadRequests(input: {
       if (!uploaded) {
         setThreadError(
           activeThreadId,
-          "Wait for attachments to finish uploading, or remove failed uploads.",
+          translateCurrent("Wait for attachments to finish uploading, or remove failed uploads."),
         );
         return;
       }
@@ -394,7 +397,7 @@ export function usePendingThreadRequests(input: {
       const error = squashAtomCommandFailure(result);
       setThreadError(
         activeThreadId,
-        error instanceof Error ? error.message : "Failed to submit user input.",
+        error instanceof Error ? error.message : translateCurrent("Failed to submit user input."),
       );
     }
     if (result._tag === "Success") {
@@ -424,7 +427,9 @@ export function usePendingThreadRequests(input: {
       const error = squashAtomCommandFailure(result);
       setThreadError(
         activeThreadId,
-        error instanceof Error ? error.message : "Failed to dismiss the question.",
+        error instanceof Error
+          ? error.message
+          : translateCurrent("Failed to dismiss the question."),
       );
     }
     setRespondingUserInputRequestIds((existing) => existing.filter((id) => id !== requestId));
@@ -476,7 +481,7 @@ export function usePendingThreadRequests(input: {
     if (attachmentIds === null) {
       toastManager.add({
         type: "error",
-        title: "The attachment limit has been reached.",
+        title: translateCurrent("The attachment limit has been reached."),
         data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
       });
       return false;
@@ -491,8 +496,10 @@ export function usePendingThreadRequests(input: {
       });
       toastManager.add({
         type: "info",
-        title: "Your typed text was set aside",
-        description: "It will be back in the composer once the question is answered.",
+        title: translateCurrent("Your typed text was set aside"),
+        description: translateCurrent(
+          "It will be back in the composer once the question is answered.",
+        ),
         data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
       });
       if (questionTarget) {

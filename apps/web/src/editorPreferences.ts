@@ -17,6 +17,7 @@ import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hoo
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { readEnvironmentScope } from "./state/session";
+import { translateCurrent } from "./i18n";
 
 const LAST_EDITOR_KEY = "cox:last-editor";
 
@@ -27,7 +28,9 @@ export class PreferredEditorEnvironmentRequiredError extends Schema.TaggedError<
   },
 ) {
   override get message(): string {
-    return `Cannot open ${this.targetPath} because no environment is selected.`;
+    return translateCurrent("Cannot open {path} because no environment is selected.", {
+      path: this.targetPath,
+    });
   }
 }
 
@@ -40,7 +43,10 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   },
 ) {
   override get message(): string {
-    return `No available editor can open ${this.targetPath} in environment ${this.environmentId}.`;
+    return translateCurrent("No available editor can open {path} in environment {environment}.", {
+      path: this.targetPath,
+      environment: this.environmentId,
+    });
   }
 }
 
@@ -111,7 +117,7 @@ export function useOpenInPreferredEditor(
         Cause.fail(
           new EnvironmentAuthorizationError({
             requiredScope: AuthOrchestrationOperateScope,
-            message: "This connection cannot open an editor on this environment.",
+            message: translateCurrent("This connection cannot open an editor on this environment."),
           }),
         ),
       );

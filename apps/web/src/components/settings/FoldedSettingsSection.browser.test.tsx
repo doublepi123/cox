@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { cdp } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -84,5 +85,47 @@ describe("FoldedSettingsSection", () => {
           .closest('[data-slot="settings-row"]'),
       ),
     );
+  });
+
+  it("keeps focus and skips the pulse animation with reduced motion", async () => {
+    setSearchTarget(null);
+    const legacyPlanMode = searchableSetting("legacy-plan-mode");
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    try {
+      await using screen = await render(
+        <SettingsPageContainer>
+          <FoldedSettingsSection
+            id="legacy-features"
+            title="Legacy"
+            headerPlacement="outside"
+            targetIds={[legacyPlanMode.id]}
+          >
+            <SettingsRow
+              {...legacyPlanMode}
+              control={<Switch aria-label={legacyPlanMode.title} />}
+            />
+          </FoldedSettingsSection>
+        </SettingsPageContainer>,
+        { router: "/settings/chat#legacy-plan-mode" },
+      );
+
+      await expect
+        .element(screen.getByRole("switch", { name: legacyPlanMode.title }))
+        .toBeVisible();
+      const row = screen
+        .getByRole("heading", { name: legacyPlanMode.title })
+        .element()
+        .closest<HTMLElement>('[data-slot="settings-row"]')!;
+      await vi.waitFor(() => expect(document.activeElement).toBe(row));
+      expect(row).not.toHaveClass("settings-search-target-pulse");
+      row.classList.add("settings-search-target-pulse");
+      expect(getComputedStyle(row).animationName).toBe("none");
+      row.classList.remove("settings-search-target-pulse");
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
   });
 });

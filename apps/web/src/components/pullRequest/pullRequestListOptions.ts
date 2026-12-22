@@ -12,29 +12,114 @@ import {
   UserLockIcon,
 } from "lucide-react";
 
+import { translateCurrent } from "../../i18n";
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequestIcons";
 
 export const INVOLVEMENT_TABS = [
-  { value: "all", label: "All", Icon: LayersIcon },
-  { value: "reviewing", label: "Reviewing", Icon: EyeIcon },
-  { value: "authored", label: "Authored", Icon: PenLineIcon },
+  {
+    value: "all",
+    get label() {
+      return translateCurrent("All");
+    },
+    Icon: LayersIcon,
+  },
+  {
+    value: "reviewing",
+    get label() {
+      return translateCurrent("Reviewing");
+    },
+    Icon: EyeIcon,
+  },
+  {
+    value: "authored",
+    get label() {
+      return translateCurrent("Authored");
+    },
+    Icon: PenLineIcon,
+  },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<PullRequestInvolvement>>;
 
 export const STATE_TABS = [
-  { value: "all", label: "All", Icon: LayersIcon },
-  { value: "open", label: "Open", Icon: PullRequestGlyph.pullRequest },
-  { value: "closed", label: "Closed", Icon: PullRequestGlyph.closed },
-  { value: "merged", label: "Merged", Icon: PullRequestGlyph.merged },
+  {
+    value: "all",
+    get label() {
+      return translateCurrent("All");
+    },
+    Icon: LayersIcon,
+  },
+  {
+    value: "open",
+    get label() {
+      return translateCurrent("Open");
+    },
+    Icon: PullRequestGlyph.pullRequest,
+  },
+  {
+    value: "closed",
+    get label() {
+      return translateCurrent("Closed");
+    },
+    Icon: PullRequestGlyph.closed,
+  },
+  {
+    value: "merged",
+    get label() {
+      return translateCurrent("Merged");
+    },
+    Icon: PullRequestGlyph.merged,
+  },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<PullRequestListState>>;
 
 export const SORT_OPTIONS = [
-  { value: "ready", label: "Merge readiness", Icon: ListChecksIcon },
-  { value: "blocked", label: "Blocked on me", Icon: UserLockIcon },
-  { value: "updated", label: "Recently updated", Icon: ClockIcon },
-  { value: "newest", label: "Newest shown", Icon: CalendarArrowDownIcon },
-  { value: "oldest", label: "Oldest shown", Icon: CalendarArrowUpIcon },
-  { value: "largest", label: "Largest shown", Icon: Maximize2Icon },
-  { value: "smallest", label: "Smallest shown", Icon: Minimize2Icon },
+  {
+    value: "ready",
+    get label() {
+      return translateCurrent("Merge readiness");
+    },
+    Icon: ListChecksIcon,
+  },
+  {
+    value: "blocked",
+    get label() {
+      return translateCurrent("Blocked on me");
+    },
+    Icon: UserLockIcon,
+  },
+  {
+    value: "updated",
+    get label() {
+      return translateCurrent("Recently updated");
+    },
+    Icon: ClockIcon,
+  },
+  {
+    value: "newest",
+    get label() {
+      return translateCurrent("Newest shown");
+    },
+    Icon: CalendarArrowDownIcon,
+  },
+  {
+    value: "oldest",
+    get label() {
+      return translateCurrent("Oldest shown");
+    },
+    Icon: CalendarArrowUpIcon,
+  },
+  {
+    value: "largest",
+    get label() {
+      return translateCurrent("Largest shown");
+    },
+    Icon: Maximize2Icon,
+  },
+  {
+    value: "smallest",
+    get label() {
+      return translateCurrent("Smallest shown");
+    },
+    Icon: Minimize2Icon,
+  },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<PullRequestListSort>>;

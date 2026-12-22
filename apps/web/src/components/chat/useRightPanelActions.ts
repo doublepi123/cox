@@ -5,6 +5,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { resolveExplicitDiffOpenOnActivate } from "../ChatView.logic";
+import { translateCurrent } from "../../i18n";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type ScopedThreadRef, type PreviewSessionSnapshot } from "@t3tools/contracts";
 
@@ -129,7 +130,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open browser",
+            title: translateCurrent("Unable to open browser"),
             description: error.message,
           }),
         );
@@ -304,7 +305,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       () => {
         toastManager.add({
           type: "success",
-          title: "Path copied",
+          title: translateCurrent("Path copied"),
           description: clipboardPath,
         });
       },
@@ -312,8 +313,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Failed to copy path",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: translateCurrent("Failed to copy path"),
+            description:
+              error instanceof Error ? error.message : translateCurrent("An error occurred."),
           }),
         );
       },

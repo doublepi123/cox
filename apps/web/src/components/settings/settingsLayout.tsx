@@ -157,9 +157,14 @@ function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): vo
   if (!highlight || prefersReducedMotion) return;
   void target.offsetWidth;
   target.classList.add("settings-search-target-pulse");
-  target.addEventListener("blur", () => target.classList.remove("settings-search-target-pulse"), {
-    once: true,
-  });
+  const clearPulse = (event?: Event) => {
+    if (event && event.target !== target) return;
+    target.classList.remove("settings-search-target-pulse");
+    target.removeEventListener("blur", clearPulse);
+    target.removeEventListener("animationend", clearPulse);
+  };
+  target.addEventListener("blur", clearPulse);
+  target.addEventListener("animationend", clearPulse);
 }
 
 export function useSettingsSearchTargetId(): string | null {

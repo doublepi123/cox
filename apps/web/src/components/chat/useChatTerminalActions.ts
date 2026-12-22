@@ -48,6 +48,7 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { translateCurrent } from "../../i18n";
 import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -268,7 +269,9 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         const error = squashAtomCommandFailure(openResult);
         setThreadError(
           activeThreadId,
-          error instanceof Error ? error.message : `Failed to run script "${script.name}".`,
+          error instanceof Error
+            ? error.message
+            : translateCurrent('Failed to run script "{name}".', { name: script.name }),
         );
       }
       return;
@@ -286,7 +289,9 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         const error = squashAtomCommandFailure(writeResult);
         setThreadError(
           activeThreadId,
-          error instanceof Error ? error.message : `Failed to run script "${script.name}".`,
+          error instanceof Error
+            ? error.message
+            : translateCurrent('Failed to run script "{name}".', { name: script.name }),
         );
       }
       return;
@@ -306,8 +311,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not open preview",
-            description: error instanceof Error ? error.message : "An unexpected error occurred.",
+            title: translateCurrent("Could not open preview"),
+            description:
+              error instanceof Error
+                ? error.message
+                : translateCurrent("An unexpected error occurred."),
           }),
         );
       }
@@ -319,7 +327,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     void runProjectScript(
       {
         id: "chat-code-block",
-        name: "Chat code block",
+        name: translateCurrent("Chat code block"),
         command,
         icon: "play",
         runOnWorktreeCreate: false,

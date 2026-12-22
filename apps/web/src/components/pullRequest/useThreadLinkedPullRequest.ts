@@ -6,6 +6,7 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { translateCurrent } from "../../i18n";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -95,8 +96,9 @@ export function useThreadLinkedPullRequest(input: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Unable to update the thread pull request",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: translateCurrent("Unable to update the thread pull request"),
+          description:
+            error instanceof Error ? error.message : translateCurrent("An error occurred."),
         }),
       );
     });

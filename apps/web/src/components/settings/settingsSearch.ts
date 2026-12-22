@@ -143,6 +143,51 @@ const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = SETTINGS_NAV_GROUPS.map((group) => (
   paths: group.paths.filter((path) => path !== "/settings/secrets"),
 }));
 
+const SETTINGS_NAV_GROUP_HEADINGS: ReadonlyMap<SettingsPath, string> = new Map(
+  SETTINGS_NAV_GROUPS.flatMap(({ heading, paths }) =>
+    heading === null ? [] : paths.map((path) => [path, heading] as const),
+  ),
+);
+
+const RENAMED_SETTINGS_CATEGORY_TERMS: Readonly<
+  Partial<Record<SettingsPath, ReadonlyArray<string>>>
+> = {
+  "/settings/chat": ["Chat"],
+  "/settings/threads": ["Threads"],
+  "/settings/archived": ["Archive"],
+};
+
+const SETTINGS_CATEGORY_SEARCH_FIELDS = new Map<
+  Language,
+  ReadonlyMap<SettingsPath, ReadonlyArray<string>>
+>();
+
+function settingsCategorySearchFields(
+  language: Language,
+): ReadonlyMap<SettingsPath, ReadonlyArray<string>> {
+  const cached = SETTINGS_CATEGORY_SEARCH_FIELDS.get(language);
+  if (cached !== undefined) return cached;
+  const fields = new Map<SettingsPath, ReadonlyArray<string>>();
+  const addTerms = (path: SettingsPath, terms: ReadonlyArray<string>) => {
+    const existing = fields.get(path) ?? [];
+    fields.set(path, [
+      ...existing,
+      ...terms.flatMap((term) => [
+        normalizeSearchText(term),
+        normalizeSearchText(translate(language, term)),
+      ]),
+    ]);
+  };
+  for (const [path, heading] of SETTINGS_NAV_GROUP_HEADINGS) {
+    addTerms(path, [heading]);
+  }
+  for (const [path, terms] of Object.entries(RENAMED_SETTINGS_CATEGORY_TERMS)) {
+    if (terms !== undefined) addTerms(path as SettingsPath, terms);
+  }
+  SETTINGS_CATEGORY_SEARCH_FIELDS.set(language, fields);
+  return fields;
+}
+
 export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
   return hasSecretProvidersEnvironment ? SETTINGS_NAV_GROUPS : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
 }
@@ -1349,6 +1394,7 @@ export function searchSettings(
   const normalizedQuery = normalizeSearchText(query);
   if (normalizedQuery.length === 0) return [];
   const queryTokens = normalizedQuery.split(" ");
+  const categoryFields = settingsCategorySearchFields(language);
   return settingsForThisPlatform(items)
     .flatMap((item, index) => {
       const title = normalizeSearchText(item.title);
@@ -1358,6 +1404,7 @@ export function searchSettings(
         normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
         displayedTitle,
         normalizeSearchText(translate(language, SETTINGS_SECTION_LABELS[item.to])),
+        ...(categoryFields.get(item.to) ?? []),
         ...(item.searchTerms ?? []).flatMap((term) => [
           normalizeSearchText(term),
           normalizeSearchText(translate(language, term)),

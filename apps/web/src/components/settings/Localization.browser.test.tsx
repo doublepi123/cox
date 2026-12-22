@@ -13,11 +13,14 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { ContextWindowMeter } from "../chat/ContextWindowMeter";
 import { CustomModelEditor } from "./CustomModelEditor";
 import type { ContextWindowSnapshot } from "../../lib/contextWindow";
+import { useMcpServerDialog } from "./McpServerDialog";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "../chat/TimelineOverlays";
 import { NotificationSettings } from "./NotificationSettings";
+import { ChatSettingsPanel } from "./SettingsPanels";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { ProviderEnvironmentSection, ProviderInstanceCard } from "./ProviderInstanceCard";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
@@ -436,4 +439,91 @@ it("localizes the provider editor authentication prefix without changing brand n
   await using screen = await render(<ProviderRow mode="editor" />, { router: false });
   await expect.element(screen.getByText("已认证为", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("· ChatGPT", { exact: true })).toBeVisible();
+});
+
+it("localizes chat menus and their selected values live without changing the selection", async () => {
+  using _language = chineseLanguage();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ChatSettingsPanel />
+    </AppAtomRegistryProvider>,
+  );
+  const followUps = screen.getByRole("combobox", { name: "后续消息行为", exact: true });
+  const toolCalls = screen.getByRole("combobox", { name: "聊天中的工具调用", exact: true });
+  const sideThreads = screen.getByRole("combobox", {
+    name: "子代理和侧边聊天的打开位置",
+    exact: true,
+  });
+  const followUpElement = followUps.element();
+  await expect.element(followUps).toHaveTextContent("排队");
+  await expect.element(toolCalls).toHaveTextContent("隐藏成功调用");
+  await expect.element(sideThreads).toHaveTextContent("侧边面板");
+  await followUps.click();
+  await expect.element(page.getByRole("option", { name: "排队", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "引导", exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await toolCalls.click();
+  for (const name of ["全部显示", "隐藏成功调用", "隐藏全部调用", "专注模式"]) {
+    await expect.element(page.getByRole("option", { name, exact: true })).toBeVisible();
+  }
+  await userEvent.keyboard("{Escape}");
+  await act(() => setLanguagePreference("en"));
+  const followUpsEnglish = screen.getByRole("combobox", {
+    name: "Follow-up behavior",
+    exact: true,
+  });
+  await expect.element(followUpsEnglish).toHaveTextContent("Queue");
+  expect(followUpsEnglish.element()).toBe(followUpElement);
+  await expect
+    .element(screen.getByRole("combobox", { name: "Tool calls in chat", exact: true }))
+    .toHaveTextContent("Hide successful");
+  await expect
+    .element(screen.getByRole("combobox", { name: "Open subagents and side chats", exact: true }))
+    .toHaveTextContent("Side panel");
+});
+
+function McpServerDialogHarness() {
+  const mcp = useMcpServerDialog({
+    environmentId: EnvironmentId.make("local"),
+    names: new Set(),
+  });
+  return (
+    <>
+      <button type="button" onClick={mcp.add}>
+        Open MCP dialog
+      </button>
+      {mcp.dialog}
+    </>
+  );
+}
+
+it("localizes dynamic MCP variable aria names across language switches without losing values", async () => {
+  using _language = chineseLanguage();
+  await using screen = await render(<McpServerDialogHarness />, { router: false });
+  await screen.getByRole("button", { name: "Open MCP dialog", exact: true }).click();
+  await expect.element(screen.getByRole("dialog", { name: "添加 MCP 服务器" })).toBeVisible();
+  await screen.getByRole("button", { name: "添加变量", exact: true }).click();
+  const nameInput = screen.getByRole("textbox", { name: "变量名称", exact: true });
+  await expect.element(nameInput).toBeVisible();
+  await expect.element(screen.getByLabelText("值", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "移除变量", exact: true })).toBeVisible();
+  await screen.getByLabelText("值", { exact: true }).fill("s3cret");
+  await nameInput.fill("TOKEN");
+  await expect.element(screen.getByLabelText("TOKEN 的值", { exact: true })).toHaveValue("s3cret");
+  await expect
+    .element(screen.getByRole("button", { name: "移除 TOKEN", exact: true }))
+    .toBeVisible();
+  await act(() => setLanguagePreference("en"));
+  await expect
+    .element(screen.getByRole("textbox", { name: "Variable name", exact: true }))
+    .toHaveValue("TOKEN");
+  await expect
+    .element(screen.getByLabelText("Value of TOKEN", { exact: true }))
+    .toHaveValue("s3cret");
+  const remove = screen.getByRole("button", { name: "Remove TOKEN", exact: true });
+  await expect.element(remove).toBeVisible();
+  await remove.click();
+  await expect
+    .element(screen.getByRole("textbox", { name: "Variable name", exact: true }))
+    .not.toBeInTheDocument();
 });

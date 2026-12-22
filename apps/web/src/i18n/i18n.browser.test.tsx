@@ -52,9 +52,21 @@ it("defaults to Chinese device language in real navigation and project UI", asyn
   await using screen = await render(<LanguageWorkspace />);
   await expect.element(screen.getByRole("button", { name: "常规", exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "提供商", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "输入与回复", exact: true }))
+    .toBeVisible();
   await expect.element(screen.getByRole("button", { name: "添加项目", exact: true })).toBeVisible();
   await expect.element(screen.getByText("我们来做点什么？", { exact: true })).toBeVisible();
+  for (const heading of ["偏好", "AI 与自动化", "项目与代码", "系统"]) {
+    await expect.element(screen.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+  }
+  for (const heading of ["Preferences", "AI & automation", "Projects & code"]) {
+    await expect
+      .element(screen.getByRole("heading", { name: heading, exact: true }))
+      .not.toBeInTheDocument();
+  }
   expect(document.documentElement.lang).toBe("zh");
+  expect(screen.container.textContent).not.toMatch(/\{[a-zA-Z][^}]*\}/);
   expect(
     screen.getByRole("article", { name: "Original agent response" }).element().textContent,
   ).toBe(originalContent);
@@ -66,9 +78,28 @@ it("switches live, persists the preference, and keeps draft and agent content un
   setLanguagePreference("system");
   await using screen = await render(<LanguageWorkspace />);
   const draft = screen.getByRole("textbox", { name: "Unsent user draft" }).element();
+  const englishHeadings = ["Preferences", "AI & automation", "Projects & code", "System"];
+  const chineseHeadings = ["偏好", "AI 与自动化", "项目与代码", "系统"];
+  for (const heading of englishHeadings) {
+    await expect.element(screen.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+  }
   await expect.element(screen.getByRole("button", { name: "General", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Input & replies", exact: true }))
+    .toBeVisible();
   await screen.getByRole("combobox", { name: "Interface language" }).selectOptions("zh");
   await expect.element(screen.getByRole("button", { name: "常规", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "输入与回复", exact: true }))
+    .toBeVisible();
+  for (const heading of chineseHeadings) {
+    await expect.element(screen.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+  }
+  for (const heading of englishHeadings) {
+    await expect
+      .element(screen.getByRole("heading", { name: heading, exact: true }))
+      .not.toBeInTheDocument();
+  }
   await expect.element(screen.getByRole("combobox", { name: "界面语言" })).toHaveValue("zh");
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("zh");
   expect(getLanguage()).toBe("zh");
@@ -77,9 +108,32 @@ it("switches live, persists the preference, and keeps draft and agent content un
   await expect
     .element(page.getByRole("textbox", { name: "Unsent user draft" }))
     .toHaveValue(originalContent);
+  expect(screen.container.textContent).not.toMatch(/\{[a-zA-Z][^}]*\}/);
   expect(
     screen.getByRole("article", { name: "Original agent response" }).element().textContent,
   ).toBe(originalContent);
+  await screen.getByRole("combobox", { name: "界面语言" }).selectOptions("en");
+  await expect.element(screen.getByRole("button", { name: "General", exact: true })).toBeVisible();
+  for (const heading of englishHeadings) {
+    await expect.element(screen.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+  }
+  await expect
+    .element(screen.getByRole("combobox", { name: "Interface language" }))
+    .toHaveValue("en");
+  expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("en");
+  expect(getLanguage()).toBe("en");
+  expect(document.documentElement.lang).toBe("en");
+  expect(screen.getByRole("textbox", { name: "Unsent user draft" }).element()).toBe(draft);
+  await expect
+    .element(page.getByRole("textbox", { name: "Unsent user draft" }))
+    .toHaveValue(originalContent);
+  expect(screen.container.textContent).not.toMatch(/\{[a-zA-Z][^}]*\}/);
+  await screen.getByRole("combobox", { name: "Interface language" }).selectOptions("zh");
+  await expect.element(screen.getByRole("combobox", { name: "界面语言" })).toHaveValue("zh");
+  for (const heading of chineseHeadings) {
+    await expect.element(screen.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+  }
+  expect(screen.getByRole("textbox", { name: "Unsent user draft" }).element()).toBe(draft);
   await screen.unmount();
   const savedPreference = localStorage.getItem(LANGUAGE_STORAGE_KEY)!;
   setLanguagePreference("system");

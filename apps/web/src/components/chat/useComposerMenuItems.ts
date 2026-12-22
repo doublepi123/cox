@@ -6,7 +6,7 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
-import { translateCurrent } from "../../i18n";
+import { translateCurrent, useTranslation } from "../../i18n";
 
 import { useState } from "react";
 import type {
@@ -61,10 +61,10 @@ const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<Pull
   [];
 
 function providerSlashCommandDescription(command: ServerProviderSlashCommand): string {
-  const description = command.description ?? "Run provider command";
+  const description = command.description ?? translateCurrent("Run provider command");
   const hint = command.input?.hint;
   return hint === undefined || command.description === undefined
-    ? (command.description ?? hint ?? "Run provider command")
+    ? (command.description ?? hint ?? translateCurrent("Run provider command"))
     : `${description} · ${hint}`;
 }
 
@@ -142,6 +142,7 @@ export function useComposerMenuItems({
   readonly showSkillsInSlashMenu: boolean;
   readonly questionAttachmentTarget: DraftId | null;
 }) {
+  const { t } = useTranslation();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
@@ -301,7 +302,7 @@ export function useComposerMenuItems({
           type: "slash-command",
           command: "model",
           label: "/model",
-          description: "Switch response model for this thread",
+          description: t("Switch response model for this thread"),
         },
         ...(planModeUiEnabled
           ? ([
@@ -310,14 +311,14 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "plan",
                 label: "/plan",
-                description: "Switch this thread into plan mode",
+                description: t("Switch this thread into plan mode"),
               },
               {
                 id: "slash:default",
                 type: "slash-command",
                 command: "default",
                 label: "/default",
-                description: "Switch this thread back to normal build mode",
+                description: t("Switch this thread back to normal build mode"),
               },
             ] as const)
           : []),
@@ -328,14 +329,14 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "side",
                 label: "/side",
-                description: sideChatDisabledReason ?? "Ask a side question in a new side chat",
+                description: sideChatDisabledReason ?? t("Ask a side question in a new side chat"),
               },
               {
                 id: "slash:btw",
                 type: "slash-command",
                 command: "btw",
                 label: "/btw",
-                description: sideChatDisabledReason ?? "Same as /side",
+                description: sideChatDisabledReason ?? t("Same as /side"),
               },
             ] as const)
           : []),
@@ -347,8 +348,7 @@ export function useComposerMenuItems({
                 command: "computer",
                 label: "/computer",
                 description:
-                  sideChatDisabledReason ??
-                  translateCurrent("Run one computer step in an isolated side chat"),
+                  sideChatDisabledReason ?? t("Run one computer step in an isolated side chat"),
               },
             ] as const)
           : []),
@@ -359,7 +359,7 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "fork",
                 label: "/fork",
-                description: translateCurrent("Fork from the last response"),
+                description: t("Fork from the last response"),
               },
             ] as const)
           : []),
@@ -370,9 +370,7 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "clear",
                 label: "/clear",
-                description: translateCurrent(
-                  "Start a fresh session; earlier messages stay visible",
-                ),
+                description: t("Start a fresh session; earlier messages stay visible"),
               },
             ] as const)
           : []),
@@ -404,7 +402,7 @@ export function useComposerMenuItems({
         description:
           skill.shortDescription ??
           skill.description ??
-          (skill.scope ? `${skill.scope} skill` : ""),
+          (skill.scope ? t("{scope} skill", { scope: skill.scope }) : ""),
       }));
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter((item) =>
         isProviderSlashCommandVisible(item.command, {
@@ -430,7 +428,7 @@ export function useComposerMenuItems({
         description:
           skill.shortDescription ??
           skill.description ??
-          (skill.scope ? `${skill.scope} skill` : "Run provider skill"),
+          (skill.scope ? t("{scope} skill", { scope: skill.scope }) : t("Run provider skill")),
       }));
     }
     if (
@@ -515,25 +513,25 @@ export function useComposerMenuItems({
         exactPullRequestLookup.isPending));
   const emptyState = (() => {
     if (composerTriggerKind === "skill") {
-      return "No skills found. Try / to browse provider commands.";
+      return t("No skills found. Try / to browse provider commands.");
     }
     if (composerTriggerKind === "pull-request") {
       if (pullRequestProjectId === null || pullRequestRepository === null) {
-        return "Pull requests are not available for this project.";
+        return t("Pull requests are not available for this project.");
       }
       if (
         pullRequestLookup.error !== null ||
         pullRequestLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId)
       ) {
-        return "Pull requests could not be read for this project.";
+        return t("Pull requests could not be read for this project.");
       }
       return composerTrigger?.query
-        ? `No pull request matches ${composerTrigger.query}.`
-        : "No pull requests found in this repository.";
+        ? t("No pull request matches {query}.", { query: composerTrigger.query })
+        : t("No pull requests found in this repository.");
     }
     return composerTriggerKind === "path"
-      ? "No matching files or folders."
-      : "No matching command.";
+      ? t("No matching files or folders.")
+      : t("No matching command.");
   })();
 
   return { items, isLoading, emptyState };

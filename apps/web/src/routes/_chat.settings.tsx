@@ -18,7 +18,10 @@ import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
-import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
+import {
+  SettingsSidebarNav,
+  type SettingsMenuSnapshot,
+} from "../components/settings/SettingsSidebarNav";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -211,6 +214,7 @@ export function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  const [menuSnapshot, setMenuSnapshot] = useState<SettingsMenuSnapshot | null>(null);
   const isPhoneLayout = useMediaQuery("max-sm");
   const isSettingsIndex = isSettingsIndexPath(pathname);
   const isPhoneDetail = isPhoneLayout && !isSettingsIndex;
@@ -262,7 +266,12 @@ export function SettingsContentLayout() {
             </div>
           </header>
           {isPhoneLayout && isSettingsIndex ? (
-            <SettingsSidebarNav pathname={pathname} layout="menu" />
+            <SettingsSidebarNav
+              pathname={pathname}
+              layout="menu"
+              initialMenuSnapshot={menuSnapshot}
+              onMenuSnapshotChange={setMenuSnapshot}
+            />
           ) : (
             <div
               key={`${contentScopeKey}:${restoreSignal}`}

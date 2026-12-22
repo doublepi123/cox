@@ -18,6 +18,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { translateCurrent } from "../../i18n";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   decodeProjectScriptKeybindingRule,
@@ -106,7 +107,7 @@ export function useProjectScriptEditing(input: {
         Cause.fail(
           new EnvironmentAuthorizationError({
             requiredScope: AuthSettingsWriteScope,
-            message: "This connection cannot change keyboard shortcuts.",
+            message: translateCurrent("This connection cannot change keyboard shortcuts."),
           }),
         ),
       );
@@ -157,8 +158,12 @@ export function useProjectScriptEditing(input: {
           new EnvironmentAuthorizationError({
             requiredScope: AuthSettingsWriteScope,
             message: isDeletingScript
-              ? "The script was deleted, but its keyboard shortcut could not be removed because permission changed."
-              : "The script was saved, but this connection can no longer change keyboard shortcuts.",
+              ? translateCurrent(
+                  "The script was deleted, but its keyboard shortcut could not be removed because permission changed.",
+                )
+              : translateCurrent(
+                  "The script was saved, but this connection can no longer change keyboard shortcuts.",
+                ),
           }),
         ),
       );
@@ -257,7 +262,7 @@ export function useProjectScriptEditing(input: {
     const scripts = resolveProjectScripts(settings, project);
     const hasScript = scripts.some((script) => script.id === scriptId);
     if (!hasScript && !retryingCreation) {
-      return AsyncResult.failure(Cause.fail(new Error("Script not found.")));
+      return AsyncResult.failure(Cause.fail(new Error(translateCurrent("Script not found."))));
     }
 
     const updatedScript = buildProjectScript(scriptId, input);
@@ -300,15 +305,20 @@ export function useProjectScriptEditing(input: {
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: `Deleted action "${deletedName ?? "Unknown"}"`,
+        title: translateCurrent('Deleted action "{name}"', {
+          name: deletedName ?? translateCurrent("Unknown"),
+        }),
       });
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not delete action",
-          description: error instanceof Error ? error.message : "An unexpected error occurred.",
+          title: translateCurrent("Could not delete action"),
+          description:
+            error instanceof Error
+              ? error.message
+              : translateCurrent("An unexpected error occurred."),
         }),
       );
     }

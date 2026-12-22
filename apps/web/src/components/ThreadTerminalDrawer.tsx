@@ -1,6 +1,6 @@
 import { formatThreadFindCount } from "./chat/threadFind";
 import { FindBar } from "./FindBar";
-import { useTranslation } from "../i18n";
+import { translateCurrent, useTranslation } from "../i18n";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -441,8 +441,13 @@ function terminalSelectionMenuItems(options?: {
   return [
     ...(options?.canAddToChat === false
       ? []
-      : ([{ id: "add-to-chat", label: "Add to chat" }] satisfies ContextMenuItem<"add-to-chat">[])),
-    { id: "copy", label: "Copy" },
+      : ([
+          {
+            id: "add-to-chat",
+            label: translateCurrent("Add to chat"),
+          },
+        ] satisfies ContextMenuItem<"add-to-chat">[])),
+    { id: "copy", label: translateCurrent("Copy") },
   ];
 }
 
@@ -457,9 +462,13 @@ function terminalContextMenuItems(options: {
       ...item,
       disabled: !hasSelection,
     })),
-    { id: "paste", label: "Paste", ...(options.readOnly ? { disabled: true } : {}) },
-    { id: "select-all", label: "Select all" },
-    { id: "scroll-to-bottom", label: "Jump to latest" },
+    {
+      id: "paste",
+      label: translateCurrent("Paste"),
+      ...(options.readOnly ? { disabled: true } : {}),
+    },
+    { id: "select-all", label: translateCurrent("Select all") },
+    { id: "scroll-to-bottom", label: translateCurrent("Jump to latest") },
   ];
 }
 
@@ -737,7 +746,12 @@ function TerminalSessionViewport({
         shouldHandleTerminalExit(status, synchronized, hasHandledExitRef.current, version)
       ) {
         hasHandledExitRef.current = true;
-        writeSystemMessage(terminal, status === "closed" ? "Terminal closed" : "Process exited");
+        writeSystemMessage(
+          terminal,
+          status === "closed"
+            ? translateCurrent("Terminal closed")
+            : translateCurrent("Process exited"),
+        );
         window.setTimeout(() => {
           if (hasHandledExitRef.current) {
             handleSessionExited();
@@ -968,7 +982,7 @@ function TerminalSessionViewport({
         try {
           await writeTextToClipboard(text, "terminal selection");
         } catch (error) {
-          reportIfCurrent(requestId, error, "Unable to copy terminal selection");
+          reportIfCurrent(requestId, error, translateCurrent("Unable to copy terminal selection"));
         }
         focusIfCurrent(requestId);
       };
@@ -984,7 +998,7 @@ function TerminalSessionViewport({
             () => requestId === selectionActionRequestIdRef.current,
           );
         } catch (error) {
-          reportIfCurrent(requestId, error, "Unable to read the clipboard");
+          reportIfCurrent(requestId, error, translateCurrent("Unable to read the clipboard"));
           return;
         }
         focusIfCurrent(requestId);
@@ -1009,7 +1023,11 @@ function TerminalSessionViewport({
             contextMenuSourceOf(event),
           );
         } catch (error) {
-          reportIfCurrent(requestId, error, "Unable to open the terminal context menu");
+          reportIfCurrent(
+            requestId,
+            error,
+            translateCurrent("Unable to open the terminal context menu"),
+          );
           focusIfCurrent(requestId);
           return;
         }
@@ -1177,11 +1195,20 @@ function TerminalSessionViewport({
             const error = squashAtomCommandFailure(result);
             if (isTerminalProcessChanged(error)) return true;
             if (!isAtomCommandInterrupted(result)) {
-              report(error instanceof Error ? error.message : "Failed to close interrupted paste");
+              report(
+                error instanceof Error
+                  ? error.message
+                  : translateCurrent("Failed to close interrupted paste"),
+              );
             }
             return false;
           },
-          () => report("Terminal paste interrupted. Paste again when the terminal is ready."),
+          () =>
+            report(
+              translateCurrent(
+                "Terminal paste interrupted. Paste again when the terminal is ready.",
+              ),
+            ),
         );
       };
 
@@ -1217,7 +1244,7 @@ function TerminalSessionViewport({
         if (navigationData !== null) {
           event.preventDefault();
           event.stopPropagation();
-          void sendTerminalInput(navigationData, "Failed to move cursor");
+          void sendTerminalInput(navigationData, translateCurrent("Failed to move cursor"));
           return false;
         }
 
@@ -1225,14 +1252,14 @@ function TerminalSessionViewport({
         if (deleteData !== null) {
           event.preventDefault();
           event.stopPropagation();
-          void sendTerminalInput(deleteData, "Failed to delete terminal input");
+          void sendTerminalInput(deleteData, translateCurrent("Failed to delete terminal input"));
           return false;
         }
 
         if (!isTerminalClearShortcut(event)) return true;
         event.preventDefault();
         event.stopPropagation();
-        void sendTerminalInput("\u000c", "Failed to clear terminal");
+        void sendTerminalInput("\u000c", translateCurrent("Failed to clear terminal"));
         return false;
       }
 
@@ -1247,14 +1274,17 @@ function TerminalSessionViewport({
         if (!latestTerminal) return;
         if (isTerminalUrl(text)) {
           if (!localApi) {
-            writeSystemMessage(latestTerminal, "Opening links is unavailable in this browser.");
+            writeSystemMessage(
+              latestTerminal,
+              translateCurrent("Opening links is unavailable in this browser."),
+            );
             return;
           }
           const fallbackToBrowser = () => {
             void openInSystemBrowser(environmentId, text).catch((error: unknown) => {
               writeSystemMessage(
                 latestTerminal,
-                error instanceof Error ? error.message : "Unable to open link",
+                error instanceof Error ? error.message : translateCurrent("Unable to open link"),
               );
             });
           };
@@ -1267,8 +1297,9 @@ function TerminalSessionViewport({
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: "Unable to open link",
-                  description: error instanceof Error ? error.message : "An error occurred.",
+                  title: translateCurrent("Unable to open link"),
+                  description:
+                    error instanceof Error ? error.message : translateCurrent("An error occurred."),
                 }),
               );
             },
@@ -1284,13 +1315,13 @@ function TerminalSessionViewport({
           const error = squashAtomCommandFailure(result);
           writeSystemMessage(
             latestTerminal,
-            error instanceof Error ? error.message : "Unable to open path",
+            error instanceof Error ? error.message : translateCurrent("Unable to open path"),
           );
         })();
       }
 
       function handleData(data: string): void {
-        void sendTerminalInput(data, "Terminal write failed");
+        void sendTerminalInput(data, translateCurrent("Terminal write failed"));
       }
 
       function handleSelectionChange(): void {
@@ -1373,8 +1404,12 @@ function TerminalSessionViewport({
         setupTerminal = null;
         if (cancelled) return;
         const message =
-          error instanceof Error ? error.message : "Unable to initialize libghostty-vt";
-        mount.textContent = `${message}. Close and reopen the terminal to retry.`;
+          error instanceof Error
+            ? error.message
+            : translateCurrent("Unable to initialize libghostty-vt");
+        mount.textContent = translateCurrent("{error}. Close and reopen the terminal to retry.", {
+          error: message,
+        });
       });
 
     return () => {
@@ -1692,6 +1727,7 @@ function TerminalSidebarGroup({
   onActiveTerminalChange: (terminalId: string) => void;
   onCloseTerminal: (terminalId: string) => void;
 }) {
+  const { t } = useTranslation();
   const isGroupActive = terminalGroup.terminalIds.includes(activeTerminalId);
   const groupActiveTerminalId = isGroupActive
     ? activeTerminalId
@@ -1699,10 +1735,10 @@ function TerminalSidebarGroup({
   const terminalCount = terminalGroup.terminalIds.length;
   const isSplitGroup = terminalCount > 1;
   const groupLabel = !isSplitGroup
-    ? "Single"
+    ? t("Single")
     : terminalGroup.splitDirection === "vertical"
-      ? "Stacked"
-      : "Side by side";
+      ? t("Stacked")
+      : t("Side by side");
   const GroupIcon = !isSplitGroup
     ? Square
     : terminalGroup.splitDirection === "vertical"
@@ -1730,10 +1766,14 @@ function TerminalSidebarGroup({
       <div className="flex flex-col gap-0.5">
         {terminalGroup.terminalIds.map((terminalId) => {
           const isActive = terminalId === activeTerminalId;
-          const terminalLabel = terminalLabelById.get(terminalId) ?? "Terminal";
-          const closeTerminalLabel = `Close ${terminalLabel}${
-            isActive && closeShortcutLabel ? ` (${closeShortcutLabel})` : ""
-          }`;
+          const terminalLabel = terminalLabelById.get(terminalId) ?? t("Terminal");
+          const closeTerminalLabel =
+            isActive && closeShortcutLabel
+              ? t("Close {term} ({shortcut})", {
+                  term: terminalLabel,
+                  shortcut: closeShortcutLabel,
+                })
+              : t("Close {term}", { term: terminalLabel });
           return (
             <div
               key={terminalId}
@@ -1807,7 +1847,7 @@ export default function ThreadTerminalDrawer({
 }: ThreadTerminalDrawerProps) {
   const { t } = useTranslation();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
-  const terminalArea = workspaceAreaProps("terminal", 5, "Terminal");
+  const terminalArea = workspaceAreaProps("terminal", 5, t("Terminal"));
   const isPanel = mode === "panel";
   const compactLayout = useMediaQuery("max-sm");
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
@@ -1964,21 +2004,25 @@ export default function ThreadTerminalDrawer({
       ...(runtimeEnv ? { runtimeEnv } : {}),
     };
   const splitTerminalActionLabel = hasReachedSplitLimit
-    ? `Split Terminal Horizontally (max ${MAX_TERMINALS_PER_GROUP} per group)`
+    ? t("Split Terminal Horizontally (max {max} per group)", {
+        max: MAX_TERMINALS_PER_GROUP,
+      })
     : splitShortcutLabel
-      ? `Split Terminal Horizontally (${splitShortcutLabel})`
-      : "Split Terminal Horizontally";
+      ? t("Split Terminal Horizontally ({shortcut})", { shortcut: splitShortcutLabel })
+      : t("Split Terminal Horizontally");
   const splitTerminalVerticalActionLabel = hasReachedSplitLimit
-    ? `Split Terminal Vertically (max ${MAX_TERMINALS_PER_GROUP} per group)`
+    ? t("Split Terminal Vertically (max {max} per group)", {
+        max: MAX_TERMINALS_PER_GROUP,
+      })
     : splitVerticalShortcutLabel
-      ? `Split Terminal Vertically (${splitVerticalShortcutLabel})`
-      : "Split Terminal Vertically";
+      ? t("Split Terminal Vertically ({shortcut})", { shortcut: splitVerticalShortcutLabel })
+      : t("Split Terminal Vertically");
   const newTerminalActionLabel = newShortcutLabel
-    ? `New Terminal (${newShortcutLabel})`
-    : "New Terminal";
+    ? t("New Terminal ({shortcut})", { shortcut: newShortcutLabel })
+    : t("New Terminal");
   const closeTerminalActionLabel = closeShortcutLabel
-    ? `Close Terminal (${closeShortcutLabel})`
-    : "Close Terminal";
+    ? t("Close Terminal ({shortcut})", { shortcut: closeShortcutLabel })
+    : t("Close Terminal");
   const hideTerminalActionLabel = toggleShortcutLabel
     ? t("Hide Terminal ({shortcut})", { shortcut: toggleShortcutLabel })
     : t("Hide Terminal");
@@ -2040,8 +2084,9 @@ export default function ThreadTerminalDrawer({
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: "Unable to read the clipboard",
-          description: error instanceof Error ? error.message : "Clipboard access failed.",
+          title: translateCurrent("Unable to read the clipboard"),
+          description:
+            error instanceof Error ? error.message : translateCurrent("Clipboard access failed."),
         });
       });
   };

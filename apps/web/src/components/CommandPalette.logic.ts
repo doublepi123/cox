@@ -37,6 +37,7 @@ import {
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
+import { translateCurrent } from "../i18n";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 import { isSidebarHiddenThread } from "./Sidebar.logic";
@@ -598,7 +599,7 @@ export function filterCommandPaletteGroups(input: {
     if (input.allOptions && input.allOptions.nestedItems.length > 0) {
       searchableGroups.push({
         value: "nested-search",
-        label: "Suggestions",
+        label: translateCurrent("Suggestions"),
         items: input.allOptions.nestedItems,
       });
     }
@@ -687,7 +688,14 @@ export function filterCommandPaletteGroups(input: {
   );
   return unlistedMessageItems.length === 0
     ? groups
-    : [...groups, { value: "threads-messages", label: "In messages", items: unlistedMessageItems }];
+    : [
+        ...groups,
+        {
+          value: "threads-messages",
+          label: translateCurrent("In messages"),
+          items: unlistedMessageItems,
+        },
+      ];
 }
 
 /** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */
@@ -758,7 +766,7 @@ export function buildBrowseGroups(input: {
     });
   }
 
-  return [{ value: "directories", label: "Directories", items }];
+  return [{ value: "directories", label: translateCurrent("Directories"), items }];
 }
 
 export function filterPinnedBrowseEntries(input: {
@@ -801,7 +809,7 @@ export function buildRootGroups(input: {
   if (input.recentThreadItems.length > 0) {
     groups.push({
       value: "recent-threads",
-      label: "Recent Threads",
+      label: translateCurrent("Recent Threads"),
       items: input.recentThreadItems,
     });
   }

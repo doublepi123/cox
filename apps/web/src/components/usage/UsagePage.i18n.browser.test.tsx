@@ -153,6 +153,49 @@ it("keeps historical model figures and filters on screen on mobile", async () =>
   }
 });
 
+it("localizes chart summaries live while historical model rows remain on screen", async () => {
+  using _language = chineseLanguage();
+  const preferenceKey = "cox:usage-page-preferences:v1";
+  const previous = localStorage.getItem(preferenceKey);
+  state.tokens = 123;
+  localStorage.setItem(preferenceKey, '{"metric":"tokens","windowDays":1}');
+  try {
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <UsagePage />
+      </AppAtomRegistryProvider>,
+    );
+    await expect
+      .element(page.getByText("每小时处理的令牌（按提供商）", { exact: true }))
+      .toHaveTextContent("每小时处理的令牌（按提供商）");
+    await expect
+      .element(page.getByRole("columnheader", { name: "小时", exact: true }))
+      .toHaveTextContent("小时");
+    const modelButton = page.getByRole("button", { name: /历史模型 · a4702fa5/ });
+    await expect.element(modelButton).toBeVisible();
+    const modelRow = modelButton.element().closest("tr")!;
+    expect(modelRow.textContent).toContain("123");
+    expect(modelRow.textContent).toContain("未定价");
+    await act(() => setLanguagePreference("en"));
+    await expect
+      .element(page.getByText("Hourly processed tokens by provider", { exact: true }))
+      .toHaveTextContent("Hourly processed tokens by provider");
+    await expect
+      .element(page.getByRole("columnheader", { name: "Hour", exact: true }))
+      .toHaveTextContent("Hour");
+    await expect
+      .element(page.getByRole("button", { name: /Historical model · a4702fa5/ }))
+      .toBeVisible();
+    expect(modelRow.isConnected).toBe(true);
+    expect(modelRow.textContent).toContain("123");
+    expect(modelRow.textContent).toContain("Unpriced");
+  } finally {
+    state.tokens = 0;
+    if (previous === null) localStorage.removeItem(preferenceKey);
+    else localStorage.setItem(preferenceKey, previous);
+  }
+});
+
 it.each([1, 2])("describes the provider cost share with %i tokens", async (tokens) => {
   state.tokens = tokens;
   setLanguagePreference("en");

@@ -2,9 +2,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { GhosttyTerminalSurface } from "~/terminal/ghostty/surface";
-import { TerminalFontPreview } from "./SettingsFontPreviews";
+import { setLanguagePreference } from "../../i18n";
+import { LANGUAGE_STORAGE_KEY, parseLanguagePreference } from "../../i18n/language";
+import { PromptFontPreview, TerminalFontPreview } from "./SettingsFontPreviews";
 
 it("scrolls Settings when wheeling over the initialized terminal preview", async () => {
   using create = vi.spyOn(GhosttyTerminalSurface, "create");
@@ -36,4 +38,30 @@ it("scrolls Settings when wheeling over the initialized terminal preview", async
   await userEvent.keyboard("preview");
   await userEvent.tab();
   await expect.element(screen.getByRole("button", { name: "Next setting" })).toHaveFocus();
+});
+
+it("updates the prompt preview on language change without overwriting edits", async () => {
+  const previous = parseLanguagePreference(localStorage.getItem(LANGUAGE_STORAGE_KEY));
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference(previous) };
+  await using screen = await render(<PromptFontPreview />);
+  const editor = screen.getByTestId("composer-editor");
+  const text = () => editor.element().textContent;
+  const english = /Use\s*frontend-design\s*to fix\s*surface\.test\.ts\s*and align the header\./;
+  await expect.poll(text).toMatch(english);
+  await act(() => setLanguagePreference("zh"));
+  await expect
+    .poll(text)
+    .toMatch(/使用\s*frontend-design\s*修复\s*surface\.test\.ts\s*并对齐页头。/);
+  await act(() => setLanguagePreference("en"));
+  await expect.poll(text).toMatch(english);
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("{End}");
+  await userEvent.keyboard(" custom draft");
+  await expect.poll(text).toContain("custom draft");
+  const edited = text();
+  await act(() => setLanguagePreference("zh"));
+  expect(text()).toBe(edited);
+  expect(text()).toMatch(english);
 });

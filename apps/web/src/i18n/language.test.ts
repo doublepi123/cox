@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { en } from "./en";
 import { zh } from "./zh";
 import {
+  SETTINGS_NAV_GROUPS,
   SETTINGS_SEARCH_ITEMS,
   SETTINGS_SECTION_LABELS,
 } from "../components/settings/settingsSearch";
@@ -77,6 +78,7 @@ describe("translation resources", () => {
     const titles = [
       ...SETTINGS_SEARCH_ITEMS.map((item) => item.title),
       ...Object.values(SETTINGS_SECTION_LABELS),
+      ...SETTINGS_NAV_GROUPS.flatMap((group) => (group.heading === null ? [] : [group.heading])),
     ];
     expect(titles.filter((title) => !Object.hasOwn(en, title))).toEqual([]);
     expect(titles.filter((title) => !Object.hasOwn(zh, title))).toEqual([]);

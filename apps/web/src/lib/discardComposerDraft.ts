@@ -9,6 +9,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
+import { translateCurrent } from "../i18n";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 
@@ -71,7 +72,7 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
       if (current && composerDraftHasUserContent(current)) {
         return {
           _tag: "Refused" as const,
-          message: "The draft has new content.",
+          message: translateCurrent("The draft has new content."),
         };
       }
       useComposerDraftStore.setState((state) => {

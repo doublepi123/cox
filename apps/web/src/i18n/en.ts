@@ -1,4 +1,421 @@
 export const en = {
+  Sky: "Sky",
+  Blue: "Blue",
+  Indigo: "Indigo",
+  Violet: "Violet",
+  Purple: "Purple",
+  Fuchsia: "Fuchsia",
+  Pink: "Pink",
+  Rose: "Rose",
+  Rocket: "Rocket",
+  Robot: "Robot",
+  Sparkles: "Sparkles",
+  Lightning: "Lightning",
+  Web: "Web",
+  Keyboard: "Keyboard",
+  Gear: "Gear",
+  Cloud: "Cloud",
+  Package: "Package",
+  Books: "Books",
+  "Test tube": "Test tube",
+  Lock: "Lock",
+  Game: "Game",
+  Music: "Music",
+  Movie: "Movie",
+  Picture: "Picture",
+  Shopping: "Shopping",
+  Fire: "Fire",
+  Idea: "Idea",
+  Puzzle: "Puzzle",
+  Chart: "Chart",
+  Brain: "Brain",
+  Unicorn: "Unicorn",
+  Octopus: "Octopus",
+  Seedling: "Seedling",
+  "Keybindings updated": "Keybindings updated",
+  "Cannot open {path} because no environment is selected.":
+    "Cannot open {path} because no environment is selected.",
+  "No available editor can open {path} in environment {environment}.":
+    "No available editor can open {path} in environment {environment}.",
+  "This connection cannot open an editor on this environment.":
+    "This connection cannot open an editor on this environment.",
+  "Open with": "Open with",
+  "Could not open file": "Could not open file",
+  "Could not open in {editor}": "Could not open in {editor}",
+  "ChatGPT sign-in couldn't finish": "ChatGPT sign-in couldn't finish",
+  "Return to the provider and try again.": "Return to the provider and try again.",
+  "Unable to resize browser viewport": "Unable to resize browser viewport",
+  "Saved browser settings could not be loaded.": "Saved browser settings could not be loaded.",
+  "The integrated browser is unavailable in this runtime.":
+    "The integrated browser is unavailable in this runtime.",
+  "The environment returned an invalid asset URL.":
+    "The environment returned an invalid asset URL.",
+  "Start a new chat to switch providers": "Start a new chat to switch providers",
+  "This thread does not support switching providers after it has started.":
+    "This thread does not support switching providers after it has started.",
+  "The composer is not ready": "The composer is not ready",
+  "The environment is not connected.": "The environment is not connected.",
+  "Try citing the selection after the connection or pending input is resolved.":
+    "Try citing the selection after the connection or pending input is resolved.",
+  "load earlier thread history": "load earlier thread history",
+  Directories: "Directories",
+  "In messages": "In messages",
+  "Recent Threads": "Recent Threads",
+  Suggestions: "Suggestions",
+  "Commit & push to default ref?": "Commit & push to default ref?",
+  "Push to default ref?": "Push to default ref?",
+  "Invalid keybindings configuration": "Invalid keybindings configuration",
+  "Keybindings configuration reloaded successfully.":
+    "Keybindings configuration reloaded successfully.",
+  "Keybindings updated.": "Keybindings updated.",
+  "Restoring your threads…": "Restoring your threads…",
+  "Migrating {count} thread from the previous version. You can keep working while this finishes.":
+    "Migrating {count} thread from the previous version. You can keep working while this finishes.",
+  "Migrating {count} threads from the previous version. You can keep working while this finishes.":
+    "Migrating {count} threads from the previous version. You can keep working while this finishes.",
+  "Permissions have changed for {label}": "Permissions have changed for {label}",
+  "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.":
+    "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
+  "Open Sharing & access": "Open Sharing & access",
+  "That snooze time has passed. Choose another time.":
+    "That snooze time has passed. Choose another time.",
+  "Jump to latest": "Jump to latest",
+  "Terminal closed": "Terminal closed",
+  "Process exited": "Process exited",
+  "Unable to copy terminal selection": "Unable to copy terminal selection",
+  "Unable to read the clipboard": "Unable to read the clipboard",
+  "Unable to open the terminal context menu": "Unable to open the terminal context menu",
+  "Failed to close interrupted paste": "Failed to close interrupted paste",
+  "Terminal paste interrupted. Paste again when the terminal is ready.":
+    "Terminal paste interrupted. Paste again when the terminal is ready.",
+  "Failed to move cursor": "Failed to move cursor",
+  "Failed to delete terminal input": "Failed to delete terminal input",
+  "Failed to clear terminal": "Failed to clear terminal",
+  "Opening links is unavailable in this browser.": "Opening links is unavailable in this browser.",
+  "Unable to open link": "Unable to open link",
+  "Unable to open path": "Unable to open path",
+  "Terminal write failed": "Terminal write failed",
+  "Unable to initialize libghostty-vt": "Unable to initialize libghostty-vt",
+  "{error}. Close and reopen the terminal to retry.":
+    "{error}. Close and reopen the terminal to retry.",
+  Single: "Single",
+  "Side by side": "Side by side",
+  "Close {term} ({shortcut})": "Close {term} ({shortcut})",
+  "Split Terminal Horizontally (max {max} per group)":
+    "Split Terminal Horizontally (max {max} per group)",
+  "Split Terminal Horizontally ({shortcut})": "Split Terminal Horizontally ({shortcut})",
+  "Split Terminal Horizontally": "Split Terminal Horizontally",
+  "Split Terminal Vertically (max {max} per group)":
+    "Split Terminal Vertically (max {max} per group)",
+  "Split Terminal Vertically ({shortcut})": "Split Terminal Vertically ({shortcut})",
+  "Split Terminal Vertically": "Split Terminal Vertically",
+  "New Terminal ({shortcut})": "New Terminal ({shortcut})",
+  "New Terminal": "New Terminal",
+  "Close Terminal ({shortcut})": "Close Terminal ({shortcut})",
+  "Close Terminal": "Close Terminal",
+  "Clipboard access failed.": "Clipboard access failed.",
+  "Could not create the project": "Could not create the project",
+  "Could not create the {label} repository": "Could not create the {label} repository",
+  "{error} Use Publish Repository in the Git menu to try again.":
+    "{error} Use Publish Repository in the Git menu to try again.",
+  "Published to {label}": "Published to {label}",
+  "Created {label} without a first commit": "Created {label} without a first commit",
+  "{error} The project is in {workspaceRoot}.": "{error} The project is in {workspaceRoot}.",
+  "{error} It will appear in the sidebar once this client catches up.":
+    "{error} It will appear in the sidebar once this client catches up.",
+  "Could not start triage": "Could not start triage",
+  "Starting triage…": "Starting triage…",
+  "This connection can no longer remove worktrees.":
+    "This connection can no longer remove worktrees.",
+  "The draft has new content.": "The draft has new content.",
+  "This commit is not in the thread's workspace": "This commit is not in the thread's workspace",
+  "Unable to open pull request link": "Unable to open pull request link",
+  "Preview is unavailable": "Preview is unavailable",
+  "Enable browser preview on the local Cox server.":
+    "Enable browser preview on the local Cox server.",
+  "Initializing repository": "Initializing repository",
+  "Preparing pull request thread": "Preparing pull request thread",
+  "Publishing repository": "Publishing repository",
+  "Pulling latest changes...": "Pulling latest changes...",
+  "Running source control action": "Running source control action",
+  "Click the citation to try again.": "Click the citation to try again.",
+  "Could not open the cited response": "Could not open the cited response",
+  "Showing the source response. The saved quote is unchanged.":
+    "Showing the source response. The saved quote is unchanged.",
+  "The quoted text has changed": "The quoted text has changed",
+  "Brought back": "Brought back",
+  "Could not bring back the side chat": "Could not bring back the side chat",
+  "Could not delete the side chat": "Could not delete the side chat",
+  "The main thread gets this side chat with your next message there.":
+    "The main thread gets this side chat with your next message there.",
+  "App access approval": "App access approval",
+  "App permission approval": "App permission approval",
+  "Command approval": "Command approval",
+  "File change approval": "File change approval",
+  "File read approval": "File read approval",
+  "File change": "File change",
+  "File to read": "File to read",
+  "Permission request": "Permission request",
+  "App access request": "App access request",
+  "Could not load history.": "Could not load history.",
+  "Could not load the cited response": "Could not load the cited response",
+  "It may have been removed. The selected text is still saved in your citation.":
+    "It may have been removed. The selected text is still saved in your citation.",
+  "Load earlier turns, then click the citation to try again. Your saved quote is unchanged.":
+    "Load earlier turns, then click the citation to try again. Your saved quote is unchanged.",
+  "The citation does not refer to an assistant response":
+    "The citation does not refer to an assistant response",
+  "The cited response is unavailable": "The cited response is unavailable",
+  "The selected text is still saved in your citation.":
+    "The selected text is still saved in your citation.",
+  "load cited thread history": "load cited thread history",
+  "Available when the main thread is idle.": "Available when the main thread is idle.",
+  "Available after a finished reply.": "Available after a finished reply.",
+  "Adds this side chat to the main thread's next message.":
+    "Adds this side chat to the main thread's next message.",
+  "Copy Link": "Copy Link",
+  "Could not apply model selection": "Could not apply model selection",
+  "This model pick was not saved. {error}": "This model pick was not saved. {error}",
+  "Could not open preview": "Could not open preview",
+  "Chat code block": "Chat code block",
+  'Failed to run script "{name}".': 'Failed to run script "{name}".',
+  "This question cannot accept attachments.": "This question cannot accept attachments.",
+  "'{name}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.":
+    "'{name}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.",
+  "'{name}' is empty or could not be read.": "'{name}' is empty or could not be read.",
+  "{names} could not be restored: the composer is at its {count}-attachment limit.":
+    "{names} could not be restored: the composer is at its {count}-attachment limit.",
+  "Remove {name} from the message?\nIt is referenced in your text; removing it also removes every reference.":
+    "Remove {name} from the message?\nIt is referenced in your text; removing it also removes every reference.",
+  "this image": "this image",
+  "Pasted text is too large for this message": "Pasted text is too large for this message",
+  "Remove some text or an attachment, then paste again.":
+    "Remove some text or an attachment, then paste again.",
+  "Pasted text is too large to attach": "Pasted text is too large to attach",
+  "Reduce the clipboard contents or save a smaller excerpt as a file.":
+    "Reduce the clipboard contents or save a smaller excerpt as a file.",
+  "Run provider command": "Run provider command",
+  "Switch response model for this thread": "Switch response model for this thread",
+  "Switch this thread into plan mode": "Switch this thread into plan mode",
+  "Switch this thread back to normal build mode": "Switch this thread back to normal build mode",
+  "Ask a side question in a new side chat": "Ask a side question in a new side chat",
+  "Same as /side": "Same as /side",
+  "{scope} skill": "{scope} skill",
+  "Run provider skill": "Run provider skill",
+  "Pull requests are not available for this project.":
+    "Pull requests are not available for this project.",
+  "Pull requests could not be read for this project.":
+    "Pull requests could not be read for this project.",
+  "No pull request matches {query}.": "No pull request matches {query}.",
+  "No pull requests found in this repository.": "No pull requests found in this repository.",
+  "Annotation attached to draft": "Annotation attached to draft",
+  "Sending is unavailable right now. Finish the current action, then send.":
+    "Sending is unavailable right now. Finish the current action, then send.",
+  "Still sending your previous message.": "Still sending your previous message.",
+  "Send again once it goes through or fails.": "Send again once it goes through or fails.",
+  "Side question not started": "Side question not started",
+  "Type your question after /btw.": "Type your question after /btw.",
+  "Side questions take text only": "Side questions take text only",
+  "Remove the attachments and context, then send it again.":
+    "Remove the attachments and context, then send it again.",
+  "Side chat not started": "Side chat not started",
+  "Side chats take text only": "Side chats take text only",
+  "Update this server before starting multiple models.":
+    "Update this server before starting multiple models.",
+  "Choose models and a base branch": "Choose models and a base branch",
+  "Multiple models need a new thread in a Git project. Each gets its own worktree.":
+    "Multiple models need a new thread in a Git project. Each gets its own worktree.",
+  "its machine": "its machine",
+  "Attached thread is on another machine": "Attached thread is on another machine",
+  "This machine's agent can't read \"{title}\". Remove it, or switch back to {owner} to send.":
+    "This machine's agent can't read \"{title}\". Remove it, or switch back to {owner} to send.",
+  "Queued message not updated": "Queued message not updated",
+  "A queued message can't move to a side chat. Remove /side, /btw or /computer to save it.":
+    "A queued message can't move to a side chat. Remove /side, /btw or /computer to save it.",
+  "Start a Codex thread first": "Start a Codex thread first",
+  "Send a message before you submit feedback.": "Send a message before you submit feedback.",
+  "Choose a project first": "Choose a project first",
+  "This draft no longer points to an available project.":
+    "This draft no longer points to an available project.",
+  "Select a base branch before sending in New worktree mode.":
+    "Select a base branch before sending in New worktree mode.",
+  "Retry or remove failed uploads before sending.":
+    "Retry or remove failed uploads before sending.",
+  "Send approval feedback without attachments or added context.":
+    "Send approval feedback without attachments or added context.",
+  "Send again when it's ready.": "Send again when it's ready.",
+  "Could not open a fresh composer": "Could not open a fresh composer",
+  "Started in background": "Started in background",
+  "Message may not have been sent": "Message may not have been sent",
+  "Message not sent": "Message not sent",
+  "Your new draft was kept. Copy the failed message to send it again.":
+    "Your new draft was kept. Copy the failed message to send it again.",
+  "Failed to send message.": "Failed to send message.",
+  "Background task failed": "Background task failed",
+  "Could not start thread": "Could not start thread",
+  "Open draft": "Open draft",
+  "Restore this prompt after the agent's question is answered.":
+    "Restore this prompt after the agent's question is answered.",
+  "Stashed files belong to another environment": "Stashed files belong to another environment",
+  "Restore this prompt in the environment that received its files.":
+    "Restore this prompt in the environment that received its files.",
+  "Restored prompt may reappear in the stash": "Restored prompt may reappear in the stash",
+  "Browser storage rejected the update, so this entry could still be there after a reload.":
+    "Browser storage rejected the update, so this entry could still be there after a reload.",
+  "{names} exceeded the stash size limit when this prompt was saved.":
+    "{names} exceeded the stash size limit when this prompt was saved.",
+  "{names} could not be read when this prompt was saved.":
+    "{names} could not be read when this prompt was saved.",
+  "{names} could not be restored: the composer is at its {max}-attachment limit.":
+    "{names} could not be restored: the composer is at its {max}-attachment limit.",
+  "{names}: stashed files are kept for 24 hours and this upload expired. Attach the file again.":
+    "{names}: stashed files are kept for 24 hours and this upload expired. Attach the file again.",
+  "Some attachments were not restored": "Some attachments were not restored",
+  "Stash entry may come back": "Stash entry may come back",
+  "Browser storage rejected the delete, so this prompt could reappear after a reload.":
+    "Browser storage rejected the delete, so this prompt could reappear after a reload.",
+  "Stash again once its chip resolves.": "Stash again once its chip resolves.",
+  "Still compressing a pasted image.": "Still compressing a pasted image.",
+  "Stash again once it finishes compressing.": "Stash again once it finishes compressing.",
+  "Retry or remove failed file uploads before stashing this prompt":
+    "Retry or remove failed file uploads before stashing this prompt",
+  "Attach dropped files again or remove them before stashing":
+    "Attach dropped files again or remove them before stashing",
+  "Wait for file uploads before stashing this prompt":
+    "Wait for file uploads before stashing this prompt",
+  "Could not stash this prompt": "Could not stash this prompt",
+  "Browser storage rejected the write, so the composer was left as-is. Free up site data and try again.":
+    "Browser storage rejected the write, so the composer was left as-is. Free up site data and try again.",
+  "Stashed prompt will not survive a reload": "Stashed prompt will not survive a reload",
+  "Browser storage is unavailable, so this stash is kept in memory only for this session.":
+    "Browser storage is unavailable, so this stash is kept in memory only for this session.",
+  "Stashed images were not saved": "Stashed images were not saved",
+  "The prompt was stashed, but browser storage rejected its images. They will be missing if you reload.":
+    "The prompt was stashed, but browser storage rejected its images. They will be missing if you reload.",
+  "Stashed images did not attach": "Stashed images did not attach",
+  "That prompt was restored or deleted before {count} image finished saving. Re-attach it if you still need it.":
+    "That prompt was restored or deleted before {count} image finished saving. Re-attach it if you still need it.",
+  "That prompt was restored or deleted before {count} images finished saving. Re-attach them if you still need them.":
+    "That prompt was restored or deleted before {count} images finished saving. Re-attach them if you still need them.",
+  "Could not force stop the agent": "Could not force stop the agent",
+  "Turn stopped; the agent is still shutting down":
+    "Turn stopped; the agent is still shutting down",
+  "Turn stopped; the agent process kept running": "Turn stopped; the agent process kept running",
+  "Started {count} thread in background": "Started {count} thread in background",
+  "Started {count} threads in background": "Started {count} threads in background",
+  "Failed to send messages.": "Failed to send messages.",
+  "A background prompt could not be sent": "A background prompt could not be sent",
+  "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.":
+    "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.",
+  "Restore prompt": "Restore prompt",
+  "Return to the original draft and send or clear its current prompt before restoring.":
+    "Return to the original draft and send or clear its current prompt before restoring.",
+  "Wait for attachments to finish uploading, or remove failed uploads.":
+    "Wait for attachments to finish uploading, or remove failed uploads.",
+  "Failed to submit user input.": "Failed to submit user input.",
+  "Failed to dismiss the question.": "Failed to dismiss the question.",
+  "The attachment limit has been reached.": "The attachment limit has been reached.",
+  "Your typed text was set aside": "Your typed text was set aside",
+  "It will be back in the composer once the question is answered.":
+    "It will be back in the composer once the question is answered.",
+  "The script was deleted, but its keyboard shortcut could not be removed because permission changed.":
+    "The script was deleted, but its keyboard shortcut could not be removed because permission changed.",
+  "The script was saved, but this connection can no longer change keyboard shortcuts.":
+    "The script was saved, but this connection can no longer change keyboard shortcuts.",
+  'Deleted action "{name}"': 'Deleted action "{name}"',
+  "Could not delete action": "Could not delete action",
+  "Failed to send plan follow-up.": "Failed to send plan follow-up.",
+  "Could not start implementation thread": "Could not start implementation thread",
+  "An error occurred while creating the new thread.":
+    "An error occurred while creating the new thread.",
+  "Retry or remove failed uploads before saving.": "Retry or remove failed uploads before saving.",
+  "Could not save the edited queued message.": "Could not save the edited queued message.",
+  "Queued message is no longer queued": "Queued message is no longer queued",
+  "Your unsaved edit was kept in the composer.": "Your unsaved edit was kept in the composer.",
+  "Your unsaved edit in “{title}” was kept in the composer.":
+    "Your unsaved edit in “{title}” was kept in the composer.",
+  "Your unsaved edit was discarded.": "Your unsaved edit was discarded.",
+  "Your unsaved edit in “{title}” was discarded.": "Your unsaved edit in “{title}” was discarded.",
+  "A message can have at most {count} attachments.":
+    "A message can have at most {count} attachments.",
+  "Unable to open browser": "Unable to open browser",
+  "Usage limits are unavailable for this provider":
+    "Usage limits are unavailable for this provider",
+  "Search files…": "Search files…",
+  "Open in file viewer": "Open in file viewer",
+  "Could not open media menu": "Could not open media menu",
+  "Save {noun}": "Save {noun}",
+  "Preparing {noun} download…": "Preparing {noun} download…",
+  "Copying image…": "Copying image…",
+  "Download started": "Download started",
+  "URL copied": "URL copied",
+  "The media action failed.": "The media action failed.",
+  "Could not {action}": "Could not {action}",
+  "complete media action": "complete media action",
+  video: "video",
+  "This media is unavailable. Try reopening the preview.":
+    "This media is unavailable. Try reopening the preview.",
+  "Reconnect to this environment and try again.": "Reconnect to this environment and try again.",
+  "The environment returned an invalid media URL.":
+    "The environment returned an invalid media URL.",
+  "Image copying is unavailable. Use a secure browser connection or save the image.":
+    "Image copying is unavailable. Use a secure browser connection or save the image.",
+  "Removed profile": "Removed profile",
+  "Could not open this address": "Could not open this address",
+  "Enter an http or https URL.": "Enter an http or https URL.",
+  "Unable to change the browser tab": "Unable to change the browser tab",
+  "Could not open the linked prompt": "Could not open the linked prompt",
+  "Prompt link copied": "Prompt link copied",
+  "Could not copy the prompt link": "Could not copy the prompt link",
+  "This prompt had hidden characters, it may be malicious":
+    "This prompt had hidden characters, it may be malicious",
+  "Cox removed {count} hidden character. Read the prompt before you send it.":
+    "Cox removed {count} hidden character. Read the prompt before you send it.",
+  "Cox removed {count} hidden characters. Read the prompt before you send it.":
+    "Cox removed {count} hidden characters. Read the prompt before you send it.",
+  "Prompt added from a link": "Prompt added from a link",
+  "Read it before you send.": "Read it before you send.",
+  "Linked prompt ready": "Linked prompt ready",
+  "This thread already has a draft. Replace it with the linked prompt?":
+    "This thread already has a draft. Replace it with the linked prompt?",
+  "Replace draft": "Replace draft",
+  "Open issue": "Open issue",
+  "Closed issue": "Closed issue",
+  "Mention a user": "Mention a user",
+  "Reference an issue or change request": "Reference an issue or change request",
+  "Searching users...": "Searching users...",
+  "Couldn't search users on the host": "Couldn't search users on the host",
+  "No matching users": "No matching users",
+  "Searching...": "Searching...",
+  "Couldn't search the host": "Couldn't search the host",
+  "No matching issues or change requests": "No matching issues or change requests",
+  "Could not update viewed files": "Could not update viewed files",
+  "Checked out, but not confirmed on the latest commit":
+    "Checked out, but not confirmed on the latest commit",
+  "This checkout could not be confirmed at the {term}'s latest commit, so its code may differ. Local commits or uncommitted work keep a checkout where it is.":
+    "This checkout could not be confirmed at the {term}'s latest commit, so its code may differ. Local commits or uncommitted work keep a checkout where it is.",
+  "{provider} rate limit reached": "{provider} rate limit reached",
+  "{provider} is temporarily limiting requests, so this diff couldn't be loaded. Try again after the limit resets, or view the changes on {provider}.":
+    "{provider} is temporarily limiting requests, so this diff couldn't be loaded. Try again after the limit resets, or view the changes on {provider}.",
+  "Couldn't load the changes": "Couldn't load the changes",
+  "The environment couldn't load this {term}'s diff. Try again, or view the changes on {provider}.":
+    "The environment couldn't load this {term}'s diff. Try again, or view the changes on {provider}.",
+  Reviewing: "Reviewing",
+  Authored: "Authored",
+  "Newest shown": "Newest shown",
+  "Oldest shown": "Oldest shown",
+  "Largest shown": "Largest shown",
+  "Smallest shown": "Smallest shown",
+  "Unable to update the thread pull request": "Unable to update the thread pull request",
+  "Failed to copy": "Failed to copy",
+  "Could not start a review guide": "Could not start a review guide",
+  Gray: "Gray",
+  Amber: "Amber",
+  Yellow: "Yellow",
+  Lime: "Lime",
+  Emerald: "Emerald",
+  Teal: "Teal",
+  Cyan: "Cyan",
   "Use $frontend-design to fix {link} and align the header.":
     "Use $frontend-design to fix {link} and align the header.",
   "Appearance: {mode}": "Appearance: {mode}",

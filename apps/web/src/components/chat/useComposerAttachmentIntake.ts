@@ -151,7 +151,7 @@ export function useComposerAttachmentIntake(input: {
     ) {
       toastManager.add({
         type: "error",
-        title: "This question cannot accept attachments.",
+        title: t("This question cannot accept attachments."),
       });
       return notStaged;
     }
@@ -205,11 +205,16 @@ export function useComposerAttachmentIntake(input: {
         continue;
       }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-        error = `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`;
+        error = t("You can attach up to {count} files per message.", {
+          count: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        });
         continue;
       }
       if (attachmentKind === "unsupported-image") {
-        error = `'${file.name}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`;
+        error = t(
+          "'{name}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.",
+          { name: file.name },
+        );
         continue;
       }
       if (normalizedImage !== null && file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
@@ -220,11 +225,11 @@ export function useComposerAttachmentIntake(input: {
         acceptedImages.push(normalizedImage);
       } else {
         if (fileStagingLimit === null) {
-          error = "This server does not support file attachments.";
+          error = t("This server does not support file attachments.");
           continue;
         }
         if (file.size <= 0) {
-          error = `'${file.name}' is empty or could not be read.`;
+          error = t("'{name}' is empty or could not be read.", { name: file.name });
           continue;
         }
         if (file.size > fileStagingLimit) {
@@ -281,7 +286,9 @@ export function useComposerAttachmentIntake(input: {
             if (committedIds.length === 0) {
               setThreadError(
                 threadId,
-                `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
+                t("You can attach up to {count} files per message.", {
+                  count: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+                }),
               );
             } else {
               storedIds.add(file.id);
@@ -353,8 +360,10 @@ export function useComposerAttachmentIntake(input: {
         compressionErrors.set(
           id,
           result.reason === "unreadable"
-            ? `'${file.name}' could not be read as an image.`
-            : `'${file.name}' is too large to attach, even after compression.`,
+            ? t("'{name}' could not be read as an image.", { name: file.name })
+            : t("'{name}' is too large to attach, even after compression.", {
+                name: file.name,
+              }),
         );
         continue;
       }
@@ -397,7 +406,10 @@ export function useComposerAttachmentIntake(input: {
       .slice(-1);
     if (rejectedNames.length > 0) {
       errors.push(
-        `${rejectedNames.join(", ")} could not be restored: the composer is at its ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}-attachment limit.`,
+        t("{names} could not be restored: the composer is at its {count}-attachment limit.", {
+          names: rejectedNames.join(", "),
+          count: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        }),
       );
     }
     const stillPreparingIds = removePreparingComposerImages(
@@ -464,7 +476,10 @@ export function useComposerAttachmentIntake(input: {
     }
     const editor = composerEditorRef.current;
     const confirmation = requestConfirmDialog(
-      `Remove ${image?.name ?? "this image"} from the message?\nIt is referenced in your text; removing it also removes every reference.`,
+      t(
+        "Remove {name} from the message?\nIt is referenced in your text; removing it also removes every reference.",
+        { name: image?.name ?? t("this image") },
+      ),
       { variant: "destructive" },
     );
     if (!confirmation) {
@@ -519,8 +534,8 @@ export function useComposerAttachmentIntake(input: {
       }
       toastManager.add({
         type: "error",
-        title: "Pasted text is too large for this message",
-        description: "Remove some text or an attachment, then paste again.",
+        title: t("Pasted text is too large for this message"),
+        description: t("Remove some text or an attachment, then paste again."),
         data: { hideCopyButton: true },
       });
       return true;
@@ -539,8 +554,8 @@ export function useComposerAttachmentIntake(input: {
       if (!wouldExceedInputLimit) return false;
       toastManager.add({
         type: "error",
-        title: "Pasted text is too large to attach",
-        description: "Reduce the clipboard contents or save a smaller excerpt as a file.",
+        title: t("Pasted text is too large to attach"),
+        description: t("Reduce the clipboard contents or save a smaller excerpt as a file."),
         data: { hideCopyButton: true },
       });
       return true;

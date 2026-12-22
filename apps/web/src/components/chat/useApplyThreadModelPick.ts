@@ -7,12 +7,14 @@ import {
 import { useContext } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
+import { useTranslation } from "../../i18n";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function useApplyThreadModelPick() {
   const registry = useContext(RegistryContext);
+  const { t } = useTranslation();
   const setModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     label: "change model",
   });
@@ -33,11 +35,12 @@ export function useApplyThreadModelPick() {
       useComposerDraftStore.getState().releaseModelSelection(target, pick);
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+      const errorDetail = error instanceof Error ? error.message : t("Try again.");
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not apply model selection",
-          description: `This model pick was not saved. ${error instanceof Error ? error.message : "Try again."}`,
+          title: t("Could not apply model selection"),
+          description: t("This model pick was not saved. {error}", { error: errorDetail }),
         }),
       );
     }

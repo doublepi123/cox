@@ -2,7 +2,14 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useTheme } from "../../hooks/useTheme";
 import { flushSync } from "react-dom";
 import { useTranslation } from "../../i18n";
-import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type KeyboardEvent,
+} from "react";
 import {
   GlobeIcon,
   CircleAlertIcon,
@@ -125,12 +132,26 @@ function SettingsSectionIcon({
   );
 }
 
+export interface SettingsMenuSnapshot {
+  readonly query: string;
+  readonly activeResultIndex: number;
+  readonly scrollTop: number;
+  readonly focusTarget:
+    | { readonly kind: "search" }
+    | { readonly kind: "section"; readonly path: SettingsPath }
+    | null;
+}
+
 export function SettingsSidebarNav({
   pathname,
   layout = "sidebar",
+  initialMenuSnapshot: initialMenuSnapshotProp = null,
+  onMenuSnapshotChange,
 }: {
   pathname: string;
   layout?: "sidebar" | "menu";
+  initialMenuSnapshot?: SettingsMenuSnapshot | null;
+  onMenuSnapshotChange?: (snapshot: SettingsMenuSnapshot) => void;
 }) {
   const { t, language } = useTranslation();
   const { appearanceMode } = useTheme();
@@ -143,12 +164,17 @@ export function SettingsSidebarNav({
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
   const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const lastPointerTypeRef = useRef<string | null>(null);
   const isNarrow = useMediaQuery("(width < 48rem)");
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  const [initialMenuSnapshot] = useState(() => (isMenuLayout ? initialMenuSnapshotProp : null));
+  const [query, setQuery] = useState(initialMenuSnapshot?.query ?? "");
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
-  const [activeResultIndex, setActiveResultIndex] = useState(0);
-  const [scrollActiveResult, setScrollActiveResult] = useState(true);
+  const [activeResultIndex, setActiveResultIndex] = useState(
+    initialMenuSnapshot?.activeResultIndex ?? 0,
+  );
+  const [scrollActiveResult, setScrollActiveResult] = useState(initialMenuSnapshot === null);
   const searchableItems = useAvailableSettingsSearchItems();
   const results = searchSettings(query, searchableItems, language);
   const isSearching = query.trim().length > 0;
@@ -204,7 +230,46 @@ export function SettingsSidebarNav({
     if (compactSearchOpen) searchInputRef.current?.focus();
   }, [compactSearchOpen]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the phone menu scroll and focus against the real scroll viewport
+  useLayoutEffect(() => {
+    if (!isMenuLayout) return;
+    const viewport = contentRef.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (!viewport) return;
+    if (initialMenuSnapshot) viewport.scrollTop = initialMenuSnapshot.scrollTop;
+    const focusTarget = initialMenuSnapshot?.focusTarget ?? null;
+    if (focusTarget?.kind === "search") {
+      searchInputRef.current?.focus({ preventScroll: true });
+    } else if (focusTarget?.kind === "section") {
+      const section = Array.from(
+        contentRef.current?.querySelectorAll<HTMLElement>("[data-settings-section]") ?? [],
+      ).find((element) => element.dataset.settingsSection === focusTarget.path);
+      section?.focus({ preventScroll: true });
+    }
+  }, [isMenuLayout, initialMenuSnapshot]);
+
+  const saveMenuSnapshot = (
+    nextQuery: string,
+    nextActiveResultIndex: number,
+    focusTarget: SettingsMenuSnapshot["focusTarget"],
+  ) => {
+    if (!isMenuLayout || !onMenuSnapshotChange) return;
+    const viewport = contentRef.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    onMenuSnapshotChange({
+      query: nextQuery,
+      activeResultIndex: nextActiveResultIndex,
+      scrollTop: viewport?.scrollTop ?? 0,
+      focusTarget,
+    });
+  };
+
   const handleSectionClick = (to: SettingsPath) => {
+    if (isMenuLayout) {
+      saveMenuSnapshot(
+        query,
+        activeResultIndex,
+        lastPointerTypeRef.current === "touch" ? null : { kind: "section", path: to },
+      );
+    }
     setCompactSearchOpen(false);
     void navigate({
       to,
@@ -220,9 +285,17 @@ export function SettingsSidebarNav({
     setActiveResultIndex(0);
   };
   if (!isMenuLayout && isNarrow && isSearching && !compactSearchOpen) clearSearch();
-  const handleSearchResultClick = (item: SettingsSearchItem) => {
-    // The narrow nav collapses to an icon strip with no room for results.
-    if (isMenuLayout && isNarrow) clearSearch();
+  const handleSearchResultClick = (item: SettingsSearchItem, index: number) => {
+    if (isMenuLayout) {
+      setScrollActiveResult(false);
+      setActiveResultIndex(index);
+      saveMenuSnapshot(
+        query,
+        index,
+        lastPointerTypeRef.current === "touch" ? null : { kind: "search" },
+      );
+      if (!onMenuSnapshotChange) clearSearch();
+    }
     setCompactSearchOpen(false);
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
@@ -240,6 +313,7 @@ export function SettingsSidebarNav({
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    lastPointerTypeRef.current = "keyboard";
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape" && (query || event.repeat)) {
       event.preventDefault();
@@ -269,11 +343,12 @@ export function SettingsSidebarNav({
     if (event.key === "Enter") {
       event.preventDefault();
       const result = results[activeResultIndex];
-      if (result) handleSearchResultClick(result);
+      if (result) handleSearchResultClick(result, activeResultIndex);
     }
   };
 
   const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    lastPointerTypeRef.current = "keyboard";
     if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (isSearching && event.target instanceof Node && event.currentTarget.contains(event.target)) {
       event.preventDefault();
@@ -327,7 +402,8 @@ export function SettingsSidebarNav({
         type="text"
         value={query}
         onChange={(event) => {
-          setQuery(event.currentTarget.value);
+          const nextQuery = event.currentTarget.value;
+          setQuery(nextQuery);
           setScrollActiveResult(true);
           setActiveResultIndex(0);
         }}
@@ -374,6 +450,9 @@ export function SettingsSidebarNav({
       {...(isMenuLayout ? {} : navArea)}
       role="navigation"
       onKeyDown={handleNavKeyDown}
+      onPointerDown={(event) => {
+        if (isMenuLayout) lastPointerTypeRef.current = event.pointerType;
+      }}
       onBlur={(event) => {
         if (!isMenuLayout && !isSearching && !event.currentTarget.contains(event.relatedTarget)) {
           setCompactSearchOpen(false);
@@ -407,6 +486,7 @@ export function SettingsSidebarNav({
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden">
         <SidebarContent
+          ref={contentRef}
           fixedHeader={
             isMenuLayout ? (
               <div className="shrink-0 px-4 pt-0.5 pb-2.5">{searchField}</div>
@@ -490,7 +570,7 @@ export function SettingsSidebarNav({
                           setActiveResultIndex(index);
                         }}
                         onPointerEnter={() => preloadSection(item.to)}
-                        onClick={() => handleSearchResultClick(item)}
+                        onClick={() => handleSearchResultClick(item, index)}
                       >
                         <SettingsSectionIcon
                           to={item.to}

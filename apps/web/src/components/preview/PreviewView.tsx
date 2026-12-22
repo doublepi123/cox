@@ -74,6 +74,7 @@ import { subscribePreviewAction } from "./previewActionBus";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { observeResize } from "~/lib/observeResize";
+import { useTranslation } from "../../i18n";
 interface Props {
   threadRef: ScopedThreadRef;
   tabId?: string | null;
@@ -91,8 +92,9 @@ function previewProfileName(
     readonly name: string;
   }>,
   profileId: string,
+  t: (key: string) => string,
 ): string {
-  return profiles.find((profile) => profile.id === profileId)?.name ?? "Removed profile";
+  return profiles.find((profile) => profile.id === profileId)?.name ?? t("Removed profile");
 }
 const localApi = typeof window === "undefined" ? null : ensureLocalApi();
 function ServerTabFileNotShown(props: {
@@ -128,6 +130,7 @@ export function PreviewView({
   visible,
   onAttachCapture,
 }: Props) {
+  const { t } = useTranslation();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(
     () =>
@@ -192,7 +195,7 @@ export function PreviewView({
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
-  const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId);
+  const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, t);
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
@@ -211,7 +214,7 @@ export function PreviewView({
       if (error instanceof BrowserSettingsReadError) {
         toastManager.add({
           type: "error",
-          title: "Unable to open browser",
+          title: t("Unable to open browser"),
           description: error.message,
         });
       }
@@ -227,12 +230,12 @@ export function PreviewView({
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Could not open this address",
+        title: t("Could not open this address"),
         description: isPreviewUrlNormalizationError(error)
-          ? "Enter an http or https URL."
+          ? t("Enter an http or https URL.")
           : error instanceof Error
             ? error.message
-            : "An error occurred.",
+            : t("An error occurred."),
       });
     }
   };
@@ -245,12 +248,12 @@ export function PreviewView({
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Could not open this address",
+        title: t("Could not open this address"),
         description: isPreviewUrlNormalizationError(error)
-          ? "Enter an http or https URL."
+          ? t("Enter an http or https URL.")
           : error instanceof Error
             ? error.message
-            : "An error occurred.",
+            : t("An error occurred."),
       });
     }
   };
@@ -267,8 +270,8 @@ export function PreviewView({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: "Unable to change the browser tab",
-        description: error instanceof Error ? error.message : "An error occurred.",
+        title: t("Unable to change the browser tab"),
+        description: error instanceof Error ? error.message : t("An error occurred."),
       });
       return;
     }

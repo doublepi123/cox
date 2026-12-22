@@ -91,6 +91,114 @@ describe("searchSettings", () => {
     expect(searchSettings("Source control", items, "zh")).toEqual(items);
   });
 
+  it("finds grouped settings by translated navigation headings", () => {
+    const searchItems = filterAvailableSettingsSearchItems({
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      hasMacProviderSettingsEnvironment: false,
+      hasThreadAutoSettlement: true,
+      hasSecretProvidersEnvironment: true,
+    });
+    for (const [language, query, heading] of [
+      ["en", "Preferences", "Preferences"],
+      ["zh", "偏好", "Preferences"],
+      ["en", "AI & automation", "AI & automation"],
+      ["zh", "AI 与自动化", "AI & automation"],
+      ["en", "Projects & code", "Projects & code"],
+      ["zh", "项目与代码", "Projects & code"],
+      ["en", "System", "System"],
+      ["zh", "系统", "System"],
+    ] as const) {
+      const group = SETTINGS_NAV_GROUPS.find((candidate) => candidate.heading === heading)!;
+      const paths = searchSettings(query, searchItems, language).map((item) => item.to);
+      for (const path of group.paths) {
+        expect(paths, `${language} ${query} ${path}`).toContain(path);
+      }
+    }
+  });
+
+  it("finds renamed sections by their old category names", () => {
+    const searchItems = filterAvailableSettingsSearchItems({
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      hasMacProviderSettingsEnvironment: false,
+      hasThreadAutoSettlement: true,
+      hasSecretProvidersEnvironment: true,
+    });
+    for (const [language, query, to, expectedIds] of [
+      [
+        "en",
+        "Chat",
+        "/settings/chat",
+        ["tool-call-visibility", "side-thread-open-target", "legacy-plan-mode"],
+      ],
+      [
+        "zh",
+        "聊天",
+        "/settings/chat",
+        ["tool-call-visibility", "side-thread-open-target", "legacy-plan-mode"],
+      ],
+      [
+        "en",
+        "Threads",
+        "/settings/threads",
+        ["default-model", "background-compaction-beta", "response-streaming"],
+      ],
+      [
+        "zh",
+        "对话",
+        "/settings/threads",
+        ["default-model", "background-compaction-beta", "response-streaming"],
+      ],
+      ["en", "Archive", "/settings/archived", ["archive"]],
+      ["zh", "归档", "/settings/archived", ["archive"]],
+    ] as const) {
+      const results = searchSettings(query, searchItems, language);
+      for (const id of expectedIds) {
+        expect(results, `${language} ${query} ${id}`).toContainEqual(
+          expect.objectContaining({ id, to }),
+        );
+      }
+    }
+  });
+
+  it("keeps title matches ahead of settings matched only by group heading", () => {
+    const items: ReadonlyArray<SettingsSearchItem> = [
+      { id: "plain", title: "Plain setting", to: "/settings/appearance" },
+      { id: "preferences", title: "Preferences", to: "/settings/appearance" },
+    ];
+    for (const language of ["en", "zh"] as const) {
+      expect(
+        searchSettings(language === "zh" ? "偏好" : "Preferences", items, language).map(
+          ({ id }) => id,
+        ),
+      ).toEqual(["preferences", "plain"]);
+    }
+  });
+
+  it("keeps availability gates when searching by group heading", () => {
+    const withoutSecrets = filterAvailableSettingsSearchItems({
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      hasMacProviderSettingsEnvironment: false,
+      hasThreadAutoSettlement: false,
+      hasSecretProvidersEnvironment: false,
+    });
+    expect(searchSettings("System", withoutSecrets).map((item) => item.to)).not.toContain(
+      "/settings/secrets",
+    );
+    const withSecrets = filterAvailableSettingsSearchItems({
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      hasMacProviderSettingsEnvironment: false,
+      hasThreadAutoSettlement: false,
+      hasSecretProvidersEnvironment: true,
+    });
+    expect(searchSettings("System", withSecrets).map((item) => item.to)).toContain(
+      "/settings/secrets",
+    );
+  });
+
   it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
     const availability = {
       localEnvironmentDisabled: false,

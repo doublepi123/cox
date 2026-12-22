@@ -31,6 +31,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
     use(TimelineRowCtx);
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
+  const title = translateUi(presentation.label);
+  const detailLabel = translateUi(presentation.detailLabel);
   const canRespond = approval.responseCapability === "live";
   const actions = onRespondToApproval ? (
     <ComposerPendingApprovalActions
@@ -47,7 +49,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   return (
     <div
       role="group"
-      aria-label={presentation.label}
+      aria-label={title}
       data-v2-item-type="approval_request"
       className="my-1.5 flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card p-3 text-xs"
     >
@@ -56,7 +58,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
           <ShieldIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="min-w-0 text-sm font-medium text-foreground wrap-anywhere">
-              {presentation.label}
+              {title}
             </span>
             {approval.appName ? (
               <span className="min-w-0 truncate text-muted-foreground">{approval.appName}</span>
@@ -86,8 +88,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
         <ApprovalText
-          text={approval.detail || presentation.label}
-          label={presentation.detailLabel}
+          text={approval.detail || title}
+          label={detailLabel}
           {...(approval.requestKind === "command"
             ? {}
             : { className: "font-sans text-muted-foreground" })}

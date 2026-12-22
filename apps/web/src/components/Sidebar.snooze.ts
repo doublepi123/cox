@@ -7,7 +7,7 @@ import {
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 
-import { getFormattingLocale } from "../i18n";
+import { getFormattingLocale, translateCurrent } from "../i18n";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { formatShortTimestamp } from "../timestampFormat";
@@ -40,8 +40,8 @@ export function pickSnoozePreset(
   if (!picked) {
     toastManager.add({
       type: "warning",
-      title: "Could not snooze thread",
-      description: "That snooze time has passed. Choose another time.",
+      title: translateCurrent("Could not snooze thread"),
+      description: translateCurrent("That snooze time has passed. Choose another time."),
     });
   }
   return picked;

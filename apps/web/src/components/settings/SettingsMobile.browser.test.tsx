@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { useLocation } from "@tanstack/react-router";
 
 import "~/index.css";
-import { render, stubGlobal } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { LANGUAGE_STORAGE_KEY, setLanguagePreference } from "../../i18n";
 import { parseLanguagePreference } from "../../i18n/language";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
@@ -17,7 +17,7 @@ import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { GeneralSettingsPanel, AboutSettingsPanel } from "./SettingsPanels";
 import { DeviceNotificationsSection } from "./NotificationSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import { SettingsFrame } from "../../routes/_chat.settings";
+import { SettingsContentLayout, SettingsFrame } from "../../routes/_chat.settings";
 import { APP_VERSION } from "../../branding";
 
 function MobileSettingsIndex() {
@@ -55,6 +55,20 @@ function MobileSettingsSection() {
             <GeneralSettingsPanel />
             <DeviceNotificationsSection />
           </div>
+        </SettingsScopeProvider>
+      </SidebarProvider>
+    </AppAtomRegistryProvider>
+  );
+}
+
+function MobileSettingsContent() {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  if (pathname !== "/settings" && !pathname.startsWith("/settings/")) return null;
+  return (
+    <AppAtomRegistryProvider>
+      <SidebarProvider>
+        <SettingsScopeProvider search={{}} onChange={() => undefined}>
+          <SettingsContentLayout />
         </SettingsScopeProvider>
       </SidebarProvider>
     </AppAtomRegistryProvider>
@@ -176,6 +190,79 @@ describe("mobile settings", () => {
     await screen.getByRole("option", { name: "Interface font Appearance" }).click();
     await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings/appearance");
     await expect.poll(() => screen.router?.state.location.hash).toBe("interface-font");
+  });
+
+  it("restores the menu query, active result, and focus after Back from a result", async () => {
+    await using _settings = await setupMobileSettings(375, 520, "en");
+    await using screen = await render(<MobileSettingsContent />, { router: "/settings" });
+    const search = page.getByRole("combobox", { name: "Search settings" });
+    await search.fill("font");
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{ArrowDown}");
+    const options = page.getByRole("option").elements();
+    const selected = options.find((option) => option.getAttribute("aria-selected") === "true");
+    expect(selected).toBeDefined();
+    const selectedId = selected!.id;
+    expect(selectedId).not.toBe(options[0]?.id);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings/appearance");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings");
+    const restoredSearch = page.getByRole("combobox", { name: "Search settings" });
+    await expect.element(restoredSearch).toHaveValue("font");
+    await expect.element(restoredSearch).toHaveFocus();
+    await expect
+      .poll(() => document.getElementById(selectedId)?.getAttribute("aria-selected"))
+      .toBe("true");
+    await act(() => screen.router!.navigate({ to: "/" }));
+    await act(() => screen.router!.navigate({ to: "/settings" }));
+    await expect.element(page.getByRole("combobox", { name: "Search settings" })).toHaveValue("");
+  });
+
+  it("restores the menu scroll position and focus after Back from a scrolled menu", async () => {
+    await using _settings = await setupMobileSettings(320, 568, "en");
+    await using screen = await render(<MobileSettingsContent />, { router: "/settings" });
+    const about = page.getByRole("button", { name: "About", exact: true });
+    about.element().scrollIntoView({ block: "end" });
+    await expect
+      .poll(() => about.element().getBoundingClientRect().bottom)
+      .toBeLessThanOrEqual(568);
+    const viewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    const previousScrollTop = viewport.scrollTop;
+    expect(previousScrollTop).toBeGreaterThan(0);
+    await act(() => (about.element() as HTMLButtonElement).click());
+    await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings/about");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings");
+    const restoredViewport = document.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )!;
+    await expect
+      .poll(() => Math.abs(restoredViewport.scrollTop - previousScrollTop))
+      .toBeLessThan(1);
+    await expect.element(page.getByRole("button", { name: "About", exact: true })).toHaveFocus();
+  });
+
+  it("restores search state without focusing the search field after a touch Back", async () => {
+    await using _settings = await setupMobileSettings(375, 600, "en");
+    await using screen = await render(<MobileSettingsContent />, { router: "/settings" });
+    const search = page.getByRole("combobox", { name: "Search settings" });
+    await search.fill("Interface font");
+    const result = page.getByRole("option", { name: "Interface font Appearance" });
+    await act(() => {
+      result
+        .element()
+        .dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", button: 0 }),
+        );
+      (result.element() as HTMLButtonElement).click();
+    });
+    await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings/appearance");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings");
+    const restoredSearch = page.getByRole("combobox", { name: "Search settings" });
+    await expect.element(restoredSearch).toHaveValue("Interface font");
+    await expect.element(restoredSearch).not.toHaveFocus();
   });
 
   it("fits narrow screens, keeps switches beside their labels, and preserves desktop columns", async () => {

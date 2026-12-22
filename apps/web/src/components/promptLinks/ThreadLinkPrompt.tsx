@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { isThreadRoutePathname } from "../../threadRoutes";
+import { translateCurrent } from "../../i18n";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { placeLinkedPrompt } from "./linkedPrompt";
 
@@ -33,7 +34,7 @@ export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThre
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not open the linked prompt",
+            title: translateCurrent("Could not open the linked prompt"),
             description: parsed.error,
           }),
         );

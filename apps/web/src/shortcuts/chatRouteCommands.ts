@@ -15,6 +15,7 @@ import {
 import { createNewThreadHandler, resolveDefaultProjectRef } from "../hooks/useHandleNewThread";
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
+import { translateCurrent } from "../i18n";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import {
   pickableProjectGroups,
@@ -190,8 +191,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           toastManager.add(
             stackedThreadToast({
               type: "info",
-              title: "Preview is unavailable",
-              description: "Enable browser preview on the local Cox server.",
+              title: translateCurrent("Preview is unavailable"),
+              description: translateCurrent("Enable browser preview on the local Cox server."),
             }),
           );
           return;

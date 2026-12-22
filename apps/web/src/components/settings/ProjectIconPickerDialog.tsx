@@ -16,7 +16,7 @@ import {
   projectIconColorClassName,
 } from "../../projectIconOptions";
 import { cn } from "~/lib/utils";
-import { lucideIconByName } from "../../lib/lucideIconByName";
+import { lucideIconByName, lucideIconNames } from "../../lib/lucideIconByName";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -85,7 +85,7 @@ function ProjectIconPickerBody({
   readonly onClose: () => void;
   readonly onSelect: (icon: ProjectIconOverride) => void;
 }) {
-  const { t } = useTranslation();
+  const { language, t } = useTranslation();
   const automatic = deriveProjectIdentity(projectName);
   const [mode, setMode] = useState<ProjectIconOverride["kind"]>(current?.kind ?? "lucide");
   const [iconName, setIconName] = useState<string>(
@@ -107,12 +107,25 @@ function ProjectIconPickerBody({
 
   const savedIcon = current?.kind === "lucide" ? current.name : null;
   const matches = filterProjectIconNames(query);
+  const normalizedQuery = query.trim().toLowerCase().replaceAll(/\s+/g, "-");
+  const localizedMatches =
+    language === "en" || matches.length > 0 || !normalizedQuery
+      ? []
+      : lucideIconNames
+          .filter((name) =>
+            t(iconLabel(name))
+              .trim()
+              .toLowerCase()
+              .replaceAll(/\s+/g, "-")
+              .includes(normalizedQuery),
+          )
+          .slice(0, 60);
   const pinnedIcons = query.trim()
     ? []
     : [...new Set([iconName, savedIcon])].filter(
         (name): name is string => name !== null && !matches.includes(name),
       );
-  const icons = [...pinnedIcons, ...matches];
+  const icons = [...pinnedIcons, ...matches, ...localizedMatches];
   const selectedColorClassName = projectIconColorClassName(color);
   const monogram = letters.normalize("NFKC").trim().toUpperCase();
   const validMonogram = isMonogramText(monogram);
@@ -175,7 +188,7 @@ function ProjectIconPickerBody({
                 <button
                   key={option.value}
                   type="button"
-                  aria-label={option.label}
+                  aria-label={t(option.label)}
                   aria-pressed={color === option.value}
                   className={cn(
                     "flex size-6 items-center justify-center rounded-full border border-transparent outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -226,7 +239,7 @@ function ProjectIconPickerBody({
                       <button
                         key={name}
                         type="button"
-                        aria-label={iconLabel(name)}
+                        aria-label={t(iconLabel(name))}
                         aria-pressed={iconName === name}
                         className={cn(
                           "flex aspect-square items-center justify-center rounded-md border border-transparent outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-solid forced-colors:aria-pressed:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-pressed:focus-visible:outline-4 forced-colors:aria-pressed:focus-visible:outline-double forced-colors:aria-pressed:focus-visible:-outline-offset-4",
@@ -276,7 +289,7 @@ function ProjectIconPickerBody({
                   <button
                     key={option.emoji}
                     type="button"
-                    aria-label={option.label}
+                    aria-label={t(option.label)}
                     aria-pressed={emoji === option.emoji}
                     className={cn(
                       "flex aspect-square items-center justify-center rounded-md border border-transparent text-xl outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-solid forced-colors:aria-pressed:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-pressed:focus-visible:outline-4 forced-colors:aria-pressed:focus-visible:outline-double forced-colors:aria-pressed:focus-visible:-outline-offset-4",

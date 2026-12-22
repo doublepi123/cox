@@ -47,6 +47,14 @@ export function PromptFontPreview({ family, size }: FontPreviewProps = {}) {
   });
   const [prompt, setPrompt] = useState(defaultPrompt);
   const [cursor, setCursor] = useState(defaultPrompt.length);
+  const [promptSource, setPromptSource] = useState(defaultPrompt);
+  if (promptSource !== defaultPrompt) {
+    setPromptSource(defaultPrompt);
+    if (prompt === promptSource) {
+      setPrompt(defaultPrompt);
+      setCursor(defaultPrompt.length);
+    }
+  }
   const onChange = (nextValue: string, nextCursor: number) => {
     setPrompt(nextValue);
     setCursor(nextCursor);

@@ -69,9 +69,9 @@ function EmptyProjectFilePicker() {
   return (
     <CommandPaletteContent
       aria-label={t("File picker")}
-      escapeLabel="Back"
-      footerActionLabel="Open file"
-      inputProps={{ disabled: true, placeholder: "Search files…" }}
+      escapeLabel={t("Back")}
+      footerActionLabel={t("Open file")}
+      inputProps={{ disabled: true, placeholder: t("Search files…") }}
       mode="none"
       testId="project-file-picker"
       value=""
@@ -141,8 +141,8 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     <CommandPaletteContent
       aria-label={t("File picker")}
       autoHighlight="always"
-      escapeLabel="Back"
-      footerActionLabel={isSearchingKeptRows ? undefined : "Open file"}
+      escapeLabel={t("Back")}
+      footerActionLabel={isSearchingKeptRows ? undefined : t("Open file")}
       footerTrailing={
         isSearchingKeptRows ? (
           <span className="flex items-center gap-1.5 text-xs">
@@ -151,7 +151,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
           </span>
         ) : null
       }
-      inputProps={{ placeholder: "Search files…" }}
+      inputProps={{ placeholder: t("Search files…") }}
       items={items.map((item) => item.value)}
       mode="none"
       onItemHighlighted={(value) => {

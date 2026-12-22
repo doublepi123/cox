@@ -16,11 +16,12 @@ import { projectEnvironment } from "~/state/projects";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
+import { translateCurrent } from "../i18n";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
-    : "An error occurred.";
+    : translateCurrent("An error occurred.");
 }
 
 export function useNewProject() {
@@ -49,8 +50,11 @@ export function useNewProject() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: `Could not create the ${label} repository`,
-            description: `${errorMessage(squashAtomCommandFailure(result))} Use Publish Repository in the Git menu to try again.`,
+            title: translateCurrent("Could not create the {label} repository", { label }),
+            description: translateCurrent(
+              "{error} Use Publish Repository in the Git menu to try again.",
+              { error: errorMessage(squashAtomCommandFailure(result)) },
+            ),
           }),
         );
       }
@@ -59,7 +63,7 @@ export function useNewProject() {
     toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: `Published to ${label}`,
+        title: translateCurrent("Published to {label}", { label }),
         description: result.value.repository.nameWithOwner,
       }),
     );
@@ -83,7 +87,7 @@ export function useNewProject() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not create the project",
+            title: translateCurrent("Could not create the project"),
             description: errorMessage(squashAtomCommandFailure(result)),
           }),
         );
@@ -95,11 +99,20 @@ export function useNewProject() {
     toastManager.add(
       stackedThreadToast(
         commitError === undefined
-          ? { type: "success", title: `Created ${input.name}`, description: workspaceRoot }
+          ? {
+              type: "success",
+              title: translateCurrent("Created {label}", { label: input.name }),
+              description: workspaceRoot,
+            }
           : {
               type: "warning",
-              title: `Created ${input.name} without a first commit`,
-              description: `${commitError} The project is in ${workspaceRoot}.`,
+              title: translateCurrent("Created {label} without a first commit", {
+                label: input.name,
+              }),
+              description: translateCurrent("{error} The project is in {workspaceRoot}.", {
+                error: commitError,
+                workspaceRoot,
+              }),
             },
       ),
     );
@@ -117,8 +130,11 @@ export function useNewProject() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to open project",
-          description: `${errorMessage(error)} It will appear in the sidebar once this client catches up.`,
+          title: translateCurrent("Failed to open project"),
+          description: translateCurrent(
+            "{error} It will appear in the sidebar once this client catches up.",
+            { error: errorMessage(error) },
+          ),
         }),
       );
       return null;
@@ -128,7 +144,7 @@ export function useNewProject() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to open project",
+          title: translateCurrent("Failed to open project"),
           description: errorMessage(error),
         }),
       );

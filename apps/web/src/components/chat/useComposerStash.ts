@@ -190,7 +190,7 @@ export function useComposerStash(input: {
     if (pendingUserInputs.length === 0 && activePendingProgress === null) return false;
     toastManager.add({
       type: "error",
-      title: "Restore this prompt after the agent's question is answered.",
+      title: translateCurrent("Restore this prompt after the agent's question is answered."),
     });
     return true;
   });
@@ -226,8 +226,10 @@ export function useComposerStash(input: {
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({
         type: "error",
-        title: "Stashed files belong to another environment",
-        description: "Restore this prompt in the environment that received its files.",
+        title: translateCurrent("Stashed files belong to another environment"),
+        description: translateCurrent(
+          "Restore this prompt in the environment that received its files.",
+        ),
       });
       return;
     }
@@ -264,9 +266,10 @@ export function useComposerStash(input: {
     if (!durable) {
       toastManager.add({
         type: "warning",
-        title: "Restored prompt may reappear in the stash",
-        description:
+        title: translateCurrent("Restored prompt may reappear in the stash"),
+        description: translateCurrent(
           "Browser storage rejected the update, so this entry could still be there after a reload.",
+        ),
         data: { hideCopyButton: true },
       });
     }
@@ -475,33 +478,52 @@ export function useComposerStash(input: {
     const missingImageReasons: string[] = [];
     if (entry.droppedImageNames.length > 0) {
       missingImageReasons.push(
-        `${entry.droppedImageNames.join(", ")} exceeded the stash size limit when this prompt was saved.`,
+        translateCurrent("{names} exceeded the stash size limit when this prompt was saved.", {
+          names: entry.droppedImageNames.join(", "),
+        }),
       );
     }
     if (entry.unreadableImageNames && entry.unreadableImageNames.length > 0) {
       missingImageReasons.push(
-        `${entry.unreadableImageNames.join(", ")} could not be read when this prompt was saved.`,
+        translateCurrent("{names} could not be read when this prompt was saved.", {
+          names: entry.unreadableImageNames.join(", "),
+        }),
       );
     }
     if (unrestoredImageNames.length > 0) {
       missingImageReasons.push(
-        `${unrestoredImageNames.join(", ")} could not be restored: the composer is at its ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}-attachment limit.`,
+        translateCurrent(
+          "{names} could not be restored: the composer is at its {max}-attachment limit.",
+          {
+            names: unrestoredImageNames.join(", "),
+            max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          },
+        ),
       );
     }
     if (unrestoredFileNames.length > 0) {
       missingImageReasons.push(
-        `${unrestoredFileNames.join(", ")} could not be restored: the composer is at its ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}-attachment limit.`,
+        translateCurrent(
+          "{names} could not be restored: the composer is at its {max}-attachment limit.",
+          {
+            names: unrestoredFileNames.join(", "),
+            max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          },
+        ),
       );
     }
     if (expiredFileNames.length > 0) {
       missingImageReasons.push(
-        `${expiredFileNames.join(", ")}: stashed files are kept for 24 hours and this upload expired. Attach the file again.`,
+        translateCurrent(
+          "{names}: stashed files are kept for 24 hours and this upload expired. Attach the file again.",
+          { names: expiredFileNames.join(", ") },
+        ),
       );
     }
     if (missingImageReasons.length > 0) {
       toastManager.add({
         type: "warning",
-        title: "Some attachments were not restored",
+        title: translateCurrent("Some attachments were not restored"),
         description: missingImageReasons.join(" "),
       });
     }
@@ -531,9 +553,10 @@ export function useComposerStash(input: {
     if (!durable) {
       toastManager.add({
         type: "warning",
-        title: "Stash entry may come back",
-        description:
+        title: translateCurrent("Stash entry may come back"),
+        description: translateCurrent(
           "Browser storage rejected the delete, so this prompt could reappear after a reload.",
+        ),
         data: { hideCopyButton: true },
       });
     }
@@ -546,8 +569,8 @@ export function useComposerStash(input: {
     if (pendingDraftWork.has(attachmentTargetKey)) {
       toastManager.add({
         type: "info",
-        title: "Still bringing attached context into this message.",
-        description: "Stash again once its chip resolves.",
+        title: translateCurrent("Still bringing attached context into this message."),
+        description: translateCurrent("Stash again once its chip resolves."),
       });
       return;
     }
@@ -572,8 +595,8 @@ export function useComposerStash(input: {
     if (countPreparingComposerImages(attachmentTargetKey) > 0) {
       toastManager.add({
         type: "info",
-        title: "Still compressing a pasted image.",
-        description: "Stash again once it finishes compressing.",
+        title: translateCurrent("Still compressing a pasted image."),
+        description: translateCurrent("Stash again once it finishes compressing."),
       });
       return;
     }
@@ -595,7 +618,7 @@ export function useComposerStash(input: {
     ) {
       toastManager.add({
         type: "error",
-        title: "Retry or remove failed file uploads before stashing this prompt",
+        title: translateCurrent("Retry or remove failed file uploads before stashing this prompt"),
       });
       return;
     }
@@ -604,7 +627,7 @@ export function useComposerStash(input: {
       if (composerFileNeedsReattach(file)) {
         toastManager.add({
           type: "error",
-          title: "Attach dropped files again or remove them before stashing",
+          title: translateCurrent("Attach dropped files again or remove them before stashing"),
         });
         return;
       }
@@ -612,7 +635,7 @@ export function useComposerStash(input: {
       if (upload?.status !== "ready" || upload.environmentId !== environmentId) {
         toastManager.add({
           type: "error",
-          title: "Wait for file uploads before stashing this prompt",
+          title: translateCurrent("Wait for file uploads before stashing this prompt"),
         });
         return;
       }
@@ -674,9 +697,10 @@ export function useComposerStash(input: {
       if (!written) {
         toastManager.add({
           type: "error",
-          title: "Could not stash this prompt",
-          description:
+          title: translateCurrent("Could not stash this prompt"),
+          description: translateCurrent(
             "Browser storage rejected the write, so the composer was left as-is. Free up site data and try again.",
+          ),
           data: { hideCopyButton: true },
         });
         return;
@@ -684,9 +708,10 @@ export function useComposerStash(input: {
       if (!durable) {
         toastManager.add({
           type: "warning",
-          title: "Stashed prompt will not survive a reload",
-          description:
+          title: translateCurrent("Stashed prompt will not survive a reload"),
+          description: translateCurrent(
             "Browser storage is unavailable, so this stash is kept in memory only for this session.",
+          ),
           data: { hideCopyButton: true },
         });
       }
@@ -763,17 +788,23 @@ export function useComposerStash(input: {
         if (!imagesDurable && durable && images.length > 0) {
           toastManager.add({
             type: "warning",
-            title: "Stashed images were not saved",
-            description:
+            title: translateCurrent("Stashed images were not saved"),
+            description: translateCurrent(
               "The prompt was stashed, but browser storage rejected its images. They will be missing if you reload.",
+            ),
             data: { hideCopyButton: true },
           });
         }
       } else if (kept.length > 0) {
         toastManager.add({
           type: "warning",
-          title: "Stashed images did not attach",
-          description: `That prompt was restored or deleted before ${kept.length} image${kept.length === 1 ? "" : "s"} finished saving. Re-attach ${kept.length === 1 ? "it" : "them"} if you still need ${kept.length === 1 ? "it" : "them"}.`,
+          title: translateCurrent("Stashed images did not attach"),
+          description: translateCurrent(
+            kept.length === 1
+              ? "That prompt was restored or deleted before {count} image finished saving. Re-attach it if you still need it."
+              : "That prompt was restored or deleted before {count} images finished saving. Re-attach them if you still need them.",
+            { count: kept.length },
+          ),
           data: { hideCopyButton: true },
         });
       }
