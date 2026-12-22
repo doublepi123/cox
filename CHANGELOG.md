@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.2.105 — 2026-12-22
+
+- Thread details now show token usage and USD costs for the session, the main agent and individual subagents. Estimated costs use configured model prices. Partial totals are marked, and missing prices are not shown as zero.
 - Oh My Pi Workpool tasks now use the requested change instead of headings like `# Target`. Matching titles in a batch include a file name or number, including after reopening a thread. Live tool activity shows the operation and target when they can be safely identified.
 
 ## 0.2.104 — 2026-12-22
