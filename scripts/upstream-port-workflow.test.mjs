@@ -2111,6 +2111,9 @@ test("DSH 版本与提交来源独立变化且绑定目标，保留配对/Node �
   assert.equal(byId(npmOnly, "impl-dsh").model, FLASH);
   assert.equal(byId(npmOnly, "review-dsh-r0").model, GPT);
   const dshCheckPrompt = byId(npmOnly, "check-dsh").prompt;
+  assert.match(dshCheckPrompt, /offline ACP initialize/);
+  assert.match(npmImpl.prompt, /DSH_VERSION\+DSH_ACP_PLUS_COMMIT/);
+  assert.match(byId(npmOnly, "review-dsh-r0").prompt, /offline ACP evidence/);
   assert.match(dshCheckPrompt, /engines\.node/);
   assert.match(dshCheckPrompt, /peerDependencies/);
   assert.match(dshCheckPrompt, /recommend wait/);
