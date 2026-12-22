@@ -33,7 +33,6 @@ export function ompNativeEnvironment(home: string, agent: string): NodeJS.Proces
     TEMP: home,
     TMP: home,
     PATH: bun ? `${dirname(bun)}${delimiter}${path}` : path,
-    PI_CONFIG_DIR: agent,
     PI_CODING_AGENT_DIR: agent,
     XDG_CONFIG_HOME: home,
     XDG_DATA_HOME: home,

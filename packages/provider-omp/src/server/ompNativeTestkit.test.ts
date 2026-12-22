@@ -34,6 +34,7 @@ it("isolates agent data and temp files without forwarding provider or CI credent
       assert.equal(env[key], home);
     }
     assert.equal(env.PI_CODING_AGENT_DIR, "fixture/home/agent");
+    assert.equal(env.PI_CONFIG_DIR, undefined);
   } finally {
     vi.unstubAllEnvs();
   }
