@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.106 — 2026-12-22
+
+- Settings now use grouped navigation on phones and a compact two-column layout on the web. Returning to the phone menu restores the search and scroll position. Preview themes, fonts and chat width, and manage device alerts and remote notifications in one place.
+- Labs is gone. Find sidebar grouping and broadcast mode in General, chat display and legacy controls in Input & replies, background compaction in Threads & defaults, workflows in Scheduled tasks, and computer control and the MCP gateway in Tools. Existing choices and old links are preserved.
+- Chinese and English labels, search terms, alerts and accessibility text now cover more of chat, settings, files, pull requests and usage. Switching languages keeps drafts and selections intact.
 - Oh My Pi charts and mockups now appear inline in chat. Reopening older conversations also shows pages previously hidden in command output.
 - Mobile chat shows one reconnect notice with a retry button. Busy threads catch up after slow connections with fewer interruptions. Checking for a missing command no longer looks like a failed background task.
 - On phones, workflow options keep their icons and show a checkmark when selected, without shifting the other options or shrinking the tap targets.
