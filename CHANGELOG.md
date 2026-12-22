@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.104 — 2026-12-22
+
+- Agent memory is now on by default for projects without saved knowledge settings. Personal memories are shared across memory-enabled projects on the same server. Saved opt-outs are preserved; repository sharing remains off by default.
+- Managed Codex updates can use the npm Registry when GitHub limits release checks or a download fails. Set the [update source and trusted mirror](README.md#managed-codex-updates) on the Cox server. Integrity failures stop the installation without replacing the active version.
+- Parallel subagents now show their assignments alongside recent activity or results. Expand a task in the timeline to inspect its details, or switch to compact rows. Groups show completion counts and keep running, waiting and failed tasks visible.
+- Oh My Pi Workpool tasks keep their names when you reopen a conversation, even when the assignment follows a long worker preamble. Titles and activity summaries use existing provider data without extra model calls.
+
 ## 0.2.103 — 2026-12-22
 
 - Oh My Pi settings now show which role each built-in subagent follows and the model it resolves to when known, instead of showing the main model for every agent. Long labels wrap on phones. Existing overrides remain editable, including `seance` after its removal in Oh My Pi 18.20.3.
