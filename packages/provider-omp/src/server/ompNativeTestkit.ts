@@ -181,7 +181,7 @@ export function startOmpRpc(
       if (!agentEnded) {
         ended.reject(
           new Error(
-            `omp exited before agent_end (code ${info.code}, signal ${info.signal}): ${stderr.slice(0, 800)}`,
+            `omp exited before agent_end (code ${info.code}, signal ${info.signal}): ${stderr.slice(-2400)}`,
           ),
         );
       }
