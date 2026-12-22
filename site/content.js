@@ -251,9 +251,9 @@ export const messages = {
     "desktop.feature2.title": "后端更新支持备份和回滚",
     "desktop.feature2.description":
       "桌面端的本地后端仅监听回环地址。更新会校验安装包并备份设置，失败时恢复旧版本。Linux 上由 systemd 管理的 Cox 服务同样可以在“关于”中升级。",
-    "desktop.feature4.title": "macOS 与 Windows 电脑操控（实验室）",
+    "desktop.feature4.title": "macOS 与 Windows 电脑操控",
     "desktop.feature4.description":
-      "在“实验室”中启用后，智能体可在后台截屏、操作窗口和关联 Chrome，不打断前台工作；受保护的多步桌面工作流支持检查点验证与断点恢复，所有操作按线程隔离并可随时统一停止。",
+      "在设置的“工具”中启用后，智能体可在后台截屏、操作窗口和关联 Chrome，不打断前台工作；受保护的多步桌面工作流支持检查点验证与断点恢复，所有操作按线程隔离并可随时统一停止。",
     "desktop.feature3.title": "HTTPS 与 Cloudflare Access 远程连接",
     "desktop.feature3.description":
       "连接自建 Cox 服务器要求 HTTPS 与密码，兼容 Cloudflare Access 身份验证。每个服务器拥有独立浏览器配置，可同时连接与单独断开。",
@@ -578,9 +578,9 @@ export const messages = {
     "desktop.feature2.title": "Backend updates with backups and rollback",
     "desktop.feature2.description":
       "The desktop backend listens on loopback. Updates verify the package, back up settings, and roll back on failure. Linux servers managed by systemd upgrade from About the same way.",
-    "desktop.feature4.title": "macOS and Windows computer control (Labs)",
+    "desktop.feature4.title": "macOS and Windows computer control",
     "desktop.feature4.description":
-      "Turn it on in Labs so agents can capture screenshots, work with windows, and drive linked Chrome in the background without interrupting your foreground work. Guarded multi-step workflows verify checkpoints and resume safely; every action stays scoped to its thread with one-click stop.",
+      "Turn it on in Settings under Tools so agents can capture screenshots, work with windows, and drive linked Chrome in the background without interrupting your foreground work. Guarded multi-step workflows verify checkpoints and resume safely; every action stays scoped to its thread with one-click stop.",
     "desktop.feature3.title": "HTTPS and Cloudflare Access remote servers",
     "desktop.feature3.description":
       "Connect to self-hosted Cox servers over HTTPS with a password and optional Cloudflare Access SSO. Each server stays in an isolated profile and disconnects independently.",

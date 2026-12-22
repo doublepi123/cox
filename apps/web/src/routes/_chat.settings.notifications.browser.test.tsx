@@ -4,13 +4,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import {
   fixture,
   panel,
   requestUrl,
 } from "../components/settings/notificationsSettingsTestFixture";
+import type { ScopedSettingsPatch } from "../components/settings/scopedSettings";
+import { NotificationsSettingsPanel } from "../components/settings/NotificationsSettingsPanel";
 import { notificationDeepLinkTests } from "../components/settings/notificationDeepLinkTests";
 import { notificationDeviceTests } from "../components/settings/notificationDeviceTests";
+import { ToastProvider } from "../components/ui/toast";
 import type {
   BrowserPushSubscription,
   WebPushSupportState,
@@ -24,6 +28,7 @@ const state = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   browserSubscription: null as BrowserPushSubscription | null,
   unsubscribe: vi.fn(),
+  scope: null as unknown,
 }));
 
 vi.mock(import("../hooks/useSettings"), async (original) => ({
@@ -64,6 +69,37 @@ vi.mock(import("../pwa/serviceWorkerRegistration"), async (original) => ({
   getCurrentBrowserPushSubscription: async () => state.browserSubscription,
   unsubscribeBrowserFromWebPush: () => state.unsubscribe(),
 }));
+vi.mock(import("../components/settings/SettingsScopeContext"), async (original) => ({
+  ...(await original()),
+  useSettingsScope: () => state.scope as never,
+}));
+vi.mock(import("../components/settings/useScopedSettings"), async (original) => ({
+  ...(await original()),
+  useScopedSettings: (<T,>(selector?: (settings: UnifiedSettings) => T) => {
+    const settings = useSyncExternalStore(
+      (listener) => {
+        state.listeners.add(listener);
+        return () => state.listeners.delete(listener);
+      },
+      () => state.settings,
+    );
+    return selector ? selector(settings) : (settings as unknown as T);
+  }) as never,
+  useUpdateScopedSettings: () => (patch: ScopedSettingsPatch) => {
+    state.settings = Object.assign({ ...state.settings }, patch);
+    for (const listener of state.listeners) listener();
+  },
+}));
+
+function notificationsPanel() {
+  return (
+    <AppAtomRegistryProvider>
+      <ToastProvider timeout={0}>
+        <NotificationsSettingsPanel />
+      </ToastProvider>
+    </AppAtomRegistryProvider>
+  );
+}
 
 describe("notifications settings", () => {
   it("adds a Bark channel and sends a real test request at 390px", async () => {
@@ -216,6 +252,37 @@ describe("notifications settings", () => {
       chatId: "-100123",
       allowPrivateNetwork: true,
     });
+  });
+
+  it("keeps device notifications available offline and before server delivery", async () => {
+    using _fixture = fixture(state);
+    state.scope = { environment: undefined, scope: { kind: "all" } };
+    await using screen = await render(notificationsPanel());
+    await expect
+      .element(screen.getByRole("heading", { name: "This device", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("switch", { name: "In-app notifications", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("heading", {
+          name: "Connect to Cox to manage notifications.",
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    await screen.getByRole("switch", { name: "In-app notifications", exact: true }).click();
+    await expect.poll(() => state.settings.inAppNotificationsEnabled).toBe(true);
+
+    state.scope = {
+      environment: { environmentId: "env-1", connection: { phase: "connected" } },
+      scope: { kind: "all" },
+    };
+    await screen.rerender(notificationsPanel());
+    const device = screen.getByRole("heading", { name: "This device", exact: true }).element();
+    const push = screen.getByRole("heading", { name: "Web Push", exact: true }).element();
+    expect(device.compareDocumentPosition(push) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 

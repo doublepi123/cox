@@ -349,7 +349,7 @@ export const ChatHeader = memo(function ChatHeader({
         : computerControlState === "unsupported"
           ? t("This agent cannot use computer control. Choose an agent with MCP tool support.")
           : computerControlState === "stopped"
-            ? t("Computer control was stopped. Resume it in Labs settings.")
+            ? t("Computer control was stopped. Resume it in Tools settings.")
             : computerControlLabel;
   return (
     <div
@@ -551,9 +551,9 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-label={`${t("Open computer control settings")}: ${computerControlLabel}`}
                   onClick={() => {
                     if (window.coxDesktop?.openSettings) {
-                      void window.coxDesktop.openSettings("/settings/labs");
+                      void window.coxDesktop.openSettings("/settings/tools#computer-control");
                     } else {
-                      void navigate({ to: "/settings/labs" });
+                      void navigate({ to: "/settings/tools", hash: "computer-control" });
                     }
                   }}
                 />

@@ -12,7 +12,7 @@ import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { Project } from "../../types";
 
-const environmentId = EnvironmentId.make("labs-settings");
+const environmentId = EnvironmentId.make("sidebar-grouping-settings");
 const config = Schema.decodeSync(ServerConfig)({
   environment: {
     environmentId,
@@ -28,7 +28,7 @@ const config = Schema.decodeSync(ServerConfig)({
     sessionMethods: ["browser-session-cookie"],
     sessionCookieName: "cox_session",
   },
-  cwd: "/workspace/labs",
+  cwd: "/workspace/sidebar-grouping",
   keybindingsConfigPath: "/workspace/keybindings.json",
   keybindings: [],
   issues: [],
@@ -63,10 +63,10 @@ const environments: EnvironmentPresentation[] = [
 ];
 const projects: Project[] = [
   {
-    id: ProjectId.make("labs-project"),
+    id: ProjectId.make("sidebar-grouping-project"),
     environmentId,
-    title: "Labs project",
-    workspaceRoot: "/workspace/labs",
+    title: "Sidebar grouping project",
+    workspaceRoot: "/workspace/sidebar-grouping",
     repositoryIdentity: null,
     defaultModelSelection: null,
     scripts: [],
@@ -98,8 +98,8 @@ vi.mock(import("../../state/entities"), async (original) => ({
   useServerConfigs: () => new Map([[environmentId, config]]),
 }));
 
-import { LabsSettingsPanel } from "./LabsSettingsPanel";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
+import { SidebarGroupingRows } from "./SidebarGroupingRows";
 
 const [group] = buildSidebarProjectSnapshots({
   projects,
@@ -117,9 +117,9 @@ it("shows Boring sidebar device preferences read-only while a project is selecte
   onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
   await using screen = await render(
     <SettingsScopeProvider search={{ project: group!.projectKey }} onChange={() => {}}>
-      <LabsSettingsPanel />
+      <SidebarGroupingRows />
     </SettingsScopeProvider>,
-    { router: "/settings/labs" },
+    { router: "/settings/general" },
   );
 
   for (const name of ["Boring sidebar (group by project)", "Two-line folder rows"]) {

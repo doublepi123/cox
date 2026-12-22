@@ -15,6 +15,8 @@ import {
   movedSettingsPath,
   searchSettings,
   settingsNavGroups,
+  SETTINGS_NAV_GROUPS,
+  SETTINGS_SECTION_LABELS,
   SETTINGS_SEARCH_ITEMS,
   sourceControlHostSearchItems,
   sourceControlHostSettingsSearchId,
@@ -98,7 +100,7 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: false,
     };
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(enabled, false).flatMap((group) => group.paths);
+      const navPaths = settingsNavGroups(enabled).flatMap((group) => group.paths);
       const searchPaths = searchSettings(
         "1password",
         filterAvailableSettingsSearchItems({
@@ -119,22 +121,104 @@ describe("searchSettings", () => {
     expect(searchSettings("local authentication")).toEqual([]);
   });
 
-  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
-    for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
-      const searchPaths = searchSettings(
-        "mcp",
-        filterAvailableSettingsSearchItems({
-          hasEnvironment: true,
-          hasProviderSettingsEnvironment: true,
-          hasMacProviderSettingsEnvironment: false,
-          hasThreadAutoSettlement: false,
-          hasMcpGatewayEnvironment: enabled,
-        }),
-      ).map((item) => item.to);
-      expect(navPaths.includes("/settings/tools")).toBe(enabled);
-      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
+  it("always shows the Tools page and its MCP search results", () => {
+    for (const hasSecretProvidersEnvironment of [false, true]) {
+      const navPaths = settingsNavGroups(hasSecretProvidersEnvironment).flatMap(
+        (group) => group.paths,
+      );
+      expect(navPaths).toContain("/settings/tools");
     }
+    const searchItems = filterAvailableSettingsSearchItems({
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      hasMacProviderSettingsEnvironment: false,
+      hasThreadAutoSettlement: false,
+    });
+    expect(searchSettings("mcp", searchItems).map((item) => item.to)).toEqual(
+      expect.arrayContaining(["/settings/tools"]),
+    );
+    expect(searchSettings("mcp gateway", searchItems).map((item) => item.id)).toContain(
+      "mcp-gateway-beta",
+    );
+  });
+
+  it("orders navigation groups under the new headings and labels", () => {
+    expect(SETTINGS_NAV_GROUPS.map((group) => group.heading)).toEqual([
+      "Preferences",
+      "AI & automation",
+      "Projects & code",
+      "System",
+    ]);
+    expect(settingsNavGroups(true).flatMap((group) => group.paths)).toEqual([
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/chat",
+      "/settings/notifications",
+      "/settings/keybindings",
+      "/settings/providers",
+      "/settings/model-services",
+      "/settings/tools",
+      "/settings/threads",
+      "/settings/scheduled-tasks",
+      "/settings/projects",
+      "/settings/source-control",
+      "/settings/worktrees",
+      "/settings/diffs",
+      "/settings/archived",
+      "/settings/secrets",
+      "/settings/maintenance",
+      "/settings/about",
+    ]);
+    expect(settingsNavGroups(false).flatMap((group) => group.paths)).not.toContain(
+      "/settings/secrets",
+    );
+    expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)).not.toContain("/settings/labs");
+    expect(SETTINGS_SECTION_LABELS["/settings/chat"]).toBe("Input & replies");
+    expect(SETTINGS_SECTION_LABELS["/settings/threads"]).toBe("Threads & defaults");
+    expect(SETTINGS_SECTION_LABELS["/settings/archived"]).toBe("Archived threads");
+  });
+
+  it("points moved search items at their new sections", () => {
+    const destinations = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item.to]));
+    expect(destinations.get("boring-sidebar")).toBe("/settings/general");
+    expect(destinations.get("boring-sidebar-multiline")).toBe("/settings/general");
+    expect(destinations.get("broadcast-mode")).toBe("/settings/general");
+    expect(destinations.get("tool-call-visibility")).toBe("/settings/chat");
+    expect(destinations.get("side-thread-open-target")).toBe("/settings/chat");
+    expect(destinations.get("legacy-plan-mode")).toBe("/settings/chat");
+    expect(destinations.get("legacy-context-window-indicator")).toBe("/settings/chat");
+    expect(destinations.get("background-compaction-beta")).toBe("/settings/threads");
+    expect(destinations.get("workflows-beta")).toBe("/settings/scheduled-tasks");
+    expect(destinations.get("workflow-skipped-runs")).toBe("/settings/scheduled-tasks");
+    expect(destinations.get("mcp-gateway-beta")).toBe("/settings/tools");
+    expect(destinations.get("computer-control")).toBe("/settings/tools");
+    expect(destinations.get("thread-notifications")).toBe("/settings/notifications");
+    expect(destinations.get("in-app-notifications")).toBe("/settings/notifications");
+    expect(destinations.get("mobile-notifications")).toBe("/settings/notifications");
+    expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "mcp-servers")).not.toHaveProperty(
+      "mcpGatewayOnly",
+    );
+    expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "workflow-skipped-runs")).toMatchObject(
+      {
+        targetId: "workflows-beta",
+      },
+    );
+  });
+
+  it("shows computer control only in the Mac and Windows desktop app", () => {
+    const idsFor = (coxDesktop?: { platform: string }) => {
+      vi.stubGlobal("window", coxDesktop === undefined ? undefined : { coxDesktop });
+      try {
+        return searchSettings("computer control").map((item) => item.id);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    expect(idsFor()).not.toContain("computer-control");
+    expect(idsFor({ platform: "linux" })).not.toContain("computer-control");
+    expect(idsFor({ platform: "darwin" })).toContain("computer-control");
+    expect(idsFor({ platform: "win32" })).toContain("computer-control");
+    expect(searchSettings("simlock")).toEqual([]);
   });
 
   it("finds where subagents and side chats open by any of its names", () => {
@@ -408,7 +492,32 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/appearance", "diff-color-scheme")).toBe("/settings/diffs");
     expect(movedSettingsPath("/settings/storage", "storage-worktrees")).toBe("/settings/worktrees");
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
-    expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
+    expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/tools");
+    expect(movedSettingsPath("/settings/labs", "")).toBe("/settings/tools");
+    expect(movedSettingsPath("/settings/labs", "beta")).toBe("/settings/tools");
+    expect(movedSettingsPath("/settings/labs", "simlock-hosts")).toBe("/settings/tools");
+    expect(movedSettingsPath("/settings/labs", "mcp-gateway-beta")).toBe("/settings/tools");
+    expect(movedSettingsPath("/settings/labs", "boring-sidebar")).toBe("/settings/general");
+    expect(movedSettingsPath("/settings/labs", "broadcast-mode")).toBe("/settings/general");
+    expect(movedSettingsPath("/settings/labs", "tool-call-visibility")).toBe("/settings/chat");
+    expect(movedSettingsPath("/settings/labs", "legacy-features")).toBe("/settings/chat");
+    expect(movedSettingsPath("/settings/labs", "legacy-plan-mode")).toBe("/settings/chat");
+    expect(movedSettingsPath("/settings/labs", "background-compaction-beta")).toBe(
+      "/settings/threads",
+    );
+    expect(movedSettingsPath("/settings/labs", "workflows-beta")).toBe("/settings/scheduled-tasks");
+    expect(movedSettingsPath("/settings/labs", "workflow-skipped-runs")).toBe(
+      "/settings/scheduled-tasks",
+    );
+    expect(movedSettingsPath("/settings/general", "notifications")).toBe("/settings/notifications");
+    expect(movedSettingsPath("/settings/general", "thread-notifications")).toBe(
+      "/settings/notifications",
+    );
+    expect(movedSettingsPath("/settings/general", "in-app-notifications")).toBe(
+      "/settings/notifications",
+    );
+    expect(movedSettingsPath("/settings/general", "broadcast-mode")).toBeNull();
+    expect(movedSettingsPath("/settings/general", "boring-sidebar")).toBeNull();
   });
 
   it("leaves current pages alone", () => {
@@ -416,6 +525,9 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/projects", "project-defaults")).toBeNull();
     expect(movedSettingsPath("/settings/connections", "remote-environments")).toBeNull();
     expect(movedSettingsPath("/settings/appearance", "theme")).toBeNull();
+    expect(movedSettingsPath("/settings/notifications", "notifications")).toBeNull();
+    expect(movedSettingsPath("/settings/chat", "tool-call-visibility")).toBeNull();
+    expect(movedSettingsPath("/settings/tools", "mcp-gateway-beta")).toBeNull();
   });
 });
 

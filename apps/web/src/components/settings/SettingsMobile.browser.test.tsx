@@ -15,6 +15,7 @@ import { SettingsBreadcrumb } from "./SettingsBreadcrumb";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { GeneralSettingsPanel, AboutSettingsPanel } from "./SettingsPanels";
+import { DeviceNotificationsSection } from "./NotificationSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { SettingsFrame } from "../../routes/_chat.settings";
 import { APP_VERSION } from "../../branding";
@@ -52,6 +53,7 @@ function MobileSettingsSection() {
               </div>
             </header>
             <GeneralSettingsPanel />
+            <DeviceNotificationsSection />
           </div>
         </SettingsScopeProvider>
       </SidebarProvider>
@@ -76,7 +78,7 @@ async function setupMobileSettings(width: number, height: number, language: "en"
 
 describe("mobile settings", () => {
   it.each(["en", "zh"] as const)(
-    "keeps About visible at the bottom of the mobile menu in %s",
+    "shows About as the last normal row of the mobile menu in %s",
     async (language) => {
       await using _settings = await setupMobileSettings(320, 568, language);
       await using screen = await render(<MobileSettingsIndex />, { router: "/settings" });
@@ -85,7 +87,14 @@ describe("mobile settings", () => {
         exact: true,
       });
       await expect.element(about).toBeVisible();
+      expect(about.element().closest("[data-settings-menu-footer]")).toBeNull();
+      expect(about.element().closest('[role="group"]')).not.toBeNull();
+      about.element().scrollIntoView({ block: "nearest" });
+      await expect
+        .poll(() => about.element().getBoundingClientRect().bottom)
+        .toBeLessThanOrEqual(568);
       const box = about.element().getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(0);
       expect(box.bottom).toBeLessThanOrEqual(568);
       expect(box.height).toBeGreaterThanOrEqual(44);
       await expect
@@ -93,6 +102,7 @@ describe("mobile settings", () => {
           screen.getByRole("treeitem", { name: language === "zh" ? "关于" : "About", exact: true }),
         )
         .not.toBeInTheDocument();
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
       await about.click();
       await expect.poll(() => screen.router?.state.location.pathname).toBe("/settings/about");
       await screen.rerender(
@@ -112,15 +122,18 @@ describe("mobile settings", () => {
           }),
         )
         .toBeVisible();
-      await expect
-        .element(
-          screen.getByRole("link", {
-            name: language === "zh" ? "查看许可证" : "View licenses",
-            exact: true,
-          }),
-        )
-        .toBeVisible();
+      const licenses = screen.getByRole("link", {
+        name: language === "zh" ? "查看许可证" : "View licenses",
+        exact: true,
+      });
+      await expect.element(licenses).toBeVisible();
+      expect(licenses.element().getAttribute("href")).toContain("/settings/open-source-licenses");
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
+      for (const scroll of screen.container.querySelectorAll<HTMLElement>(
+        "[data-settings-page-scroll]",
+      )) {
+        expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth);
+      }
     },
   );
 
@@ -133,7 +146,7 @@ describe("mobile settings", () => {
     await expect.element(sections).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "常规", exact: true })).toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: "模型服务中心", exact: true }))
+      .element(screen.getByRole("button", { name: "模型服务", exact: true }))
       .toBeVisible();
     await expect.element(screen.getByRole("combobox", { name: "搜索设置" })).toBeVisible();
     expect(screen.container.querySelector('[role="combobox"][aria-label="设置分类"]')).toBeNull();
@@ -168,7 +181,7 @@ describe("mobile settings", () => {
   it("fits narrow screens, keeps switches beside their labels, and preserves desktop columns", async () => {
     await using _settings = await setupMobileSettings(320, 812, "en");
     await using screen = await render(<MobileSettingsSection />, { router: "/settings/general" });
-    for (const width of [320, 375, 430, 768, 1280]) {
+    for (const width of [320, 375, 390, 430, 768, 1280]) {
       await page.viewport(width, 812);
       const scroll = screen.container.querySelector<HTMLElement>("[data-settings-page-scroll]")!;
       expect(scroll.scrollWidth, `settings overflow at ${width}px`).toBeLessThanOrEqual(
@@ -176,6 +189,11 @@ describe("mobile settings", () => {
       );
       const language = screen.getByRole("combobox", { name: "Interface language" }).element();
       const languageTitle = screen.getByRole("heading", { name: "Interface language" }).element();
+      const nestedSelects = (["Thread notifications", "Project order"] as const).map((name) => {
+        const select = screen.getByRole("combobox", { name }).element();
+        const control = select.closest<HTMLElement>('[data-slot="settings-control"]')!;
+        return { name, select, control };
+      });
       const toggle = screen.getByRole("switch", { name: "In-app notifications" }).element();
       const toggleTitle = screen.getByRole("heading", { name: "In-app notifications" }).element();
       if (width < 640) {
@@ -186,6 +204,16 @@ describe("mobile settings", () => {
         expect(language.getBoundingClientRect().top).toBeGreaterThan(
           languageTitle.getBoundingClientRect().bottom,
         );
+        for (const { name, select, control } of nestedSelects) {
+          expect(
+            select.getBoundingClientRect().height,
+            `${name} height at ${width}px`,
+          ).toBeGreaterThanOrEqual(44);
+          expect(
+            Math.abs(select.getBoundingClientRect().width - control.getBoundingClientRect().width),
+            `${name} width at ${width}px`,
+          ).toBeLessThan(1.5);
+        }
       } else {
         expect(toggle.getBoundingClientRect().left).toBeGreaterThan(
           toggleTitle.getBoundingClientRect().right,
@@ -193,8 +221,46 @@ describe("mobile settings", () => {
         expect(language.getBoundingClientRect().left).toBeGreaterThan(
           languageTitle.getBoundingClientRect().right,
         );
+        for (const { name, select } of nestedSelects) {
+          expect(
+            select.getBoundingClientRect().height,
+            `${name} height at ${width}px`,
+          ).toBeLessThan(44);
+        }
       }
     }
+  });
+
+  it("fills wrapped nested selects in a narrow settings row at desktop widths", async () => {
+    await using _settings = await setupMobileSettings(680, 900, "en");
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <SettingsScopeProvider search={{}} onChange={() => undefined}>
+            <div className="flex w-[680px] max-w-full">
+              <nav className="w-60 shrink-0">Settings</nav>
+              <div className="min-w-0 flex-1">
+                <GeneralSettingsPanel />
+                <DeviceNotificationsSection />
+              </div>
+            </div>
+          </SettingsScopeProvider>
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+    );
+    for (const name of ["Thread notifications", "Project order"] as const) {
+      const select = screen.getByRole("combobox", { name }).element();
+      const title = screen.getByRole("heading", { name }).element();
+      const control = select.closest<HTMLElement>('[data-slot="settings-control"]')!;
+      const selectBox = select.getBoundingClientRect();
+      expect(selectBox.top, name).toBeGreaterThan(title.getBoundingClientRect().bottom);
+      expect(selectBox.height, name).toBeGreaterThanOrEqual(44);
+      expect(
+        Math.abs(selectBox.width - control.getBoundingClientRect().width),
+        `${name} width`,
+      ).toBeLessThan(1.5);
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(680);
   });
 
   it("expands text fields and section actions on narrow screens only", async () => {

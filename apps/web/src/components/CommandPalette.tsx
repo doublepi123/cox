@@ -456,10 +456,8 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
-  const boringSidebarEnabled = useClientSettings((settings) =>
-    settings.labsWarningAccepted
-      ? settings.boringSidebarEnabled || settings.legacySidebarEnabled
-      : null,
+  const boringSidebarEnabled = useClientSettings(
+    (settings) => settings.boringSidebarEnabled || settings.legacySidebarEnabled,
   );
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
@@ -1632,25 +1630,23 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(themeEditorItem);
 
-  if (boringSidebarEnabled !== null) {
-    actionItems.push({
-      kind: "action",
-      value: "action:toggle-boring-sidebar",
-      title: boringSidebarEnabled ? t("Turn off boring sidebar") : t("Turn on boring sidebar"),
-      searchTerms: [
-        "toggle boring sidebar",
-        "group by project",
-        "project folders",
-        t("Boring sidebar (group by project)"),
-      ],
-      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
-      run: () =>
-        updateClientSettings({
-          boringSidebarEnabled: !boringSidebarEnabled,
-          legacySidebarEnabled: false,
-        }),
-    });
-  }
+  actionItems.push({
+    kind: "action",
+    value: "action:toggle-boring-sidebar",
+    title: boringSidebarEnabled ? t("Turn off boring sidebar") : t("Turn on boring sidebar"),
+    searchTerms: [
+      "toggle boring sidebar",
+      "group by project",
+      "project folders",
+      t("Boring sidebar (group by project)"),
+    ],
+    icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+    run: () =>
+      updateClientSettings({
+        boringSidebarEnabled: !boringSidebarEnabled,
+        legacySidebarEnabled: false,
+      }),
+  });
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({

@@ -38,8 +38,6 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
-  SETTINGS_SECTION_LABELS,
-  type SettingsPath,
 } from "../components/settings/settingsSearch";
 
 export function SettingsFrame({ children }: { children: ReactNode }) {
@@ -66,9 +64,9 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
     <main className="flex h-dvh min-h-0 min-w-0 flex-1 flex-col bg-background pt-safe pr-safe pb-safe pl-safe text-foreground">
       <header
         data-workspace-titlebar
-        className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center border-b ps-[var(--workspace-controls-left)] pe-[var(--workspace-controls-right)]"
+        className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center border-b border-border/60 ps-[var(--workspace-controls-left)] pe-[var(--workspace-controls-right)]"
       >
-        <span className="text-sm font-medium">{t("Settings")}</span>
+        <span className="text-sm font-semibold text-foreground">{t("Settings")}</span>
       </header>
       {children}
     </main>
@@ -90,13 +88,13 @@ function RestoreDeviceDefaultsButton({
   const { changedSettingLabels, restoreDefaults } = useSettingsRestore(onRestored);
   return (
     <Button
-      size={compact ? "icon-xl" : "xs"}
+      size={compact ? "icon-xl" : "sm"}
       variant="ghost"
       aria-label={t("Restore device defaults")}
       disabled={changedSettingLabels.length === 0}
       onClick={() => void restoreDefaults()}
     >
-      <RotateCcwIcon className="size-3.5" />
+      <RotateCcwIcon aria-hidden className="size-3.5" />
       <span className="max-sm:sr-only">{t("Restore device defaults")}</span>
     </Button>
   );
@@ -149,11 +147,13 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsScopeNotice>
     );
   }
-  // Scheduled tasks shows disconnected machines itself and must keep an open editor's draft.
+  // These pages render disconnected states themselves and keep local controls usable offline.
   if (
     SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
     pathname === "/settings/projects" ||
-    pathname === "/settings/scheduled-tasks"
+    pathname === "/settings/scheduled-tasks" ||
+    pathname === "/settings/notifications" ||
+    pathname === "/settings/tools"
   ) {
     return children;
   }
@@ -204,12 +204,9 @@ export function SettingsContentLayout() {
   const [restoreSignal, setRestoreSignal] = useState(0);
   const isPhoneLayout = useMediaQuery("max-sm");
   const isSettingsIndex = isSettingsIndexPath(pathname);
-  const normalizedPath = pathname.replace(/\/+$/, "") || "/";
-  const phoneSectionLabel =
-    isPhoneLayout && !isSettingsIndex
-      ? (SETTINGS_SECTION_LABELS[normalizedPath as SettingsPath] ??
-        (normalizedPath === "/settings/open-source-licenses" ? "Open source licenses" : null))
-      : null;
+  const isPhoneDetail = isPhoneLayout && !isSettingsIndex;
+  const showRestore = pathname === "/settings/general";
+  const showClose = window.coxDesktop?.windowKind !== "settings";
 
   // Desktop keeps the old default landing; phone uses /settings as the section menu.
   useEffect(() => {
@@ -225,41 +222,32 @@ export function SettingsContentLayout() {
           <header
             data-settings-header
             className={cn(
-              "sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background pe-2 sm:gap-3 sm:ps-5",
-              isPhoneLayout && phoneSectionLabel ? "ps-2" : "ps-4",
+              "sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-border/60 bg-background pe-2 sm:gap-3 sm:pe-6 sm:ps-6 sm:h-16",
+              isPhoneDetail ? "ps-2" : "ps-4",
             )}
           >
-            {isPhoneLayout && phoneSectionLabel ? (
-              <>
-                <Button
-                  type="button"
-                  size="icon-xl"
-                  variant="ghost"
-                  aria-label={t("Back")}
-                  onClick={() =>
-                    void navigate({ to: "/settings", replace: true, search: true, hash: "" })
-                  }
-                >
-                  <ArrowLeftIcon />
-                </Button>
-                <div className="min-w-0 flex-1 truncate text-sm font-medium">
-                  {t(phoneSectionLabel)}
-                </div>
-              </>
-            ) : (
-              <SettingsBreadcrumb
-                pathname={pathname}
-                showSection={!isPhoneLayout && !isSettingsIndex}
-              />
-            )}
+            {isPhoneDetail ? (
+              <Button
+                type="button"
+                size="icon-xl"
+                variant="ghost"
+                aria-label={t("Back")}
+                onClick={() =>
+                  void navigate({ to: "/settings", replace: true, search: true, hash: "" })
+                }
+              >
+                <ArrowLeftIcon aria-hidden />
+              </Button>
+            ) : null}
+            <SettingsBreadcrumb pathname={pathname} showSection={!isSettingsIndex} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
-              {pathname === "/settings/general" ? (
+              {showRestore ? (
                 <RestoreDeviceDefaultsButton
                   compact={isPhoneLayout}
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
               ) : null}
-              {window.coxDesktop?.windowKind !== "settings" ? (
+              {showClose ? (
                 <AppRouteModalClose size={isPhoneLayout ? "icon-xl" : "icon-sm"} />
               ) : null}
             </div>

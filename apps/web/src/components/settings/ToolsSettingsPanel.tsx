@@ -44,11 +44,15 @@ import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { ComputerControlSettingsSection } from "./ComputerControlSettingsSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { searchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import {
   classifyMcpServerGroup,
   configOf,
@@ -82,17 +86,17 @@ const SUBGRID_ROW =
 export function ToolsSettingsPanel() {
   const { t } = useTranslation();
   const { environment } = useSettingsScope();
-  if (environment === null) {
-    return (
-      <SettingsPageContainer>
-        <SettingsSection id="mcp-servers" title={t("MCP servers")}>
-          {null}
-        </SettingsSection>
-      </SettingsPageContainer>
-    );
-  }
   return (
-    <ToolsSections key={environment.environmentId} environmentId={environment.environmentId} />
+    <SettingsPageContainer>
+      <ComputerControlSettingsSection />
+      {environment === null ? (
+        <SettingsSection id="mcp-servers" title={t("MCP servers")}>
+          <SettingsRow title={t("Reconnect the selected environment to change this setting.")} />
+        </SettingsSection>
+      ) : (
+        <ToolsSections key={environment.environmentId} environmentId={environment.environmentId} />
+      )}
+    </SettingsPageContainer>
   );
 }
 
@@ -170,7 +174,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       : undefined);
 
   return (
-    <SettingsPageContainer>
+    <>
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={t("Needs attention")}>
           {failures.map(
@@ -305,6 +309,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             </Button>
           ) : null
         }
+        gatewayRow={<McpGatewayRow />}
       />
       {canManage ? (
         <AgentMcpServerRows
@@ -373,7 +378,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         </FoldedSettingsSection>
       ) : null}
       {servers.dialog}
-    </SettingsPageContainer>
+    </>
   );
 }
 
@@ -392,6 +397,7 @@ function McpServerRows({
   title,
   description,
   headerAction,
+  gatewayRow,
 }: {
   readonly environmentId: EnvironmentId;
   /** Set for one project's own servers; the environment's otherwise. */
@@ -410,6 +416,7 @@ function McpServerRows({
   readonly title: string;
   readonly description?: ReactNode;
   readonly headerAction?: ReactNode;
+  readonly gatewayRow?: ReactNode;
 }) {
   const { t } = useTranslation();
   const projectId = project?.id;
@@ -430,6 +437,7 @@ function McpServerRows({
       description={description}
       headerAction={headerAction}
     >
+      {gatewayRow}
       {rows}
     </SettingsSection>
   );
@@ -554,18 +562,41 @@ function McpGatewayOffRow({
           ? t("The MCP gateway is off, so you can't sign in here.")
           : impact === "use"
             ? t("The MCP gateway is off, so agents don't use these sign-ins.")
-            : t("The MCP gateway is off. Turn it on in Labs to use sign-ins here.")}
+            : t("The MCP gateway is off. Turn it on to use sign-ins here.")}
       </p>
       <Button
         variant="outline"
         size="sm"
         render={
-          <Link to="/settings/labs" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
+          <Link to="/settings/tools" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
         }
       >
-        {t("Open Labs")}
+        {t("MCP gateway")}
       </Button>
     </div>
+  );
+}
+
+function McpGatewayRow() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("mcp-gateway-beta")}
+      settingKeys={["mcpGatewayEnabled"]}
+      description={t(
+        "Agents reach HTTP MCP servers through Cox, which handles sign-in separately from the agent configuration. Existing server sign-ins must be repeated here. Open threads switch when their agent restarts.",
+      )}
+      control={
+        <Switch
+          checked={settings.mcpGatewayEnabled}
+          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
+          aria-label={t("MCP gateway")}
+        />
+      }
+    />
   );
 }
 

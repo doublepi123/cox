@@ -173,7 +173,7 @@ Styled inline Markdown markers in the composer are editable: move into formatted
 edit its delimiters, then move outside to restore the formatted view. PR description task
 checkboxes save when the connected account and local connection both permit editing.
 
-Enable **Settings → Labs → Legacy → Context window indicator (legacy)** to show context usage
+Enable **Settings → Input & replies → Legacy → Context window indicator (legacy)** to show context usage
 in the composer once the provider reports it. The indicator is off by default.
 
 Use **Settings → Scheduled tasks** to run a prompt at an interval, at a fixed local time, once

@@ -1572,7 +1572,7 @@ async function start() {
     }
     if (action === "settings") {
       if (computerOverlayState?.state === "failed")
-        void openSettings("/settings/labs", true, window).catch(() => {});
+        void openSettings("/settings/tools#computer-control", true, window).catch(() => {});
       return;
     }
     if (action === "dismiss") {
@@ -2357,7 +2357,7 @@ async function start() {
     openComputerUse: () => {
       const owner = mainOwner(BrowserWindow.getFocusedWindow() ?? window);
       if (owner && accessForWindow(owner)?.kind === "local")
-        void openSettings("/settings/labs", true, owner).catch(() => {});
+        void openSettings("/settings/tools#computer-control", true, owner).catch(() => {});
     },
     stopComputerControl: () => {
       computerAppApprovals.revoke();
@@ -2589,12 +2589,13 @@ async function start() {
                   engineMessage: computerState.engineMessage,
                   recovery: computerLaunchRefused
                     ? "Ask the user to quit Cox completely (Command-Q) and open it again from the Dock or Finder; macOS only lets the computer engine start in a Cox opened that way."
-                    : "Ask the user to choose Re-check in Cox Settings → Labs → Computer control, or to restart Cox.",
+                    : "Ask the user to choose Re-check in Cox Settings → Tools → Computer control, or to restart Cox.",
                 }
               : {
                   code: "disabled",
                   message: "Computer control is turned off on this Cox Desktop.",
-                  recovery: "Ask the user to turn it on in Cox Settings → Labs → Computer control.",
+                  recovery:
+                    "Ask the user to turn it on in Cox Settings → Tools → Computer control.",
                 },
           };
         try {

@@ -49,7 +49,7 @@ const workflowsStartingAtom = Atom.family((asked: EnvironmentId | null) =>
   }),
 );
 
-/** The connected environments whose server has workflows turned on in Labs. */
+/** The connected environments whose server has workflows turned on. */
 export function useWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   return useAtomValue(workflowEnvironmentIdsAtom);
 }

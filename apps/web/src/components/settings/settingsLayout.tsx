@@ -46,6 +46,9 @@ import {
 
 const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
 
+const SETTINGS_ROW_ACTION_SLOT_CLASSNAME =
+  "inline-flex h-5 w-5 shrink-0 items-center justify-center max-sm:w-11 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 pointer-coarse:w-11 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11";
+
 declare module "@tanstack/react-router" {
   interface HistoryState {
     settingsTargetHighlight?: boolean;
@@ -251,10 +254,13 @@ export function SettingsSection({
       ) : (
         <div
           data-settings-scroll-target
-          className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 sm:px-4"
+          className={cn(
+            "flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1",
+            variant === "plain" ? "px-3 sm:px-4" : "px-2 sm:px-0",
+          )}
         >
           <div className="flex min-w-0 items-center gap-1">
-            <h2 className="flex min-h-7 min-w-0 items-center gap-2 text-base font-semibold text-foreground">
+            <h2 className="flex min-h-7 min-w-0 items-center gap-2 text-xs leading-4 font-semibold tracking-[0.02em] text-muted-foreground">
               {icon}
               <span
                 className="min-w-0"
@@ -271,7 +277,9 @@ export function SettingsSection({
             </div>
           ) : null}
           {description ? (
-            <p className="w-full text-xs text-muted-foreground">{description}</p>
+            <p className="basis-full max-w-2xl text-pretty text-[0.8125rem] leading-5 text-muted-foreground">
+              {description}
+            </p>
           ) : null}
         </div>
       )}
@@ -293,7 +301,7 @@ export function SettingsUnavailableGroup({
 
   return (
     <div className="border-border/60 bg-muted/20 py-1.5">
-      <div className="flex items-start gap-2 px-3 py-2 text-xs leading-relaxed text-muted-foreground sm:px-4">
+      <div className="flex items-start gap-2 px-3 py-2 text-[0.8125rem] leading-relaxed text-muted-foreground sm:px-4">
         <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
         <p>{message}</p>
       </div>
@@ -535,44 +543,43 @@ export function SettingsRow({
       tabIndex={rowProps.tabIndex ?? -1}
       data-slot="settings-row"
       className={cn(
-        "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
+        "group/settings-row @container/settings-row min-w-0 rounded-xl px-4 py-3 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
         children ? "pt-3 pb-1" : "py-3",
         className,
       )}
     >
-      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
+      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-6">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3
               id={titleId}
-              className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground"
+              className="min-w-0 text-base leading-6 font-medium tracking-[-0.005em] [overflow-wrap:anywhere] text-foreground sm:text-sm sm:leading-5"
             >
               {typeof title === "string" ? t(title) : title}
             </h3>
             {renderedInheritance ? (
               <span
                 className={cn(
-                  "inline-flex h-5 w-5 shrink-0 items-center justify-center",
-                  // Values set right here explain nothing new, so their marker waits for hover or focus.
+                  SETTINGS_ROW_ACTION_SLOT_CLASSNAME,
                   (inheritance.state === "default" || inheritance.state === "environment") &&
                     overridingProjects.length === 0 &&
-                    "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
+                    "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100 max-sm:opacity-100",
                 )}
               >
                 {renderedInheritance}
               </span>
             ) : null}
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-              {renderedReset}
-            </span>
+            {renderedReset ? (
+              <span className={SETTINGS_ROW_ACTION_SLOT_CLASSNAME}>{renderedReset}</span>
+            ) : null}
           </div>
           {description ? (
-            <p className="max-w-2xl [overflow-wrap:anywhere] text-pretty text-xs leading-relaxed text-foreground/75">
+            <p className="max-w-2xl [overflow-wrap:anywhere] text-pretty text-[0.8125rem] leading-5 text-muted-foreground">
               {typeof description === "string" ? t(description) : description}
             </p>
           ) : null}
           {renderedStatus ? (
-            <div className="pt-0.5 text-xs text-foreground/75">{renderedStatus}</div>
+            <div className="pt-0.5 text-xs leading-5 text-muted-foreground">{renderedStatus}</div>
           ) : null}
         </div>
         {renderedControl ? (
@@ -613,6 +620,7 @@ export function SettingResetButton({
         <Button
           size="icon-micro"
           variant="ghost-muted"
+          className="max-sm:min-h-11 max-sm:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           aria-label={t("Reset {setting} to default", { setting: t(label) })}
           disabled={disabled}
           onClick={(event) => {
@@ -666,12 +674,12 @@ export function SettingsPageContainer({
       onTargetHandled={clearTargetHash}
     >
       <div
-        className="topbar-scroll-fade min-h-0 min-w-0 flex-1 overflow-y-auto sm:scrollbar-gutter-both"
+        className="topbar-scroll-fade min-h-0 min-w-0 flex-1 overflow-y-auto bg-muted/20 sm:scrollbar-gutter-both"
         data-settings-page-scroll
       >
         <WorkspacePageContainer
           width={width}
-          className={cn("gap-6 px-3 pt-4 pb-8 sm:gap-8 sm:px-6 sm:pt-6 sm:pb-10", className)}
+          className={cn("gap-5 px-4 pt-4 pb-8 sm:gap-6 sm:px-6 sm:pt-6 sm:pb-10", className)}
         >
           <SettingsScopeSentence />
           {children}

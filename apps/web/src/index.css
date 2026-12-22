@@ -1566,8 +1566,8 @@ html[data-software-keyboard] [data-chat-composer-safe-pad] {
     padding-bottom: var(--workspace-safe-bottom);
   }
 
-  [data-settings-menu-footer] {
-    padding-bottom: max(0.75rem, var(--workspace-safe-bottom));
+  [data-settings-menu] {
+    padding-bottom: var(--workspace-safe-bottom);
   }
 }
 
@@ -1809,6 +1809,21 @@ html[data-software-keyboard] [data-chat-composer-safe-pad] {
     min-height: 2.75rem;
   }
 
+  [data-slot="settings-control"]
+    > :is(div, label):has(> :is([data-slot="select-trigger"], select)) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  [data-slot="settings-control"]
+    > :is(div, label):has(> :is([data-slot="select-trigger"], select))
+    > :is([data-slot="select-trigger"], select) {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+
   [data-slot="settings-control"] > * {
     max-width: 100%;
   }
@@ -1831,7 +1846,10 @@ html[data-software-keyboard] [data-chat-composer-safe-pad] {
 
   [data-slot="settings-control"] > [data-slot="switch"]::after {
     position: absolute;
-    inset: 50% -0.25rem auto;
+    inset-block-start: 50%;
+    inset-inline-end: 0;
+    width: calc(100% + 0.25rem);
+    min-width: 2.75rem;
     min-height: 2.75rem;
     transform: translateY(-50%);
     content: "";

@@ -31,7 +31,7 @@ vi.mock(import("./settingsLayout"), async (original) => ({
   SettingsRow: ({ control }) => <div>{control}</div>,
 }));
 
-import { WorkflowSkippedRunsRow } from "./LabsSettingsPanel";
+import { WorkflowSkippedRunsRow } from "./WorkflowSettings";
 
 describe("WorkflowSkippedRunsRow", () => {
   it("saves the number of skipped runs kept when the field is left", async () => {

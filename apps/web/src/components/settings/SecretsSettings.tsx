@@ -165,10 +165,10 @@ function EnvironmentSecretProviders({
                 }
                 control={
                   !readOnly ? (
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       {kind ? (
                         <Button
-                          size="xs"
+                          size="sm-touch"
                           variant="ghost"
                           onClick={() => setDialog({ mode: "edit", id })}
                         >
@@ -213,7 +213,12 @@ function RemoveSecretProviderButton({
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>
+      <Button
+        size="sm-touch"
+        variant="destructive-outline"
+        className="max-sm:w-full"
+        onClick={() => setOpen(true)}
+      >
         {t("Remove")}
       </Button>
       <AlertDialog open={open} onOpenChange={setOpen}>
@@ -231,8 +236,11 @@ function RemoveSecretProviderButton({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>{t("Cancel")}</AlertDialogClose>
+            <AlertDialogClose render={<Button size="touch" variant="outline" />}>
+              {t("Cancel")}
+            </AlertDialogClose>
             <Button
+              size="touch"
               variant="destructive"
               onClick={() => {
                 setOpen(false);

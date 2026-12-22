@@ -65,7 +65,7 @@ agent like any other key:
 }
 ```
 
-With **Settings → Labs → MCP gateway** on, Cox signs in to such servers itself, and every agent
+With **Settings → Tools → MCP gateway** on, Cox signs in to such servers itself, and every agent
 that gets your servers reaches them through Cox, which keeps the sign-in out of the agent's
 config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
 

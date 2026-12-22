@@ -6,7 +6,7 @@ Use a scheduled task for a single prompt on a timer or webhook. Use a workflow f
 
 ## Enable workflows
 
-Turn on **Settings → Labs → Workflows** on the server that will run them. On a headless server, set `"workflowsEnabled": true` in `~/.cox/userdata/settings.json` or the equivalent path in your Cox home. Disabling workflows pauses existing runs until you enable them again.
+Turn on **Settings → Scheduled tasks → Workflows** on the server that will run them. On a headless server, set `"workflowsEnabled": true` in `~/.cox/userdata/settings.json` or the equivalent path in your Cox home. Disabling workflows pauses existing runs until you enable them again.
 
 ## Create a workflow
 
@@ -150,7 +150,7 @@ To cap whole runs, give the workflow `concurrency: 4` in its options: its runs s
 
 Open the Workflows page with **Open workflows** in the command palette of the web or desktop app; the entry shows once a connected server has workflows on. Filter by **Needs you**, **Running**, or **All** (skipped runs stay hidden unless toggled on), open child runs from their parent, and answer questions, resume paused runs, or cancel active runs (requires permission to operate threads). The pull requests a run touched show as chips under its title and on the steps that touched them; a chip opens the item beside the run, in a tab next to any agent transcripts you opened.
 
-Top-level skipped runs, such as webhook deliveries a workflow chose to ignore, do not keep the payload they started with. Each workflow keeps its latest 500 of them and deletes older ones about an hour after they end; change the number in **Settings → Labs → Skipped runs kept** (0 keeps none), or set `"workflowSkippedRunsKept"` in `userdata/settings.json`. Runs that did anything else are never deleted. Once a skipped run is deleted, a start with its key or a webhook retry with its delivery header starts a new run.
+Top-level skipped runs, such as webhook deliveries a workflow chose to ignore, do not keep the payload they started with. Each workflow keeps its latest 500 of them and deletes older ones about an hour after they end; change the number in **Settings → Scheduled tasks → Skipped runs kept** (0 keeps none), or set `"workflowSkippedRunsKept"` in `userdata/settings.json`. Runs that did anything else are never deleted. Once a skipped run is deleted, a start with its key or a webhook retry with its delivery header starts a new run.
 
 ### Agent threads
 

@@ -90,15 +90,17 @@ export function SettingsScopeNotice({
         ? groups.map((group) => ({
             label: group.displayName,
             secondary: [
-              ...(group.archived ? ["Archived"] : []),
+              ...(group.archived ? [t("Archived")] : []),
               ...(groups.some(
                 (other) =>
                   other.projectKey !== group.projectKey && other.displayName === group.displayName,
               )
                 ? settingsScopeProjectMachines(group, environments)
                 : []),
-              group.workspaceRoot,
-            ].join(" · "),
+              ...(group.workspaceRoot ? [group.workspaceRoot] : []),
+            ]
+              .filter(Boolean)
+              .join(" · "),
             icon: <ProjectFavicon project={group} className="size-4 shrink-0" />,
             search: { project: group.projectKey },
           }))
@@ -125,13 +127,14 @@ export function SettingsScopeNotice({
                 search: {},
               },
             ];
+    if (choices.length === 0) return null;
     return choices.map((choice) => (
       <button
         key={JSON.stringify(choice.search)}
         type="button"
         className={cn(
           ITEM_ROW_CLASSNAME,
-          "flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none transition-colors duration-150 motion-reduce:transition-none hover:bg-accent/50 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-accent/70",
         )}
         onClick={() => {
           if (targetId)
@@ -148,14 +151,21 @@ export function SettingsScopeNotice({
           else selectScope(choice.search);
         }}
       >
-        {choice.icon}
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="min-w-0 truncate text-sm font-medium" dir={textDirection(choice.label)}>
+        <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center sm:mt-0">
+          {choice.icon}
+        </span>
+        <span className="flex min-w-0 max-w-full flex-1 flex-col items-start gap-0.5 sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-2">
+          <span
+            className="min-w-0 max-w-full break-words text-sm font-medium leading-5 text-foreground [overflow-wrap:anywhere]"
+            dir={textDirection(choice.label)}
+          >
             {choice.label}
           </span>
           {choice.secondary ? (
             <SharedTooltipTrigger
-              render={<span className="min-w-16 flex-1 truncate text-xs text-muted-foreground" />}
+              render={
+                <span className="min-w-0 max-w-full break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:min-w-16 sm:flex-1" />
+              }
               label={choice.secondary}
             >
               {choice.secondary}
@@ -169,20 +179,35 @@ export function SettingsScopeNotice({
   const notice = (
     <div className="space-y-3">
       {children ? (
-        <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
+        <p
+          role="status"
+          className="max-w-2xl text-pretty px-3 text-[0.8125rem] leading-relaxed text-muted-foreground sm:px-4"
+        >
           {children}
         </p>
       ) : null}
       <div className="space-y-4">
-        {choiceGroups.map((group) =>
-          group?.displayName ? (
-            <SettingsSection key={group.projectKey} title={group.displayName}>
-              {renderChoices(group)}
+        {choiceGroups.map((group) => {
+          const choices = renderChoices(group);
+          if (!choices) return null;
+          return group?.displayName ? (
+            <SettingsSection
+              key={group.projectKey}
+              title={
+                <span
+                  className="min-w-0 break-words [overflow-wrap:anywhere]"
+                  dir={textDirection(group.displayName)}
+                >
+                  {group.displayName}
+                </span>
+              }
+            >
+              {choices}
             </SettingsSection>
           ) : (
-            <SettingsGroup key={group?.projectKey ?? target}>{renderChoices(group)}</SettingsGroup>
-          ),
-        )}
+            <SettingsGroup key={group?.projectKey ?? target}>{choices}</SettingsGroup>
+          );
+        })}
       </div>
     </div>
   );

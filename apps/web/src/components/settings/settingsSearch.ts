@@ -39,7 +39,6 @@ export type SettingsPath =
   | "/settings/access"
   | "/settings/secrets"
   | "/settings/maintenance"
-  | "/settings/labs"
   | "/settings/about"
   | "/settings/archived";
 export type SettingsSearchScope =
@@ -59,9 +58,8 @@ export interface SettingsSearchItem {
   readonly scope?: SettingsSearchScope;
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
+  readonly desktopOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
-  /** Shown when Tools is available on a connected environment. */
-  readonly mcpGatewayOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
   readonly macProviderSettingsOnly?: boolean;
@@ -76,7 +74,6 @@ export interface SettingsSearchAvailability {
   readonly hasProviderSettingsEnvironment: boolean;
   readonly hasMacProviderSettingsEnvironment: boolean;
   readonly hasThreadAutoSettlement: boolean;
-  readonly hasMcpGatewayEnvironment?: boolean;
 }
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": "Browser",
@@ -84,41 +81,39 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/projects": "Projects",
   "/settings/general": "General",
   "/settings/appearance": "Appearance",
-  "/settings/chat": "Chat",
+  "/settings/chat": "Input & replies",
   "/settings/notifications": "Notifications",
   "/settings/diffs": "Diffs & pull requests",
   "/settings/keybindings": "Keybindings",
   "/settings/providers": "Providers",
   "/settings/model-services": "Model services",
-  "/settings/threads": "Threads",
+  "/settings/threads": "Threads & defaults",
   "/settings/scheduled-tasks": "Scheduled tasks",
   "/settings/source-control": "Source control",
   "/settings/worktrees": "Worktrees",
   "/settings/access": "Local access",
   "/settings/secrets": "Secrets",
   "/settings/maintenance": "Maintenance",
-  "/settings/labs": "Labs",
   "/settings/tools": "Tools",
   "/settings/about": "About",
-  "/settings/archived": "Archive",
+  "/settings/archived": "Archived threads",
 };
-/** Sidebar order. A group without a heading is set apart by space alone. */
 export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   readonly heading: string | null;
   readonly paths: ReadonlyArray<SettingsPath>;
 }> = [
   {
-    heading: null,
+    heading: "Preferences",
     paths: [
       "/settings/general",
       "/settings/appearance",
       "/settings/chat",
-      "/settings/diffs",
+      "/settings/notifications",
       "/settings/keybindings",
     ],
   },
   {
-    heading: "Agents",
+    heading: "AI & automation",
     paths: [
       "/settings/providers",
       "/settings/model-services",
@@ -128,47 +123,29 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     ],
   },
   {
-    heading: "Code",
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    heading: "Projects & code",
+    paths: [
+      "/settings/projects",
+      "/settings/source-control",
+      "/settings/worktrees",
+      "/settings/diffs",
+      "/settings/archived",
+    ],
   },
   {
-    heading: "Connections",
-    paths: ["/settings/notifications", "/settings/secrets"],
-  },
-  {
-    heading: null,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
+    heading: "System",
+    paths: ["/settings/secrets", "/settings/maintenance", "/settings/about"],
   },
 ];
 
-const ALL_SETTINGS_NAV_GROUPS = SETTINGS_NAV_GROUPS;
+const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = SETTINGS_NAV_GROUPS.map((group) => ({
+  ...group,
+  paths: group.paths.filter((path) => path !== "/settings/secrets"),
+}));
 
-/**
- * Secrets shows only when a connected environment supports secret providers, and Tools when an
- * environment has MCP servers to manage or the Labs gateway on.
- */
-export function settingsNavGroups(
-  hasSecretProvidersEnvironment: boolean,
-  hasMcpGatewayEnvironment = false,
-) {
-  const key =
-    String(Number(hasSecretProvidersEnvironment)) + String(Number(hasMcpGatewayEnvironment));
-  return NAV_GROUPS_BY_AVAILABILITY[key]!;
+export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
+  return hasSecretProvidersEnvironment ? SETTINGS_NAV_GROUPS : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
 }
-
-const navGroupsWithout = (hidden: ReadonlySet<string>) =>
-  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-    ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
-  }));
-
-/** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
-};
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -509,19 +486,19 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "boring-sidebar",
     title: "Boring sidebar (group by project)",
-    to: "/settings/labs",
+    to: "/settings/general",
     searchTerms: ["beta folders project tree legacy old classic sidebar"],
   },
   {
     id: "boring-sidebar-multiline",
     title: "Two-line folder rows",
-    to: "/settings/labs",
+    to: "/settings/general",
     searchTerms: ["beta boring sidebar folder rows multiline branch pull request details"],
   },
   {
     id: "broadcast-mode",
     title: "Broadcast mode",
-    to: "/settings/labs",
+    to: "/settings/general",
     searchTerms: ["streaming screen sharing privacy secrets"],
   },
   {
@@ -535,31 +512,31 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "background-compaction-beta",
     title: "Background compaction",
-    to: "/settings/labs",
+    to: "/settings/threads",
     scope: "environment",
     searchTerms: ["beta compact compaction context window summarize codex claude pi opencode"],
   },
   {
     id: "workflows-beta",
     title: "Workflows",
-    to: "/settings/labs",
+    to: "/settings/scheduled-tasks",
     scope: "environment",
     searchTerms: ["beta workflow durable runs automation steps schedule webhook folder"],
   },
   {
     id: "mcp-gateway-beta",
     title: "MCP gateway",
-    to: "/settings/labs",
+    to: "/settings/tools",
     scope: "environment",
     searchTerms: ["beta mcp server gateway sign in oauth token claude codex connector proxy"],
   },
   {
-    id: "simlock-hosts",
-    title: msg("Simlock device hosts (alpha)"),
-    to: "/settings/labs",
-    macOnly: true,
+    id: "computer-control",
+    title: "Computer control",
+    to: "/settings/tools",
+    desktopOnly: true,
     searchTerms: [
-      "macos computer use screen recording accessibility input monitoring permissions clicks keys 电脑操控 屏幕录制 辅助功能 输入监控",
+      "macos windows computer use screen recording accessibility input monitoring permissions clicks keys 电脑操控 屏幕录制 辅助功能 输入监控",
     ],
   },
   {
@@ -606,13 +583,13 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "thread-notifications",
     title: "Thread notifications",
-    to: "/settings/general",
+    to: "/settings/notifications",
     searchTerms: ["notification sound alert completion input approval desktop"],
   },
   {
     id: "in-app-notifications",
     title: "In-app notifications",
-    to: "/settings/general",
+    to: "/settings/notifications",
     searchTerms: ["notification toast popup completion input approval failure"],
   },
   {
@@ -662,7 +639,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "workflow-skipped-runs",
     title: "Skipped runs kept",
-    to: "/settings/labs",
+    to: "/settings/scheduled-tasks",
     // Shown only while workflows are on, so search lands on the switch that turns them on.
     targetId: "workflows-beta",
     scope: "environment",
@@ -864,13 +841,13 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "legacy-plan-mode",
     title: "Plan mode (legacy)",
-    to: "/settings/labs",
+    to: "/settings/chat",
     searchTerms: ["build plan composer old"],
   },
   {
     id: "legacy-context-window-indicator",
     title: "Context window indicator (legacy)",
-    to: "/settings/labs",
+    to: "/settings/chat",
     searchTerms: ["composer meter usage tokens circle old"],
   },
   {
@@ -884,7 +861,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "tool-call-visibility",
     title: "Tool calls in chat",
-    to: "/settings/labs",
+    to: "/settings/chat",
     searchTerms: [
       "hide tool calls commands edits searches work log activity quiet chat zen final answers",
     ],
@@ -941,7 +918,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "MCP servers",
     to: "/settings/tools",
     scope: "environment",
-    mcpGatewayOnly: true,
     searchTerms: [
       "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
       "import mcp servers claude codex grok cursor kiro antigravity config",
@@ -1177,7 +1153,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "side-thread-open-target",
     title: "Open subagents and side chats",
-    to: "/settings/threads",
+    to: "/settings/chat",
     searchTerms: ["side panel subagent side chat linked thread middle click"],
   },
   {
@@ -1215,13 +1191,13 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
   "/settings/maintenance": null,
-  "/settings/labs": null,
   "/settings/about": null,
   "/settings/archived": "project-defaults",
 };
 const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
   "/settings/storage": "/settings/maintenance",
-  "/settings/beta": "/settings/labs",
+  "/settings/beta": "/settings/tools",
+  "/settings/labs": "/settings/tools",
 };
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
@@ -1233,7 +1209,9 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
 // Section anchors that moved but are not search results themselves.
 const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
   "authorized-clients": "/settings/access",
-  "legacy-features": "/settings/labs",
+  "legacy-features": "/settings/chat",
+  "simlock-hosts": "/settings/tools",
+  notifications: "/settings/notifications",
   "text-generation": "/settings/threads",
   about: "/settings/about",
 };
@@ -1340,8 +1318,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
       (!item.macProviderSettingsOnly || availability.hasMacProviderSettingsEnvironment) &&
       (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
-      (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement),
   );
 }
 /** The settings that exist on this platform and app channel. */
@@ -1349,10 +1326,12 @@ export function settingsForThisPlatform(
   items: ReadonlyArray<SettingsSearchItem>,
 ): ReadonlyArray<SettingsSearchItem> {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+  const desktopPlatform = typeof window === "undefined" ? undefined : window.coxDesktop?.platform;
   return items.filter(
     (item) =>
       (!item.macOnly || isMacPlatform(platform)) &&
-      (!item.windowsOnly || isWindowsPlatform(platform)),
+      (!item.windowsOnly || isWindowsPlatform(platform)) &&
+      (!item.desktopOnly || desktopPlatform === "darwin" || desktopPlatform === "win32"),
   );
 }
 function titleMatchRank(title: string, query: string, queryTokens: readonly string[]): number {

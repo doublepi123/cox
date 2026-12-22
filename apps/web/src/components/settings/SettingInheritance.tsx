@@ -21,7 +21,7 @@ import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolba
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSettings";
@@ -321,6 +321,7 @@ export function SettingInheritance({
         label={overrideSummary}
       >
         <LayersIcon
+          aria-hidden
           className={cn(
             "size-3",
             state === "overridden" && "text-primary",
@@ -328,25 +329,26 @@ export function SettingInheritance({
           )}
         />
       </SharedTooltipTrigger>
-      <PopoverPopup align="start" width="md" padding="none">
-        <div className="divide-y divide-border/60">
+      <PopoverPopup align="start" width="md" padding="none" className="whitespace-normal">
+        <PopoverTitle visuallyHidden>{overrideSummary}</PopoverTitle>
+        <div className="min-w-0 divide-y divide-border/60">
           {groups.map((members) => {
             const first = members[0];
             if (!first) return null;
             const { id, target, machine, layers, winningLayer } = first;
             const chain = (
-              <ol role="list" className="text-sm">
+              <ol role="list" className="min-w-0 space-y-0.5 text-sm">
                 {layers.map((layer) => (
                   <li
                     key={layer.key}
                     className={cn(
-                      "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
+                      "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 rounded-md px-2 py-1",
                       layer.effective && "bg-foreground/[0.06]",
                     )}
                   >
                     <span
                       className={cn(
-                        "min-w-0 truncate",
+                        "min-w-0 break-words [overflow-wrap:anywhere]",
                         layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
                       )}
                     >
@@ -354,7 +356,7 @@ export function SettingInheritance({
                     </span>
                     <span
                       className={cn(
-                        "flex items-center gap-1.5 tabular-nums",
+                        "flex min-w-0 max-w-40 items-start justify-end gap-1.5 text-end tabular-nums",
                         layer.effective
                           ? "text-foreground"
                           : layer.set
@@ -362,11 +364,13 @@ export function SettingInheritance({
                             : "text-muted-foreground/60",
                       )}
                     >
-                      <span className="max-w-32 truncate">{layer.value}</span>
+                      <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                        {layer.value}
+                      </span>
                       {layer.effective ? (
-                        <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+                        <CheckIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-primary" />
                       ) : (
-                        <span aria-hidden className="size-3.5 shrink-0" />
+                        <span aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                       )}
                     </span>
                   </li>
@@ -374,15 +378,17 @@ export function SettingInheritance({
               </ol>
             );
             return (
-              <section key={id} className="px-3 py-2.5">
+              <section key={id} className="min-w-0 px-3 py-2.5">
                 {!hasMultipleEnvironments ? (
-                  <h4 className="flex items-center gap-1.5 pb-1.5 text-xs font-medium text-muted-foreground">
+                  <h4 className="flex items-start gap-1.5 pb-1.5 text-xs font-medium leading-relaxed text-muted-foreground">
                     <EnvironmentMachineIcon
                       aria-hidden
                       kind={machine}
-                      className="size-3.5 shrink-0"
+                      className="mt-0.5 size-3.5 shrink-0"
                     />
-                    <span className="min-w-0 truncate">{target.label}</span>
+                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                      {target.label}
+                    </span>
                   </h4>
                 ) : null}
                 {hasMultipleEnvironments && groups.length > 1 ? (
@@ -391,32 +397,34 @@ export function SettingInheritance({
                       render={<Button align="start" fill variant="ghost" size="sm-multiline" />}
                     >
                       <span className="flex w-full min-w-0 flex-col">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="min-w-0 flex-1 truncate text-sm text-foreground tabular-nums">
+                        <span className="flex min-w-0 items-start gap-2">
+                          <span className="min-w-0 flex-1 break-words text-start text-sm leading-5 text-foreground tabular-nums [overflow-wrap:anywhere]">
                             {winningLayer?.value}
                           </span>
-                          <span className="text-xs text-muted-foreground">
+                          <span className="shrink-0 text-xs leading-5 text-muted-foreground">
                             {winningLayer?.key === "environment"
                               ? t("Environment")
                               : winningLayer?.label}
                           </span>
                           <ChevronRightIcon
                             aria-hidden
-                            className="size-3 shrink-0 text-muted-foreground [[data-panel-open]_&]:rotate-90"
+                            className="mt-0.5 size-3 shrink-0 text-muted-foreground transition-transform duration-150 [[data-panel-open]_&]:rotate-90 motion-reduce:transition-none"
                           />
                         </span>
                         <span className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
                           {members.map((member) => (
                             <span
                               key={member.id}
-                              className="flex min-w-0 max-w-full items-center gap-1"
+                              className="flex min-w-0 max-w-full items-start gap-1 leading-relaxed"
                             >
                               <EnvironmentMachineIcon
                                 aria-hidden
                                 kind={member.machine}
-                                className="size-3 shrink-0"
+                                className="mt-0.5 size-3 shrink-0"
                               />
-                              <span className="truncate">{member.label}</span>
+                              <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                                {member.label}
+                              </span>
                             </span>
                           ))}
                         </span>
@@ -430,7 +438,7 @@ export function SettingInheritance({
                   <>
                     {chain}
                     {hasMultipleEnvironments ? (
-                      <p className="px-2 pt-1.5 text-xs text-muted-foreground">
+                      <p className="px-2 pt-1.5 text-xs leading-relaxed text-muted-foreground">
                         {t("Same on all machines")}
                       </p>
                     ) : null}
@@ -443,12 +451,20 @@ export function SettingInheritance({
                   if (overriding.length === 0) return null;
                   const foldOverrides = hasMultipleEnvironments && overriding.length > 3;
                   const header = (
-                    <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 text-xs text-muted-foreground">
                       {foldOverrides ? (
-                        <CollapsibleTrigger render={<InlineButton tone="muted" />}>
+                        <CollapsibleTrigger
+                          render={
+                            <InlineButton
+                              tone="muted"
+                              touchTarget="padded"
+                              className="min-h-11 sm:min-h-0"
+                            />
+                          }
+                        >
                           <ChevronRightIcon
                             aria-hidden
-                            className="size-3 [[data-panel-open]_&]:rotate-90"
+                            className="size-3 transition-transform duration-150 [[data-panel-open]_&]:rotate-90 motion-reduce:transition-none"
                           />
                           {t("Overridden by")}
                         </CollapsibleTrigger>
@@ -456,9 +472,12 @@ export function SettingInheritance({
                         <span>{t("Overridden by")}</span>
                       )}
                       {onClearOverrides ? (
-                        <InlineButton onClick={() => onClearOverrides(overriding)}>
-                          {t("Reset")}
-                          {overriding.length === 1 ? "it" : "all"}
+                        <InlineButton
+                          touchTarget="padded"
+                          className="min-h-11 sm:min-h-0"
+                          onClick={() => onClearOverrides(overriding)}
+                        >
+                          {overriding.length === 1 ? t("Reset") : t("Reset all")}
                         </InlineButton>
                       ) : null}
                     </div>
@@ -466,24 +485,34 @@ export function SettingInheritance({
                   const projects = (
                     <ul
                       role="list"
-                      className={cn("mt-0.5 text-sm", foldOverrides && "max-h-48 overflow-y-auto")}
+                      className={cn(
+                        "mt-0.5 min-w-0 text-sm",
+                        foldOverrides && "max-h-48 overflow-y-auto",
+                      )}
                     >
                       {overriding.map((project) => (
                         <li
                           key={`${project.environmentId}:${project.projectId}`}
-                          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1"
+                          className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 px-2 py-1"
                         >
                           <span className="flex min-w-0 flex-col items-start">
-                            <InlineButton fit align="start" onClick={project.open}>
-                              <span className="truncate">{project.label}</span>
+                            <InlineButton
+                              fit
+                              align="start"
+                              className="min-h-11 text-start [--inline-button-white-space:normal] sm:min-h-0"
+                              onClick={project.open}
+                            >
+                              <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                                {project.label}
+                              </span>
                             </InlineButton>
                             {hasMultipleEnvironments ? (
-                              <span className="max-w-full truncate text-xs text-muted-foreground">
+                              <span className="max-w-full break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                                 {machineLabelFor(project.environmentId)}
                               </span>
                             ) : null}
                           </span>
-                          <span className="max-w-32 truncate text-muted-foreground tabular-nums">
+                          <span className="min-w-0 max-w-36 break-words text-end text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
                             {isProjectScopedSettingKey(key)
                               ? formatValue(
                                   key,

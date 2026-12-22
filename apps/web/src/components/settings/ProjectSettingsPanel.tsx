@@ -340,8 +340,8 @@ function ProjectDetail({
   }
   const checkoutRemoveButton = (member: SidebarProjectGroupMember) => (
     <Button
-      size="sm"
-      variant="outline"
+      size="sm-touch"
+      variant="destructive-outline"
       disabled={!editableIds.has(member.environmentId)}
       onClick={() => void removeMembers([member])}
       aria-label={t("Remove checkout {name}", { name: member.workspaceRoot })}
@@ -578,7 +578,10 @@ function ProjectDetail({
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />
         {hasMultipleCheckouts ? checkoutChoices : null}
-        <SettingsSection title={t("Danger")}>
+        <SettingsSection
+          title={<span className="text-destructive">{t("Danger")}</span>}
+          className="pt-2 [&>[data-slot=settings-group]]:border-destructive/25 [&>[data-slot=settings-group]]:bg-destructive/[0.025]"
+        >
           <SettingsRow
             title={
               hasOtherMembers
@@ -601,8 +604,9 @@ function ProjectDetail({
             }
             control={
               <Button
-                size="sm"
+                size="sm-touch"
                 variant="destructive-outline"
+                className="max-sm:w-full"
                 disabled={!canEditGroup}
                 onClick={() => void removeMembers(group.memberProjects)}
               >

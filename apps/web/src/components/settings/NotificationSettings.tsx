@@ -9,7 +9,8 @@ import {
   unlockNotificationAudio,
 } from "../../threadNotifications";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SettingsRow } from "./settingsLayout";
+import { Switch } from "../ui/switch";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
@@ -82,5 +83,30 @@ export function NotificationSettings() {
         </Select>
       }
     />
+  );
+}
+
+export function DeviceNotificationsSection() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsSection id="notifications" title={t("This device")}>
+      <NotificationSettings />
+      <SettingsRow
+        {...searchableSetting("in-app-notifications")}
+        description={t(
+          "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
+        )}
+        control={
+          <Switch
+            checked={settings.inAppNotificationsEnabled}
+            onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
+            aria-label={t("In-app notifications")}
+          />
+        }
+      />
+    </SettingsSection>
   );
 }

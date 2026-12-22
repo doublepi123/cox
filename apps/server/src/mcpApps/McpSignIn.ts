@@ -611,7 +611,7 @@ const make = Effect.gen(function* () {
     if (server === undefined) return yield* notConfigured(input);
     const unavailable = unavailableReason(enabled, switchedOn, server);
     if (unavailable === "labs-off") {
-      return yield* fail(name, "Turn on Labs → MCP gateway to sign servers in here.");
+      return yield* fail(name, "Turn on Settings → Tools → MCP gateway to sign servers in here.");
     }
     if (unavailable !== undefined || Option.isNone(oauth)) {
       return yield* fail(name, `T3 Code can't sign ${name} in for the gateway.`);

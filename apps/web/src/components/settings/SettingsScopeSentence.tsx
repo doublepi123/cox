@@ -59,12 +59,19 @@ interface SettingsScopeMenuProps {
   readonly onChange: (next: SettingsScopeSearch) => void;
 }
 
+const SCOPE_TRIGGER_CLASSNAME =
+  "group/scope h-auto min-h-11 max-w-full whitespace-normal rounded-full px-2 py-1 text-start text-[13px] font-medium text-foreground shadow-none hover:bg-accent/60 data-popup-open:bg-accent data-popup-open:text-foreground sm:h-auto sm:min-h-7 sm:px-2.5 sm:text-xs";
+
 export function SettingsScopeSentence() {
   const { t } = useTranslation();
   const scope = useOptionalSettingsScope();
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
-  if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
+  if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(normalizedPathname)) return null;
+  const showEnvironment = environments.length > 1 || Boolean(scope.search.machine);
+  const showProject = scope.groups.length > 0 || Boolean(scope.search.project);
+  if (!showEnvironment && !showProject) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
     groups: scope.groups,
@@ -72,14 +79,20 @@ export function SettingsScopeSentence() {
     onChange: scope.selectScope,
   };
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
-      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="shrink-0">{t("Applying settings for")}</span>
-        <EnvironmentScopeMenu {...props} />
-        <ProjectScopeMenu {...props} />
-        <CheckoutScopeMenu {...props} />
+    <div
+      role="group"
+      aria-label={t("Applying settings for")}
+      className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1.5 text-[13px] leading-5 text-muted-foreground sm:gap-x-2 sm:text-sm"
+    >
+      <span aria-hidden className="shrink-0 text-muted-foreground/85">
+        {t("Applying settings for")}
       </span>
-    </p>
+      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1.5">
+        {showEnvironment ? <EnvironmentScopeMenu {...props} /> : null}
+        {showProject ? <ProjectScopeMenu {...props} /> : null}
+        {showProject ? <CheckoutScopeMenu {...props} /> : null}
+      </span>
+    </div>
   );
 }
 
@@ -98,13 +111,18 @@ function ScopeOptionLabel({ option }: { option: ScopeOption }) {
       <PickerRowContent
         icon={option.icon}
         title={
-          <span className="truncate" dir={textDirection(option.label)}>
+          <span
+            className="min-w-0 max-w-full break-words leading-snug [overflow-wrap:anywhere]"
+            dir={textDirection(option.label)}
+          >
             {option.label}
           </span>
         }
         description={
           option.secondary ? (
-            <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
+            <span className="min-w-0 max-w-full break-words text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+              {option.secondary}
+            </span>
           ) : null
         }
       />
@@ -138,19 +156,22 @@ function ScopeMenu({
   const [query, setQuery] = useState("");
   const Trigger = options.length > 6 ? ComboboxTrigger : MenuTrigger;
   const trigger = (
-    <span className="inline-flex min-w-0 max-w-72 shrink">
+    <span className="inline-flex min-w-0 max-w-full shrink sm:max-w-72">
       <Trigger
         aria-label={`${ariaLabel}: ${label}`}
-        render={<Button variant="outline" size="sm" shrink />}
+        render={<Button variant="ghost" size="sm" shrink className={SCOPE_TRIGGER_CLASSNAME} />}
       >
         {icon}
-        <span className="min-w-0 truncate" dir={textDirection(label)}>
+        <span
+          className="min-w-0 max-w-full break-words text-start leading-snug [overflow-wrap:anywhere]"
+          dir={textDirection(label)}
+        >
           {label}
         </span>
         <ChevronDownIcon
           aria-hidden
           strokeWidth={1.75}
-          className="-me-0.5 size-3.5 shrink-0 text-muted-foreground opacity-70"
+          className="-me-0.5 size-3.5 shrink-0 text-muted-foreground opacity-70 transition-transform duration-150 group-data-popup-open/scope:rotate-180 motion-reduce:transition-none"
         />
       </Trigger>
     </span>
@@ -178,7 +199,7 @@ function ScopeMenu({
         }}
       >
         {trigger}
-        <ComboboxPopup align="start" width="lg">
+        <ComboboxPopup align="start" width="md">
           <ComboboxSearchInput
             aria-label={searchLabel}
             placeholder={searchLabel}
@@ -188,7 +209,7 @@ function ScopeMenu({
           <ComboboxEmpty>{t("No matches found.")}</ComboboxEmpty>
           <ComboboxList>
             {(option: ScopeOption) => (
-              <ComboboxItem key={option.value} value={option}>
+              <ComboboxItem key={option.value} value={option} className="min-h-11">
                 <ScopeOptionLabel option={option} />
                 {option.value === value ? (
                   <CheckIcon aria-hidden className="size-3.5 shrink-0" />
@@ -213,10 +234,10 @@ function ScopeMenu({
           >
             {choices.map((option, index) => (
               <Fragment key={option.value}>
-                <MenuRadioItem value={option.value} closeOnClick>
-                  <span className="flex min-w-0 items-center gap-2">
+                <MenuRadioItem value={option.value} closeOnClick className="min-h-11 sm:min-h-7">
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
                     <ScopeOptionLabel option={option} />
-                    <MenuRadioItemIndicator />
+                    <MenuRadioItemIndicator className="ms-auto shrink-0" />
                   </span>
                 </MenuRadioItem>
                 {index === 0 && allOption ? <MenuSeparator /> : null}
@@ -254,7 +275,7 @@ function EnvironmentScopeMenu({ value, groups, environments, onChange }: Setting
   return (
     <ScopeMenu
       ariaLabel={t("Environment scope")}
-      icon={<GlobeIcon className="size-3.5 shrink-0" />}
+      icon={<GlobeIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
       label={label}
       value={environmentAxisValue(value)}
       options={options}
@@ -277,7 +298,7 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
   return (
     <ScopeMenu
       ariaLabel={t("Checkout scope")}
-      icon={<GitBranchIcon className="size-3.5 shrink-0" />}
+      icon={<GitBranchIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
       label={selected?.workspaceRoot.split(/[\\/]/).at(-1) ?? t("All checkouts")}
       value={value.checkout ?? ALL_PROJECTS_VALUE}
       options={members.map((member) => ({

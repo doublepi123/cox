@@ -131,7 +131,7 @@ it("moves Tab through every settings section", async () => {
   await using _screen = await renderNav();
   await userEvent.click(page.getByRole("combobox", { name: "Search settings" }));
 
-  const sections = settingsNavGroups(false, false)
+  const sections = settingsNavGroups(false)
     .flatMap((group) => group.paths)
     .map((to) => SETTINGS_SECTION_LABELS[to]);
   const tabbed: string[] = [];
@@ -147,8 +147,9 @@ it("moves Tab through every settings section", async () => {
 it.each([1280, 390])("names each group by a heading outside it at %ipx wide", async (width) => {
   await page.viewport(width, 800);
   await using _screen = await renderNav();
+  expect(document.querySelector("[data-settings-menu]")).toBeNull();
 
-  for (const name of ["Agents", "Code", "Connections"]) {
+  for (const name of ["Preferences", "AI & automation", "Projects & code", "System"]) {
     const heading = page.getByRole("heading", { name, level: 3 });
     await expect.element(heading).toBeInTheDocument();
     const group = page.getByRole("group", { name }).element();
@@ -158,7 +159,7 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
     );
   }
   const groups = page.getByRole("group").elements();
-  expect(groups).toHaveLength(settingsNavGroups(false, false).length);
+  expect(groups).toHaveLength(settingsNavGroups(false).length);
   for (const group of groups) {
     const first = group.querySelector("[data-settings-section]")?.textContent;
     const heading = document.getElementById(group.getAttribute("aria-labelledby") ?? "");
@@ -180,7 +181,10 @@ it("navigates from a section label in the compact search overlay and closes on b
     { router: "/settings/general" },
   );
   await page.getByRole("button", { name: "Search settings" }).click();
-  await expect.element(page.getByRole("combobox", { name: "Search settings" })).toHaveFocus();
+  const compactSearch = page.getByRole("combobox", { name: "Search settings" });
+  await expect.element(compactSearch).toHaveFocus();
+  await compactSearch.click();
+  await expect.element(compactSearch).toHaveFocus();
 
   await page.getByText("Appearance").click();
   await vi.waitFor(() =>
@@ -189,8 +193,44 @@ it("navigates from a section label in the compact search overlay and closes on b
   await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
 
   await page.getByRole("button", { name: "Search settings" }).click();
-  await page.getByRole("heading", { name: "Agents" }).click();
+  await page.getByRole("heading", { name: "AI & automation" }).click();
   await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
+});
+
+it("renders the phone menu as section cards with compact values and About as the final row", async () => {
+  await page.viewport(390, 800);
+  await using _screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings" layout="menu" />
+    </SidebarProvider>,
+    { router: "/settings" },
+  );
+
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  expect(nav.element().hasAttribute("data-settings-menu")).toBe(true);
+  expect(document.querySelector("[data-settings-menu-footer]")).toBeNull();
+
+  for (const name of ["Preferences", "AI & automation", "Projects & code", "System"]) {
+    const heading = page.getByRole("heading", { name, level: 3 });
+    await expect.element(heading).toBeInTheDocument();
+    const group = page.getByRole("group", { name }).element();
+    expect(group.contains(heading.element()), `the ${name} heading is inside its group`).toBe(
+      false,
+    );
+  }
+
+  const general = page.getByRole("button", { name: "General", exact: true }).element();
+  expect(general.querySelector('span[aria-hidden="true"]')?.textContent).toMatch(
+    /^(English|简体中文)$/,
+  );
+  const appearance = page.getByRole("button", { name: "Appearance", exact: true }).element();
+  expect(appearance.querySelector('span[aria-hidden="true"]')?.textContent).toMatch(
+    /^(System|Light|Dark)$/,
+  );
+
+  const about = page.getByRole("button", { name: "About", exact: true }).element();
+  expect(about.getAttribute("data-settings-section")).toBe("/settings/about");
+  expect(about.querySelector("svg:last-child")?.getAttribute("aria-hidden")).toBe("true");
 });
 
 it("keeps a wide result query, clears it on resize, and confines compact Escape to search", async () => {

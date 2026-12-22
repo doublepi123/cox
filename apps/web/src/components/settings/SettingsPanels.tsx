@@ -1,6 +1,5 @@
 import { useTranslation } from "../../i18n";
 import { LanguageSettings } from "./LanguageSettings";
-import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
@@ -24,6 +23,7 @@ import {
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
   SidebarProjectSortOrder,
+  ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 
 import { createModelSelection } from "@t3tools/shared/model";
@@ -53,6 +53,7 @@ import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
+import { SidebarGroupingRows } from "./SidebarGroupingRows";
 import {
   getCustomModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -108,6 +109,7 @@ import {
 import { searchableSetting } from "./settingsSearch";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 
@@ -499,12 +501,20 @@ function AutoSettleDaysInput({
     </div>
   );
 }
-export function LegacyFeaturesSection() {
+function LegacyFeaturesSection() {
   const { t } = useTranslation();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   return (
-    <SettingsSection id="legacy-features" title={t("Legacy")}>
+    <FoldedSettingsSection
+      id="legacy-features"
+      title={t("Legacy")}
+      headerPlacement="outside"
+      targetIds={[
+        searchableSetting("legacy-plan-mode").id,
+        searchableSetting("legacy-context-window-indicator").id,
+      ]}
+    >
       <SettingsRow
         {...searchableSetting("legacy-plan-mode")}
         description={t("Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode.")}
@@ -531,9 +541,97 @@ export function LegacyFeaturesSection() {
           />
         }
       />
-    </SettingsSection>
+    </FoldedSettingsSection>
   );
 }
+function BroadcastModeRow() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("broadcast-mode")}
+      devicePreference
+      description={t(
+        "Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.",
+      )}
+      control={
+        <Switch
+          checked={settings.broadcastMode}
+          onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
+          aria-label={t("Broadcast mode")}
+        />
+      }
+    />
+  );
+}
+
+function BackgroundCompactionRow() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("background-compaction-beta")}
+      settingKeys={["backgroundCompactionEnabled"]}
+      description={t(
+        "Prepare a shorter context while the agent works. Supported by Codex, Claude, Pi and OpenCode 1.x.",
+      )}
+      control={
+        <Switch
+          checked={settings.backgroundCompactionEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
+          }
+          aria-label={t("Background compaction")}
+        />
+      }
+    />
+  );
+}
+
+const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string> = {
+  showAll: "Show all",
+  hideSuccessful: "Hide successful",
+  hideAll: "Hide all",
+  zen: "Zen",
+};
+const isToolCallVisibility = Schema.is(ToolCallVisibility);
+
+function ToolCallVisibilityRow() {
+  const { t } = useTranslation();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("tool-call-visibility")}
+      description={t(
+        "Hide tool calls or intermediate messages. Approvals, questions, and errors always remain visible.",
+      )}
+      control={
+        <Select
+          value={settings.toolCallVisibility}
+          onValueChange={(value) => {
+            if (isToolCallVisibility(value)) updateSettings({ toolCallVisibility: value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={t("Tool calls in chat")}>
+            <SelectValue>{t(TOOL_CALL_VISIBILITY_LABELS[settings.toolCallVisibility])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {Object.entries(TOOL_CALL_VISIBILITY_LABELS).map(([value, label]) => (
+              <SelectItem key={value} value={value}>
+                {t(label)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
 export function GeneralSettingsPanel() {
   const { t } = useTranslation();
   const settings = useScopedSettings();
@@ -544,25 +642,9 @@ export function GeneralSettingsPanel() {
   return (
     <SettingsPageContainer>
       <LanguageSettings />
-      <SettingsSection id="notifications" title={t("Notifications")}>
-        <NotificationSettings />
-        <SettingsRow
-          {...searchableSetting("in-app-notifications")}
-          description={t(
-            "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
-          )}
-          control={
-            <Switch
-              checked={settings.inAppNotificationsEnabled}
-              onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
-              aria-label={t("In-app notifications")}
-            />
-          }
-        />
-      </SettingsSection>
-
       <SettingsSection id="sidebar" title={t("Sidebar")}>
         <SidebarNavigationSettings />
+        <SidebarGroupingRows />
         <SettingsRow
           {...searchableSetting("project-grouping")}
           description={t("Combine matching repositories across environments.")}
@@ -643,7 +725,7 @@ export function GeneralSettingsPanel() {
         <SettingsRow
           {...searchableSetting("working-shelf")}
           description={t(
-            "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section.",
+            "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar has no Working section.",
           )}
           resetAction={
             settings.sidebarWorkingShelfEnabled !==
@@ -822,6 +904,7 @@ export function GeneralSettingsPanel() {
             </Select>
           }
         />
+        <BroadcastModeRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -964,11 +1047,12 @@ export function ChatSettingsPanel() {
             }
           />
         </AdvancedSettings>
+        <ToolCallVisibilityRow />
       </SettingsSection>
 
       <SettingsSection id="side-threads" title={t("Side threads")}>
         <SettingsRow
-          title={t("Open subagents and side chats")}
+          {...searchableSetting("side-thread-open-target")}
           description={t("Use a modified click to open the thread in the other place.")}
           control={
             <Select
@@ -1041,6 +1125,7 @@ export function ChatSettingsPanel() {
           }
         />
       </SettingsSection>
+      <LegacyFeaturesSection />
     </SettingsPageContainer>
   );
 }
@@ -1428,6 +1513,10 @@ export function ThreadsSettingsPanel() {
             />
           }
         />
+      </SettingsSection>
+
+      <SettingsSection id="context" title={t("Context & memory")}>
+        <BackgroundCompactionRow />
       </SettingsSection>
 
       <SettingsSection id="new-projects" title={t("New projects")}>

@@ -1,13 +1,14 @@
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useTheme } from "../../hooks/useTheme";
 import { flushSync } from "react-dom";
 import { useTranslation } from "../../i18n";
 import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import {
   GlobeIcon,
   CircleAlertIcon,
+  ChevronRightIcon,
   ArchiveIcon,
   BellIcon,
-  FlaskConicalIcon,
   BotIcon,
   Layers3Icon,
   PlugIcon,
@@ -55,7 +56,6 @@ import {
 } from "./settingsSearch";
 import {
   useAvailableSettingsSearchItems,
-  useHasMcpGatewayEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -82,7 +82,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
   "/settings/maintenance": WrenchIcon,
-  "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,
 };
@@ -93,14 +92,43 @@ const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
   "/settings/open-source-licenses": "/settings/about",
 };
 
+const SETTINGS_NAV_GROUP_TINTS: Readonly<Record<string, string>> = {
+  Preferences:
+    "[--settings-group-tint:color-mix(in_srgb,var(--primary)_65%,var(--sidebar-muted-foreground))]",
+  "AI & automation":
+    "[--settings-group-tint:color-mix(in_srgb,var(--info)_65%,var(--sidebar-muted-foreground))]",
+  "Projects & code":
+    "[--settings-group-tint:color-mix(in_srgb,var(--success)_60%,var(--sidebar-muted-foreground))]",
+  System:
+    "[--settings-group-tint:color-mix(in_srgb,var(--foreground)_40%,var(--sidebar-muted-foreground))]",
+};
+
 // Attached only to the highlighted result, so it runs whenever the highlight lands on a row.
 function scrollResultIntoView(row: HTMLElement | null) {
   row?.scrollIntoView({ block: "nearest" });
 }
 
-function SettingsSectionIcon({ to }: { to: SettingsPath }) {
+function SettingsSectionIcon({
+  to,
+  className,
+  tinted = false,
+}: {
+  to: SettingsPath;
+  className?: string;
+  tinted?: boolean;
+}) {
   const Icon = SETTINGS_SECTION_ICONS[to];
-  return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
+  return (
+    <Icon
+      className={cn(
+        "size-4 shrink-0",
+        tinted
+          ? "text-[color:var(--settings-group-tint,var(--sidebar-muted-foreground))]"
+          : "text-(--sidebar-icon-color)",
+        className,
+      )}
+    />
+  );
 }
 
 export function SettingsSidebarNav({
@@ -111,6 +139,7 @@ export function SettingsSidebarNav({
   layout?: "sidebar" | "menu";
 }) {
   const { t, language } = useTranslation();
+  const { appearanceMode } = useTheme();
   const isMenuLayout = layout === "menu";
   const navArea = workspaceAreaProps("settings-nav", 0, t("Settings sections"));
   const navigate = useNavigate();
@@ -118,10 +147,7 @@ export function SettingsSidebarNav({
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
-  const navGroups = settingsNavGroups(
-    useHasSecretProvidersEnvironment(),
-    useHasMcpGatewayEnvironment(),
-  );
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
   const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
   const isNarrow = useMediaQuery("(width < 48rem)");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -269,59 +295,80 @@ export function SettingsSidebarNav({
     if (event.target === searchInputRef.current) compactSearchButtonRef.current?.focus();
   };
   const showLabels = isMenuLayout || compactSearchOpen;
+  const isTouchSearch = isMenuLayout || isNarrow;
+  const compactSectionValue = (to: SettingsPath): string | null => {
+    if (!isMenuLayout) return null;
+    if (to === "/settings/general") return language === "zh" ? "简体中文" : t("English");
+    if (to === "/settings/appearance") {
+      return appearanceMode === "system"
+        ? t("System")
+        : appearanceMode === "light"
+          ? t("Light")
+          : t("Dark");
+    }
+    return null;
+  };
   const searchField = (
     <div
       className={cn(
-        "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-        !isMenuLayout && !compactSearchOpen && "max-md:hidden",
-        isMenuLayout &&
-          "h-11 rounded-lg bg-sidebar-row-hover px-3 [&_[data-slot=input]]:min-h-11 max-sm:[&_[data-slot=input]]:text-base",
+        "flex w-full items-stretch border border-sidebar-border text-sidebar-foreground transition-[border-color,box-shadow] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20",
+        isMenuLayout
+          ? "h-[46px] min-h-[46px] gap-2.5 rounded-[14px] bg-card px-3.5 text-base"
+          : "h-[46px] min-h-[46px] gap-2 rounded-xl bg-sidebar-control-surface/60 px-3 text-sm md:h-[34px] md:min-h-0 md:gap-2 md:rounded-[9px] md:px-2.5 md:text-[12.5px]",
+        isMenuLayout && "md:h-11 md:min-h-11 md:gap-2.5 md:rounded-[14px] md:px-3.5 md:text-base",
+        "[&_[data-slot=input]]:h-full [&_[data-slot=input]]:min-h-0 md:[&_[data-slot=input]]:text-[13px]",
+        isMenuLayout && "md:[&_[data-slot=input]]:text-base",
       )}
     >
-      <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
+      <SearchIcon
+        className={cn(
+          "size-[18px] shrink-0 self-center text-sidebar-muted-foreground",
+          !isMenuLayout && "md:size-[15px]",
+        )}
+      />
       {/* Native search inputs clear on Escape even during IME composition. */}
-      <div className="min-w-0 flex-1">
-        <SidebarInput
-          ref={searchInputRef}
-          nativeInput
-          type="text"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.currentTarget.value);
-            setScrollActiveResult(true);
-            setActiveResultIndex(0);
-          }}
-          onKeyDown={handleSearchKeyDown}
-          autoComplete="off"
-          onFocus={() => setCompactSearchOpen(true)}
-          placeholder={t("Search")}
-          aria-label={t("Search settings")}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={isSearching && hasResults}
-          aria-controls={isSearching && hasResults ? "settings-search-results" : undefined}
-          aria-activedescendant={
-            isSearching && results[activeResultIndex]
-              ? `settings-search-result-${results[activeResultIndex].id}`
-              : undefined
-          }
-        />
-      </div>
+      <SidebarInput
+        ref={searchInputRef}
+        className="flex"
+        nativeInput
+        type="text"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.currentTarget.value);
+          setScrollActiveResult(true);
+          setActiveResultIndex(0);
+        }}
+        onKeyDown={handleSearchKeyDown}
+        autoComplete="off"
+        onFocus={() => setCompactSearchOpen(true)}
+        placeholder={t("Search settings")}
+        aria-label={t("Search settings")}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={isSearching && hasResults}
+        aria-controls={isSearching && hasResults ? "settings-search-results" : undefined}
+        aria-activedescendant={
+          isSearching && results[activeResultIndex]
+            ? `settings-search-result-${results[activeResultIndex].id}`
+            : undefined
+        }
+      />
       {isSearching ? (
         <Button
           type="button"
-          size={isMenuLayout ? "icon-xl" : "icon-micro"}
+          size={isTouchSearch ? "icon-xl" : "icon-micro"}
           variant="ghost-muted"
           aria-label={t("Clear settings search")}
+          className="shrink-0 self-center text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
           onClick={() => {
             clearSearch();
             searchInputRef.current?.focus();
           }}
         >
-          <XIcon className={isMenuLayout ? "size-4" : "size-3"} />
+          <XIcon className={isTouchSearch ? "size-4" : "size-3.5"} />
         </Button>
       ) : !isMenuLayout ? (
-        <Kbd>/</Kbd>
+        <Kbd className="self-center max-md:hidden">/</Kbd>
       ) : null}
     </div>
   );
@@ -352,26 +399,46 @@ export function SettingsSidebarNav({
         }
       }}
       aria-label={t("Settings sections")}
+      data-settings-menu={isMenuLayout ? "" : undefined}
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
+        "flex w-[13.5rem] shrink-0 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground max-md:w-14",
         isMenuLayout &&
-          "min-h-0 flex-1 shrink w-full max-md:w-full border-e-0 [&_[data-slot=sidebar-menu-button]]:min-h-11",
+          "min-h-0 w-full max-w-full flex-1 shrink border-e-0 bg-background max-md:w-full",
         !isMenuLayout &&
           compactSearchOpen &&
-          "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
+          "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-30 max-md:w-full",
       )}
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden">
         <SidebarContent
-          fixedHeader={isMenuLayout ? <div className="border-b p-3">{searchField}</div> : undefined}
+          fixedHeader={
+            isMenuLayout ? (
+              <div className="shrink-0 px-4 pt-0.5 pb-2.5">{searchField}</div>
+            ) : (
+              <div
+                className={cn("shrink-0 px-[10px] pb-1.5", !compactSearchOpen && "max-md:hidden")}
+              >
+                <div
+                  className={cn(
+                    "h-[54px] items-center px-2 text-base font-semibold tracking-[-0.01em] text-sidebar-foreground",
+                    compactSearchOpen ? "flex" : "md:flex",
+                  )}
+                >
+                  {t("Settings")}
+                </div>
+                {searchField}
+              </div>
+            )
+          }
         >
-          <SidebarGroup>
-            <div className={cn("flex flex-col gap-2", isMenuLayout && "px-1 pt-2")}>
-              {isMenuLayout ? null : searchField}
+          <SidebarGroup
+            className={cn(isMenuLayout ? "px-4 pb-4 pt-0" : "px-[10px] pb-[18px] pt-0")}
+          >
+            <div className={cn("flex flex-col", isMenuLayout ? "gap-4 pt-2" : "gap-[10px] pt-3.5")}>
               {isSearching && results.length === 0 ? (
                 <p
                   role="status"
-                  className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+                  className="px-2 py-8 text-center text-xs text-sidebar-muted-foreground"
                 >
                   {t("No settings found")}
                 </p>
@@ -381,6 +448,11 @@ export function SettingsSidebarNav({
                   id={hasResults ? "settings-search-results" : undefined}
                   role={hasResults ? "listbox" : undefined}
                   aria-label={hasResults ? t("Settings search results") : undefined}
+                  className={cn(
+                    "gap-1",
+                    isMenuLayout &&
+                      "gap-0 overflow-hidden rounded-2xl border border-sidebar-border bg-card",
+                  )}
                 >
                   {results.map((item, index) => (
                     <SidebarMenuItem
@@ -399,7 +471,13 @@ export function SettingsSidebarNav({
                         aria-selected={index === activeResultIndex}
                         tabIndex={-1}
                         data-active={index === activeResultIndex}
-                        className="flex min-h-11 w-full cursor-pointer items-start gap-[var(--sidebar-control-gap)] overflow-hidden rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-left text-xs text-sidebar-muted-foreground/80 outline-hidden hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset data-[active=true]:bg-sidebar-row-selected [&>svg]:size-4 [&>svg]:shrink-0"
+                        className={cn(
+                          "relative flex min-h-11 w-full cursor-pointer items-start gap-2.5 overflow-hidden rounded-lg px-2.5 py-2 text-left outline-hidden transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:bg-primary/10 data-[active=true]:[&>svg]:text-primary [&>svg]:size-4 [&>svg]:shrink-0",
+                          isMenuLayout && "min-h-12 rounded-none px-4 py-2.5 [&>svg]:size-[18px]",
+                          isMenuLayout &&
+                            index > 0 &&
+                            "before:pointer-events-none before:absolute before:end-0 before:start-[46px] before:top-0 before:h-px before:bg-sidebar-border before:content-['']",
+                        )}
                         onMouseMove={() => {
                           setScrollActiveResult(false);
                           setActiveResultIndex(index);
@@ -407,12 +485,20 @@ export function SettingsSidebarNav({
                         onPointerEnter={() => preloadSection(item.to)}
                         onClick={() => handleSearchResultClick(item)}
                       >
-                        <SettingsSectionIcon to={item.to} />
+                        <SettingsSectionIcon
+                          to={item.to}
+                          className={cn(isMenuLayout && "size-[18px]")}
+                        />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-sidebar-foreground">
+                          <span
+                            className={cn(
+                              "block truncate font-semibold text-sidebar-foreground",
+                              isMenuLayout ? "text-[15px]" : "text-sm",
+                            )}
+                          >
                             {t(item.title)}
                           </span>
-                          <span className="block truncate text-2xs text-sidebar-muted-foreground/75 max-sm:text-xs">
+                          <span className="block truncate text-2xs text-sidebar-muted-foreground max-sm:text-xs">
                             {t(SETTINGS_SECTION_LABELS[item.to])}
                           </span>
                         </span>
@@ -421,7 +507,7 @@ export function SettingsSidebarNav({
                   ))}
                 </SidebarMenu>
               ) : (
-                <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-3">
                   {!isMenuLayout && !compactSearchOpen ? (
                     <div className="md:hidden">
                       <SidebarMenu>
@@ -429,6 +515,7 @@ export function SettingsSidebarNav({
                           <SidebarMenuButton
                             ref={compactSearchButtonRef}
                             aria-label={t("Search settings")}
+                            className="h-11 justify-center rounded-xl border border-sidebar-border bg-card px-0 text-sidebar-muted-foreground hover:bg-sidebar-row-hover"
                             onClick={() => setCompactSearchOpen(true)}
                           >
                             <SearchIcon />
@@ -437,108 +524,165 @@ export function SettingsSidebarNav({
                       </SidebarMenu>
                     </div>
                   ) : null}
-                  {mcpIssues.map(({ environmentId, label, failures }) => {
-                    const count = new Set(
-                      failures.map(({ definedBy, projectId, name }) =>
-                        JSON.stringify([definedBy, projectId, name]),
-                      ),
-                    ).size;
-                    const message = t("MCP servers needing attention: {count}", { count });
-                    return (
-                      <SidebarMenu key={environmentId}>
-                        <SidebarMenuItem>
-                          <SidebarMenuButton
-                            size="lg"
-                            aria-label={mcpIssues.length > 1 ? `${message} (${label})` : message}
-                            onClick={() => {
-                              setCompactSearchOpen(false);
-                              void navigate({
-                                to: "/settings/tools",
-                                search: { machine: environmentId },
-                                replace: true,
-                              });
-                            }}
-                          >
-                            <span className="shrink-0 text-warning">
-                              <CircleAlertIcon className="size-4" />
-                            </span>
-                            <span
-                              className={cn(
-                                "min-w-0 text-xs",
-                                !compactSearchOpen && "max-md:sr-only",
-                              )}
-                            >
-                              <span className="block whitespace-normal leading-tight">
-                                {message}
-                              </span>
-                              {mcpIssues.length > 1 ? (
-                                <span className="block truncate text-muted-foreground">
-                                  {label}
+                  {mcpIssues.length > 0 ? (
+                    <div className="flex flex-col gap-1.5">
+                      {mcpIssues.map(({ environmentId, label, failures }) => {
+                        const count = new Set(
+                          failures.map(({ definedBy, projectId, name }) =>
+                            JSON.stringify([definedBy, projectId, name]),
+                          ),
+                        ).size;
+                        const message = t("MCP servers needing attention: {count}", { count });
+                        return (
+                          <SidebarMenu key={environmentId}>
+                            <SidebarMenuItem>
+                              <SidebarMenuButton
+                                size="lg"
+                                aria-label={
+                                  mcpIssues.length > 1 ? `${message} (${label})` : message
+                                }
+                                className={cn(
+                                  "h-auto min-h-12 border border-warning/25 bg-warning-surface px-3 py-2 text-sidebar-foreground hover:bg-warning-surface/80",
+                                  isMenuLayout ? "rounded-2xl" : "rounded-lg",
+                                  !showLabels && "max-md:justify-center max-md:px-0",
+                                )}
+                                onClick={() => {
+                                  setCompactSearchOpen(false);
+                                  void navigate({
+                                    to: "/settings/tools",
+                                    search: { machine: environmentId },
+                                    replace: true,
+                                  });
+                                }}
+                              >
+                                <span className="flex shrink-0 items-center text-warning">
+                                  <CircleAlertIcon className="size-4" />
                                 </span>
-                              ) : null}
-                            </span>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      </SidebarMenu>
-                    );
-                  })}
-                  <div aria-label={t("Settings sections")} className="flex flex-col gap-4">
+                                <span
+                                  className={cn("min-w-0 text-xs", !showLabels && "max-md:sr-only")}
+                                >
+                                  <span className="block whitespace-normal font-medium leading-tight text-sidebar-foreground">
+                                    {message}
+                                  </span>
+                                  {mcpIssues.length > 1 ? (
+                                    <span className="block truncate text-sidebar-muted-foreground">
+                                      {label}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </SidebarMenuButton>
+                            </SidebarMenuItem>
+                          </SidebarMenu>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                  <div
+                    aria-label={t("Settings sections")}
+                    className={cn("flex flex-col", isMenuLayout ? "gap-4" : "gap-[10px]")}
+                  >
                     {navGroups
                       .filter((group) => group.paths.length > 0)
                       .map((group, index) => {
                         const heading = group.heading ?? SETTINGS_SECTION_LABELS[group.paths[0]!];
+                        const isFallbackHeading = group.heading === null;
+                        const groupTint = SETTINGS_NAV_GROUP_TINTS[heading] ?? "";
                         return (
                           <div
                             key={group.heading ?? index}
                             className={cn(
-                              "flex flex-col gap-1",
+                              "flex flex-col",
+                              groupTint,
                               !isMenuLayout &&
-                                "max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0",
-                              isMenuLayout && index > 0 && "border-t border-sidebar-border pt-4",
+                                "max-md:border-t max-md:border-sidebar-border max-md:pt-3 max-md:first:border-t-0 max-md:first:pt-0",
                             )}
                           >
                             <h3
                               id={`settings-section-heading-${index}`}
                               className={cn(
-                                "px-2 text-xs font-medium text-sidebar-muted-foreground",
-                                !showLabels && "max-md:sr-only",
+                                "select-none text-sidebar-muted-foreground",
+                                isMenuLayout
+                                  ? "px-2 pb-1.5 text-xs font-semibold leading-4 tracking-[0.02em]"
+                                  : "flex h-6 items-center px-2 text-[11.5px] font-medium leading-4 tracking-[0.03em]",
+                                isFallbackHeading ? "sr-only" : !showLabels && "max-md:sr-only",
                               )}
                             >
                               {t(heading)}
                             </h3>
-                            <div role="group" aria-labelledby={`settings-section-heading-${index}`}>
-                              <SidebarMenu role="presentation">
-                                {group.paths
-                                  .filter((to) => !isMenuLayout || to !== "/settings/about")
-                                  .map((to) => {
-                                    const Icon = SETTINGS_SECTION_ICONS[to];
-                                    const isActive =
-                                      !isMenuLayout &&
-                                      (activePath === to || activePath.startsWith(`${to}/`));
-                                    return (
-                                      <SidebarMenuItem key={to} role="presentation">
-                                        <SidebarMenuButton
-                                          data-settings-section={to}
-                                          tabIndex={0}
-                                          aria-current={isActive ? "page" : undefined}
-                                          isActive={isActive}
-                                          onPointerEnter={() => preloadSection(to)}
-                                          onFocus={() => preloadSection(to)}
-                                          onClick={() => handleSectionClick(to)}
+                            <div
+                              role="group"
+                              aria-labelledby={`settings-section-heading-${index}`}
+                              className={cn(
+                                isMenuLayout &&
+                                  "overflow-hidden rounded-2xl border border-sidebar-border bg-card",
+                              )}
+                            >
+                              <SidebarMenu
+                                role="presentation"
+                                className={cn("gap-0.5", isMenuLayout && "gap-0")}
+                              >
+                                {group.paths.map((to, pathIndex) => {
+                                  const isActive =
+                                    !isMenuLayout &&
+                                    (activePath === to || activePath.startsWith(`${to}/`));
+                                  const compactValue = compactSectionValue(to);
+                                  return (
+                                    <SidebarMenuItem key={to} role="presentation">
+                                      <SidebarMenuButton
+                                        data-settings-section={to}
+                                        tabIndex={0}
+                                        aria-current={isActive ? "page" : undefined}
+                                        isActive={isActive}
+                                        onPointerEnter={() => preloadSection(to)}
+                                        onFocus={() => preloadSection(to)}
+                                        onClick={() => handleSectionClick(to)}
+                                        className={cn(
+                                          "relative",
+                                          isMenuLayout
+                                            ? "h-12 min-h-12 gap-3 rounded-none px-4 py-0 text-[15.5px] font-medium leading-5 tracking-[-0.005em] text-foreground data-[active=true]:bg-primary/10 data-[active=true]:text-foreground"
+                                            : cn(
+                                                "h-[34px] gap-2.5 rounded-lg px-2 py-0 text-[13px] font-normal leading-[18px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground data-[active=true]:bg-primary/10 data-[active=true]:font-medium data-[active=true]:text-sidebar-foreground data-[active=true]:[&>svg]:text-primary",
+                                                !showLabels && "max-md:justify-center max-md:px-0",
+                                              ),
+                                          isMenuLayout &&
+                                            pathIndex > 0 &&
+                                            "before:pointer-events-none before:absolute before:end-0 before:start-[46px] before:top-0 before:h-px before:bg-sidebar-border before:content-['']",
+                                        )}
+                                      >
+                                        <SettingsSectionIcon
+                                          to={to}
+                                          tinted={isMenuLayout}
+                                          className={cn(
+                                            isMenuLayout && "size-[18px]",
+                                            !isMenuLayout && "max-md:size-[18px]",
+                                          )}
+                                        />
+                                        <span
+                                          className={cn(
+                                            "min-w-0 flex-1 truncate",
+                                            !showLabels && "max-md:sr-only",
+                                          )}
                                         >
-                                          <Icon />
+                                          {t(SETTINGS_SECTION_LABELS[to])}
+                                        </span>
+                                        {compactValue !== null ? (
                                           <span
-                                            className={cn(
-                                              "truncate",
-                                              !showLabels && "max-md:sr-only",
-                                            )}
+                                            aria-hidden="true"
+                                            className="shrink-0 text-[13px] leading-[18px] text-sidebar-muted-foreground"
                                           >
-                                            {t(SETTINGS_SECTION_LABELS[to])}
+                                            {compactValue}
                                           </span>
-                                        </SidebarMenuButton>
-                                      </SidebarMenuItem>
-                                    );
-                                  })}
+                                        ) : null}
+                                        {isMenuLayout ? (
+                                          <ChevronRightIcon
+                                            aria-hidden="true"
+                                            className="size-4 shrink-0 text-sidebar-muted-foreground/60 rtl:-scale-x-100"
+                                          />
+                                        ) : null}
+                                      </SidebarMenuButton>
+                                    </SidebarMenuItem>
+                                  );
+                                })}
                               </SidebarMenu>
                             </div>
                           </div>
@@ -550,20 +694,6 @@ export function SettingsSidebarNav({
             </div>
           </SidebarGroup>
         </SidebarContent>
-        {isMenuLayout ? (
-          <div data-settings-menu-footer className="shrink-0 border-t border-sidebar-border p-3">
-            <Button
-              fill
-              size="xl"
-              variant="ghost"
-              align="start"
-              onClick={() => handleSectionClick("/settings/about")}
-            >
-              <InfoIcon />
-              {t("About")}
-            </Button>
-          </div>
-        ) : null}
       </div>
     </nav>
   );

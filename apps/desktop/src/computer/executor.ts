@@ -132,7 +132,7 @@ const ELEVATED_TARGET_RECOVERY =
   "Run that app without administrator rights, or start Cox as administrator.";
 
 const readOnly = new Set(["status", "windows", "screenshot", "zoom", "uiTree"]);
-const PERMISSION_RECOVERY = "Open Cox Settings → Labs → Computer control";
+const PERMISSION_RECOVERY = "Open Cox Settings → Tools → Computer control";
 const FOREGROUND_RECOVERY =
   'Use a suitable background accessibility action, or stop. Only switch to delivery:"foreground" after the user agrees.';
 const AX_WINDOW_MISSING = /accessibility window for native window .* was not found/;
@@ -481,7 +481,7 @@ export class ComputerExecutor {
                   code: "unavailable",
                   message: `Computer control is not ready (engine: ${this.options.state().engine}).`,
                   recovery:
-                    "Ask the user to choose Re-check in Cox Settings → Labs → Computer control, or to restart Cox.",
+                    "Ask the user to choose Re-check in Cox Settings → Tools → Computer control, or to restart Cox.",
                 },
           );
           return;
@@ -746,7 +746,7 @@ export class ComputerExecutor {
             reject({
               code: "stopped",
               message: "The user stopped computer control.",
-              recovery: "Resume computer control in Cox Settings → Labs.",
+              recovery: "Resume computer control in Cox Settings → Tools.",
             });
           } else if (mapped) {
             if (mapped.code === "control-required") this.foregroundWindows.delete(request.threadId);

@@ -196,7 +196,10 @@ describe("safe area on full-screen routes", () => {
           }
           if (path === "/settings") {
             const close = document.querySelector<HTMLElement>("[data-settings-header] button");
-            const about = document.querySelector<HTMLElement>("[data-settings-menu-footer] button");
+            const about = document.querySelector<HTMLElement>(
+              '[data-settings-section="/settings/about"]',
+            );
+            about?.scrollIntoView({ block: "end", behavior: "instant" });
             expect(close?.getBoundingClientRect().top, "settings close").toBeGreaterThanOrEqual(
               SAFE_TOP,
             );
@@ -244,7 +247,10 @@ describe("safe area on full-screen routes", () => {
         router: "/settings",
       });
       const close = document.querySelector<HTMLElement>("[data-settings-header] button");
-      const about = document.querySelector<HTMLElement>("[data-settings-menu-footer] button");
+      const about = document.querySelector<HTMLElement>(
+        '[data-settings-section="/settings/about"]',
+      );
+      about?.scrollIntoView({ block: "end", behavior: "instant" });
       expect(close?.getBoundingClientRect().top).toBeGreaterThanOrEqual(SAFE_TOP);
       expect(about?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
         window.innerHeight - SAFE_BOTTOM + 0.5,

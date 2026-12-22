@@ -514,6 +514,7 @@ function CleanupSection() {
       <SettingsGroup>
         <SettingsRow
           {...searchableSetting("storage-delete-now")}
+          className="rounded-xl border border-destructive/20 bg-destructive/[0.02]"
           description={
             <span>
               {!hasRules
@@ -528,8 +529,9 @@ function CleanupSection() {
           }
           control={
             <Button
-              variant="outline"
-              size="sm"
+              variant="destructive-outline"
+              size="sm-touch"
+              className="max-sm:w-full"
               disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
               onClick={() => void deleteNow()}
             >

@@ -436,7 +436,10 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
       assert.include(error.detail, "can't sign");
     }
     const off = yield* toolsHarness(false).signIn;
-    assert.include((yield* Effect.flip(off.gatewaySignInStart(logs))).detail, "Turn on Labs");
+    assert.include(
+      (yield* Effect.flip(off.gatewaySignInStart(logs))).detail,
+      "Settings → Tools → MCP gateway",
+    );
     assert.strictEqual(
       (yield* off.gatewayServers({})).servers.find((s) => s.name === "logs")?.unavailable,
       "labs-off",

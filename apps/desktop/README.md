@@ -4,7 +4,7 @@ macOS / Windows 桌面壳，复用 Cox Web UI，内置独立 Node 运行时和�
 
 ## 电脑控制（macOS / Windows）
 
-在 Cox 本地工作区，从 macOS 的 **Cox → Computer Control…** 或 Windows 的 **文件 → 电脑操控…** 打开 **Labs** 并启用电脑控制。macOS 安装包（含 client-only）自带 Cox 修订并签名的原生引擎；Windows 首次启用时从 OMO 官方发布下载引擎并校验 SHA-256。
+在 Cox 本地工作区，从 macOS 的 **Cox → Computer Control…** 或 Windows 的 **文件 → 电脑操控…** 打开 **设置 → 工具** 并启用电脑控制。macOS 安装包（含 client-only）自带 Cox 修订并签名的原生引擎；Windows 首次启用时从 OMO 官方发布下载引擎并校验 SHA-256。
 
 - macOS：在系统设置的 **隐私与安全性** 中为正在运行的 **Cox.app** 授予 **屏幕录制**、**辅助功能** 和 **输入监控**。急停快捷键为 **Control+Option+Command+Escape**。
 - Windows：不需要额外授权。急停快捷键为 **Ctrl+Alt+Shift+Esc**。以管理员身份运行的应用无法被操控，除非 Cox 也以管理员身份运行。

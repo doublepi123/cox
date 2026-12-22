@@ -15,6 +15,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
+import { DeviceNotificationsSection } from "./NotificationSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { WebhookSettingsSection } from "./WebhookSettingsSection";
@@ -25,6 +26,7 @@ export function NotificationsSettingsPanel() {
   const { environment, scope } = useSettingsScope();
   return (
     <SettingsPageContainer width="wide">
+      <DeviceNotificationsSection />
       {environment?.connection.phase === "connected" ? (
         <EnvironmentNotificationsSettings
           key={environment.environmentId}

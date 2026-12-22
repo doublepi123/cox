@@ -906,7 +906,7 @@ describe("desktop computer host", () => {
         recovery: expect.stringContaining(recovery),
       });
       await expect(failure).rejects.not.toMatchObject({
-        recovery: expect.stringContaining("Labs"),
+        recovery: expect.stringContaining("Tools"),
       });
       await client.close();
     },

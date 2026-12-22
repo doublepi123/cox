@@ -27,7 +27,7 @@ const WINDOWS_CAPABILITY_NAMES: Record<DesktopComputerPermission, string> = {
   input: "Input and stop shortcut",
 };
 
-export const COMPUTER_RECOVERY = "Cox Settings → Labs → Computer control";
+export const COMPUTER_RECOVERY = "Cox Settings → Tools → Computer control";
 
 const SETTINGS_CODES: ReadonlySet<string> = new Set(["disabled", "permission", "unavailable"]);
 

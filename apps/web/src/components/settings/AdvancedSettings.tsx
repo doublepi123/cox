@@ -2,6 +2,7 @@ import { useTranslation } from "../../i18n";
 import { ChevronRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { useSettingsSearchTargetId } from "./settingsLayout";
 
@@ -26,16 +27,23 @@ export function AdvancedSettings({
   }
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger variant="advanced">
-        <ChevronRightIcon
-          aria-hidden
-          className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
-        />
-        {t("Advanced")}
-      </CollapsibleTrigger>
+    <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
+      <div className="flex min-w-0 items-center gap-3 px-3 sm:px-4">
+        <CollapsibleTrigger variant="settings-inside">
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+              open && "rotate-90",
+            )}
+          />
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-sm leading-5 font-semibold text-foreground">
+            {t("Advanced")}
+          </span>
+        </CollapsibleTrigger>
+      </div>
       <CollapsiblePanel>
-        <div className="border-t border-border/50 [&>*+*]:border-t [&>*+*]:border-border/50 [&_[data-slot=settings-row]]:rounded-none">
+        <div className="min-w-0 border-t border-border/50 [&>*+*]:border-t [&>*+*]:border-border/50 [&_[data-slot=settings-row]]:rounded-none">
           {children}
         </div>
       </CollapsiblePanel>

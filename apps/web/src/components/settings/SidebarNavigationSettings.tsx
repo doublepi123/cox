@@ -45,13 +45,16 @@ export function SidebarNavigationSettings() {
         ) : null
       }
       control={
-        <div className="w-full sm:w-44">
+        <div className="w-full min-w-0 @min-[32rem]/settings-row:w-44">
           <Menu>
             <MenuTrigger
               render={
                 <Button
                   variant="outline"
                   size="sm"
+                  fill
+                  align="between"
+                  className="min-h-11 @min-[32rem]/settings-row:min-h-7"
                   aria-label={t("Navigation entries: {enabled} of {total} on", {
                     enabled: visibleCount,
                     total: OPTIONAL_NAVIGATION_ENTRIES.length,
@@ -59,11 +62,13 @@ export function SidebarNavigationSettings() {
                 />
               }
             >
-              {t("{visible} of {total} on", {
-                visible: visibleCount,
-                total: OPTIONAL_NAVIGATION_ENTRIES.length,
-              })}
-              <ChevronDownIcon aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-start">
+                {t("{enabled} of {total} on", {
+                  enabled: visibleCount,
+                  total: OPTIONAL_NAVIGATION_ENTRIES.length,
+                })}
+              </span>
+              <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-70" />
             </MenuTrigger>
             <MenuPopup align="end">
               {OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
