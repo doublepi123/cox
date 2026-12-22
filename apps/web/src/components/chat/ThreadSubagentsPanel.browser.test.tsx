@@ -176,6 +176,25 @@ it("shows live instances and their provider/model, with links only for app-owned
   expect(screen.container.querySelector("[data-thread-subagents-panel]")).toBeNull();
 });
 
+it("uses the timeline task title and secondary role while keeping the full prompt folded", async () => {
+  using _language = languageScope();
+  const prompt = `Complete assignment thoroughly:\n<workpool pool="audit">\nFollow instructions.\n## Item 1\n\nCheck event delivery\nVerify retries.\n</workpool>`;
+  state.subagents = [nativeAgent({ title: "scout", prompt })];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  const toggle = screen.getByRole("button", {
+    name: "Details for subagent Check event delivery",
+  });
+  await expect.element(toggle).toBeVisible();
+  expect(screen.container.textContent).toContain("scout · Native OMO");
+  await toggle.click();
+  await expect.element(screen.getByText("Objective", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText(/Complete assignment thoroughly/)).not.toBeVisible();
+  await screen.getByText("Show full prompt", { exact: true }).click();
+  await expect.element(screen.getByText(/Complete assignment thoroughly/)).toBeVisible();
+});
+
 it("keeps a right-to-left agent title's opening words", async () => {
   const title = "مراجعة ملفات الترحيل";
   state.subagents = [agent({ title })];
@@ -231,7 +250,7 @@ it("keeps native task details and terminal output available without a child thre
   await expect.element(screen.getByText(task, { exact: true })).toBeVisible();
   const values = details.querySelectorAll("dd");
   expect(Array.from(details.querySelectorAll("dt"), (term) => term.textContent)).toEqual([
-    "Task",
+    "Objective",
     "Progress",
     "Result",
     "Error",
@@ -260,7 +279,7 @@ it("keeps native task details and terminal output available without a child thre
   await expect.element(toggle).toHaveAccessibleDescription("Completed Native OMO · raw-model-name");
   expect(document.getElementById(toggle.element().getAttribute("aria-controls")!)).toBe(details);
   expect(details.hidden).toBe(false);
-  expect(details.querySelectorAll("dd")[2]?.textContent).toBe(result);
+  expect(details.querySelectorAll("dd")[1]?.textContent).toBe(result);
   expect(details.querySelector("raw-output")).toBeNull();
   expect(screen.container.querySelectorAll("a")).toHaveLength(0);
 
@@ -271,14 +290,12 @@ it("keeps native task details and terminal output available without a child thre
   await expect.element(screen.getByText("已完成", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "子 Agent 详情：atlas" })).toBeVisible();
   expect(Array.from(details.querySelectorAll("dt"), (term) => term.textContent)).toEqual([
-    "任务",
-    "进度",
+    "目标",
     "结果",
     "错误",
   ]);
   expect(details.querySelectorAll("dd")[0]?.textContent).toBe(task);
-  expect(details.querySelectorAll("dd")[1]?.textContent).toBe(progress);
-  expect(details.querySelectorAll("dd")[2]?.textContent).toBe(result);
+  expect(details.querySelectorAll("dd")[1]?.textContent).toBe(result);
   expect(screen.container.textContent).toContain("Native OMO · raw-model-name");
   await userEvent.keyboard("{Enter}");
   expect(details.hidden).toBe(true);
@@ -431,13 +448,13 @@ it("retains native completed, failed, cancelled and interrupted rows with truthf
   const toggle = screen.getByRole("button", { name: "Details for subagent oracle" });
   await toggle.click();
   const details = document.getElementById(toggle.element().getAttribute("aria-controls")!)!;
-  expect(details.querySelectorAll("dd")[2]?.textContent).toBe("Not reported");
-  expect(details.querySelectorAll("dd")[3]?.textContent).toBe(error);
+  expect(details.querySelectorAll("dd")[1]?.textContent).toBe("Not reported");
+  expect(details.querySelectorAll("dd")[2]?.textContent).toBe(error);
   expect(details.querySelector("script")).toBeNull();
   await expect.element(screen.getByText(error, { exact: true })).toBeVisible();
   await act(() => setLanguagePreference("zh"));
   await expect.element(screen.getByText("失败", { exact: true })).toBeVisible();
-  expect(details.querySelectorAll("dd")[3]?.textContent).toBe(error);
+  expect(details.querySelectorAll("dd")[2]?.textContent).toBe(error);
 });
 
 it("caps terminal OMO history at 20 while retaining active rows and nonduplicate workflow counts", async () => {

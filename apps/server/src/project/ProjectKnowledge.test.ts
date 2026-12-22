@@ -160,13 +160,22 @@ describe("Project knowledge", () => {
       type: "create",
       fields: { kind: "memory", title: "Preference", personal: true },
     } as const;
-    await expect(save(scope, memory, "agent")).rejects.toThrow(/disabled/);
+    expect(await readKnowledge(scope)).toMatchObject({
+      memoryEnabled: true,
+      repositoryEnabled: false,
+    });
     await expect(save(scope, { type: "settings", memoryEnabled: true }, "agent")).rejects.toThrow(
       /denied/,
     );
-    await save(scope, { type: "settings", memoryEnabled: true });
     await save(scope, { type: "create", fields: { kind: "memory", title: "Local" } });
     await save(scope, memory, "agent");
+    const threadId = ThreadId.make("memory-default");
+    expect(
+      (await readKnowledgeForTurn(other, threadId))?.entries.map((entry) => entry.title),
+    ).toEqual(["Preference"]);
+    await save(other, { type: "settings", memoryEnabled: false });
+    expect(await readKnowledgeForTurn(other, threadId)).toBeNull();
+    await expect(save(other, memory, "agent")).rejects.toThrow(/disabled/);
     expect((await readKnowledge(other)).entries).toEqual([]);
     const second = await save(other, { type: "settings", memoryEnabled: true });
     expect(second.entries.map((entry) => entry.title)).toEqual(["Preference"]);

@@ -6,8 +6,52 @@ import { ompRecord } from "./framing.ts";
 type Usage = NonNullable<OrchestrationV2SubagentExecution["usage"]>;
 type Activity = NonNullable<OrchestrationV2SubagentExecution["recentActivity"]>[number];
 
+const MAX_LABEL = 512;
+const MAX_SCAN = MAX_LABEL * 8;
+const SENSITIVE_ASSIGNMENT =
+  /\b((?:[A-Za-z0-9_]*?(?:API[_-]?KEY|ACCESS[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY|CREDENTIAL)[A-Za-z0-9_]*)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi;
+const SENSITIVE_QUERY =
+  /([?&](?:access_token|token|api[_-]?key|apikey|key|secret|password|passwd|signature|sig)=)[^&#\s]+/gi;
+const SENSITIVE_AUTH = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
+const SENSITIVE_URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi;
+const SENSITIVE_TOKEN_PREFIX = /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b/g;
+const SENSITIVE_GITHUB_TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})\b/g;
+const SENSITIVE_AWS_KEY = /\bAKIA[0-9A-Z]{16}\b/g;
+
+function truncateUtf16(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const last = value.charCodeAt(max - 1);
+  return value.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+function boundForRedaction(value: string): string {
+  if (value.length <= MAX_SCAN) return value;
+  const prefix = value.slice(0, MAX_SCAN);
+  const authority = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#]*$/i.exec(prefix)?.[0];
+  if (authority === undefined) return prefix;
+  const target = authority.slice(authority.indexOf("://") + 3);
+  return target.length > 0 && !target.includes("@") ? `${prefix}@` : prefix;
+}
+
+function redactSensitive(value: string): string {
+  return value
+    .replace(SENSITIVE_AUTH, "$1 [redacted]")
+    .replace(SENSITIVE_URL_USERINFO, "$1[redacted]@")
+    .replace(SENSITIVE_QUERY, "$1[redacted]")
+    .replace(SENSITIVE_ASSIGNMENT, "$1[redacted]")
+    .replace(SENSITIVE_TOKEN_PREFIX, "[redacted]")
+    .replace(SENSITIVE_GITHUB_TOKEN, "[redacted]")
+    .replace(SENSITIVE_AWS_KEY, "[redacted]");
+}
+
 function label(value: unknown): string | undefined {
-  return typeof value === "string" ? value.slice(0, 512).trim() || undefined : undefined;
+  if (typeof value !== "string") return undefined;
+  const bounded = boundForRedaction(value)
+    .replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
+    .trim();
+  const cleaned = redactSensitive(bounded);
+  const truncated = truncateUtf16(cleaned, MAX_LABEL).trim();
+  return truncated || undefined;
 }
 
 function count(value: unknown): number | undefined {
@@ -20,8 +64,9 @@ function nonNegative(value: unknown): number | undefined {
 
 function toolSummary(name: unknown, intent: unknown): string | undefined {
   const tool = label(name);
+  if (!tool) return undefined;
   const detail = label(intent);
-  return tool && detail ? `${tool} · ${detail}`.slice(0, 512).trimEnd() : tool;
+  return detail ? truncateUtf16(`${tool} · ${detail}`, MAX_LABEL).trimEnd() : tool;
 }
 
 function activity(summary: string, timestamp: unknown, isError: unknown): Activity {
@@ -106,8 +151,14 @@ export function ompSubagentDetails(
     transcript?.model ??
     live?.model;
   const thinkingLevel = label(progress.resolvedThinkingLevel) ?? transcript?.thinkingLevel;
-  const streaming = finished ? undefined : ompRecord(progress.streaming);
-  const currentTool = finished
+  const progressStatus = typeof progress.status === "string" ? progress.status : undefined;
+  const terminal =
+    finished ||
+    progressStatus === "completed" ||
+    progressStatus === "failed" ||
+    progressStatus === "aborted";
+  const streaming = terminal ? undefined : ompRecord(progress.streaming);
+  const currentTool = terminal
     ? undefined
     : (toolSummary(progress.currentTool, progress.currentToolIntent) ??
       (streaming?.kind === "call" ? toolSummary(streaming.tool, streaming.intent) : undefined));
@@ -159,6 +210,10 @@ export function ompSubagentDetails(
       .filter((line): line is string => typeof line === "string")
       .reverse()
       .join("\n");
+  }
+  if (!output && progressStatus === "failed") {
+    const errorMessage = label(ompRecord(progress.retryFailure).errorMessage);
+    if (errorMessage !== undefined) output = errorMessage;
   }
   return {
     model,

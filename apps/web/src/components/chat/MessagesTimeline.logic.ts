@@ -10,6 +10,7 @@ import {
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
+  isTerminalSubagentStatus,
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -589,7 +590,7 @@ export type TimelineLatestRun = Pick<
   "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
 >;
 
-const INLINE_AGENT_LIMIT = 3;
+const INLINE_AGENT_LIMIT = 5;
 
 type TurnAgents = {
   readonly running: number;
@@ -599,6 +600,12 @@ type AgentDisclosure = {
   readonly groupId: string;
   readonly count: number;
   readonly expanded: boolean;
+};
+
+export type AgentBatchSummary = {
+  readonly total: number;
+  readonly completed: number;
+  readonly remaining: number;
 };
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
@@ -766,6 +773,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       projectedItem: OrchestrationV2ProjectedTurnItem;
       subagents?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+      agentBatch?: AgentBatchSummary | undefined;
       agentDisclosure?: AgentDisclosure | undefined;
       resourceSummary?: boolean;
     }
@@ -1990,6 +1998,7 @@ export function deriveMessagesTimelineRows(input: {
   subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
   expandedAttemptIds?: ReadonlySet<RunAttemptId>;
   expandedWorkGroupIds?: ReadonlySet<string>;
+  expandedSubagentIds?: ReadonlySet<string>;
   isWorking: boolean;
   /** Native subagent work has no app run; runless entries form the live response. */
   runlessWorkActive?: boolean;
@@ -2139,54 +2148,107 @@ export function deriveMessagesTimelineRows(input: {
     : timelineEntries.length;
 
   const agentDisclosures = new Map<string, AgentDisclosure>();
+  const agentBatches = new Map<string, AgentBatchSummary>();
+  const agentBatchIds = new Map<string, string>();
+  let agentBatch: Array<Extract<TimelineEntry, { kind: "event" }>> = [];
+  const flushAgentBatch = () => {
+    if (agentBatch.length === 0) return;
+    const items = agentBatch.flatMap((entry) =>
+      entry.projectedItem.item.type === "subagent" ? [entry.projectedItem.item] : [],
+    );
+    const summary = {
+      total: items.length,
+      completed: items.filter((item) => item.status === "completed").length,
+      remaining: items.filter((item) => !isTerminalSubagentStatus(item.status)).length,
+    };
+    const batchId = agentBatch[0]!.id;
+    for (const entry of agentBatch) {
+      agentBatches.set(entry.id, summary);
+      agentBatchIds.set(entry.id, batchId);
+    }
+    agentBatch = [];
+  };
+  for (const entry of timelineEntries) {
+    const item = entry.kind === "event" ? entry.projectedItem.item : null;
+    const previous = agentBatch.at(-1)?.projectedItem.item;
+    if (
+      entry.kind !== "event" ||
+      item?.type !== "subagent" ||
+      (previous?.type === "subagent" &&
+        (previous.runId !== item.runId || previous.providerTurnId !== item.providerTurnId))
+    ) {
+      flushAgentBatch();
+    }
+    if (entry.kind === "event" && item?.type === "subagent") agentBatch.push(entry);
+  }
+  flushAgentBatch();
   const agentsByRun = new Map<RunId, TurnAgents>();
   let workingAgents: Extract<MessagesTimelineRow, { kind: "working" }>["agents"];
   for (const [runId, group] of turnGroups?.groupsByRunId ?? []) {
     const active =
       input.isWorking &&
       (runId === unsettledRunId || (runlessWorkActive && turnGroups?.runlessKey === runId));
-    const agentIds: string[] = [];
-    const running: string[] = [];
-    const settled: string[] = [];
+    const groupId = `collapsed-work:${runId}`;
+    const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
+    const batches = new Map<string, Array<Extract<TimelineEntry, { kind: "event" }>>>();
     let live = 0;
     for (const entry of group.entries) {
       if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
-      const item = entry.projectedItem.item;
-      agentIds.push(entry.id);
-      const isLive = isLiveSubagentTurnItem(item);
-      if (isLive) live++;
-      if (
-        item.status === "failed" ||
-        item.status === "waiting" ||
-        (item.childThreadId && input.subagentRequests?.has(item.childThreadId))
-      ) {
-        collapsedEntryIds.delete(entry.id);
-        collapsedSupersededEntryIds.delete(entry.id);
-        continue;
-      }
-      if (!collapsedEntryIds.has(entry.id) && !collapsedSupersededEntryIds.has(entry.id)) {
-        (isLive ? running : settled).push(entry.id);
-      }
+      if (isLiveSubagentTurnItem(entry.projectedItem.item)) live++;
+      const batchId = agentBatchIds.get(entry.id) ?? entry.id;
+      const batch = batches.get(batchId);
+      if (batch) batch.push(entry);
+      else batches.set(batchId, [entry]);
     }
-    if (agentIds.length === 0) continue;
-    const groupId = `collapsed-work:${runId}`;
-    const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
+    if (batches.size === 0) continue;
     const agents = { running: live };
     if (active) workingAgents = { ...agents, groupId, expanded: !collapsed };
     else agentsByRun.set(runId, agents);
-    const count = running.length + settled.length - INLINE_AGENT_LIMIT;
-    const listId = `agents:${runId}`;
-    const expanded = input.expandedWorkGroupIds?.has(listId) ?? false;
-    if (collapsed || (count > 0 && !expanded)) {
-      for (const id of [...running, ...settled].slice(collapsed ? 0 : INLINE_AGENT_LIMIT)) {
-        collapsedEntryIds.add(id);
+    const firstBatchId = batches.keys().next().value!;
+    for (const [batchId, entries] of batches) {
+      const agentIds: string[] = [];
+      const running: string[] = [];
+      const settled: string[] = [];
+      const visible: string[] = [];
+      const itemIds = new Map<string, string>();
+      for (const entry of entries) {
+        if (entry.projectedItem.item.type !== "subagent") continue;
+        const item = entry.projectedItem.item;
+        agentIds.push(entry.id);
+        itemIds.set(entry.id, item.id);
+        if (
+          item.status === "failed" ||
+          item.status === "waiting" ||
+          (item.childThreadId && input.subagentRequests?.has(item.childThreadId))
+        ) {
+          collapsedEntryIds.delete(entry.id);
+          collapsedSupersededEntryIds.delete(entry.id);
+          visible.push(entry.id);
+          continue;
+        }
+        if (!collapsedEntryIds.has(entry.id) && !collapsedSupersededEntryIds.has(entry.id)) {
+          visible.push(entry.id);
+          (item.status === "completed" ? settled : running).push(entry.id);
+        }
       }
-    }
-    if (!collapsed && count > 0) {
-      const last = agentIds.findLast(
-        (id) => !collapsedEntryIds.has(id) && !collapsedSupersededEntryIds.has(id),
-      );
-      if (last) agentDisclosures.set(last, { groupId: listId, count, expanded });
+      const count = Math.max(0, visible.length - INLINE_AGENT_LIMIT);
+      const listId = batchId === firstBatchId ? `agents:${runId}` : `agents:${runId}:${batchId}`;
+      const expanded = input.expandedWorkGroupIds?.has(listId) ?? false;
+      const hiddenSuccessful = settled
+        .slice(Math.max(0, settled.length - count))
+        .filter((id) => !input.expandedSubagentIds?.has(itemIds.get(id) ?? id));
+      if (collapsed || (count > 0 && !expanded)) {
+        for (const id of collapsed ? [...running, ...settled] : hiddenSuccessful) {
+          collapsedEntryIds.add(id);
+        }
+      }
+      if (!collapsed && hiddenSuccessful.length > 0) {
+        const last = agentIds.findLast(
+          (id) => !collapsedEntryIds.has(id) && !collapsedSupersededEntryIds.has(id),
+        );
+        if (last)
+          agentDisclosures.set(last, { groupId: listId, count: hiddenSuccessful.length, expanded });
+      }
     }
     if (collapsed) {
       for (const entry of group.entries) {
@@ -2787,6 +2849,7 @@ export function deriveMessagesTimelineRows(input: {
         nextRows[nextRows.length - 1] = {
           ...previous,
           agentDisclosure: agentDisclosures.get(timelineEntry.id),
+          agentBatch: agentBatches.get(timelineEntry.id),
           subagents: [
             ...(previous.subagents ?? [previous.projectedItem]),
             timelineEntry.projectedItem,
@@ -2799,6 +2862,7 @@ export function deriveMessagesTimelineRows(input: {
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         projectedItem: timelineEntry.projectedItem,
+        agentBatch: agentBatches.get(timelineEntry.id),
         agentDisclosure: agentDisclosures.get(timelineEntry.id),
       });
       continue;
@@ -3336,6 +3400,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.projectedItem === (b as typeof a).projectedItem &&
         a.resourceSummary === (b as typeof a).resourceSummary &&
+        shallow(a.agentBatch, (b as typeof a).agentBatch) &&
         shallow(a.agentDisclosure, (b as typeof a).agentDisclosure) &&
         Equal.equals(a.subagents, (b as typeof a).subagents)
       );

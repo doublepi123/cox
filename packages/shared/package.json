@@ -4,6 +4,10 @@
   "type": "module",
   "exports": {
     "./directoryEntries": "./src/directoryEntries.ts",
+    "./subagentTask": {
+      "types": "./src/subagentTask.ts",
+      "import": "./src/subagentTask.ts"
+    },
     "./databaseMigrationLog": {
       "types": "./src/databaseMigrationLog.ts",
       "import": "./src/databaseMigrationLog.ts"

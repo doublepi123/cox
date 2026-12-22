@@ -771,6 +771,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     subagentRequests,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
+    expandedSubagentIds: workGroupViewState.expandedEntries,
     isWorking,
     runlessWorkActive,
     activeTurnStartedAt,

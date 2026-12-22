@@ -7,6 +7,11 @@ import type {
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
+import {
+  isSubagentAssignmentTemplate,
+  subagentTaskObjective,
+  subagentTaskTitle,
+} from "@t3tools/shared/subagentTask";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 
@@ -40,8 +45,24 @@ export function summarizeSubagentStatuses(
     .join(" · ");
 }
 
-export function formatSubagentDisplayTitle(title: string): string {
-  const displayTitle = title.replace(/^Subagent:\s*/i, "");
+function withoutAssignmentTemplate(detail: string | null | undefined): string {
+  const text = detail?.trimStart() ?? "";
+  if (!isSubagentAssignmentTemplate(text)) return text;
+  return subagentTaskObjective(text) ?? "";
+}
+
+export function formatSubagentDisplayTitle(
+  title: string,
+  prompt?: string,
+  role?: string | null,
+): string {
+  const resolved =
+    prompt === undefined
+      ? isSubagentAssignmentTemplate(title)
+        ? (subagentTaskTitle(null, title) ?? title)
+        : title
+      : (subagentTaskTitle(title, prompt, role) ?? title);
+  const displayTitle = resolved.replace(/^Subagent:\s*/i, "");
   const path = /^\/root\/(?:[^/]+\/)*([^/]+)\/?$/u.exec(displayTitle);
   if (path === null) return displayTitle;
 
@@ -120,7 +141,7 @@ export function subagentDetailPreview(input: {
   const terminal = isTerminalSubagentStatus(input.status);
   const preferred = terminal ? input.result : input.progress;
   const fallback = terminal ? input.progress : input.result;
-  const detail = preferred?.trimStart() || fallback?.trimStart() || "";
+  const detail = withoutAssignmentTemplate(preferred) || withoutAssignmentTemplate(fallback) || "";
   const whitespace = /\s+/uy;
   const characters: string[] = [];
   let units = 0;
@@ -184,8 +205,9 @@ function markdownText(markdown: string): string {
 }
 
 export function subagentCardDetail(detail: string | null | undefined): string | null {
-  if (!detail || CHILD_TASK_ENDED.test(detail)) return null;
-  return markdownText(detail).replace(/\s+/g, " ").trim() || null;
+  const text = withoutAssignmentTemplate(detail);
+  if (!text || CHILD_TASK_ENDED.test(text)) return null;
+  return markdownText(text).replace(/\s+/g, " ").trim() || null;
 }
 
 /** The one-line preview of a subagent's progress or result, as plain text. */
@@ -196,8 +218,8 @@ export function subagentCardPreview(input: {
 }): string | null {
   const preview = subagentDetailPreview({
     status: input.status,
-    result: input.result && markdownText(input.result),
-    progress: input.progress && markdownText(input.progress),
+    result: input.result && markdownText(withoutAssignmentTemplate(input.result)),
+    progress: input.progress && markdownText(withoutAssignmentTemplate(input.progress)),
   });
   return preview === null || CHILD_TASK_ENDED.test(preview) ? null : preview;
 }

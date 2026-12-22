@@ -197,7 +197,7 @@ a proposed plan with a link back to the conversation.
 - **Thread context.** Open a note, decision or plan and choose **Pin to session context**.
   Cox sends excerpts as reference material on subsequent ordinary messages in that thread,
   not on slash commands, guest chats, delegated runs or scheduled tasks.
-- **Memory.** Turn on **Agent memory** in **Knowledge settings** (off by default). **Project**
+- **Memory.** **Agent memory** is on by default. Turn it off in **Knowledge settings**. Saved settings are preserved. **Project**
   stays in this project; **About you** is shared across memory-enabled projects on this Cox
   server. Only titles enter context automatically. Cox filters out instruction-like memories;
   agents with tool access can look up the full text of other memories. Don't store secrets.
@@ -223,6 +223,12 @@ to share. **Never add the whole `.cox/` directory or Cox state to Git.**
 - Node.js `26.15.1` (tested); npm for the published package, or pnpm `12.14.0` for source development and GitHub Release archives.
 - Git and a supported agent provider configured locally. CLI-backed providers need their agent CLI installed and authenticated (for example Codex or Claude Code).
 - A C/C++ build toolchain may be needed if a native dependency has no prebuilt binary for your platform.
+
+## Managed Codex updates
+
+Cox checks GitHub Releases first. If the API is rate-limited or unavailable, it checks the official `@openai/codex` package over HTTPS. If the GitHub download fails, Cox requests the same version's platform package from npm. It verifies GitHub SHA-256 or npm SHA-512 integrity and runs `codex --version` before activation. A failed integrity check stops installation. No npm executable or global install is required.
+
+Set `COX_CODEX_UPDATE_SOURCE=auto` (default), `github` or `npm` in the **Cox server** environment. To use a trusted HTTPS registry, set `COX_CODEX_NPM_REGISTRY`; otherwise Cox uses `npm_config_registry`, `NPM_CONFIG_REGISTRY` or `https://registry.npmjs.org/`. Restart the server after changes. A mirror supplies both the executable and its checksum, so use only a registry you trust to distribute code. Do not put credentials in the URL.
 
 ## Subscription limits and Codex speed
 

@@ -1,3 +1,4 @@
+import type { PiRpcRecord } from "@t3tools/provider-pi/server";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { OmpSubagents } from "./subagents.ts";
@@ -117,7 +118,13 @@ describe("OMP native subagents", () => {
           ],
         });
         const second = [
-          { role: "toolResult", toolName: "grep", content: "done", usage: { totalTokens: 999 } },
+          {
+            role: "toolResult",
+            toolName: "grep",
+            isError: true,
+            content: "done",
+            usage: { totalTokens: 999 },
+          },
           {
             role: "assistant",
             content: "Complete",
@@ -149,7 +156,7 @@ describe("OMP native subagents", () => {
               model: "native/review:large",
               execution: {
                 thinkingLevel: "medium",
-                recentActivity: [{ summary: "grep" }],
+                recentActivity: [{ summary: "grep", isError: true }],
                 usage: {
                   inputTokens: 13,
                   cachedInputTokens: 10,
@@ -206,6 +213,220 @@ describe("OMP native subagents", () => {
       }
     }),
   );
+
+  it("keeps the raw workpool prompt untruncated and prefers its structured title", () => {
+    const agents = new OmpSubagents();
+    const child = { id: "pool-0", agent: "worker", sessionFile: "/pool-0" };
+    const assignment = `<workpool pool="review">\n${"Inspect changed files. ".repeat(40)}\n</workpool>`;
+    const task = `Complete assignment thoroughly:\n\n${assignment}`;
+    agents.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+    agents.observe(
+      {
+        type: "subagent_progress",
+        payload: {
+          task,
+          assignment,
+          progress: {
+            id: child.id,
+            status: "running",
+            description: "Review workpool items",
+            task,
+            assignment,
+          },
+        },
+      },
+      2,
+    );
+    const snapshot = agents.snapshot("/parent");
+    expect(snapshot.details).toMatchObject({
+      results: [{ agent: "worker", description: "Review workpool items", task: assignment }],
+    });
+    expect(JSON.stringify(snapshot)).not.toContain("Complete assignment thoroughly");
+  });
+
+  it("projects bounded redacted activity with intent, time, errors and no raw arguments", () => {
+    const agents = new OmpSubagents();
+    const child = { id: "activity", agent: "worker" };
+    const at = 1_700_000_000_123;
+    agents.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+    agents.observe(
+      {
+        type: "subagent_progress",
+        payload: {
+          progress: {
+            ...child,
+            status: "running",
+            currentTool: "bash",
+            currentToolIntent: `token=${"x".repeat(5_000)}`,
+            currentToolArgs: "curl -H 'Authorization: Bearer raw-command-secret'",
+            currentToolCommands: [{ command: "raw-command-secret" }],
+            streaming: {
+              kind: "call",
+              tool: "edit",
+              args: "raw-command-secret",
+              intent: "Prepare patch",
+            },
+            recentTools: [
+              {
+                tool: "read",
+                intent: `Inspect https://user:${"p".repeat(5_000)}`,
+                args: "cat /private/file",
+                commands: [{ command: "raw-command-secret" }],
+                endMs: at,
+                isError: true,
+              },
+              {
+                tool: "grep",
+                intent: "😀".repeat(400),
+                endMs: at + 1,
+              },
+            ],
+          },
+        },
+      },
+      2,
+    );
+    const snapshot = agents.snapshot("/parent");
+    const results = ompRecord(snapshot.details).results;
+    const execution = ompRecord(
+      ompRecord(Array.isArray(results) ? results[0] : undefined).execution,
+    );
+    expect(execution).toMatchObject({
+      currentTool: "bash · token=[redacted]",
+      streaming: "call",
+      recentActivity: [
+        {
+          summary: expect.stringMatching(/^read · Inspect https:\/\/\[redacted\]@/),
+          at: "2023-11-14T22:13:20.123Z",
+          isError: true,
+        },
+        { at: "2023-11-14T22:13:20.124Z" },
+      ],
+    });
+    const recent = Array.isArray(execution.recentActivity) ? execution.recentActivity : [];
+    const emoji = ompRecord(recent[1]);
+    expect(String(emoji.summary).length).toBeLessThanOrEqual(512);
+    expect(Buffer.from(String(emoji.summary), "utf8").toString("utf8")).toBe(String(emoji.summary));
+    const serialized = JSON.stringify(snapshot);
+    for (const raw of ["raw-command-secret", "cat /private/file", "x".repeat(20), "p".repeat(20)]) {
+      expect(serialized).not.toContain(raw);
+    }
+  });
+
+  it("does not treat finished tools as running", () => {
+    const agents = new OmpSubagents();
+    const child = { id: "finished-tool", agent: "worker" };
+    agents.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+    const update = (progress: Record<string, unknown>, time: number) =>
+      agents.observe(
+        { type: "subagent_progress", payload: { progress: { ...child, ...progress } } },
+        time,
+      );
+    update(
+      {
+        status: "running",
+        currentTool: "bash",
+        currentToolIntent: "Run tests",
+        recentTools: [{ tool: "read", intent: "Inspect files", endMs: 10 }],
+      },
+      2,
+    );
+    expect(agents.snapshot("/parent").details).toMatchObject({
+      results: [
+        {
+          execution: {
+            currentTool: "bash · Run tests",
+            recentActivity: [{ summary: "read · Inspect files" }],
+          },
+        },
+      ],
+    });
+    update({ status: "running", recentTools: [{ tool: "bash", endMs: 20 }] }, 3);
+    expect(JSON.stringify(agents.snapshot("/parent"))).not.toContain("currentTool");
+    update({ status: "running", currentTool: "grep", currentToolIntent: "Find callers" }, 4);
+    update({ status: "completed" }, 5);
+    const finished = agents.snapshot("/parent");
+    expect(finished.details).toMatchObject({
+      results: [{ status: "completed", finished: true }],
+    });
+    expect(JSON.stringify(finished)).not.toMatch(/currentTool|streaming/);
+  });
+
+  it("passes through result errors and only uses redacted retryFailure on failure", () => {
+    const agents = new OmpSubagents();
+    const child = { id: "errors", agent: "worker" };
+    const emit = (message: PiRpcRecord, at: number) =>
+      agents.observe(
+        {
+          type: "subagent_event",
+          payload: { id: child.id, event: { type: "message_end", message } },
+        },
+        at,
+      );
+    agents.observe({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 1);
+    emit(
+      {
+        role: "toolResult",
+        toolName: "bash",
+        isError: true,
+        timestamp: 500,
+        content: "command failed",
+      },
+      2,
+    );
+    emit(
+      {
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "provider rejected the turn",
+        content: [],
+      },
+      3,
+    );
+    expect(agents.snapshot("/parent").details).toMatchObject({
+      results: [
+        {
+          execution: {
+            recentActivity: [{ summary: "bash", at: "1970-01-01T00:00:00.500Z", isError: true }],
+          },
+          messages: [
+            { role: "assistant", content: [{ type: "text", text: "provider rejected the turn" }] },
+          ],
+        },
+      ],
+    });
+
+    const retry = (status: string) => {
+      const pool = new OmpSubagents();
+      const target = { id: "retry", agent: "worker" };
+      pool.observe({ type: "subagent_lifecycle", payload: { ...target, status: "started" } }, 1);
+      pool.observe(
+        {
+          type: "subagent_progress",
+          payload: {
+            progress: {
+              ...target,
+              status,
+              retryFailure: { attempt: 3, errorMessage: "token=rate-limit-secret" },
+            },
+          },
+        },
+        2,
+      );
+      return pool.snapshot("/parent");
+    };
+    expect(JSON.stringify(retry("completed"))).not.toContain("rate-limit-secret");
+    expect(JSON.stringify(retry("completed"))).not.toContain("retryFailure");
+    expect(retry("failed").details).toMatchObject({
+      results: [
+        {
+          status: "failed",
+          finished: true,
+          messages: [{ role: "assistant", content: [{ type: "text", text: "token=[redacted]" }] }],
+        },
+      ],
+    });
+  });
 
   it.effect("retains a terminal child and pages its native transcript under the parent", () =>
     Effect.gen(function* () {

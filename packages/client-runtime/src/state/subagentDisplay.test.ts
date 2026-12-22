@@ -78,4 +78,17 @@ describe("subagent card text", () => {
     expect(subagentCardDetail(result)).toBeNull();
     expect(subagentCardPreview({ status: "completed", result })).toBeNull();
   });
+
+  it("uses the real Workpool task instead of format instructions in previews", () => {
+    const prompt = `Complete assignment thoroughly:\n\n<workpool pool="audit" batch="audit-1-b1">\nYou are a worker in pool \`audit\`. Complete every item below in order.\n${"Follow the pool instructions. ".repeat(20)}\n## Item 1\n\nCheck the event delivery contract\nKeep all producer checks.\n</workpool>`;
+    const preview = subagentDetailPreview({ status: "running", progress: prompt });
+    expect(preview).toContain("Check the event delivery contract");
+    expect(preview).not.toContain("Complete assignment");
+    expect(preview).not.toContain("workpool");
+    expect(preview).not.toContain("yield");
+    expect(subagentDetailPreview({ status: "running", progress: "<workpool>\n" })).toBeNull();
+    expect(subagentDetailPreview({ status: "completed", result: prompt })).toContain(
+      "Check the event delivery contract",
+    );
+  });
 });

@@ -15,6 +15,7 @@ const Agent = Schema.Struct({
   sessionFile: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
   task: Schema.optional(Schema.String),
+  assignment: Schema.optional(Schema.String),
   parentToolCallId: Schema.optional(Schema.String),
   lastUpdate: Schema.optional(Schema.Number),
   progress: Schema.optional(RecordSchema),
@@ -56,6 +57,10 @@ export function ompSubagentMessageText(message: PiRpcRecord): string {
         .filter((value): value is string => typeof value === "string")
         .join("\n")
     : "";
+}
+
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
 function mergeProgress(previous: PiRpcRecord | undefined, next: PiRpcRecord | undefined) {
@@ -156,8 +161,11 @@ export class OmpSubagents {
       ...previous,
       ...payload,
       id,
-      description: progress.description ?? payload.description ?? previous?.description,
-      task: payload.task ?? progress.task ?? previous?.task,
+      description:
+        nonEmpty(payload.description) ?? nonEmpty(progress.description) ?? previous?.description,
+      task: nonEmpty(payload.task) ?? nonEmpty(progress.task) ?? previous?.task,
+      assignment:
+        nonEmpty(payload.assignment) ?? nonEmpty(progress.assignment) ?? previous?.assignment,
       progress: mergeProgress(
         previous?.progress,
         event.type === "subagent_progress" ? progress : undefined,
@@ -224,7 +232,11 @@ export class OmpSubagents {
             childSessionId: agent.sessionFile,
             agent: agent.agent,
             ...(agent.description?.trim() ? { description: agent.description.trim() } : {}),
-            task: agent.task ?? agent.description ?? agent.id,
+            task:
+              nonEmpty(agent.assignment) ??
+              nonEmpty(agent.task) ??
+              nonEmpty(agent.description) ??
+              agent.id,
             status: agent.status === "aborted" ? "cancelled" : agent.status,
             finished,
             stopReason:
@@ -276,6 +288,9 @@ export class OmpSubagents {
       this.agents.set(agent.id, {
         ...previous,
         ...agent,
+        description: nonEmpty(agent.description) ?? previous?.description,
+        task: nonEmpty(agent.task) ?? previous?.task,
+        assignment: nonEmpty(agent.assignment) ?? previous?.assignment,
         progress: mergeProgress(previous?.progress, agent.progress),
       });
     }

@@ -384,7 +384,8 @@ it.effect("ready todos use completion outside the search results and exclude fin
 it.effect("unsafe and disabled memories stay hidden even by id, and tool access is rechecked", () =>
   Effect.gen(function* () {
     const { read, write } = yield* knowledgeTools;
-    const { revision, save } = yield* knowledgeStore;
+    const { save } = yield* knowledgeStore;
+    const { revision } = yield* save({ type: "settings", memoryEnabled: false });
     const memory = { type: "create", fields: { kind: "memory", title: "Timezone" } } as const;
     expect(yield* write(revision, memory)).toMatchObject({ code: "capability_denied" });
     yield* save({ type: "settings", memoryEnabled: true });

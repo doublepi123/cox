@@ -1530,6 +1530,7 @@ function ProviderInstanceRow({
               instanceId={instanceId}
               provider={liveProvider}
               mode={codexSetupMode}
+              showReleaseStatus={codexSetupMode !== "managed"}
               enabled={resolveProviderInstanceEnabled(instance)}
               readOnly={readOnly}
               onModeChange={(setupMode) =>

@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { subagentTaskTitle } from "@t3tools/shared/subagentTask";
 import {
   compactDynamicToolOutput,
   omitToolOutputImageData,
@@ -120,13 +121,15 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
   const hasFallbackText = Boolean(value.result?.trim() || value.progress?.trim());
   let nextPrompt = value.prompt;
   let nextPromptOmitted = value.promptOmitted;
-  if (hasTitle && hasFallbackText) {
-    if (value.prompt.length > 0) {
-      nextPrompt = "";
-      nextPromptOmitted = true;
-    }
+  const hasTaskTitle = hasTitle && subagentTaskTitle(value.title, "") !== null;
+  if (hasTaskTitle && hasFallbackText && value.prompt.length > 0) {
+    nextPrompt = "";
+    nextPromptOmitted = true;
   } else if (value.prompt.length > COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS) {
-    nextPrompt = compactSingleLinePreview(value.prompt, COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS);
+    const preview = hasTaskTitle
+      ? value.prompt
+      : (subagentTaskTitle(value.title, value.prompt) ?? value.prompt);
+    nextPrompt = compactSingleLinePreview(preview, COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS);
     nextPromptOmitted = true;
   }
 

@@ -6147,4 +6147,24 @@ export const en = {
   "Proposed plan": "Proposed plan",
   "Show Memories and include safe memory titles in agent context. Personal memories are shared across projects.":
     "Show Memories and include safe memory titles in agent context. Personal memories are shared across projects.",
+  Objective: "Objective",
+  "Full prompt": "Full prompt",
+  "Open full record": "Open full record",
+  "Open full record for {title}": "Open full record for {title}",
+  "{completed}/{total} completed": "{completed}/{total} completed",
+  "{count} remaining": "{count} remaining",
+  "Show {count} completed": "Show {count} completed",
+  "Hide completed tasks": "Hide completed tasks",
+  "Compact view": "Compact view",
+  "Comfortable view": "Comfortable view",
+  "Show full prompt": "Show full prompt",
+  "Update source": "Update source",
+  "Where Cox looks for Codex updates.": "Where Cox looks for Codex updates.",
+  "The installed Codex CLI is still available. Update check failed: {reason}":
+    "The installed Codex CLI is still available. Update check failed: {reason}",
+  "Could not check for Codex updates: {reason}": "Could not check for Codex updates: {reason}",
+  "Retry update check": "Retry update check",
+  "GitHub is unavailable. Checking the npm Registry for Codex.":
+    "GitHub is unavailable. Checking the npm Registry for Codex.",
+  "Downloading Codex from the npm Registry.": "Downloading Codex from the npm Registry.",
 } as const;

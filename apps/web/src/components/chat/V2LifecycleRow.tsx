@@ -3,8 +3,8 @@ import { textDirection } from "~/textDirection";
 import { RUN_STOPPED_BY_PROVIDER_REASON, RUN_STOPPED_BY_USER_REASON } from "@t3tools/contracts";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
-import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
-import { use, type ReactNode } from "react";
+import { projectSubagentSource } from "@t3tools/client-runtime/state/subagentRuntime";
+import { use, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -39,6 +39,7 @@ import {
   type OrchestrationV2Notification,
   type OrchestrationV2TurnItem,
   type OrchestrationV2RemoteTaskChild,
+  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2Subagent,
   type ProviderInstanceId,
   type ServerProvider,
@@ -53,6 +54,7 @@ import {
   CheckIcon,
   XIcon,
   CircleStopIcon,
+  ChevronRightIcon,
   ArrowRightLeftIcon,
   ArrowRightIcon,
   EraserIcon,
@@ -76,6 +78,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
+import { SubagentTaskDetails } from "./SubagentTaskDetails";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -88,7 +91,9 @@ function runStopReasonDetail(reason: string, t: (message: string) => string): st
 
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
+  readonly projectedItem?: OrchestrationV2ProjectedTurnItem | undefined;
   readonly environmentId: EnvironmentId;
+  readonly compact?: boolean | undefined;
   readonly resourceSummary?: boolean | undefined;
   readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly onRetryWorkspacePreparation?: (() => void) | undefined;
@@ -187,12 +192,14 @@ export function V2LifecycleRow(props: {
     return (
       <SubagentTimelineLink
         parentRef={scopeThreadRef(props.environmentId, item.threadId)}
+        projectedItem={props.projectedItem}
+        compact={props.compact}
         subagentId={item.subagentId}
         providerInstanceId={item.providerInstanceId}
         origin={item.origin}
         status={item.status}
         driver={item.driver}
-        title={formatSubagentDisplayTitle(item.title ?? "Subagent")}
+        title={formatSubagentDisplayTitle(item.title ?? "Subagent", item.prompt)}
         result={item.result}
         progress={item.progress}
         startedAt={item.startedAt}
@@ -382,7 +389,7 @@ export function SubagentNotificationLink(props: {
       origin={agent.origin}
       status={agent.status}
       driver={agent.driver}
-      title={formatSubagentDisplayTitle(agent.title ?? "Subagent")}
+      title={formatSubagentDisplayTitle(agent.title ?? "Subagent", agent.prompt)}
       result={agent.result}
       progress={agent.progress}
       startedAt={agent.startedAt}
@@ -406,6 +413,8 @@ const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
 function SubagentTimelineLink(props: {
   readonly parentRef: ScopedThreadRef;
+  readonly projectedItem?: OrchestrationV2ProjectedTurnItem | undefined;
+  readonly compact?: boolean | undefined;
   readonly subagentId: NodeId;
   readonly providerInstanceId: ProviderInstanceId;
   readonly origin: OrchestrationV2Subagent["origin"];
@@ -427,10 +436,35 @@ function SubagentTimelineLink(props: {
   };
 }) {
   const { t } = useTranslation();
-  const agent = useAtomValue(
-    environmentThreadDetails.threadAtom(props.parentRef),
-    (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
-  );
+  const projected = useAtomValue(environmentThreadDetails.threadAtom(props.parentRef), (thread) => {
+    const agents = thread?.projection.subagents ?? [];
+    const index = agents.findIndex((candidate) => candidate.id === props.subagentId);
+    if (index < 0) return null;
+    const agent = agents[index]!;
+    return {
+      agent,
+      runtime: projectSubagentSource(agent, index + 1)[0] ?? null,
+    };
+  });
+  const agent = projected?.agent ?? null;
+  const runtimeAgent = projected?.runtime ?? null;
+  const projectedPrompt =
+    props.projectedItem?.item.type === "subagent" ? props.projectedItem.item.prompt : "";
+  const title = runtimeAgent
+    ? formatSubagentDisplayTitle(runtimeAgent.title)
+    : formatSubagentDisplayTitle(props.title, projectedPrompt);
+  const ctx = use(TimelineRowCtx);
+  const expansionKey = props.projectedItem?.item.id ?? props.subagentId;
+  const expandedEntries = ctx?.workGroupViewState.expandedEntries;
+  const [expanded, setExpanded] = useState(() => expandedEntries?.has(expansionKey) ?? false);
+  const canExpand = props.projectedItem?.item.type === "subagent";
+  const toggleExpanded = () => {
+    const next = !expanded;
+    if (next) expandedEntries?.add(expansionKey);
+    else expandedEntries?.delete(expansionKey);
+    ctx?.onToggleWorkEntry(expansionKey, !next);
+    setExpanded(next);
+  };
   const remote = props.remote ?? agent?.remoteChild;
   const remoteEnvironment = useEnvironment(remote?.environmentId ?? null);
   const navigate = useNavigate();
@@ -448,25 +482,86 @@ function SubagentTimelineLink(props: {
         : null;
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx)?.subagentRequests;
-  const request = !props.event && threadId ? requests?.get(threadId) : undefined;
+  const request = !props.event && threadId ? ctx?.subagentRequests?.get(threadId) : undefined;
   const attention =
     request === "approval" ? t("Needs approval") : request ? t("Needs input") : null;
   const statusLabel = props.event?.label ?? attention ?? subagentStatusVisual(liveStatus).label;
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
-  const rawDetail = settled ? result || progress : progress || result;
+  const failed = (status ?? liveStatus) === "failed";
+  const latestActivity = runtimeAgent?.recentActivity.find((entry) => entry.summary.trim());
+  const liveIntent = settled
+    ? null
+    : runtimeAgent?.streaming === "thinking"
+      ? t("Thinking")
+      : runtimeAgent?.streaming === "text"
+        ? t("Writing a response")
+        : runtimeAgent?.streaming === "call"
+          ? t("Preparing a tool call")
+          : null;
+  const activityTime =
+    !settled && latestActivity?.at
+      ? formatShortTimestamp(latestActivity.at, ctx?.timestampFormat ?? "locale")
+      : null;
+  const rawDetail = failed
+    ? result || (latestActivity?.isError ? latestActivity.summary : null) || t("Failed")
+    : liveStatus === "completed"
+      ? result || t("Completed")
+      : settled
+        ? result || statusLabel
+        : liveIntent || runtimeAgent?.lastToolName || latestActivity?.summary || progress || result;
   const detail =
     rawDetail && !GENERIC_CHILD_END.test(rawDetail) ? plainDetail(rawDetail) || null : null;
-  const failed = status === "failed";
   const timing = {
     status: liveStatus,
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
   };
+  const detailLabel =
+    !attention &&
+    detail !== null &&
+    detail !== title &&
+    (detail !== statusLabel || (liveStatus === "completed" && !result)) ? (
+      <span
+        data-subagent-activity
+        className={cn(
+          "min-w-0 flex-1 truncate",
+          (failed || (latestActivity?.isError && !settled)) && "text-destructive-foreground",
+        )}
+      >
+        {activityTime ? (
+          <>
+            <time dateTime={latestActivity?.at} className="text-muted-foreground tabular-nums">
+              {activityTime}
+            </time>
+            <span aria-hidden> · </span>
+          </>
+        ) : null}
+        {detail.includes("/") && !detail.includes(" ") ? (
+          <span className="min-w-0 flex">
+            <MiddleTruncate value={detail} showTitle={false} />
+          </span>
+        ) : (
+          <ChatMarkdown
+            inline
+            text={sliceThoughtPreviewSource(rawDetail ?? detail)}
+            cwd={undefined}
+            parseRawHtml={false}
+            extensions={{
+              preview: {
+                fallback: detail,
+                maxLength: SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH,
+                html: "text",
+              },
+            }}
+          />
+        )}
+      </span>
+    ) : null;
   const row = {
     "data-v2-item-type": "subagent",
+    wrapLabel: !props.compact,
     "aria-description": statusLabel,
     icon: (
       <EnvironmentSubagentAvatar
@@ -478,43 +573,29 @@ function SubagentTimelineLink(props: {
       />
     ),
     label: (
-      <span className="flex min-w-0 items-baseline gap-2">
-        <span
-          className="min-w-0 truncate font-medium text-foreground"
-          dir={textDirection(props.title)}
-        >
-          {props.title}
+      <span
+        className={cn("flex min-w-0", props.compact ? "items-baseline gap-2" : "flex-col gap-0.5")}
+      >
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="min-w-0 truncate font-medium text-foreground" dir={textDirection(title)}>
+            {title}
+          </span>
+          {runtimeAgent?.role && runtimeAgent.role !== title ? (
+            <span className="shrink-0 text-xs font-normal text-muted-foreground">
+              {runtimeAgent.role}
+            </span>
+          ) : null}
+          {remote !== undefined ? (
+            <span className="max-w-1/3 truncate text-muted-foreground">
+              {t("on {environment}", { environment: remote.label })}
+            </span>
+          ) : null}
+          {attention ? (
+            <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
+          ) : null}
+          {props.compact ? detailLabel : null}
         </span>
-        {remote !== undefined ? (
-          <span className="max-w-1/3 truncate text-muted-foreground">
-            {t("on {environment}", { environment: remote.label })}
-          </span>
-        ) : null}
-        {attention ? (
-          <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
-        ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
-          <span className={cn("min-w-0 flex-1 truncate", failed && "text-destructive-foreground")}>
-            {detail.includes("/") && !detail.includes(" ") ? (
-              <span className="min-w-0 flex">
-                <MiddleTruncate value={detail} showTitle={false} />
-              </span>
-            ) : (
-              <ChatMarkdown
-                inline
-                text={sliceThoughtPreviewSource(rawDetail ?? detail)}
-                cwd={undefined}
-                parseRawHtml={false}
-                extensions={{
-                  preview: {
-                    fallback: detail,
-                    maxLength: SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH,
-                    html: "text",
-                  },
-                }}
-              />
-            )}
-          </span>
-        ) : null}
+        {props.compact ? null : detailLabel}
       </span>
     ),
     trailing: (
@@ -536,6 +617,15 @@ function SubagentTimelineLink(props: {
             ) : (
               <Spinner size="sm" tone="muted" aria-label={statusLabel} />
             )}
+            {canExpand ? (
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-3.5 text-icon-muted transition-transform duration-200",
+                  expanded && "rotate-90",
+                )}
+              />
+            ) : null}
           </>
         )}
       </span>
@@ -546,18 +636,50 @@ function SubagentTimelineLink(props: {
       <TooltipTrigger
         delay={200}
         render={
-          open === null ? (
+          canExpand ? (
+            <WorkLogRow
+              {...row}
+              onClick={toggleExpanded}
+              toggle={{
+                role: "button",
+                tabIndex: 0,
+                "aria-label": t("Details for subagent {title}", { title }),
+                "aria-expanded": expanded,
+                onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+                  if (
+                    event.target === event.currentTarget &&
+                    (event.key === "Enter" || event.key === " ")
+                  ) {
+                    event.preventDefault();
+                    toggleExpanded();
+                  }
+                },
+              }}
+            >
+              {expanded && props.projectedItem ? (
+                <SubagentTaskDetails
+                  projectedItem={props.projectedItem}
+                  environmentId={props.parentRef.environmentId}
+                  agent={runtimeAgent}
+                  title={title}
+                  statusLabel={statusLabel}
+                  onOpenFullRecord={open}
+                />
+              ) : null}
+            </WorkLogRow>
+          ) : open === null ? (
             <WorkLogRow {...row} tabIndex={0} />
           ) : (
-            <WorkLogButton {...row} aria-label={`Open ${props.title}`} onClick={open} />
+            <WorkLogButton {...row} aria-label={`Open ${title}`} onClick={open} />
           )
         }
       />
       <ThreadHoverCardPopup>
         <SubagentTimelineTooltip
           {...props}
+          title={title}
           remote={remote}
-          elapsed={agent ? <AgentElapsed agent={projectedSubagentsToRuntime([agent])[0]!} /> : null}
+          elapsed={runtimeAgent ? <AgentElapsed agent={runtimeAgent} /> : null}
           model={agent?.model ?? null}
           modelSelection={agent?.modelSelection}
           status={liveStatus}
@@ -596,7 +718,7 @@ function SubagentTimelineTooltip(
   );
   return (
     <SubagentTooltipContent
-      title={formatSubagentDisplayTitle(child?.title ?? props.title)}
+      title={props.title}
       model={props.model}
       providerInstanceId={props.providerInstanceId}
       origin={props.origin}

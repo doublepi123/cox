@@ -12,6 +12,7 @@ import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -26,12 +27,15 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
 import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenance";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ModelManifest from "./ModelManifest.ts";
+import { findCodexNpmRelease, type CodexNpmRelease } from "./CodexNpmRelease.ts";
+import { prepareCodexNpmLayout } from "./CodexNpmLayout.ts";
 import {
   isLauncherExecutable,
   localBinaryFingerprint,
@@ -47,6 +51,7 @@ const InstalledRelease = Schema.Struct({
   version: Version,
   target: Schema.String,
   sha256: Schema.String,
+  npmIntegrity: Schema.optional(Schema.String),
 });
 const PackageManifest = Schema.Struct({
   layoutVersion: Schema.Literal(1),
@@ -63,13 +68,17 @@ const decodeVersion = Schema.decodeUnknownEffect(Version);
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(InstalledRelease));
 const encodeActive = Schema.encodeEffect(Schema.fromJsonString(ActiveRelease));
 export interface CodexReleaseAsset {
+  readonly source: "github";
   readonly version: string;
   readonly target: string;
   readonly url: string;
   readonly sha256: string;
   readonly archiveBytes: number;
 }
-const CODEX_RELEASES_URL = "https://api.github.com/repos/openai/codex/releases?per_page=10";
+type Release = CodexReleaseAsset | CodexNpmRelease;
+const CODEX_RELEASES_URL = "https://api.github.com/repos/openai/codex/releases?per_page=30";
+const RELEASE_TTL = 15 * 60_000;
+const MAX_NPM_BYTES = 512 * 1024 * 1024;
 const GitHubErrorBody = Schema.Struct({ message: Schema.String });
 const RELEASE_DOWNLOADS = "https://github.com/openai/codex/releases/download";
 const RELEASE_TARGETS: Readonly<Record<string, string>> = {
@@ -283,8 +292,18 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       )
     );
   });
-  const latestRelease = Effect.fn("CodexInstallation.latestRelease")(
+  let limitedUntil = 0;
+  let firstPage:
+    | { etag: string; releases: typeof GitHubReleases.Type; hasNext: boolean }
+    | undefined;
+  const limitedError = () =>
+    installationError(
+      "release",
+      `GitHub is rate-limiting Codex release checks. Retry after ${DateTime.formatIso(DateTime.makeUnsafe(limitedUntil))}.`,
+    );
+  const githubRelease = Effect.fn("CodexInstallation.githubRelease")(
     function* (packageTarget: string) {
+      if ((yield* Clock.currentTimeMillis) < limitedUntil) return yield* limitedError();
       const name = `codex-package-${packageTarget}.tar.gz`;
       for (let page = 1; ; page++) {
         const { releases, hasNext } = yield* Effect.gen(function* () {
@@ -294,9 +313,11 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
                 accept: "application/vnd.github+json",
                 "user-agent": "cox",
                 "x-github-api-version": "2022-11-28",
+                ...(page === 1 && firstPage ? { "if-none-match": firstPage.etag } : {}),
               }),
             ),
           );
+          if (response.status === 304 && page === 1 && firstPage) return firstPage;
           if (response.status === 403 || response.status === 429) {
             const limited =
               response.status === 429 ||
@@ -306,22 +327,38 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
                 Effect.map(({ message }) => /rate limit/i.test(message)),
                 Effect.orElseSucceed(() => false),
               ));
-            if (limited)
-              return yield* installationError(
-                "release",
-                "GitHub is rate-limiting Codex release checks. Wait a while, then retry installation.",
-              );
+            if (limited) {
+              const now = yield* Clock.currentTimeMillis;
+              const retry = response.headers["retry-after"];
+              const until =
+                retry && /^\d+$/u.test(retry)
+                  ? now + Number(retry) * 1000
+                  : retry
+                    ? Option.match(DateTime.make(retry), {
+                        onSome: DateTime.toEpochMillis,
+                        onNone: () => 0,
+                      })
+                    : Number(response.headers["x-ratelimit-reset"]) * 1000;
+              limitedUntil =
+                Number.isSafeInteger(until) && until > now
+                  ? Math.min(until, now + 86400000)
+                  : now + 60_000;
+              return yield* limitedError();
+            }
           }
           if (response.status < 200 || response.status >= 300)
             return yield* installationError(
               "release",
               `GitHub returned HTTP ${response.status} while checking Codex releases. Try again later.`,
             );
-          return {
+          const result = {
             releases: yield* HttpClientResponse.schemaBodyJson(GitHubReleases)(response),
             hasNext: /(?:^|,)\s*<[^>]+>;\s*rel="next"/u.test(response.headers.link ?? ""),
           };
-        }).pipe(Effect.timeout("30 seconds"));
+          const etag = response.headers.etag;
+          if (page === 1) firstPage = etag ? { ...result, etag } : undefined;
+          return result;
+        }).pipe(Effect.timeout("10 seconds"));
         let latest: CodexReleaseAsset | null = null;
         for (const release of releases) {
           const version = /^rust-v(\d+\.\d+\.\d+)$/u.exec(release.tag_name)?.[1];
@@ -332,6 +369,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           if (!asset || !sha256 || !Number.isSafeInteger(asset.size) || asset.size <= 0) continue;
           if ((yield* compatibility(version))?.status !== "supported") continue;
           latest = {
+            source: "github",
             version,
             target: packageTarget,
             url: `${RELEASE_DOWNLOADS}/${release.tag_name}/${name}`,
@@ -349,6 +387,94 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       ),
     ),
   );
+  const npmRelease = (packageTarget: string, version?: string) =>
+    findCodexNpmRelease({
+      http,
+      environment,
+      platform,
+      arch,
+      target: packageTarget,
+      ...(version ? { version } : {}),
+      supported: (candidate) =>
+        compatibility(candidate).pipe(Effect.map((value) => value?.status === "supported")),
+    }).pipe(
+      Effect.mapError((error) => installationError("release", `npm Registry: ${error.message}`)),
+    );
+  const fallback = Effect.fn("CodexInstallation.fallback")(function* (
+    packageTarget: string,
+    failure: CodexInstallationError,
+    version?: string,
+  ) {
+    yield* SubscriptionRef.update(state, (value) =>
+      value.phase === "downloading"
+        ? {
+            ...value,
+            message: "GitHub is unavailable. Checking the npm Registry for Codex.",
+          }
+        : value,
+    );
+    const alternate = yield* npmRelease(packageTarget, version).pipe(
+      Effect.mapError((error) =>
+        installationError(failure.operation, `${failure.detail} ${error.detail}`),
+      ),
+    );
+    if (!alternate)
+      return yield* installationError(
+        failure.operation,
+        `${failure.detail} npm Registry: no compatible Codex package found.`,
+      );
+    return alternate;
+  });
+  const lookupGate = yield* Semaphore.make(1);
+  const source = environment.COX_CODEX_UPDATE_SOURCE?.trim().toLowerCase() || "auto";
+  let cached: { release: Release; expires: number } | undefined;
+  const latestRelease = (packageTarget: string) =>
+    lookupGate
+      .withPermit(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          if (
+            cached &&
+            cached.expires > now &&
+            (yield* compatibility(cached.release.version))?.status === "supported"
+          )
+            return cached.release;
+          if (!["auto", "github", "npm"].includes(source))
+            return yield* installationError(
+              "release",
+              "COX_CODEX_UPDATE_SOURCE must be auto, github or npm.",
+            );
+          const release =
+            source === "npm"
+              ? yield* npmRelease(packageTarget)
+              : yield* githubRelease(packageTarget).pipe(
+                  Effect.catch((error) =>
+                    source === "github" ? Effect.fail(error) : fallback(packageTarget, error),
+                  ),
+                );
+          if (release) cached = { release, expires: now + RELEASE_TTL };
+          return release;
+        }),
+      )
+      .pipe(
+        Effect.tap((release) =>
+          SubscriptionRef.update(state, (current) => {
+            if (isRunning(current)) return current;
+            const { releaseSource: _source, ...rest } = current;
+            return {
+              ...rest,
+              releaseCheckError: null,
+              ...(release ? { releaseSource: release.source } : {}),
+            };
+          }),
+        ),
+        Effect.tapError((error) =>
+          SubscriptionRef.update(state, (current) => {
+            const { releaseSource: _source, ...rest } = current;
+            return isRunning(current) ? current : { ...rest, releaseCheckError: error.detail };
+          }),
+        ),
+      );
   const resolveManaged = Effect.fn("CodexInstallation.resolveManaged")(
     function* () {
       const active = yield* readRecord(activePath, ActiveRelease);
@@ -540,9 +666,30 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       },
       Effect.mapError(wrapFailure("verify", "The downloaded Codex runtime could not start.")),
     );
+  const validateRelease = (executable: CodexExecutable, version: string) =>
+    validate(executable, version).pipe(
+      Effect.scoped,
+      Effect.timeoutOrElse({
+        duration: "90 seconds",
+        orElse: () =>
+          Effect.fail(installationError("verify", "Codex version verification timed out.")),
+      }),
+    );
   const install = Effect.fn("CodexInstallation.install")(
-    function* (release: CodexReleaseAsset) {
+    function* (release: Release) {
       yield* decodeVersion(release.version);
+      yield* SubscriptionRef.update(state, (value) => ({
+        ...value,
+        downloadedBytes: 0,
+        totalBytes: release.archiveBytes,
+        version: release.version,
+        releaseSource: release.source,
+        releaseCheckError: null,
+        message:
+          release.source === "npm"
+            ? "Downloading Codex from the npm Registry."
+            : "Downloading Codex.",
+      }));
       yield* fs.makeDirectory(managedDirectory, { recursive: true });
       yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove: true }));
       const destination = path.join(managedDirectory, release.version);
@@ -582,15 +729,20 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           path.join(destination, ".install-complete.json"),
           InstalledRelease,
         );
-        if (record.sha256 !== release.sha256 || record.target !== release.target)
+        if (
+          record.target !== release.target ||
+          (release.source === "github" &&
+            !record.npmIntegrity &&
+            record.sha256 !== release.sha256) ||
+          (release.source === "npm" &&
+            record.npmIntegrity !== undefined &&
+            record.npmIntegrity !== release.integrity)
+        )
           return yield* installationError(
             "verify",
             "The existing managed Codex release differs from the official package. Remove it and reinstall.",
           );
-        yield* validate(existing, release.version).pipe(
-          Effect.scoped,
-          Effect.timeout("90 seconds"),
-        );
+        yield* validateRelease(existing, release.version);
         yield* activate();
         return;
       }
@@ -602,21 +754,26 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       const runtime = path.join(staging, "runtime");
       yield* fs.makeDirectory(runtime);
       const hash = NodeCrypto.createHash("sha256");
+      const sri = release.source === "npm" ? NodeCrypto.createHash("sha512") : null;
       let downloadedBytes = 0;
       let lastProgressAt = yield* Clock.currentTimeMillis;
-      const response = yield* http
-        .execute(HttpClientRequest.get(release.url))
-        .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+      const request = http.execute(HttpClientRequest.get(release.url));
+      const response = yield* (
+        release.source === "npm"
+          ? request.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }))
+          : request
+      ).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.timeout("30 seconds"));
       yield* response.stream.pipe(
         Stream.tap((chunk) =>
           Effect.gen(function* () {
             downloadedBytes += chunk.byteLength;
-            if (downloadedBytes > release.archiveBytes)
+            if (downloadedBytes > (release.archiveBytes ?? MAX_NPM_BYTES))
               return yield* installationError(
                 "download",
                 "The Codex download exceeded the expected release size.",
               );
             hash.update(chunk);
+            sri?.update(chunk);
             const now = yield* Clock.currentTimeMillis;
             if (now - lastProgressAt >= 250 || downloadedBytes === release.archiveBytes) {
               lastProgressAt = now;
@@ -626,16 +783,17 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         ),
         Stream.run(fs.sink(archivePath, { flag: "wx", mode: 0o600 })),
         Effect.timeout("45 minutes"),
-        Effect.catchTags({
-          TimeoutError: (cause) =>
-            installationError(
-              "download",
-              "The Codex download timed out. Retry installation.",
-              cause,
-            ),
-        }),
       );
-      if (downloadedBytes !== release.archiveBytes || hash.digest("hex") !== release.sha256)
+      const sha256 = hash.digest("hex");
+      if (release.source === "npm" && `sha512-${sri?.digest("base64")}` !== release.integrity)
+        return yield* installationError(
+          "verify",
+          "The Codex npm package failed its SHA-512 integrity check. Nothing was installed.",
+        );
+      if (
+        release.source === "github" &&
+        (downloadedBytes !== release.archiveBytes || sha256 !== release.sha256)
+      )
         return yield* installationError(
           "download",
           "The Codex download failed its size or SHA-256 check. Nothing was installed.",
@@ -646,6 +804,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           ({
             ...current,
             phase: "extracting",
+            downloadedBytes,
+            totalBytes: downloadedBytes,
             message: "Extracting Codex.",
           }) satisfies ProviderInstallState,
       );
@@ -668,7 +828,24 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         })
       )
         return yield* installationError("extract", "The Codex archive contains unsafe entries.");
-      yield* runCommand(tarCommand, ["-xzf", archivePath, "-C", runtime]);
+      const extracted = release.source === "npm" ? path.join(staging, "npm") : runtime;
+      if (release.source === "npm") yield* fs.makeDirectory(extracted);
+      yield* runCommand(tarCommand, ["-xzf", archivePath, "-C", extracted]);
+      if (release.source === "npm")
+        yield* prepareCodexNpmLayout({
+          fs,
+          path,
+          extracted,
+          runtime,
+          version: release.version,
+          target: release.target,
+          platform,
+          arch,
+        }).pipe(
+          Effect.mapError((error) =>
+            installationError("verify", `Invalid Codex npm package: ${error.message}`),
+          ),
+        );
       yield* SubscriptionRef.update(
         state,
         (current) =>
@@ -679,16 +856,14 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           }) satisfies ProviderInstallState,
       );
       const executable = yield* fromDirectory(runtime, release.version, release.target);
-      yield* validate(executable, release.version).pipe(
-        Effect.scoped,
-        Effect.timeout("90 seconds"),
-      );
+      yield* validateRelease(executable, release.version);
       yield* fs.writeFileString(
         path.join(runtime, ".install-complete.json"),
         yield* encodeRecord({
           version: release.version,
           target: release.target,
-          sha256: release.sha256,
+          sha256,
+          ...(release.source === "npm" ? { npmIntegrity: release.integrity } : {}),
         }),
         { flag: "wx", mode: 0o600 },
       );
@@ -701,11 +876,13 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     },
     Effect.scoped,
     Effect.catchTags({
+      TimeoutError: (cause) =>
+        installationError("transport", "The Codex download timed out. Retry installation.", cause),
       HttpClientError: (cause) => {
         const httpStatus =
           cause.reason._tag === "StatusCodeError" ? cause.reason.response.status : undefined;
         return new CodexInstallationError({
-          operation: "download",
+          operation: "transport",
           detail:
             httpStatus === undefined
               ? "The Codex download was interrupted. Check your internet connection, then retry installation."
@@ -721,6 +898,45 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       ),
     ),
   );
+  const installLatest = Effect.fn("CodexInstallation.installLatest")(function* (
+    packageTarget: string,
+    installedVersion: string | null,
+  ) {
+    const release = yield* latestRelease(packageTarget);
+    if (!release)
+      return yield* installationError(
+        "release",
+        "No official Codex release for this computer is supported by this Cox version yet. Try again later.",
+      );
+    if (
+      installedVersion &&
+      compareSemverVersions(release.version, installedVersion) < 0 &&
+      (yield* compatibility(installedVersion))?.status === "supported"
+    ) {
+      return yield* installationError(
+        "release",
+        "The available Codex release is older than the installed version. Keeping the current runtime.",
+      );
+    }
+    yield* install(release).pipe(
+      Effect.catch(
+        Effect.fnUntraced(function* (error) {
+          if (error.operation !== "transport" || release.source !== "github" || source !== "auto")
+            return yield* error;
+          const alternate = yield* fallback(packageTarget, error, release.version);
+          yield* install(alternate).pipe(
+            Effect.mapError((failure) =>
+              installationError(
+                failure.operation,
+                `${error.detail} npm Registry: ${failure.detail}`,
+              ),
+            ),
+          );
+          if (cached && cached.release === release) cached = { ...cached, release: alternate };
+        }),
+      ),
+    );
+  });
   const start = gate
     .withPermit(
       Effect.gen(function* () {
@@ -740,29 +956,11 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           phase: "downloading",
           downloadedBytes: 0,
           totalBytes: null,
+          releaseCheckError: null,
           message: "Checking the latest Codex release.",
         };
         yield* SubscriptionRef.set(state, next);
-        const work = latestRelease(target).pipe(
-          Effect.flatMap((release) =>
-            release === null
-              ? Effect.fail(
-                  installationError(
-                    "release",
-                    "No official Codex release for this computer is supported by this Cox version yet. Try again later.",
-                  ),
-                )
-              : SubscriptionRef.update(
-                  state,
-                  (value) =>
-                    ({
-                      ...value,
-                      totalBytes: release.archiveBytes,
-                      version: release.version,
-                      message: "Downloading Codex.",
-                    }) satisfies ProviderInstallState,
-                ).pipe(Effect.andThen(install(release))),
-          ),
+        const work = installLatest(target, current.installedVersion).pipe(
           Effect.onError((cause) =>
             SubscriptionRef.update(state, (value) => {
               if (value.operationId !== operationId || value.phase === "succeeded") return value;

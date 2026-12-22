@@ -10,6 +10,11 @@ import type {
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { graphemeCutIndex } from "@t3tools/shared/String";
+import {
+  isSubagentAssignmentTemplate,
+  subagentTaskObjective,
+  subagentTaskTitle,
+} from "@t3tools/shared/subagentTask";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -48,6 +53,7 @@ export interface RuntimeSubagent extends Pick<
   readonly kind: "subagent" | "subagent_batch" | "workflow" | "workflow_agent";
   readonly title: string;
   readonly role: string | null;
+  readonly objective?: string | null;
   readonly model: string | null;
   readonly effort: string | null;
   readonly speed?: string | undefined;
@@ -138,11 +144,48 @@ function isoFromEpochMillis(value: number | undefined): string | null {
   return value === undefined ? null : DateTime.formatIso(DateTime.makeUnsafe(value));
 }
 
+function normalizeRole(role: string | null | undefined): string | null {
+  const trimmed = role?.trim();
+  return trimmed === undefined || trimmed.length === 0 ? null : trimmed;
+}
+
+function genericTitleRole(title: string | null | undefined, role?: string | null): string | null {
+  const direct = normalizeRole(role);
+  if (direct !== null) return direct;
+  const trimmed = title?.trim() ?? "";
+  if (trimmed.length === 0 || isSubagentAssignmentTemplate(trimmed)) return null;
+  if (subagentTaskTitle(trimmed, "") !== null) return null;
+  return normalizeRole(trimmed.replace(/^Subagent:\s*/i, ""));
+}
+
+function resolvedTaskObjective(
+  objective: string | null | undefined,
+  prompt: string,
+): string | null {
+  const explicit = objective?.trim();
+  if (explicit !== undefined && explicit.length > 0) return explicit;
+  return subagentTaskObjective(prompt);
+}
+
+function resolvedTaskTitle(input: {
+  readonly title: string | null;
+  readonly prompt: string;
+  readonly role: string | null;
+  readonly ordinal: number;
+}): string {
+  const title = input.title?.trim() ?? "";
+  const parsed = subagentTaskTitle(input.title, input.prompt, input.role);
+  if (parsed !== null) {
+    return title.length > 0 && parsed === title ? parsed : promptTitle(parsed);
+  }
+  return promptTitle(`Subagent ${input.ordinal}`);
+}
+
 function workflowMembersToRuntime(
   coordinator: RuntimeSubagent,
   workflow: OrchestrationV2SubagentWorkflow,
 ): ReadonlyArray<RuntimeSubagent> {
-  return workflow.agents.map((agent) => {
+  return workflow.agents.map((agent, position) => {
     const status =
       (agent.state === "queued" || agent.state === "running") &&
       isTerminalSubagentStatus(coordinator.status)
@@ -162,6 +205,8 @@ function workflowMembersToRuntime(
             ? null
             : coordinator.completedAt))
       : null;
+    const role = genericTitleRole(agent.label, null) ?? coordinator.role;
+    const ordinal = position + 1;
     return {
       ...coordinator,
       cached: agent.cached,
@@ -172,7 +217,14 @@ function workflowMembersToRuntime(
           : (isoFromEpochMillis(agent.reusedAt) ?? undefined),
       id: `${coordinator.id}:agent:${agent.index}`,
       kind: "workflow_agent" as const,
-      title: agent.label,
+      title: resolvedTaskTitle({
+        title: agent.label,
+        prompt: agent.prompt ?? "",
+        role,
+        ordinal,
+      }),
+      role,
+      objective: resolvedTaskObjective(undefined, agent.prompt ?? ""),
       model: agent.model ?? null,
       effort: agent.effort ?? null,
       ...(agent.speed === undefined ? {} : { speed: agent.speed }),
@@ -210,70 +262,86 @@ export function promptTitle(prompt: string): string {
   return `${characters.slice(0, graphemeCutIndex(characters, end)).join("")}...`;
 }
 
-export function projectedSubagentsToRuntime(
-  subagents: ReadonlyArray<{
-    readonly id: string;
-    readonly title: string | null;
-    readonly prompt: string;
-    readonly model: string | null;
-    readonly status: OrchestrationV2Subagent["status"];
-    readonly progress?: string | undefined;
-    readonly execution?: OrchestrationV2SubagentExecution | undefined;
-    readonly childThreadId?: string | null | undefined;
-    readonly workflow?: OrchestrationV2SubagentWorkflow | undefined;
-    readonly result: string | null;
-    readonly startedAt: DateTime.Utc | null;
-    readonly completedAt: DateTime.Utc | null;
-    readonly updatedAt: DateTime.Utc;
-  }>,
+type ProjectedSubagentInput = {
+  readonly id: string;
+  readonly title: string | null;
+  readonly role?: string | null | undefined;
+  readonly objective?: string | null | undefined;
+  readonly prompt: string;
+  readonly model: string | null;
+  readonly status: OrchestrationV2Subagent["status"];
+  readonly progress?: string | undefined;
+  readonly execution?: OrchestrationV2SubagentExecution | undefined;
+  readonly childThreadId?: string | null | undefined;
+  readonly workflow?: OrchestrationV2SubagentWorkflow | undefined;
+  readonly result: string | null;
+  readonly startedAt: DateTime.Utc | null;
+  readonly completedAt: DateTime.Utc | null;
+  readonly updatedAt: DateTime.Utc;
+};
+
+export function projectSubagentSource(
+  subagent: ProjectedSubagentInput,
+  ordinal: number,
 ): ReadonlyArray<RuntimeSubagent> {
-  return subagents.flatMap((subagent) => {
-    const updatedAt = DateTime.formatIso(subagent.updatedAt);
-    const startedAt = subagent.startedAt === null ? null : DateTime.formatIso(subagent.startedAt);
-    const firstSeenAt = startedAt ?? updatedAt;
-    const { workflow, execution } = subagent;
-    const runHandles = workflow?.runHandles ?? null;
-    const coordinator = {
-      id: subagent.id,
-      kind: workflow === undefined ? "subagent" : "workflow",
-      title: subagent.title ?? promptTitle(subagent.prompt),
-      role: null,
-      model: subagent.model,
-      effort: execution?.thinkingLevel ?? null,
-      status: subagent.status,
-      activationCount: 1,
-      usage: workflow === undefined ? (execution?.usage ?? null) : workflowUsage(workflow),
-      progress: subagent.progress ?? null,
-      lastToolName: execution?.currentTool ?? null,
-      ...(execution === undefined
-        ? {}
-        : {
-            completionPercent: execution.completionPercent,
-            streaming: execution.streaming,
-            isFallback: execution.isFallback,
-          }),
-      result: subagent.result,
-      error: subagent.status === "failed" ? (subagent.result ?? null) : null,
-      outputFile: null,
-      parentAgentId: null,
-      agentIndex: null,
-      phaseIndex: null,
-      phaseTitle: null,
-      attempt: null,
-      workflowName: workflow?.name ?? null,
-      phases: workflow?.phases ?? [],
-      runHandles,
-      childThreadId: subagent.childThreadId ?? null,
-      recentActivity: execution?.recentActivity ?? [],
-      firstSeenAt,
-      startedAt,
-      completedAt: subagent.completedAt === null ? null : DateTime.formatIso(subagent.completedAt),
-      updatedAt,
-    } satisfies RuntimeSubagent;
-    return workflow === undefined
-      ? [coordinator]
-      : [coordinator, ...workflowMembersToRuntime(coordinator, workflow)];
-  });
+  const updatedAt = DateTime.formatIso(subagent.updatedAt);
+  const startedAt = subagent.startedAt === null ? null : DateTime.formatIso(subagent.startedAt);
+  const firstSeenAt = startedAt ?? updatedAt;
+  const { workflow, execution } = subagent;
+  const runHandles = workflow?.runHandles ?? null;
+  const role = genericTitleRole(subagent.title, normalizeRole(subagent.role));
+  const coordinator = {
+    id: subagent.id,
+    kind: workflow === undefined ? "subagent" : "workflow",
+    title: resolvedTaskTitle({
+      title: subagent.title,
+      prompt: subagent.prompt,
+      role,
+      ordinal,
+    }),
+    role,
+    objective: resolvedTaskObjective(subagent.objective, subagent.prompt),
+    model: subagent.model,
+    effort: execution?.thinkingLevel ?? null,
+    status: subagent.status,
+    activationCount: 1,
+    usage: workflow === undefined ? (execution?.usage ?? null) : workflowUsage(workflow),
+    progress: subagent.progress ?? null,
+    lastToolName: execution?.currentTool ?? null,
+    ...(execution === undefined
+      ? {}
+      : {
+          completionPercent: execution.completionPercent,
+          streaming: execution.streaming,
+          isFallback: execution.isFallback,
+        }),
+    result: subagent.result,
+    error: subagent.status === "failed" ? (subagent.result ?? null) : null,
+    outputFile: null,
+    parentAgentId: null,
+    agentIndex: null,
+    phaseIndex: null,
+    phaseTitle: null,
+    attempt: null,
+    workflowName: workflow?.name ?? null,
+    phases: workflow?.phases ?? [],
+    runHandles,
+    childThreadId: subagent.childThreadId ?? null,
+    recentActivity: execution?.recentActivity ?? [],
+    firstSeenAt,
+    startedAt,
+    completedAt: subagent.completedAt === null ? null : DateTime.formatIso(subagent.completedAt),
+    updatedAt,
+  } satisfies RuntimeSubagent;
+  return workflow === undefined
+    ? [coordinator]
+    : [coordinator, ...workflowMembersToRuntime(coordinator, workflow)];
+}
+
+export function projectedSubagentsToRuntime(
+  subagents: ReadonlyArray<ProjectedSubagentInput>,
+): ReadonlyArray<RuntimeSubagent> {
+  return subagents.flatMap((subagent, index) => projectSubagentSource(subagent, index + 1));
 }
 
 export interface ActiveSubagentInstance extends RuntimeSubagent {
@@ -286,28 +354,48 @@ export interface VisibleSubagentInstance extends ActiveSubagentInstance {
   readonly prompt: string;
 }
 
-type ProjectedSubagentInstance = Parameters<typeof projectedSubagentsToRuntime>[0][number] &
+type ProjectedSubagentInstance = ProjectedSubagentInput &
   Pick<OrchestrationV2Subagent, "driver" | "providerInstanceId" | "origin">;
+
+function visibleInstanceFromRuntime(
+  agent: RuntimeSubagent,
+  source: ProjectedSubagentInstance,
+): VisibleSubagentInstance {
+  return {
+    ...agent,
+    model: agent.model ?? source.model,
+    driver: source.driver,
+    providerInstanceId: source.providerInstanceId,
+    origin: source.origin,
+    prompt:
+      source.workflow?.agents.find((member) => member.index === agent.agentIndex)?.prompt ??
+      source.prompt,
+  };
+}
+
+function visibleInstancesFromSource(
+  source: ProjectedSubagentInstance,
+  ordinal: number,
+): ReadonlyArray<VisibleSubagentInstance> {
+  const agents = projectSubagentSource(source, ordinal);
+  const members = agents.filter((agent) => agent.kind === "workflow_agent");
+  return (members.length > 0 ? members : agents).map((agent) =>
+    visibleInstanceFromRuntime(agent, source),
+  );
+}
 
 export function deriveActiveSubagentInstances(
   subagents: ReadonlyArray<ProjectedSubagentInstance>,
 ): ReadonlyArray<VisibleSubagentInstance> {
-  return subagents.flatMap((source) => {
+  return subagents.flatMap((source, index) => {
     if (!isActiveSubagentStatus(source.status)) return [];
-    const active = projectedSubagentsToRuntime([source]).filter((agent) =>
+    const active = projectSubagentSource(source, index + 1).filter((agent) =>
       isActiveSubagentStatus(agent.status),
     );
     const members = active.filter((agent) => agent.kind === "workflow_agent");
-    return (members.length > 0 ? members : active).map((agent) => ({
-      ...agent,
-      model: agent.model ?? source.model,
-      driver: source.driver,
-      providerInstanceId: source.providerInstanceId,
-      origin: source.origin,
-      prompt:
-        source.workflow?.agents.find((member) => member.index === agent.agentIndex)?.prompt ??
-        source.prompt,
-    }));
+    return (members.length > 0 ? members : active).map((agent) =>
+      visibleInstanceFromRuntime(agent, source),
+    );
   });
 }
 
@@ -315,32 +403,21 @@ export function deriveVisibleSubagentInstances(
   subagents: ReadonlyArray<ProjectedSubagentInstance>,
 ): ReadonlyArray<VisibleSubagentInstance> {
   const recentNative = subagents
+    .map((source, index) => ({ source, ordinal: index + 1 }))
     .filter(
-      (source) =>
+      ({ source }) =>
         (source.driver === "omo" || source.driver === "omp") &&
         source.origin === "provider_native" &&
         isTerminalSubagentStatus(source.status),
     )
     .toSorted(
       (a, b) =>
-        DateTime.toEpochMillis(b.completedAt ?? b.updatedAt) -
-          DateTime.toEpochMillis(a.completedAt ?? a.updatedAt) || a.id.localeCompare(b.id),
+        DateTime.toEpochMillis(b.source.completedAt ?? b.source.updatedAt) -
+          DateTime.toEpochMillis(a.source.completedAt ?? a.source.updatedAt) ||
+        a.source.id.localeCompare(b.source.id),
     )
     .slice(0, 20)
-    .flatMap((source) => {
-      const runtime = projectedSubagentsToRuntime([source]);
-      const members = runtime.filter((agent) => agent.kind === "workflow_agent");
-      return (members.length > 0 ? members : runtime).map((agent) => ({
-        ...agent,
-        model: agent.model ?? source.model,
-        driver: source.driver,
-        providerInstanceId: source.providerInstanceId,
-        origin: source.origin,
-        prompt:
-          source.workflow?.agents.find((member) => member.index === agent.agentIndex)?.prompt ??
-          source.prompt,
-      }));
-    })
+    .flatMap(({ source, ordinal }) => visibleInstancesFromSource(source, ordinal))
     .slice(0, 20);
   return [...deriveActiveSubagentInstances(subagents), ...recentNative];
 }

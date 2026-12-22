@@ -1,9 +1,15 @@
 import { translateCurrent, useTranslation } from "../../i18n";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { AuthProvidersManageScope } from "@t3tools/contracts";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { useEnvironmentScope } from "../../state/session";
 
-import type { EnvironmentId, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderInstallState,
+  ServerProvider,
+} from "@t3tools/contracts";
 
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { Children, useState, type ReactNode } from "react";
@@ -36,6 +42,7 @@ interface CodexSetupSectionProps {
   readonly onModeChange: (mode: "managed" | "existing") => void;
   readonly autoStart?: boolean;
   readonly displayName?: string | undefined;
+  readonly showReleaseStatus?: boolean;
   readonly onAutoStartConsumed?: () => void;
   readonly onSignInCancelled?: (() => void) | undefined;
 }
@@ -181,12 +188,38 @@ export function AddManagedCodexAccountDialog({
     />
   );
 }
+function CodexReleaseCheckNotice({
+  state,
+  installed,
+}: {
+  readonly state: ProviderInstallState | null;
+  readonly installed: boolean;
+}) {
+  const { t } = useTranslation();
+  const reason = state?.releaseCheckError?.trim();
+  if (!reason) return null;
+  return (
+    <p role="status" className="text-xs leading-relaxed text-warning-foreground">
+      {installed
+        ? t("The installed Codex CLI is still available. Update check failed: {reason}", {
+            reason,
+          })
+        : t("Could not check for Codex updates: {reason}", { reason })}
+    </p>
+  );
+}
+
+function CodexReleaseSourceLabel({ source }: { readonly source: "github" | "npm" }) {
+  return <>{source === "npm" ? "npm Registry" : "GitHub"}</>;
+}
+
 function ManagedCodexSetup({
   environmentId,
   instanceId,
   provider,
   readOnly,
   mode,
+  showReleaseStatus = true,
   onModeChange,
   allowExistingCli = true,
 }: CodexSetupSectionProps & { readonly allowExistingCli?: boolean }) {
@@ -200,6 +233,8 @@ function ManagedCodexSetup({
   );
   const refresh = useAtomCommand(serverEnvironment.refreshProviders, "refresh Codex");
   const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const state = installation.data;
   const installing =
     state?.phase === "downloading" || state?.phase === "extracting" || state?.phase === "verifying";
@@ -213,6 +248,8 @@ function ManagedCodexSetup({
     managedRuntime &&
     state?.installedVersion != null &&
     provider?.versionAdvisory?.status === "behind_latest";
+  const canRetryReleaseCheck =
+    managedRuntime === true && installed && (state?.releaseCheckError?.trim().length ?? 0) > 0;
   const operationId = state?.operationId;
   if (mode === "existing" && installed && !managedRuntime && !installing) return null;
   const install = async () => {
@@ -220,6 +257,17 @@ function ManagedCodexSetup({
     const result = await startInstall(target);
     if (result._tag === "Success") await refresh(target);
     setPending(false);
+  };
+  const checkForUpdates = async () => {
+    setChecking(true);
+    setCheckError(null);
+    try {
+      const result = await refresh(target);
+      if (result._tag === "Failure") setCheckError(atomCommandFailureMessage(result));
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : String(error));
+    }
+    setChecking(false);
   };
   return (
     <section className="space-y-2">
@@ -231,6 +279,26 @@ function ManagedCodexSetup({
               ? "Codex is installed on this computer."
               : "Cox downloads and manages the local Codex CLI."),
         )}
+        status={
+          (showReleaseStatus && (state?.releaseSource || state?.releaseCheckError)) ||
+          checkError ? (
+            <>
+              {showReleaseStatus && state?.releaseSource ? (
+                <span>
+                  {t("Update source")}: <CodexReleaseSourceLabel source={state.releaseSource} />
+                </span>
+              ) : null}
+              {showReleaseStatus ? (
+                <CodexReleaseCheckNotice state={state} installed={installed === true} />
+              ) : null}
+              {checkError ? (
+                <p role="status" className="text-xs leading-relaxed text-warning-foreground">
+                  {t("Could not check for Codex updates: {reason}", { reason: checkError })}
+                </p>
+              ) : null}
+            </>
+          ) : undefined
+        }
         control={
           <div className="flex flex-wrap gap-2">
             {(!installed || canUpdate) && !installing && (
@@ -240,6 +308,16 @@ function ManagedCodexSetup({
                 onClick={() => void install()}
               >
                 {t(pending ? "Installing…" : canUpdate ? "Update Codex" : "Install Codex")}
+              </Button>
+            )}
+            {canRetryReleaseCheck && !canUpdate && !installing && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={readOnly || pending || checking || installing}
+                onClick={() => void checkForUpdates()}
+              >
+                {t(checking ? "Checking…" : "Retry update check")}
               </Button>
             )}
             {installing && operationId && (
@@ -304,8 +382,29 @@ export function CodexManagedRuntimeFields({
     }),
   );
   const executablePath = installation.data?.executablePath ?? "";
+  const releaseSource = installation.data?.releaseSource;
+  const releaseCheckError = installation.data?.releaseCheckError;
+  const installed = provider?.installed === true || installation.data?.installedVersion != null;
   return (
     <>
+      {releaseSource || releaseCheckError ? (
+        <SettingsRow
+          title={t("Update source")}
+          description={t("Where Cox looks for Codex updates.")}
+          status={
+            <CodexReleaseCheckNotice state={installation.data ?? null} installed={installed} />
+          }
+          control={
+            <span className="text-sm text-muted-foreground" data-codex-release-source>
+              {releaseSource ? (
+                <CodexReleaseSourceLabel source={releaseSource} />
+              ) : (
+                t("Not reported")
+              )}
+            </span>
+          }
+        />
+      ) : null}
       <SettingsRow
         title={t("Binary path")}
         description={t("Selected by Cox.")}

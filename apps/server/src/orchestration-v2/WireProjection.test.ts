@@ -779,6 +779,33 @@ describe("compactItemBodies wire projection", () => {
     expect("resultOmitted" in detail).toBe(false);
   });
 
+  it("keeps the task behind a role title when compacting Workpool history and live updates", () => {
+    const task = "Check the event delivery contract";
+    const prompt = `Complete assignment thoroughly:\n<workpool pool="audit">\n${"Follow the pool instructions. ".repeat(20)}\n## Item 1\n\n${task}\nCheck all producers.\n</workpool>`;
+    const fields = { title: "scout", prompt };
+    const item = makeSubagentItem(fields);
+    const record = makeSubagentRecord(fields);
+    const preview = { title: "scout", prompt: task, promptOmitted: true };
+    expect(projectTurnItemForWire(item, { compactItemBodies: true })).toMatchObject(preview);
+    expect(
+      compactHistoryPageForWire({ items: [], subagents: [record] }).subagents?.[0],
+    ).toMatchObject(preview);
+    expect(
+      compactThreadStreamItemForWire({
+        kind: "event",
+        sequence: 1,
+        event: {
+          id: EventId.make("compact-workpool"),
+          threadId: base.threadId,
+          occurredAt: at,
+          type: "subagent.updated",
+          payload: record,
+        } as OrchestrationV2DomainEvent,
+      }),
+    ).toMatchObject({ event: { payload: preview } });
+    expect(projectTurnItemForDetail(item)).toMatchObject({ prompt, result: item.result });
+  });
+
   it("keeps the text after a long Markdown link in a settled subagent result preview", () => {
     const result = `See [the report](https://example.com/${"a".repeat(400)}) for the cache eviction fix.`;
     const compacted = projectTurnItemForWire(makeSubagentItem({ result }), {

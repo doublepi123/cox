@@ -5926,4 +5926,24 @@ export const zh = {
   "Proposed plan": "建议计划",
   "Show Memories and include safe memory titles in agent context. Personal memories are shared across projects.":
     "显示“记忆”并将安全的记忆标题加入 Agent 上下文。个人记忆在各项目间共享。",
+  Objective: "目标",
+  "Full prompt": "完整提示词",
+  "Open full record": "打开完整记录",
+  "Open full record for {title}": "打开{title}的完整记录",
+  "{completed}/{total} completed": "已完成 {completed}/{total}",
+  "{count} remaining": "剩余 {count} 项",
+  "Show {count} completed": "显示 {count} 个已完成子任务",
+  "Hide completed tasks": "收起已完成子任务",
+  "Compact view": "紧凑视图",
+  "Comfortable view": "舒适视图",
+  "Show full prompt": "显示完整提示词",
+  "Update source": "更新来源",
+  "Where Cox looks for Codex updates.": "Cox 检查 Codex 更新的来源。",
+  "The installed Codex CLI is still available. Update check failed: {reason}":
+    "当前已安装的 Codex CLI 仍可使用。更新检查失败：{reason}",
+  "Could not check for Codex updates: {reason}": "暂时无法检查 Codex 更新：{reason}",
+  "Retry update check": "重试检查更新",
+  "GitHub is unavailable. Checking the npm Registry for Codex.":
+    "GitHub 暂时不可用。正在通过 npm Registry 检查 Codex。",
+  "Downloading Codex from the npm Registry.": "正在从 npm Registry 下载 Codex。",
 } as const;

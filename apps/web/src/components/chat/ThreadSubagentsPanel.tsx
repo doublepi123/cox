@@ -15,7 +15,10 @@ import {
   type VisibleSubagentInstance,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { settledGoneChildThreadIds } from "@t3tools/client-runtime/state/thread-subagents";
-import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  formatSubagentDisplayTitle,
+  resolveSubagentMetadata,
+} from "@t3tools/client-runtime/state/subagent-display";
 import {
   NodeId,
   ThreadId,
@@ -106,11 +109,27 @@ function NativeSubagentDetails({ agent }: { readonly agent: VisibleSubagentInsta
   const { t } = useTranslation();
   const locale = useFormattingLocale();
   const omp = agent.driver === "omp";
+  const terminal = isTerminalSubagentStatus(agent.status);
   const usage = omp ? agent.usage : null;
   const occurrences = new Map<string, number>();
   return (
     <dl className="space-y-2 px-2.5 pb-2 pl-9 text-2xs">
-      <SubagentDetail label={t("Task")}>{agent.prompt}</SubagentDetail>
+      <SubagentDetail label={agent.objective ? t("Objective") : t("Task")}>
+        {agent.objective ?? agent.prompt}
+      </SubagentDetail>
+      {agent.objective && agent.prompt !== agent.objective ? (
+        <SubagentDetail label={t("Full prompt")}>
+          <details>
+            <summary className="min-h-6 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {t("Show full prompt")}
+            </summary>
+            <pre className="mt-1 min-w-0 max-w-full whitespace-pre-wrap break-words font-sans [overflow-wrap:anywhere]">
+              {agent.prompt}
+            </pre>
+          </details>
+        </SubagentDetail>
+      ) : null}
+      {agent.role ? <SubagentDetail label={t("Role")}>{agent.role}</SubagentDetail> : null}
       {omp && agent.model ? (
         <SubagentDetail label={agent.isFallback ? t("Fallback model") : t("Model")}>
           {agent.model}
@@ -156,8 +175,8 @@ function NativeSubagentDetails({ agent }: { readonly agent: VisibleSubagentInsta
           </span>
         </SubagentDetail>
       ) : null}
-      <SubagentDetail label={t("Progress")}>{agent.progress}</SubagentDetail>
-      {agent.lastToolName && agent.lastToolName !== agent.progress ? (
+      {!terminal ? <SubagentDetail label={t("Progress")}>{agent.progress}</SubagentDetail> : null}
+      {!terminal && agent.lastToolName && agent.lastToolName !== agent.progress ? (
         <SubagentDetail label={t("Current tool")}>{agent.lastToolName}</SubagentDetail>
       ) : null}
       {agent.recentActivity.length ? (
@@ -228,7 +247,7 @@ function SubagentInstanceRow({
   );
   const provider = providers.find((candidate) => candidate.instanceId === agent.providerInstanceId);
   const { modelLabel } = resolveSubagentMetadata({ model: agent.model, provider });
-  const title = agent.title.trim() || t("Untitled subagent");
+  const title = formatSubagentDisplayTitle(agent.title) || t("Untitled subagent");
   const running = agent.status === "running";
   const waiting = agent.status === "waiting";
   const terminal = isTerminalSubagentStatus(agent.status);
@@ -320,6 +339,7 @@ function SubagentInstanceRow({
             className="min-w-0 flex-1 truncate"
             title={entry?.displayName ?? agent.driver}
           >
+            {agent.role ? `${agent.role} · ` : null}
             {entry?.displayName ?? agent.driver}
             {" · "}
             {agent.model ? modelLabel : t("Model not reported")}
@@ -346,7 +366,7 @@ function SubagentInstanceRow({
             />
           ) : null}
         </div>
-        {agent.progress || activity || agent.completionPercent !== undefined ? (
+        {!terminal && (agent.progress || activity || agent.completionPercent !== undefined) ? (
           <p
             className="truncate text-2xs text-muted-foreground"
             title={agent.progress ?? undefined}

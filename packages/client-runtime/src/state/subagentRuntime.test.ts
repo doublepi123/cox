@@ -225,7 +225,7 @@ describe("deriveVisibleSubagentInstances", () => {
     ]);
   });
 
-  it("preserves native names, models, tasks, progress, results and reported failures", () => {
+  it("preserves native models, roles, tasks, progress, results and reported failures", () => {
     const visible = deriveVisibleSubagentInstances([
       native({
         id: "explore",
@@ -241,7 +241,8 @@ describe("deriveVisibleSubagentInstances", () => {
     ]);
     expect(visible[0]).toMatchObject({
       id: "explore",
-      title: "explore",
+      title: "Find all call sites",
+      role: "explore",
       prompt: "Find all call sites\nand report paths unchanged.",
       progress: "Read packages/client-runtime",
       model: "cox/raw-model-name",
@@ -260,6 +261,34 @@ describe("deriveVisibleSubagentInstances", () => {
       status: "failed",
       error: "Native tool failed",
     });
+  });
+
+  it("keeps original ordinals for sorted recent native rows", () => {
+    const driver = ProviderDriverKind.make("omp");
+    const visible = deriveVisibleSubagentInstances([
+      instance({
+        id: "old",
+        title: "worker",
+        prompt: "",
+        driver,
+        origin: "provider_native",
+        status: "completed",
+        completedAt: at("2026-08-01T10:00:02.000Z"),
+      }),
+      instance({
+        id: "new",
+        title: "scout",
+        prompt: "",
+        driver,
+        origin: "provider_native",
+        status: "completed",
+        completedAt: at("2026-08-01T10:00:07.000Z"),
+      }),
+    ]);
+    expect(visible.map((agent) => [agent.id, agent.title, agent.role])).toEqual([
+      ["new", "Subagent 2", "scout"],
+      ["old", "Subagent 1", "worker"],
+    ]);
   });
 
   it("keeps workflow workers instead of coordinators and bounds expanded terminal rows", () => {
@@ -578,6 +607,149 @@ describe("resolveWorkflowOpening", () => {
       }),
     ).toBe(true);
     expect(isWorkflowScriptMessage({ role: "assistant", text: SCRIPT })).toBe(false);
+  });
+});
+
+describe("subagent task titles and objectives", () => {
+  const task = "Check the event delivery contract";
+  const prompt = `Complete assignment thoroughly:\n\n<workpool pool="KnowledgeBuild" batch="KnowledgeBuild-1-b1">\nYou are a worker in pool \`KnowledgeBuild\`. Complete every item below in order.\nAfter EACH item, call \`yield\` once as \`{ key, data }\` or \`{ key, error }\`:\n- \`key\`: the item's 1-based number.\n- \`data\`: its self-contained outcome/evidence value.\n\n${"Follow the pool instructions. ".repeat(12)}\n## Item 1\n\n${task}\nKeep producer checks.\n\n## Item 2\n\nFollow up on the second item.\n</workpool>`;
+  const objective = [
+    task,
+    "Keep producer checks.",
+    "",
+    "## Item 2",
+    "",
+    "Follow up on the second item.",
+  ].join("\n");
+
+  it("extracts the same stable title and complete objective for live and compacted history", () => {
+    const [live, compacted] = projectedSubagentsToRuntime([
+      subagent({
+        id: "live",
+        title: "scout",
+        role: "scout",
+        prompt,
+        progress: "Reading files",
+        result: "Done",
+      }),
+      subagent({
+        id: "history",
+        title: "scout",
+        role: "scout",
+        prompt: task,
+        progress: "Reading files",
+        result: "Done",
+      }),
+    ]);
+    expect(live).toMatchObject({
+      title: task,
+      role: "scout",
+      objective,
+      progress: "Reading files",
+      result: "Done",
+    });
+    expect(compacted).toMatchObject({
+      title: task,
+      role: "scout",
+      objective: task,
+      progress: "Reading files",
+      result: "Done",
+    });
+    const visible = deriveVisibleSubagentInstances([
+      instance({
+        id: "live",
+        title: "scout",
+        role: "scout",
+        prompt,
+        driver: ProviderDriverKind.make("omp"),
+        origin: "provider_native",
+        status: "completed",
+      }),
+    ]);
+    expect(visible[0]).toMatchObject({ title: task, role: "scout", objective });
+  });
+
+  it("falls back to stable ordinals while preserving roles and never treats templates as roles", () => {
+    const agents = projectedSubagentsToRuntime([
+      subagent({ id: "a", title: "scout", prompt: "" }),
+      subagent({ id: "b", title: "worker", prompt: "" }),
+      subagent({
+        id: "c",
+        title: "explore",
+        prompt: 'Complete assignment thoroughly:\n<workpool pool="empty">\n',
+      }),
+      subagent({ id: "d", title: prompt, prompt: "Do the real work." }),
+    ]);
+    expect(agents.map((agent) => agent.title)).toEqual([
+      "Subagent 1",
+      "Subagent 2",
+      "Subagent 3",
+      "Do the real work.",
+    ]);
+    expect(agents.map((agent) => agent.role)).toEqual(["scout", "worker", "explore", null]);
+  });
+
+  it("handles generic workflow member labels while keeping specific labels", () => {
+    const runtime = projectedSubagentsToRuntime([
+      subagent({
+        id: "workflow",
+        title: "Run the audit",
+        workflow: {
+          phases: [],
+          agents: [
+            member({ index: 1, label: "scout", prompt }),
+            member({ index: 2, label: "alpha:two", prompt: "Keep the label" }),
+            member({ index: 3, label: "worker" }),
+          ],
+        },
+      }),
+    ]);
+    expect(runtime[1]).toMatchObject({
+      kind: "workflow_agent",
+      title: task,
+      role: "scout",
+      objective,
+    });
+    expect(runtime[2]).toMatchObject({ title: "alpha:two", role: null });
+    expect(runtime[3]).toMatchObject({ title: "Subagent 3", role: "worker" });
+  });
+
+  it("numbers generic workflow members without colliding zero- and one-based indexes", () => {
+    const runtime = projectedSubagentsToRuntime([
+      subagent({
+        id: "workflow",
+        title: "Run the audit",
+        workflow: {
+          phases: [],
+          agents: [member({ index: 0, label: "worker" }), member({ index: 1, label: "scout" })],
+        },
+      }),
+    ]);
+    expect(runtime.slice(1).map((agent) => [agent.title, agent.role])).toEqual([
+      ["Subagent 1", "worker"],
+      ["Subagent 2", "scout"],
+    ]);
+  });
+
+  it("passes an explicit objective and existing progress/result fields through", () => {
+    const [agent] = projectedSubagentsToRuntime([
+      subagent({
+        id: "app",
+        title: null,
+        role: null,
+        objective: "Ship the feature\nwith tests",
+        prompt: "Raw prompt",
+        progress: "Writing tests",
+        result: "Shipped",
+      }),
+    ]);
+    expect(agent).toMatchObject({
+      title: "Raw prompt",
+      role: null,
+      objective: "Ship the feature\nwith tests",
+      progress: "Writing tests",
+      result: "Shipped",
+    });
   });
 });
 

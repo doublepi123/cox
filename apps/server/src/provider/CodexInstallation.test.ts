@@ -25,6 +25,10 @@ const archive = Buffer.from(
   "H4sIAAAAAAAC/+3W0W6DIBQGYB/FcD0sKNSkD7J7aom6tmAQtzXL3n3QZM3qdWVt+n8XoCckJp78wLY3q8bu9Ge2HBbUUp7nYD4H8s9zrNdSsCxnWQLT6JULn8ye09K9h/u2/c0/jSM9xqGzo0+bf3Gdf15WQiD/Kdy61/CA+z8dlO9Wrv2387+c5Z9VZY38p7BY0+Gh8t/sVauLt9Ga9Pnnop7ln1e4/6fxRQ7qZCf/qt3YW0M2OX/JyfvljbCCy3XBSaiGH9VqH4tKuaZbC6qG4aDpTrmP3sQV2nh3Gmxvzqsud0vyjaABAAAAAAAAAAAAAAAk8gOq19rvACgAAA==",
   "base64",
 );
+const npmArchive = Buffer.from(
+  "H4sIAAAAAAAC/+2WQU+DMBTHOe9TYL3KaLFjiScPfgYvZofKmsHc2qaF6WL87lKYmJElxmUjS/b/HVryWkLC6++9GpG9iYWMTTuPl06r4MTQmulk0sw1/Zky/vvcxBlLEx6ENBiAypXC1p8PrpNPosRakoeQPGojlSjiTM/lB7kLyUZaV2jl1+iYpemYRnNh3wsVCbtOud+iXb36QtowmdWRzFRNqN0y+wrARbPzPt5INdc2FsJmecojYcxK7tLdnojo+Arxl/9JOt33P6GUw/+B/F+Jra7K5052dlB9b3v9oxay9MFDx6QpGcIWQjVbujIiVWm3Rhdt+PXnPPklK52ubCbdU2G7d6Iu6rcYUeZ7qz5AUFaG9L/L2Zn6P+Ws1//r9s/g/xDc3jTpdflIZrkOW8eyVRHuvB9BEfjf3QH8GK39kGtXnsx/ynv9n1E+gf9D8J88guu+/5d5bBfn6P806fX/Kb2n8H8IjkooAAAAAAAAAAAAAAAAgIvnG2d2oQAAKAAA",
+  "base64",
+);
 const downloadUrl =
   "https://github.com/openai/codex/releases/download/rust-v0.156.1/codex-package-aarch64-apple-darwin.tar.gz";
 const githubRelease = (
@@ -40,9 +44,12 @@ const packageAsset = (target: string, sha256: string, size = archive.length) => 
 const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   input: {
     options?: Partial<CodexInstallation.CodexInstallationOptions>;
+    runVersionProbe?: boolean;
     manifestCurrent?: Effect.Effect<ModelManifest.ModelManifestData>;
     body?: Stream.Stream<Uint8Array, HttpClientError.HttpClientError>;
     downloadStatus?: number;
+    stalledCheck?: Deferred.Deferred<void>;
+    npm?: { readonly body: Uint8Array; readonly version: string; readonly corrupt?: boolean };
     baseDir?: string;
     local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
     platform?: NodeJS.Platform;
@@ -79,8 +86,10 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   }
   let downloads = 0;
   const requests: Array<string> = [];
+  const etags: Array<string | undefined> = [];
   const crypto = yield* Digest.Digest;
   const sha256 = Hex.encode(yield* crypto.digest(Digest.sha256, archive).pipe(Effect.orDie));
+  const integrity = `sha512-${Buffer.from(yield* crypto.digest(Digest.sha512, input.npm?.body ?? archive).pipe(Effect.orDie)).toString("base64")}`;
   let runtimeRenameFailures = input.runtimeRenameFailures ?? 0;
   const failedRenames = yield* Queue.unbounded<void>();
   const lockingFs: FileSystem.FileSystem = {
@@ -107,7 +116,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const spawner = input.spawner ?? (yield* ChildProcessSpawner.ChildProcessSpawner);
   const installation = yield* CodexInstallation.makeCodexInstallation({
     baseDir,
-    validate: () => Effect.void,
+    ...(input.runVersionProbe ? {} : { validate: () => Effect.void }),
     ...input.options,
   }).pipe(
     Effect.provideService(ModelManifest.ModelManifest, {
@@ -132,6 +141,11 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
         Effect.suspend(() => {
           requests.push(request.url);
           if (request.url.startsWith("https://api.github.com/")) {
+            etags.push(request.headers["if-none-match"]);
+            if (input.stalledCheck)
+              return Deferred.succeed(input.stalledCheck, undefined).pipe(
+                Effect.andThen(Effect.never),
+              );
             const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
             const reply = input.releasePage?.(page, sha256);
             if (reply === null)
@@ -144,17 +158,65 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
               HttpClientResponse.fromWeb(
                 request,
                 new Response(
-                  JSON.stringify(
-                    (reply?.message === undefined ? reply?.releases : { message: reply.message }) ??
-                      input.releases?.(sha256) ?? [
-                        githubRelease("0.156.1", [packageAsset("aarch64-apple-darwin", sha256)]),
-                      ],
-                  ),
+                  reply?.status === 304
+                    ? null
+                    : JSON.stringify(
+                        (reply?.message === undefined
+                          ? reply?.releases
+                          : { message: reply.message }) ??
+                          input.releases?.(sha256) ?? [
+                            githubRelease("0.156.1", [
+                              packageAsset("aarch64-apple-darwin", sha256),
+                            ]),
+                          ],
+                      ),
                   {
                     status: request.headers["user-agent"] ? (reply?.status ?? 200) : 403,
                     headers: { "content-type": "application/json", ...reply?.headers },
                   },
                 ),
+              ),
+            );
+          }
+          if (request.url.startsWith("https://registry.npmjs.org/")) {
+            const npm = input.npm;
+            if (!npm)
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
+              );
+            const version = npm.version;
+            const platformVersion = `${version}-darwin-arm64`;
+            const tarball = `https://registry.npmjs.org/@openai/codex/-/codex-${platformVersion}.tgz`;
+            if (request.url === tarball) {
+              downloads++;
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(Buffer.from(npm.corrupt ? archive : npm.body)),
+                ),
+              );
+            }
+            const name = "@openai/codex";
+            const versions = {
+              [version]: {
+                name,
+                version,
+                optionalDependencies: {
+                  "@openai/codex-darwin-arm64": `npm:@openai/codex@${platformVersion}`,
+                },
+              },
+              [platformVersion]: {
+                name,
+                version: platformVersion,
+                os: ["darwin"],
+                cpu: ["arm64"],
+                dist: { integrity, tarball },
+              },
+            };
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ name, "dist-tags": { latest: version }, versions }),
               ),
             );
           }
@@ -184,6 +246,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     failedRenames,
     downloads: () => downloads,
     requests: () => requests,
+    etags,
   };
 });
 const terminalState = (installation: CodexInstallation.CodexInstallation["Service"]) =>
@@ -273,9 +336,9 @@ it.effect(
       yield* h.installation.start;
       expect(yield* terminalState(h.installation)).toMatchObject({
         version: "0.173.0",
-        message: "The Codex download server returned HTTP 503. Try again later.",
+        message: expect.stringMatching(/download server returned HTTP 503.*npm Registry/),
       });
-      expect(h.requests()).toHaveLength(4);
+      expect(h.requests()).toHaveLength(5);
       expect(
         h
           .requests()
@@ -286,6 +349,132 @@ it.effect(
         `https://github.com/openai/codex/releases/download/rust-v0.173.0/codex-package-${target}.tar.gz`,
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "shares release checks with the installer and revalidates the first page after 15 minutes",
+  () =>
+    Effect.gen(function* () {
+      let count = 0;
+      const h = yield* makeHarness({
+        releasePage: () => (++count === 1 ? { headers: { etag: '"codex"' } } : { status: 304 }),
+      });
+      expect(
+        yield* Effect.all([h.installation.latestVersion, h.installation.latestVersion], {
+          concurrency: 2,
+        }),
+      ).toEqual(["0.156.1", "0.156.1"]);
+      yield* h.installation.start;
+      expect((yield* terminalState(h.installation)).phase).toBe("succeeded");
+      expect(h.etags).toEqual([undefined]);
+      yield* TestClock.adjust("15 minutes");
+      expect(yield* h.installation.latestVersion).toBe("0.156.1");
+      expect(h.etags).toEqual([undefined, '"codex"']);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("respects the GitHub reset time while reporting both unavailable sources", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({
+      releasePage: () => ({
+        status: 403,
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "120" },
+      }),
+    });
+    expect(yield* h.installation.latestVersion).toBeNull();
+    expect(yield* h.installation.state).toMatchObject({
+      phase: "idle",
+      releaseCheckError: expect.stringMatching(/1970-01-01T00:02:00.*npm Registry.*503/),
+    });
+    yield* TestClock.adjust("1 minute");
+    expect(yield* h.installation.latestVersion).toBeNull();
+    expect(h.etags).toHaveLength(1);
+    yield* TestClock.adjust("1 minute");
+    expect(yield* h.installation.latestVersion).toBeNull();
+    expect(h.etags).toHaveLength(2);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("respects GitHub-only mode on rate limits", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({
+      environment: { COX_CODEX_UPDATE_SOURCE: "github" },
+      releasePage: () => ({ status: 429 }),
+    });
+    expect(yield* h.installation.latestVersion).toBeNull();
+    expect(h.requests()).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each(["403", "429", "network", "download", "npm-only"] as const)(
+  "installs the verified npm platform package after %s",
+  (reason) =>
+    Effect.gen(function* () {
+      const version = "0.166.0";
+      const h = yield* makeHarness({
+        npm: { body: npmArchive, version },
+        runVersionProbe: process.platform !== "win32",
+        environment: { COX_CODEX_UPDATE_SOURCE: reason === "npm-only" ? "npm" : "auto" },
+        releasePage: (_, hash) =>
+          reason === "network"
+            ? null
+            : reason === "download"
+              ? { releases: [githubRelease(version, [packageAsset("aarch64-apple-darwin", hash)])] }
+              : { status: Number(reason), headers: { "x-ratelimit-remaining": "0" } },
+        downloadStatus: 503,
+      });
+      expect(yield* h.installation.latestVersion).toBe(version);
+      expect((yield* h.installation.state).releaseSource).toBe(
+        reason === "download" ? "github" : "npm",
+      );
+      yield* h.installation.start;
+      expect(yield* terminalState(h.installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: version,
+        releaseSource: "npm",
+        downloadedBytes: npmArchive.length,
+      });
+      expect(h.etags).toHaveLength(reason === "npm-only" ? 0 : 1);
+      expect(h.downloads()).toBe(reason === "download" ? 2 : 1);
+      expect((yield* h.installation.resolve()).version).toBe(version);
+      const restarted = yield* makeHarness({ baseDir: h.baseDir });
+      expect((yield* restarted.installation.resolve()).version).toBe(version);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("uses npm when GitHub release metadata times out", () =>
+  Effect.gen(function* () {
+    const stalledCheck = yield* Deferred.make<void>();
+    const h = yield* makeHarness({ stalledCheck, npm: { body: npmArchive, version: "0.166.0" } });
+    yield* h.installation.start;
+    yield* Deferred.await(stalledCheck);
+    yield* TestClock.adjust("10 seconds");
+    expect(yield* terminalState(h.installation)).toMatchObject({
+      phase: "succeeded",
+      releaseSource: "npm",
+    });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("keeps the active release when the fallback archive fails SRI", () =>
+  Effect.gen(function* () {
+    const original = yield* makeHarness();
+    yield* original.installation.start;
+    yield* terminalState(original.installation);
+    const h = yield* makeHarness({
+      baseDir: original.baseDir,
+      releasePage: () => ({ status: 429 }),
+      npm: { body: npmArchive, version: "0.166.0", corrupt: true },
+    });
+    yield* h.installation.start;
+    expect(yield* terminalState(h.installation)).toMatchObject({
+      phase: "failed",
+      installedVersion: "0.156.1",
+      message: expect.stringContaining("SHA-512"),
+    });
+    expect((yield* h.installation.resolve()).version).toBe("0.156.1");
+    expect(h.downloads()).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("skips stable releases outside the supported Codex range", () =>
@@ -315,8 +504,9 @@ it.effect("reports a failed release lookup without downloading", () =>
     yield* h.installation.start;
     expect(yield* terminalState(h.installation)).toMatchObject({
       phase: "failed",
-      message:
-        "Could not check the latest official Codex release. Check your internet connection, then try again.",
+      message: expect.stringMatching(
+        /Could not check the latest official Codex release.*npm Registry/,
+      ),
     });
     expect(h.downloads()).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -338,10 +528,11 @@ it.effect.each([
     yield* h.installation.start;
     expect(yield* terminalState(h.installation)).toMatchObject({
       phase: "failed",
-      message:
-        "GitHub is rate-limiting Codex release checks. Wait a while, then retry installation.",
+      message: expect.stringMatching(
+        /GitHub is rate-limiting Codex release checks.*Retry after.*npm Registry/,
+      ),
     });
-    expect(h.requests()).toHaveLength(2);
+    expect(h.requests()).toHaveLength(3);
     expect(h.downloads()).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -663,9 +854,9 @@ it.effect("requires an update before running an older activated managed installa
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("rejects corrupted downloads without publishing a runtime", () =>
+it.effect("rejects corrupted downloads without falling back or publishing a runtime", () =>
   Effect.gen(function* () {
-    const { installation, fs } = yield* makeHarness({
+    const { installation, fs, requests } = yield* makeHarness({
       releases: () => [
         githubRelease("0.156.1", [packageAsset("aarch64-apple-darwin", "0".repeat(64))]),
       ],
@@ -674,6 +865,7 @@ it.effect("rejects corrupted downloads without publishing a runtime", () =>
     const state = yield* terminalState(installation);
     expect(state.phase).toBe("failed");
     expect(state.message).toContain("SHA-256");
+    expect(requests()).toHaveLength(2);
     expect(yield* fs.exists(`${installation.managedDirectory}/active.json`)).toBe(false);
     expect(yield* fs.exists(`${installation.managedDirectory}/0.156.1`)).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -708,8 +900,8 @@ it.effect.each(["interrupted body", "HTTP 404"] as const)(
         phase: "failed",
         message:
           failure === "HTTP 404"
-            ? "The Codex download server returned HTTP 404. Try again later."
-            : "The Codex download was interrupted. Check your internet connection, then retry installation.",
+            ? expect.stringMatching(/download server returned HTTP 404.*npm Registry/)
+            : expect.stringMatching(/download was interrupted.*npm Registry/),
       });
       expect(h.downloads()).toBe(1);
       expect(yield* h.fs.readDirectory(h.installation.managedDirectory)).toEqual([]);
@@ -747,7 +939,7 @@ it.effect("reports a download timeout and cleans the staging directory", () =>
     yield* TestClock.adjust("45 minutes");
     expect(yield* terminalState(h.installation)).toMatchObject({
       phase: "failed",
-      message: "The Codex download timed out. Retry installation.",
+      message: expect.stringMatching(/download timed out.*npm Registry/),
     });
     expect(h.downloads()).toBe(1);
     expect(yield* h.fs.readDirectory(h.installation.managedDirectory)).toEqual([]);

@@ -174,6 +174,8 @@ export const ProviderInstallState = Schema.Struct({
   installedVersion: Schema.NullOr(TrimmedNonEmptyString),
   executablePath: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   source: Schema.optionalKey(Schema.NullOr(Schema.Literals(["managed", "local"]))),
+  releaseSource: Schema.optionalKey(Schema.Literals(["github", "npm"])),
+  releaseCheckError: Schema.optionalKey(Schema.NullOr(Schema.String)),
   canRemove: Schema.Boolean,
   message: Schema.NullOr(Schema.String),
 });

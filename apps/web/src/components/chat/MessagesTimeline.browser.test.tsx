@@ -815,6 +815,7 @@ describe("MessagesTimeline work rows", () => {
     const makeSubagent = (
       id: string,
       remoteChild: { environmentId: EnvironmentId; threadId: ThreadId; label: string },
+      title = "Initial prompt title",
     ): OrchestrationV2Subagent => ({
       id: NodeId.make(id),
       threadId: parentThreadId,
@@ -828,7 +829,7 @@ describe("MessagesTimeline work rows", () => {
       childThreadId: null,
       nativeTaskRef: null,
       prompt: "Audit remote checkout",
-      title: "Initial prompt title",
+      title,
       model: "gpt-5.4",
       status: "completed",
       result: "Checked remote files",
@@ -846,11 +847,15 @@ describe("MessagesTimeline work rows", () => {
               threadId: remoteThreadId,
               label: "Remote host",
             }),
-            makeSubagent("remote-offline", {
-              environmentId: offlineEnvId,
-              threadId: ThreadId.make("offline-child"),
-              label: "Offline host",
-            }),
+            makeSubagent(
+              "remote-offline",
+              {
+                environmentId: offlineEnvId,
+                threadId: ThreadId.make("offline-child"),
+                label: "Offline host",
+              },
+              "Offline prompt title",
+            ),
           ],
         },
       }) as never,
@@ -907,14 +912,14 @@ describe("MessagesTimeline work rows", () => {
     await userEvent.hover(rows[0]!);
     await vi.waitFor(() => {
       const text = openPopup()?.textContent ?? "";
-      expect(text).toContain("Verified remote checkout");
+      expect(text).toContain("Initial prompt title");
       expect(text).toContain("GPT-5.4 · Work Codex");
       expect(text).toContain("Remote Repo");
       expect(text).toContain("feat/remote-branch");
       expect(text).not.toContain("Wrong Model");
     });
 
-    await userEvent.hover(rows[1]!);
+    await userEvent.hover(rows[1]!.querySelector<HTMLElement>("[dir]")!);
     await vi.waitFor(() => {
       const popup = openPopup();
       const text = popup?.textContent ?? "";
@@ -4382,14 +4387,16 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   await using screen = await renderTimeline(entries);
   await screen.getByRole("button", { name: /Worked for/ }).click();
   using _timers = fakeTimers();
-  const first = screen.getByRole("button", { name: "Open Review implementation" });
-  const second = screen.getByRole("button", { name: "Open Check edge cases" });
+  const first = screen.getByRole("button", { name: "Details for subagent Review implementation" });
+  const second = screen.getByRole("button", { name: "Details for subagent Check edge cases" });
   await userEvent.hover(first);
   await act(() => vi.advanceTimersByTime(200));
-  expect(first.element()).toHaveAttribute("data-popup-open");
+  expect(first.element().closest("[data-slot=tooltip-trigger]")).toHaveAttribute("data-popup-open");
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
-  expect(second.element()).toHaveAttribute("data-popup-open");
+  expect(second.element().closest("[data-slot=tooltip-trigger]")).toHaveAttribute(
+    "data-popup-open",
+  );
 });
 
 it("renders lone in-progress tools on settled failed turns in WorkGroupSection", async () => {

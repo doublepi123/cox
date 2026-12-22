@@ -90,7 +90,7 @@ async function readFile(file: string, limit: number, skipPrefix?: Buffer) {
     if (skipPrefix && stat.size >= skipPrefix.length) {
       const prefix = Buffer.alloc(skipPrefix.length);
       const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
-      if (bytesRead === prefix.length && prefix.equals(skipPrefix)) return null;
+      if (bytesRead === prefix.length && prefix.equals(skipPrefix)) return undefined;
     }
     const bytes = Buffer.alloc(stat.size);
     let offset = 0;
@@ -110,9 +110,9 @@ async function readFile(file: string, limit: number, skipPrefix?: Buffer) {
 export async function readKnowledgeState(
   file: string,
   skipPrefix?: Buffer,
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   const current = await readFile(file, maxKnowledgeBytes + 1024 * 1024, skipPrefix);
-  return current?.text ?? null;
+  return current === undefined ? undefined : (current?.text ?? null);
 }
 
 async function replaceFile(file: string, previous: Stats | null, text: string): Promise<void> {

@@ -54,7 +54,7 @@ const empty: Local = {
     pins: [],
     repositoryEnabled: false,
     toolsEnabled: true,
-    memoryEnabled: false,
+    memoryEnabled: true,
     revision: "initial",
   },
   links: [],
@@ -98,12 +98,14 @@ const inactivePrefix = Buffer.from('{"snapshot":{"memoryEnabled":false,"pins":[]
 
 async function loadLocal(file: string, forTurn = false): Promise<Local> {
   const text = await readKnowledgeState(file, forTurn ? inactivePrefix : undefined);
+  if (text === undefined)
+    return { ...empty, snapshot: { ...empty.snapshot, memoryEnabled: false } };
   return text === null ? empty : decodeLocal(text);
 }
 
 async function loadPersonal(file: string) {
   const text = await readKnowledgeState(file);
-  if (text === null) return [];
+  if (text === null || text === undefined) return [];
   const entries = decodePersonal(text);
   if (
     entries.some(
