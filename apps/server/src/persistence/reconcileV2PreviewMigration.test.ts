@@ -127,6 +127,7 @@ describe("V2 preview upgrade", () => {
         [145, "PendingMergeBackTransferIndex"],
         [146, "RemoteDelegatedTaskIndex"],
         [147, "TurnPlanningIndexes"],
+        [148, "OmpHtmlRender"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -297,6 +298,7 @@ describe("V2 preview upgrade", () => {
         [145, "PendingMergeBackTransferIndex"],
         [146, "RemoteDelegatedTaskIndex"],
         [147, "TurnPlanningIndexes"],
+        [148, "OmpHtmlRender"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

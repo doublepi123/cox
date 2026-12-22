@@ -15,15 +15,17 @@ import {
 } from "./ompNativeTestkit.ts";
 
 const STUB_BRIDGE = `export default async function coxBridge(omp) {
-  omp.registerTool({
-    name: "mcp__cox__optional_echo",
-    label: "optional_echo",
-    description: "Echo text back",
-    parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-    async execute(_id, params) {
-      return { content: [{ type: "text", text: "ECHO:" + params.text }] };
-    },
-  });
+  for (const name of ["html_render", "optional_echo"]) {
+    omp.registerTool({
+      name: "mcp__cox__" + name,
+      label: name,
+      description: "Echo text back",
+      parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+      async execute(_id, params) {
+        return { content: [{ type: "text", text: "ECHO:" + name + ":" + params.text }] };
+      },
+    });
+  }
 }
 `;
 
@@ -33,7 +35,10 @@ it.skipIf(!nativeOmpLauncher)(
     const launcher = nativeOmpLauncher;
     assert(launcher);
     const home = await mkdtemp(join(tmpdir(), "omp-native-extension-"));
-    const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+    const requests: Array<{
+      messages: Array<{ role: string; content: unknown }>;
+      tools?: ReadonlyArray<unknown>;
+    }> = [];
     let steps: ReadonlyArray<{ name: string; args: object }> = [];
     const server = createServer((request, response) => {
       let body = "";
@@ -129,21 +134,24 @@ it.skipIf(!nativeOmpLauncher)(
       const environment = ompNativeEnvironment(home, agent);
       const version = await probeOmpVersion(launcher, environment);
       const commands = compareSemverVersions(version, "19.1.0") >= 0;
-      steps = commands
-        ? [
-            { name: "bash", args: { command: "mcp__cox__optional_echo --help" } },
-            { name: "bash", args: { command: "mcp__cox__optional_echo --text native-ok" } },
-          ]
-        : [
-            { name: "read", args: { path: "xd://mcp__cox__optional_echo" } },
-            {
-              name: "write",
-              args: {
-                path: "xd://mcp__cox__optional_echo",
-                content: JSON.stringify({ text: "native-ok" }),
+      steps = [
+        { name: "mcp__cox__html_render", args: { text: "native-html" } },
+        ...(commands
+          ? [
+              { name: "bash", args: { command: "mcp__cox__optional_echo --help" } },
+              { name: "bash", args: { command: "mcp__cox__optional_echo --text native-ok" } },
+            ]
+          : [
+              { name: "read", args: { path: "xd://mcp__cox__optional_echo" } },
+              {
+                name: "write",
+                args: {
+                  path: "xd://mcp__cox__optional_echo",
+                  content: JSON.stringify({ text: "native-ok" }),
+                },
               },
-            },
-          ];
+            ]),
+      ];
       const running = startOmpRpc(
         launcher,
         [
@@ -179,8 +187,24 @@ it.skipIf(!nativeOmpLauncher)(
       );
       assert(system.includes("mcp__cox__optional_echo"), "Optional tool must be advertised");
       assert.equal(system.includes("xd://"), !commands);
-      const result = JSON.stringify(requests.at(-1)?.messages.at(-1)?.content ?? "");
-      assert(result.includes("ECHO:native-ok"), result);
+      const topLevelTools = new Set(
+        (requests[0]?.tools ?? []).flatMap((tool) => {
+          if (typeof tool !== "object" || tool === null || !("function" in tool)) return [];
+          const fn = tool.function;
+          if (typeof fn !== "object" || fn === null || !("name" in fn)) return [];
+          return typeof fn.name === "string" ? [fn.name] : [];
+        }),
+      );
+      assert(topLevelTools.has("mcp__cox__html_render"), "html_render must be a direct tool");
+      assert(
+        !topLevelTools.has("mcp__cox__optional_echo"),
+        "Optional tool must stay off the top-level tool list",
+      );
+      const results = JSON.stringify(
+        requests.at(-1)?.messages.filter((message) => message.role === "tool") ?? [],
+      );
+      assert(results.includes("ECHO:html_render:native-html"), results);
+      assert(results.includes("ECHO:optional_echo:native-ok"), results);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

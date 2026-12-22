@@ -27,7 +27,7 @@ export function ompApprovalMode(
 }
 
 const OMP_BRIDGE_INSTRUCTIONS =
-  "Cox tools use their full mcp__cox__<name> names, such as mcp__cox__orchestrator_capabilities, mcp__cox__delegate_task and mcp__cox__task_status; mcp__cox__delegate_task takes the work in task, not prompt. Prefer omp's native task tool for generic subagent or parallel work; use Cox delegation only when Cox orchestration is explicitly requested or the native tool cannot provide the capability. Optional Cox tools may not be top-level tools. Follow the command form the system prompt lists: when it lists individual mcp__cox__<name> commands, run mcp__cox__<name> --help in bash before first use, then run mcp__cox__<name> with those arguments; when it lists mcp-cox instead (omp's configurable MCP namespace threshold defaults to more than 12 discoverable Cox tools), run mcp-cox --help, then run mcp-cox <group> <command> or mcp-cox <command> with the arguments its help shows; without bash they are ordinary tools. When it lists xd:// devices instead, read xd://mcp__cox__<name> for the parameter schema and execute with write at that path using content containing the JSON arguments object. Never invent native task tools or switch between native and Cox delegation silently after an error, exclusion or denial.";
+  "Cox tools use their full mcp__cox__<name> names, such as mcp__cox__orchestrator_capabilities, mcp__cox__delegate_task and mcp__cox__task_status; when available, call direct top-level tools directly and prefer direct mcp__cox__html_render with its structured arguments over bash, mcp-cox, xd:// or a script, and the shell command forms listed below apply only to optional Cox tools. mcp__cox__delegate_task takes the work in task, not prompt. Prefer omp's native task tool for generic subagent or parallel work; use Cox delegation only when Cox orchestration is explicitly requested or the native tool cannot provide the capability. Optional Cox tools may not be top-level tools. Follow the command form the system prompt lists: when it lists individual mcp__cox__<name> commands, run mcp__cox__<name> --help in bash before first use, then run mcp__cox__<name> with those arguments; when it lists mcp-cox instead (omp's configurable MCP namespace threshold defaults to more than 12 discoverable Cox tools), run mcp-cox --help, then run mcp-cox <group> <command> or mcp-cox <command> with the arguments its help shows; without bash they are ordinary tools. When it lists xd:// devices instead, read xd://mcp__cox__<name> for the parameter schema and execute with write at that path using content containing the JSON arguments object. Never invent native task tools or switch between native and Cox delegation silently after an error, exclusion or denial.";
 
 export const OMP_EXTENSION_SOURCE = `\
 import coxBridge from "./pi-t3-mcp-extension.ts";
@@ -35,7 +35,7 @@ import coxBridge from "./pi-t3-mcp-extension.ts";
 const APPROVAL_ENV = ${JSON.stringify(OMP_APPROVAL_MODE_ENV)};
 const MCP_PREFIX = "mcp__cox__";
 const READ_TOOLS = new Set(["orchestrator_capabilities", "task_status"]);
-const DIRECT_TOOLS = new Set([...READ_TOOLS, "delegate_task"]);
+const DIRECT_TOOLS = new Set([...READ_TOOLS, "delegate_task", "html_render"]);
 
 export default async function coxOmpExtension(omp) {
   const pendingToolUpdates = new Set();

@@ -46,6 +46,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { recoverOmpHtmlRender } from "./ompHtmlRender.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 import {
@@ -1168,16 +1169,16 @@ export const layer: Layer.Layer<
                   DateTime.toEpochMillis(offered.updatedAt)
               )
                 return [];
+              const turnItem =
+                nativeTask === undefined || offered.type !== "subagent"
+                  ? offered
+                  : { ...offered, childThreadId: nativeTask.childThreadId };
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
                   payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(
-                      nativeTask === undefined || offered.type !== "subagent"
-                        ? offered
-                        : { ...offered, childThreadId: nativeTask.childThreadId },
-                    ),
+                    stripUnservedToolOutputImageBytes(recoverOmpHtmlRender(turnItem)),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,

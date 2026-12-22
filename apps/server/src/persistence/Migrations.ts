@@ -447,12 +447,13 @@ const migrationEntries = [
   ],
   [146, "RemoteDelegatedTaskIndex", () => import("./Migrations/146_RemoteDelegatedTaskIndex.ts")],
   [147, "TurnPlanningIndexes", () => import("./Migrations/147_TurnPlanningIndexes.ts")],
+  [148, "OmpHtmlRender", () => import("./Migrations/148_OmpHtmlRender.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
-  60, 62, 64, 66, 68, 69, 72, 73, 74, 88, 99, 111, 117, 118, 121, 124, 132, 140, 142, 144, 147,
+  60, 62, 64, 66, 68, 69, 72, 73, 74, 88, 99, 111, 117, 118, 121, 124, 132, 140, 142, 144, 147, 148,
 ]);
 
 const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(

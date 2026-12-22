@@ -182,6 +182,7 @@ describe("runMigrations", () => {
         [145, "PendingMergeBackTransferIndex"],
         [146, "RemoteDelegatedTaskIndex"],
         [147, "TurnPlanningIndexes"],
+        [148, "OmpHtmlRender"],
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

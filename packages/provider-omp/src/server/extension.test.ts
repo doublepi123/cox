@@ -224,13 +224,18 @@ describe("buildOmpLaunch", () => {
 });
 
 describe("OMP extension source", () => {
-  it("declares direct delegation while retaining exec approval and optional discovery", async () => {
+  it("registers html_render as a direct exec tool while keeping optional tools discoverable", async () => {
     const registered: Array<{ name: string; approval: string; loadMode: string }> = [];
     const source = OMP_EXTENSION_SOURCE.replace(
       'import coxBridge from "./pi-t3-mcp-extension.ts";',
       `const coxBridge = async (host) => {
-        for (const name of ["orchestrator_capabilities", "task_status", "delegate_task", "optional_echo"])
-          host.registerTool({ name: "mcp__cox__" + name });
+        for (const name of [
+          "orchestrator_capabilities",
+          "task_status",
+          "delegate_task",
+          "html_render",
+          "optional_echo",
+        ]) host.registerTool({ name: "mcp__cox__" + name });
       };`,
     );
     const extension = await import(
@@ -246,6 +251,7 @@ describe("OMP extension source", () => {
       { name: "mcp__cox__orchestrator_capabilities", approval: "read", loadMode: "essential" },
       { name: "mcp__cox__task_status", approval: "read", loadMode: "essential" },
       { name: "mcp__cox__delegate_task", approval: "exec", loadMode: "essential" },
+      { name: "mcp__cox__html_render", approval: "exec", loadMode: "essential" },
       { name: "mcp__cox__optional_echo", approval: "exec", loadMode: "discoverable" },
     ]);
   });

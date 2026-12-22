@@ -15,7 +15,12 @@ import {
   type OmpRpcProcess,
 } from "./ompNativeTestkit.ts";
 
-const DIRECT_TOOL_NAMES = ["orchestrator_capabilities", "task_status", "delegate_task"];
+const DIRECT_TOOL_NAMES = [
+  "orchestrator_capabilities",
+  "task_status",
+  "delegate_task",
+  "html_render",
+];
 const DISCOVERABLE_TOOL_NAMES = [
   "alpha_one",
   "alpha_two",
@@ -49,12 +54,15 @@ const STUB_BRIDGE = `export default async function coxBridge(omp) {
 `;
 
 it.skipIf(!nativeOmpLauncher)(
-  "runs grouped Cox tools through omp's mcp-cox command above the default discoverable threshold",
+  "keeps html_render direct while grouping other Cox tools through omp's mcp-cox command above the default discoverable threshold",
   async (context) => {
     const launcher = nativeOmpLauncher;
     assert(launcher);
     const home = await mkdtemp(join(tmpdir(), "omp-native-grouped-"));
-    const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+    const requests: Array<{
+      messages: Array<{ role: string; content: unknown }>;
+      tools?: ReadonlyArray<unknown>;
+    }> = [];
     const server = createServer((request, response) => {
       let body = "";
       request.on("data", (chunk: Buffer) => {
@@ -83,6 +91,7 @@ it.skipIf(!nativeOmpLauncher)(
           })}\n\n`;
         const steps = [
           { name: "bash", args: { command: "mcp-cox --help" } },
+          { name: "mcp__cox__html_render", args: { text: "direct-ok" } },
           { name: "bash", args: { command: "mcp-cox alpha one --text native-ok" } },
           { name: "bash", args: { command: "mcp-cox alpha_one --text alt-ok" } },
           { name: "bash", args: { command: "mcp-cox optional_echo --text root-ok" } },
@@ -194,11 +203,26 @@ it.skipIf(!nativeOmpLauncher)(
         !system.includes("mcp__cox__optional_echo"),
         "Individual optional commands must be replaced by mcp-cox",
       );
+      const topLevelTools = new Set(
+        (requests[0]?.tools ?? []).flatMap((tool) => {
+          if (typeof tool !== "object" || tool === null || !("function" in tool)) return [];
+          const fn = tool.function;
+          if (typeof fn !== "object" || fn === null || !("name" in fn)) return [];
+          return typeof fn.name === "string" ? [fn.name] : [];
+        }),
+      );
+      for (const name of DIRECT_TOOL_NAMES) {
+        assert(topLevelTools.has("mcp__cox__" + name), name + " must be a direct tool");
+      }
+      for (const name of DISCOVERABLE_TOOL_NAMES) {
+        assert(!topLevelTools.has("mcp__cox__" + name), name + " must stay grouped in mcp-cox");
+      }
       const results = JSON.stringify(
         requests.at(-1)?.messages.filter((message) => message.role === "tool") ?? [],
       );
       assert(results.includes("MCP server cox: 13 tools as subcommands"), results);
       assert(results.includes("alpha:"), results);
+      assert(results.includes("ECHO:html_render:direct-ok"), results);
       assert(results.includes("ECHO:alpha_one:native-ok"), results);
       assert(results.includes("ECHO:alpha_one:alt-ok"), results);
       assert(results.includes("ECHO:optional_echo:root-ok"), results);
