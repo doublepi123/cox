@@ -17,12 +17,16 @@ export function threadSupportsOmoHistory(
   const providerThread = projection.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
   );
-  if (providerThread?.providerSessionId == null) return false;
+  if (
+    providerThread?.providerSessionId == null ||
+    (providerThread.driver !== "omo" && providerThread.driver !== "omp")
+  )
+    return false;
   const session = projection.providerSessions.find(
     (candidate) => candidate.id === providerThread.providerSessionId,
   );
   return session === undefined
-    ? providerThread.driver === "omo" && providerThread.nativeThreadRef?.nativeId != null
+    ? providerThread.nativeThreadRef?.nativeId != null
     : session.capabilities.threads.canUseOmoHistory === true;
 }
 

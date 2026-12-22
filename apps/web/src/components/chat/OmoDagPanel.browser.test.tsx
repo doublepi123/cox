@@ -15,13 +15,17 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-const state = vi.hoisted(() => ({ subagents: [] as ReadonlyArray<OrchestrationV2Subagent> }));
+const state = vi.hoisted(() => ({
+  subagents: [] as ReadonlyArray<OrchestrationV2Subagent>,
+  providers: undefined as ReadonlyArray<ServerProvider> | undefined,
+}));
 
 vi.mock(import("../../state/entities"), () => ({
   useQuietThreadProjection: (() => ({ projection: { subagents: state.subagents } })) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
-  useEnvironmentProviders: (() => new Map([[environmentId, [omoProvider]]])) as never,
+  useEnvironmentProviders: (() =>
+    new Map([[environmentId, state.providers ?? [omoProvider]]])) as never,
 }));
 
 import { act, render } from "../../../test/render";
@@ -38,6 +42,8 @@ import { OmoDagPanel } from "./OmoDagPanel";
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("parent");
 const providerInstanceId = ProviderInstanceId.make("omo-native");
+const ompProviderInstanceId = ProviderInstanceId.make("omp");
+const ompDriver = ProviderDriverKind.make("omp");
 const lunaSlug = "cox/cox-ms-b48d2c000c6f9eeadb1d336603fcde9bc3bc55214850cf8c";
 const solSlug = "cox/cox-ms-48dfba02b993a68da066093e5a8c3bc99cc0e4a8234efe20";
 const omoProvider = Schema.decodeSync(ServerProvider)({
@@ -47,6 +53,22 @@ const omoProvider = Schema.decodeSync(ServerProvider)({
   enabled: true,
   installed: true,
   version: "1.0.0",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-11-01T00:00:00.000Z",
+  models: [
+    { slug: lunaSlug, name: "GPT-6 Luna", isCustom: false, capabilities: null },
+    { slug: solSlug, name: "GPT-6.1 Sol", isCustom: false, capabilities: null },
+  ],
+});
+
+const ompProvider = Schema.decodeSync(ServerProvider)({
+  instanceId: ompProviderInstanceId,
+  driver: "omp",
+  displayName: "Oh My Pi",
+  enabled: true,
+  installed: true,
+  version: "19.8.6",
   status: "ready",
   auth: { status: "authenticated" },
   checkedAt: "2026-11-01T00:00:00.000Z",
@@ -179,12 +201,96 @@ function nativeTask(
   });
 }
 
+function ompGraph(
+  overrides: Partial<OrchestrationV2WorkflowGraph> = {},
+): OrchestrationV2WorkflowGraph {
+  return graph({
+    runId: "omp-batch-2",
+    name: "review",
+    nodes: [
+      {
+        id: "inspect",
+        label: "Inspect OMP client graph",
+        prompt: "Inspect the OMP batch graph",
+        state: "completed",
+        attempt: 1,
+        taskId: "agent-inspect",
+        model: lunaSlug,
+      },
+      {
+        id: "build",
+        label: "Wire OMP graph",
+        prompt: "Link OMP graph nodes to native agents",
+        state: "running",
+        attempt: 2,
+        taskId: "agent-build",
+        model: solSlug,
+      },
+      {
+        id: "verify",
+        label: "Verify OMP graph",
+        prompt: "Verify OMP native batch output",
+        state: "failed",
+        attempt: 3,
+        taskId: "agent-verify",
+        model: solSlug,
+      },
+      {
+        id: "history",
+        label: "Retry historical worker",
+        prompt: "Retry with an old worker id",
+        state: "running",
+        attempt: 2,
+        taskId: "agent-old",
+      },
+    ],
+    edges: [
+      { from: "inspect", to: "build" },
+      { from: "inspect", to: "verify" },
+      { from: "build", to: "verify" },
+    ],
+    waves: [
+      { index: 0, nodeIds: ["inspect"] },
+      { index: 1, nodeIds: ["build", "history"] },
+      { index: 2, nodeIds: ["verify"] },
+    ],
+    ...overrides,
+  });
+}
+
+function ompCoordinator(
+  value: OrchestrationV2WorkflowGraph,
+  overrides: Partial<OrchestrationV2Subagent> = {},
+): OrchestrationV2Subagent {
+  return coordinator(value, {
+    id: NodeId.make("omp-coordinator"),
+    driver: ompDriver,
+    providerInstanceId: ompProviderInstanceId,
+    ...overrides,
+  });
+}
+
+function ompTask(
+  taskId: string,
+  overrides: Partial<OrchestrationV2Subagent> = {},
+): OrchestrationV2Subagent {
+  return ompCoordinator(ompGraph(), {
+    id: NodeId.make(`omp-native-${taskId}`),
+    title: `OMP ${taskId}`,
+    prompt: "OMP native task projection",
+    nativeTaskRef: { driver: ompDriver, nativeId: taskId, strength: "strong" },
+    workflow: undefined,
+    ...overrides,
+  });
+}
+
 function languageScope() {
   const preference = parseLanguagePreference(localStorage.getItem(LANGUAGE_STORAGE_KEY));
   setLanguagePreference("en");
   return {
     [Symbol.dispose]() {
       state.subagents = [];
+      state.providers = undefined;
       setLanguagePreference(preference);
     },
   };
@@ -645,6 +751,106 @@ it("pans and clamps touch pinch zoom without invalid transforms or captured poin
   const graphSurface = element.querySelector<HTMLElement>(".origin-top-left");
   expect(graphSurface?.style.transform).not.toMatch(/NaN|Infinity/);
   expect(Number.isFinite(scale())).toBe(true);
+});
+
+it("shows OMP batch dependencies, retries and opens only the current native worker", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  state.providers = [ompProvider];
+  const omp = ompGraph();
+  state.subagents = [
+    ompCoordinator(omp),
+    ompTask("agent-inspect", { status: "completed", model: lunaSlug }),
+    ompTask("agent-build", {
+      status: "failed",
+      result: "Historical build failure",
+      model: lunaSlug,
+      progress: "Old attempt progress",
+    }),
+    ompTask("agent-build", {
+      id: NodeId.make("omp-native-agent-build-current"),
+      status: "running",
+      model: solSlug,
+      progress: "Linking OMP nodes",
+    }),
+    ompTask("agent-verify", {
+      status: "failed",
+      result: "Verify native failure from OMP worker",
+      model: solSlug,
+    }),
+    ompTask("agent-old", { status: "failed", result: "Old worker failure", model: lunaSlug }),
+  ];
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Dependency graph" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Dependency run" }))
+    .toHaveValue("omp-coordinator:omp-batch-2");
+  expect(screen.container.textContent).toContain("review");
+  expect(screen.container.textContent).toContain("Oh My Pi");
+  expect(screen.container.textContent).not.toContain("OMO");
+  expect(screen.container.querySelectorAll("[data-omo-dag-node]")).toHaveLength(4);
+  expect(screen.container.querySelectorAll("[data-omo-dag-edge]")).toHaveLength(3);
+  expect(screen.container.textContent).toContain("Wave 1");
+  expect(screen.container.textContent).toContain("Wave 3");
+  expect(screen.container.querySelector('[data-omo-dag-node="build"]')?.textContent).toContain(
+    "Attempt 2",
+  );
+
+  await screen.getByRole("button", { name: "Select graph node Wire OMP graph" }).click();
+  const details = screen.container.querySelector("[data-omo-dag-details]");
+  expect(details?.textContent).toContain("Inspect OMP client graph");
+  expect(details?.textContent).toContain("GPT-6.1 Sol");
+  expect(screen.container.textContent).toContain("Linking OMP nodes");
+  expect(details?.textContent).not.toContain("Old attempt progress");
+  await screen.getByRole("button", { name: "Open workflow subagent" }).click();
+  await expect
+    .element(screen.getByTestId("workflow-subagent-console"))
+    .toHaveTextContent("omp-native-agent-build-current");
+
+  await screen.getByRole("button", { name: "Select graph node Verify OMP graph" }).click();
+  const verifyDetails = screen.container.querySelector("[data-omo-dag-details]");
+  expect(verifyDetails?.textContent).toContain("Verify native failure from OMP worker");
+  const attemptLabel = Array.from(verifyDetails?.querySelectorAll("dt") ?? []).find(
+    (label) => label.textContent === "Attempt",
+  );
+  expect(attemptLabel?.nextElementSibling?.textContent).toBe("3");
+
+  await screen.getByRole("button", { name: "Select graph node Retry historical worker" }).click();
+  expect(screen.getByRole("button", { name: "Open workflow subagent" }).query()).toBeNull();
+  expect(screen.container.querySelector("[data-omo-dag-details]")?.textContent).not.toContain(
+    "GPT-6 Luna",
+  );
+});
+
+it("renders OMP waves on a compact phone without labelling it OMO", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(390, 844);
+  state.providers = [];
+  state.subagents = [ompCoordinator(ompGraph()), ompTask("agent-build")];
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "List view" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(
+      screen.getByText("Depends on Inspect OMP client graph, Wire OMP graph", { exact: true }),
+    )
+    .toBeVisible();
+  expect(screen.container.textContent).toContain("Oh My Pi");
+  expect(screen.container.textContent).not.toContain("OMO");
+  expect(screen.container.textContent).toContain("Wave 2");
+  await screen.getByRole("button", { name: "Graph view" }).click();
+  const dialog = page.getByRole("dialog", { name: "review" });
+  await expect.element(dialog).toBeVisible();
+  await expect
+    .element(dialog.getByRole("region", { name: "Interactive dependency graph" }))
+    .toBeVisible();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
 });
 
 it("returns no panel for graph-less workflows", async () => {

@@ -479,6 +479,9 @@ export interface OrchestratorV2Shape {
     threadId: ThreadId,
     messageId: MessageId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  readonly hasPendingRollback: (
+    commandId: CommandId,
+  ) => Effect.Effect<boolean, OrchestratorV2Error>;
   readonly awaitActiveSteerDelivery: (
     threadId: ThreadId,
     delivery?: { readonly messageId: MessageId; readonly runId: RunId },
@@ -3394,6 +3397,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effectOutbox
         .hasUnsettledCheckpointCapture(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
+  const hasPendingRollback = Effect.fn("Orchestrator.hasPendingRollback")((commandId: CommandId) =>
+    effectOutbox.listByCommandId(commandId).pipe(
+      Effect.map((rows) =>
+        rows.some((row) => row.status === "pending" || row.status === "running"),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new OrchestratorDispatchError({
+            commandId,
+            commandType: "checkpoint.rollback",
+            cause,
+          }),
+      ),
+    ),
   );
 
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
@@ -13928,11 +13947,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       subagent === undefined ||
+      subagent.threadId !== command.threadId ||
       subagent.runId !== command.runId ||
       subagent.origin !== "provider_native" ||
-      (subagent.driver !== "claudeAgent" && subagent.driver !== "omo") ||
-      (subagent.driver === "omo" &&
-        (subagent.workflow !== undefined || subagent.nativeTaskRef?.driver !== "omo")) ||
+      (subagent.driver !== "claudeAgent" &&
+        subagent.driver !== "omo" &&
+        subagent.driver !== "omp") ||
+      ((subagent.driver === "omo" || subagent.driver === "omp") &&
+        (subagent.workflow !== undefined || subagent.nativeTaskRef?.driver !== subagent.driver)) ||
       subagent.nativeTaskRef?.strength !== "strong" ||
       subagent.nativeTaskRef.nativeId === null
     ) {
@@ -13952,7 +13974,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       providerThread?.providerSessionId == null ||
       providerTurn === undefined ||
-      (subagent.driver === "omo" &&
+      ((subagent.driver === "omo" || subagent.driver === "omp") &&
         (providerThread.id !== subagent.providerThreadId ||
           providerThread.id !== projection.thread.activeProviderThreadId ||
           providerThread.appThreadId !== command.threadId)) ||
@@ -18042,6 +18064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
+    hasPendingRollback,
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
       function* (threadId: ThreadId, messageId: MessageId) {
         if ((yield* effectOutbox.listUnsettledSteerEffectIds(threadId, messageId)).length > 0) {

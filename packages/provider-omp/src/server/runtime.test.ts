@@ -6,6 +6,7 @@ import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 import type { PiRpcRecord } from "@t3tools/provider-pi/server";
 import { makeOmpRpcConnection } from "./runtime.ts";
 import { ompRecord } from "./framing.ts";
@@ -618,6 +619,59 @@ describe("OMP native subagent console and handoff", () => {
       expect(actions).toMatchObject([
         { type: "steer_subagent", subagentId: "child-1", message: "check cache" },
         { type: "cancel_subagent", subagentId: "child-1" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refuses subagent actions when the same task id was reused after the request", () =>
+    Effect.gen(function* () {
+      const actions: PiRpcRecord[] = [];
+      const child = {
+        id: "reused-worker",
+        agent: "worker",
+        status: "running",
+      };
+      const fake = yield* harness({
+        respond: (record) => {
+          if (record.type === "get_subagents") return { data: { subagents: [child] } };
+          if (record.type === "steer_subagent" || record.type === "cancel_subagent") {
+            actions.push(record);
+            return { data: record.type === "cancel_subagent" ? { cancelled: true } : {} };
+          }
+          return undefined;
+        },
+      });
+      yield* TestClock.setTime(1_000);
+      yield* fake.emit({ type: "subagent_lifecycle", payload: { ...child, status: "started" } });
+      yield* fake.takeEvent("t3.native_subagents");
+      yield* TestClock.setTime(2_000);
+      yield* fake.emit({ type: "subagent_lifecycle", payload: { ...child, status: "started" } });
+      yield* fake.takeEvent("t3.native_subagents");
+      const request = (action: "inspect" | "send" | "stop", requestedAt: number) => ({
+        type: "extension_request",
+        name: "cox.omp.task-console",
+        data: {
+          nativeThreadId: "/parent-1",
+          taskId: child.id,
+          action,
+          requestedAt,
+          ...(action === "send" ? { message: "stale steer" } : {}),
+        },
+      });
+      const staleInspect = ompRecord(yield* fake.connection.request(request("inspect", 1_500)));
+      expect(staleInspect).toMatchObject({ canSend: false, canStop: false });
+      for (const action of ["send", "stop"] as const) {
+        const failed = yield* Effect.exit(fake.connection.request(request(action, 1_500)));
+        expect(failed._tag).toBe("Failure");
+      }
+      expect(actions).toEqual([]);
+      const currentSend = yield* fake.connection.request(request("send", 2_000));
+      expect(currentSend).toMatchObject({ canSend: true, canStop: true });
+      const currentStop = yield* fake.connection.request(request("stop", 2_000));
+      expect(currentStop).toMatchObject({ canSend: false, canStop: false });
+      expect(actions).toMatchObject([
+        { type: "steer_subagent", subagentId: child.id, message: "stale steer" },
+        { type: "cancel_subagent", subagentId: child.id },
       ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

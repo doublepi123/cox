@@ -188,7 +188,8 @@ export function resolveSubagentStopTarget(
   }
   if (
     subagent.origin === "provider_native" &&
-    subagent.driver === "claudeAgent" &&
+    (subagent.driver === "claudeAgent" ||
+      (subagent.driver === "omp" && subagent.nativeTaskRef?.driver === "omp")) &&
     subagent.runId !== null &&
     subagent.nativeTaskRef?.strength === "strong" &&
     subagent.nativeTaskRef.nativeId !== null
@@ -347,7 +348,7 @@ export function resolveOverviewSubagentStopTarget(input: {
   if (input.subagent !== null) {
     const projectedTarget = resolveSubagentStopTarget(input.subagent);
     if (projectedTarget !== null) return projectedTarget;
-    if (input.subagent.origin === "provider_native") return null;
+    if (input.subagent.origin === "provider_native" || input.subagent.driver === "omp") return null;
   }
   if (
     input.active &&

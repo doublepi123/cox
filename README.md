@@ -331,7 +331,8 @@ it does not start an agent turn.
 Use the model picker's options to choose **Inherit**, **On** or **Off** for **Advisor**,
 **Long context** and **Automatic compaction**. These choices apply to this conversation,
 not future chats. Cox shows only options it can check on your OMP version. Use 19.8.6 for
-all three, native Plan mode, local handoff and `/btw` injection.
+all three, native Plan mode, local handoff, `/btw` injection and the native controls and
+session history described below.
 
 - **Orchestrate** and **Workflowz** above the message box toggle independently for the next
   message. A check mark means selected. Click again to cancel. The keywords go only to OMP
@@ -360,6 +361,38 @@ all three, native Plan mode, local handoff and `/btw` injection.
   to skip it; select the same verdict again to clear it. OMP's form RPC cannot receive
   per-card or option notes or inline answer images. Attachments in ordinary text answers
   are sent as paths on the server, not image content.
+- **Thread details → Oh My Pi → Session controls** manages a live OMP session. Use **Refresh**
+  to see changes made outside the panel. **Not reported** means OMP hasn't confirmed a value.
+- **Goal.** Create an OMP goal with an objective and optional positive
+  token budget, or pause, resume or drop the current goal. Cox shows the status OMP reports
+  (active, paused, budget-limited, complete or dropped), tokens used and time used. By default,
+  the goal takes effect on your next prompt. If you add `rpc` to `goal.continuationModes`,
+  creating or resuming a goal can start additional model turns automatically.
+- **Native queue.** OMP's steering and follow-up queue is shown separately from Cox's pending
+  messages. In **Thread details**, remove a queued native steering or follow-up message, or
+  promote a queued follow-up. A steering message cannot be removed once it is already being
+  delivered. Choose one-at-a-time or all delivery for steering and follow-ups, and whether
+  steering interrupts tools immediately or waits. These controls act on OMP's queue; Cox's
+  own pending messages remain managed separately.
+- **Cache and retry.** Set cache warming to **Off**, **During streaming** or **Idle**, turn
+  automatic retry on or off, and abort a pending retry. Cache warming and retries may use
+  extra tokens. These overrides apply to the running OMP process, not your global settings.
+- **Memory.** For a live OMP session, **Thread details** can report the memory backend's
+  status, search memories and save a memory. It shows backend-provided availability, search
+  results and stored or queued results; it is not a local file browser. Reading or searching
+  requires provider-management access. Saving also requires **Full access** and **Default**
+  mode.
+- **Session history.** Use **Session history…** in the thread menu to view the active branch,
+  switch between branch tips, restore a previous branch, edit an assistant reply into a new
+  branch, continue from the last assistant reply when OMP reports continue-shortcut support,
+  and export HTML. Editing keeps the original reply on its own branch. Branch changes affect
+  conversation context only, not workspace files; checkpoint rollback remains the separate
+  way to restore files. History changes wait for the current turn and any checkpoint rollback
+  to finish, and archived threads must be unarchived first.
+- **Workpool batches.** When OMP runs an eval Workpool, Cox's workflow graph and list show
+  actual batches only from metadata OMP reports. Each batch links to its worker task and
+  console; edges reflect observed worker reuse or order, not semantic dependencies inferred
+  from task text. You can stop a worker individually from its console.
 
 Cox cleans up unused, verified configuration snapshots older than seven days when it next
 prepares the instance, including after a reset. It skips active snapshots and shared data

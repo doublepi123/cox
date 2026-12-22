@@ -20,6 +20,7 @@ import {
   OrchestrationV2NativeSideQuestionAskResult,
   OrchestrationV2NativeSideQuestionCancelResult,
   OrchestrationV2NativeSideQuestionHistoryResult,
+  OrchestrationV2OmpControlResult,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2OmoHistoryResult,
@@ -184,6 +185,7 @@ const decodeNativeSideQuestionCancelResult = Schema.decodeUnknownEffect(
 const decodeNativeSideQuestionHistoryResult = Schema.decodeUnknownEffect(
   OrchestrationV2NativeSideQuestionHistoryResult,
 );
+const decodeOmpControlResult = Schema.decodeUnknownEffect(OrchestrationV2OmpControlResult);
 
 export const PiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },
@@ -570,6 +572,7 @@ interface PiStreamItemState {
   completed: boolean;
   flushScheduled: boolean;
   published: boolean;
+  sessionEntryId?: string;
   readonly startedAt: DateTime.Utc;
 }
 
@@ -665,10 +668,15 @@ interface ActivePiTurn {
   activeProviderRetry: PiProviderRetryState | null;
   failure: ReturnType<typeof makeProviderFailure> | null;
   rejectedPromptFailure: ReturnType<typeof makeProviderFailure> | null;
-  readonly unreadSteers: Array<MessageId>;
+  readonly unreadSteers: Array<PiUnreadSteer>;
   todo?: { readonly planId: PlanId; readonly startedAt: DateTime.Utc; signature: string };
   stopTreeRefs?: PiTurnTreeRefs | null;
   modelTiming?: NonNullable<OrchestrationV2ProviderTurn["modelTiming"]>;
+}
+
+interface PiAssistantSessionEntry {
+  readonly id: string;
+  readonly textBlocks: ReadonlyArray<string>;
 }
 
 interface PiTurnTreeRefs {
@@ -676,6 +684,7 @@ interface PiTurnTreeRefs {
   readonly nativeTurnRef: OrchestrationV2ProviderRef | null | undefined;
   readonly leafId: string | null;
   readonly retainedNativeTurnIds: ReadonlyArray<string> | undefined;
+  readonly freshAssistantEntries?: ReadonlyArray<PiAssistantSessionEntry>;
 }
 
 interface PiPlanState {
@@ -715,6 +724,11 @@ function piApprovalRequestKind(title: string): "command" | "file-change" {
 
 /** Pi 1.4.0 rejects prompts with this when they race a compaction it already started. */
 const PI_COMPACTING_PROMPT_REJECTION = "Cannot submit a prompt while compaction is in progress";
+
+interface PiUnreadSteer {
+  readonly messageId: MessageId;
+  readonly text: string;
+}
 
 interface PiPromptSend {
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
@@ -1348,24 +1362,24 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const leaf = recordField(page, "leafId");
           const rows = recordField(page, "entries");
           if ((typeof leaf !== "string" && leaf !== null) || !Array.isArray(rows))
-            return yield* protocolError("Invalid OMO history page");
+            return yield* protocolError(`Invalid ${providerLabel} history page`);
           if (since !== undefined && leaf !== leafId)
             return yield* historyError(
               "stale_leaf",
-              "The OMO session changed while reading its history",
+              `The ${providerLabel} session changed while reading its history`,
             );
           leafId = leaf;
           for (const row of rows) {
             const entry = readOmoHistoryEntry(row);
             if (entry === null || seen.has(entry[0]))
-              return yield* protocolError("Invalid OMO history entry");
+              return yield* protocolError(`Invalid ${providerLabel} history entry`);
             seen.add(entry[0]);
             entries.push(entry);
           }
           if (recordField(page, "hasMore") !== true) return { entries, leafId };
           const next = recordString(page, "nextSince");
           if (next === undefined || next === since || next !== entries.at(-1)?.[0])
-            return yield* protocolError("Invalid OMO history cursor");
+            return yield* protocolError(`Invalid ${providerLabel} history cursor`);
           since = next;
         }
       });
@@ -2202,6 +2216,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           omoEntryId?: string,
         ) {
           item.published = true;
+          if (omoEntryId !== undefined) item.sessionEntryId = omoEntryId;
           const emittedAt = yield* DateTime.now;
           const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);
           if (omoEntryId === undefined)
@@ -2338,6 +2353,29 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           (item) => completeStreamItem(turn, item),
           { discard: true },
         );
+
+      const attachFreshAssistantEntryIds = Effect.fnUntraced(function* (
+        turn: ActivePiTurn,
+        entries: ReadonlyArray<PiAssistantSessionEntry>,
+      ) {
+        if (entries.length === 0) return;
+        const blocks = entries.flatMap((entry) =>
+          entry.textBlocks.map((text) => ({ entryId: entry.id, text })),
+        );
+        const items = Array.from(turn.streamItems.values()).filter(
+          (item) => item.kind === "assistant_message" && item.completed && item.published,
+        );
+        if (blocks.length === 0 || blocks.length !== items.length) return;
+        const pairs: Array<{ readonly item: PiStreamItemState; readonly entryId: string }> = [];
+        for (const [index, item] of items.entries()) {
+          const block = blocks[index];
+          if (block === undefined || item.text !== block.text) return;
+          if (item.sessionEntryId === block.entryId) continue;
+          if (item.sessionEntryId !== undefined) return;
+          pairs.push({ item, entryId: block.entryId });
+        }
+        for (const { item, entryId } of pairs) yield* emitStreamItem(turn, item, false, entryId);
+      });
 
       // Pi resends the whole output tail on every update; stored snapshots grow quadratically.
       const emitCommandOutputDelta = (turn: ActivePiTurn, toolCallId: string, result: unknown) =>
@@ -3425,7 +3463,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       const listSessionEntries = (since: string | null, timeoutMs: number) =>
         request({ type: "get_entries", ...(since === null ? {} : { since }) }, timeoutMs).pipe(
-          Effect.map(piSessionListing),
+          Effect.map((data) => piSessionListing(data, PI_PROVIDER === "omp")),
           Effect.orElseSucceed(() => null),
         );
 
@@ -3437,8 +3475,27 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const previousLeaf = lastKnownLeaf;
         const fullListing = cursorWasStale || previousLeaf === null;
         const listing = yield* listSessionEntries(fullListing ? null : previousLeaf, timeoutMs);
+        const freshAssistantEntries =
+          PI_PROVIDER === "omp" && !cursorWasStale
+            ? ([] as Array<PiAssistantSessionEntry>)
+            : undefined;
         const turnWalk =
-          listing === null ? null : walkPiBranch(listing.entries, listing.leafId, previousLeaf);
+          listing === null
+            ? null
+            : walkPiBranch(
+                listing.entries,
+                listing.leafId,
+                previousLeaf,
+                freshAssistantEntries === undefined
+                  ? undefined
+                  : (id, entry) => {
+                      if (
+                        entry.assistantTextBlocks !== undefined &&
+                        entry.assistantTextBlocks.length > 0
+                      )
+                        freshAssistantEntries.push({ id, textBlocks: entry.assistantTextBlocks });
+                    },
+              );
         const rewound = turnWalk !== null && previousLeaf !== null && !turnWalk.reachedStop;
         // since ends at the previous leaf; rewound ancestry requires the whole tree.
         const tree = rewound && !fullListing ? yield* listSessionEntries(null, timeoutMs) : listing;
@@ -3466,6 +3523,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 : undefined,
           leafId: listing.leafId,
           retainedNativeTurnIds: branch?.reachedStop === true ? branch.userEntryIds : undefined,
+          ...(freshAssistantEntries !== undefined &&
+          turnWalk !== null &&
+          turnWalk.reachedStop &&
+          freshAssistantEntries.length > 0
+            ? { freshAssistantEntries: freshAssistantEntries.reverse() }
+            : {}),
         };
       });
 
@@ -3497,15 +3560,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         yield* secretInputs.closeAll();
         yield* cancelPendingPrompts(completedAt);
-        for (const messageId of turn.unreadSteers.splice(0)) {
+        for (const steer of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(
             turn,
-            messageId,
+            steer.messageId,
             interrupted || closed ? "cancelled" : "completed",
           );
         }
         const treeRefs =
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
+        if (PI_PROVIDER === "omp" && treeRefs?.freshAssistantEntries !== undefined)
+          yield* attachFreshAssistantEntryIds(turn, treeRefs.freshAssistantEntries);
         const tokenUsage = readUsage ? yield* readTokenUsage(turn, completedAt) : undefined;
         const failure = interrupted ? null : (turn.rejectedPromptFailure ?? turn.failure);
         const status = interrupted ? "interrupted" : failure !== null ? "failed" : "completed";
@@ -3955,7 +4020,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
             if (turn !== null && readSteer !== undefined) {
-              yield* emitSteerStatus(turn, readSteer, "completed", true);
+              yield* emitSteerStatus(turn, readSteer.messageId, "completed", true);
             }
             return;
           }
@@ -4339,7 +4404,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 responseTurn !== null &&
                 disposition === "queued"
               ) {
-                responseTurn.unreadSteers.push(pendingPrompt.messageId);
+                responseTurn.unreadSteers.push({
+                  messageId: pendingPrompt.messageId,
+                  text: recordString(pendingPrompt.record, "message") ?? "",
+                });
                 yield* emitSteerStatus(responseTurn, pendingPrompt.messageId, "pending");
               }
               // Command-only prompts emit no agent_settled; probe idle and re-queue behind preceding native events.
@@ -5166,7 +5234,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (historyInProgress)
-            return yield* historyError("streaming", "OMO history is changing the session");
+            return yield* historyError(
+              "streaming",
+              `${providerLabel} history is changing the session`,
+            );
           if (threadState !== null && threadState.activeTurn !== null) {
             return yield* protocolError("Cannot register a Pi thread while a turn is active");
           }
@@ -5261,7 +5332,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 recordString(navigation, "outcome") !== "navigated" ||
                 recordString(navigation, "leafId") !== historyHead
               )
-                return yield* protocolError("OMO did not restore the saved conversation leaf");
+                return yield* protocolError(
+                  `${providerLabel} did not restore the saved conversation leaf`,
+                );
             }
           }
           const stateData = yield* request({ type: "get_state" });
@@ -5533,7 +5606,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             currentFile == null ||
             state.providerThread.id !== providerThread.id
           )
-            return yield* historyError("not_found", "This session does not own the OMO thread");
+            return yield* historyError(
+              "not_found",
+              `This session does not own the ${providerLabel} thread`,
+            );
           return yield* Effect.acquireUseRelease(
             sessionEventPermit.withPermits(1)(
               Effect.gen(function* () {
@@ -5541,7 +5617,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   threadState !== state ||
                   state.providerThread.nativeThreadRef?.nativeId !== currentFile
                 )
-                  return yield* historyError("stale_leaf", "The OMO session binding changed");
+                  return yield* historyError(
+                    "stale_leaf",
+                    `The ${providerLabel} session binding changed`,
+                  );
                 if (
                   historyInProgress ||
                   registrationInProgress ||
@@ -5553,7 +5632,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 )
                   return yield* historyError(
                     "streaming",
-                    "OMO history is only available while the session is idle",
+                    `${providerLabel} history is only available while the session is idle`,
                   );
                 historyInProgress = owner;
               }),
@@ -5562,11 +5641,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Effect.gen(function* () {
                 const nativeState = yield* restoredNativeState();
                 if (!settleProbeIsClean(nativeState))
-                  return yield* historyError("streaming", "The native OMO session is busy");
+                  return yield* historyError(
+                    "streaming",
+                    `The native ${providerLabel} session is busy`,
+                  );
                 if (recordString(nativeState, "sessionFile") !== currentFile)
                   return yield* historyError(
                     "stale_leaf",
-                    "The native OMO session binding changed",
+                    `The native ${providerLabel} session binding changed`,
                   );
 
                 const result = (result: OrchestrationV2OmoHistoryResult) => ({
@@ -5582,7 +5664,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       const outputPath = path.join(directory, "session.html");
                       const exported = yield* request({ type: "export_html", outputPath });
                       if (recordString(exported, "path") !== outputPath)
-                        return yield* protocolError("OMO did not export to the scoped output path");
+                        return yield* protocolError(
+                          `${providerLabel} did not export to the scoped output path`,
+                        );
                       return result({
                         type: "export",
                         html: yield* fileSystem.readFileString(outputPath),
@@ -5594,7 +5678,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 const before = yield* readHistory();
                 const observed = projectOmoHistory(before.entries, before.leafId);
                 if (observed === null)
-                  return yield* protocolError("Invalid OMO conversation ancestry");
+                  return yield* protocolError(`Invalid ${providerLabel} conversation ancestry`);
                 if (
                   "expectedLeafId" in action &&
                   !matchesOmoHistoryLeaf({
@@ -5605,7 +5689,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 )
                   return yield* historyError(
                     "stale_leaf",
-                    "The OMO conversation has moved since it was opened",
+                    `The ${providerLabel} conversation has moved since it was opened`,
                   );
                 const archive = yield* archivedHistoryChoices(state.providerThread);
                 const snapshot = (
@@ -5628,6 +5712,47 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     ],
                     canContinue: connection.canContinueOmoHistory === true && current.canContinue,
                   });
+                const restoreActiveSession = Effect.fnUntraced(function* () {
+                  const restored = yield* lifecycleRequest({
+                    type: "switch_session",
+                    sessionPath: currentFile,
+                  });
+                  if (recordField(restored, "cancelled") === true) return null;
+                  yield* restoredNativeState();
+                  const history = yield* readHistory();
+                  const projection = projectOmoHistory(history.entries, history.leafId);
+                  if (
+                    projection !== null &&
+                    (history.leafId === before.leafId
+                      ? piSameOmoMessages(projection.messages, observed.messages)
+                      : piMetadataOnlyDescendant(before, observed.messages, history))
+                  ) {
+                    lastKnownLeaf = history.leafId;
+                    leafCursorStale = false;
+                    return { leafId: history.leafId, projection };
+                  }
+                  if (before.leafId === null) return null;
+                  const resumed = yield* request({
+                    type: "navigate_tree",
+                    entryId: before.leafId,
+                    intent: "resume",
+                  });
+                  if (recordField(resumed, "leafId") !== before.leafId) return null;
+                  const navigated = yield* readHistory();
+                  const navigatedProjection = projectOmoHistory(
+                    navigated.entries,
+                    navigated.leafId,
+                  );
+                  if (
+                    navigated.leafId !== before.leafId ||
+                    navigatedProjection === null ||
+                    !piSameOmoMessages(navigatedProjection.messages, observed.messages)
+                  )
+                    return null;
+                  lastKnownLeaf = navigated.leafId;
+                  leafCursorStale = false;
+                  return { leafId: navigated.leafId, projection: navigatedProjection };
+                });
                 if (action.type === "inspect")
                   return snapshot("inspected", before.leafId, observed, archive);
                 if (action.type === "continue") {
@@ -5638,7 +5763,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   )
                     return yield* historyError(
                       "unsupported",
-                      "This OMO session cannot continue from its current leaf",
+                      `This ${providerLabel} session cannot continue from its current leaf`,
                     );
                   return yield* sessionEventPermit.withPermits(1)(
                     Effect.gen(function* () {
@@ -5657,7 +5782,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 )
                   return yield* historyError(
                     "not_found",
-                    "This OMO branch was not offered for the thread",
+                    `This ${providerLabel} branch was not offered for the thread`,
                   );
                 if (
                   action.type === "edit" &&
@@ -5667,7 +5792,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 )
                   return yield* historyError(
                     "not_assistant",
-                    "The entry is not an assistant reply on the active OMO branch",
+                    `The entry is not an assistant reply on the active ${providerLabel} branch`,
                   );
 
                 let needsRecovery = false;
@@ -5683,7 +5808,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     needsRecovery = true;
                     const switchedState = yield* restoredNativeState();
                     if (recordString(switchedState, "sessionFile") !== archived.file)
-                      return yield* protocolError("OMO did not attach the archived session");
+                      return yield* protocolError(
+                        `${providerLabel} did not attach the archived session`,
+                      );
                     expectedLeafId = (yield* readHistory()).leafId;
                   }
                   needsRecovery = true;
@@ -5713,25 +5840,42 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       }),
                     ),
                   );
-                  const outcome = recordField(reply, "outcome");
+                  const replyOutcome = recordField(reply, "outcome");
+                  const outcome =
+                    archived !== undefined && replyOutcome === "unchanged"
+                      ? "navigated"
+                      : replyOutcome;
                   if (outcome === "cancelled" || outcome === "unchanged") {
                     if (archived === undefined) {
                       if (recordField(reply, "leafId") !== before.leafId)
                         return yield* protocolError(
-                          "OMO changed the conversation leaf without acknowledging a mutation",
+                          `${providerLabel} changed the conversation leaf without acknowledging a mutation`,
                         );
                       needsRecovery = false;
+                      return snapshot(outcome, before.leafId, observed, archive);
                     }
-                    return snapshot(outcome, before.leafId, observed, archive);
+                    const restored = yield* restoreActiveSession().pipe(
+                      Effect.orElseSucceed(() => null),
+                    );
+                    needsRecovery = false;
+                    if (restored === null) {
+                      yield* connection.terminate.pipe(Effect.ignore);
+                      return yield* protocolError(
+                        `${providerLabel} could not restore its active session`,
+                      );
+                    }
+                    return snapshot("cancelled", restored.leafId, restored.projection, archive);
                   }
                   if (
                     outcome !== (action.type === "edit" ? "edited" : "navigated") ||
                     (outcome !== "edited" && outcome !== "navigated")
                   )
-                    return yield* protocolError("Invalid OMO history mutation response");
+                    return yield* protocolError(
+                      `Invalid ${providerLabel} history mutation response`,
+                    );
                   const after = yield* readOmoHistoryAfterMutation(readHistory, request);
                   if (after === null)
-                    return yield* protocolError("Invalid OMO conversation ancestry");
+                    return yield* protocolError(`Invalid ${providerLabel} conversation ancestry`);
                   const projection = after.projection;
                   const activeFile = archived?.file ?? currentFile;
                   lastNativeThreadId = activeFile;
@@ -5773,25 +5917,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     Effect.suspend(() => {
                       if (!needsRecovery) return Effect.void;
                       if (archived === undefined) return connection.terminate;
-                      return Effect.gen(function* () {
-                        const restored = yield* lifecycleRequest({
-                          type: "switch_session",
-                          sessionPath: currentFile,
-                        });
-                        if (recordField(restored, "cancelled") === true)
-                          return yield* connection.terminate;
-                        yield* restoredNativeState();
-                        const current = yield* readHistory();
-                        if (current.leafId === before.leafId) return;
-                        if (before.leafId === null) return yield* connection.terminate;
-                        const resumed = yield* request({
-                          type: "navigate_tree",
-                          entryId: before.leafId,
-                          intent: "resume",
-                        });
-                        if (recordField(resumed, "leafId") !== before.leafId)
-                          yield* connection.terminate;
-                      }).pipe(Effect.catch(() => connection.terminate));
+                      return restoreActiveSession().pipe(
+                        Effect.orElseSucceed(() => null),
+                        Effect.flatMap((restored) =>
+                          restored === null ? connection.terminate : Effect.void,
+                        ),
+                      );
                     }),
                   ),
                 );
@@ -5810,6 +5941,92 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           );
         });
 
+      const ompControl: NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["ompControl"]> =
+        Effect.fn("PiAdapter.ompControl")(function* (
+          input: Parameters<
+            NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["ompControl"]>
+          >[0],
+        ) {
+          if (PI_PROVIDER !== "omp")
+            return yield* protocolError(
+              "This provider does not support Oh My Pi session controls.",
+            );
+          if (
+            registrationInProgress ||
+            rollbackBarrier !== null ||
+            historyInProgress ||
+            closed ||
+            stopRequested
+          )
+            return yield* protocolError(
+              "Oh My Pi session controls are unavailable while the session is changing.",
+            );
+          const state = threadState;
+          const inputThread = input.providerThread;
+          const nativeThreadId = inputThread.nativeThreadRef?.nativeId;
+          if (
+            state === null ||
+            nativeThreadId == null ||
+            inputThread.driver !== state.providerThread.driver ||
+            inputThread.providerSessionId !== state.providerThread.providerSessionId ||
+            state.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+            state.providerThread.id !== inputThread.id ||
+            state.providerThread.appThreadId !== inputThread.appThreadId ||
+            state.providerThread.providerInstanceId !== inputThread.providerInstanceId
+          )
+            return yield* protocolError("This provider session does not own the requested thread.");
+          return yield* sessionEventPermit.withPermits(1)(
+            Effect.gen(function* () {
+              if (
+                threadState !== state ||
+                state.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+                state.providerThread.id !== inputThread.id
+              )
+                return yield* protocolError("The Oh My Pi session binding changed.");
+              if (
+                registrationInProgress ||
+                rollbackBarrier !== null ||
+                historyInProgress ||
+                closed ||
+                stopRequested
+              )
+                return yield* protocolError(
+                  "Oh My Pi session controls are unavailable while the session is changing.",
+                );
+              const action = input.action;
+              const turn = state.activeTurn;
+              const response = yield* request(
+                {
+                  type: "extension_request",
+                  name: "cox.omp.control",
+                  data: { nativeThreadId, action },
+                },
+                30_000,
+              ).pipe(
+                Effect.mapError((cause) =>
+                  protocolError(
+                    cause._tag === "PiRpcError" && cause.detail !== undefined
+                      ? cause.detail
+                      : `${providerLabel} did not confirm the control action.`,
+                  ),
+                ),
+              );
+              const result = yield* decodeOmpControlResult(response).pipe(
+                Effect.mapError(() => protocolError(`Invalid ${providerLabel} control response.`)),
+              );
+              if (action.type === "remove" && action.queue === "steering" && turn !== null) {
+                const index = turn.unreadSteers.findIndex((steer) => steer.text === action.message);
+                if (index >= 0) {
+                  const [removed] = turn.unreadSteers.splice(index, 1);
+                  if (removed !== undefined)
+                    yield* emitSteerStatus(turn, removed.messageId, "cancelled");
+                }
+              }
+              return result;
+            }),
+          );
+        });
+
       const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
         instanceId: options.instanceId,
         driver: PI_PROVIDER,
@@ -5822,6 +6039,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         ...(historyEnabled ? { omoHistory } : {}),
+        ...(PI_PROVIDER === "omp" ? { ompControl } : {}),
         hasPendingBackgroundWork: Effect.sync(
           () =>
             pendingWake !== null ||
@@ -5910,7 +6128,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (rollbackBarrier !== null)
               return yield* protocolError("Cannot start a Pi turn during rollback");
             if (historyInProgress)
-              return yield* historyError("streaming", "OMO history is changing the session");
+              return yield* historyError(
+                "streaming",
+                `${providerLabel} history is changing the session`,
+              );
             const state = threadState;
             if (state === null) {
               return yield* protocolError("Pi session has no registered thread");
@@ -7109,6 +7330,7 @@ interface PiSessionEntry {
   readonly parentId: string | null;
   readonly isUserMessage: boolean;
   readonly isLabel: boolean;
+  readonly assistantTextBlocks?: ReadonlyArray<string>;
   /** Pi's `timestamp` as epoch milliseconds; null when missing or unparsable. */
   readonly timestamp: number | null;
 }
@@ -7118,38 +7340,62 @@ interface PiSessionListing {
   readonly leafId: string | null;
 }
 
-function piSessionListing(data: unknown): PiSessionListing | null {
+function piSessionListing(data: unknown, includeAssistantText = false): PiSessionListing | null {
   const leafId = recordField(data, "leafId");
-  const entries = piSessionEntries(recordField(data, "entries"));
+  const entries = piSessionEntries(recordField(data, "entries"), includeAssistantText);
   return entries !== null && (typeof leafId === "string" || leafId === null)
     ? { entries, leafId }
     : null;
 }
 
-function piSessionEntries(entries: unknown): ReadonlyMap<string, PiSessionEntry> | null {
+function piSessionEntries(
+  entries: unknown,
+  includeAssistantText = false,
+): ReadonlyMap<string, PiSessionEntry> | null {
   if (!Array.isArray(entries)) return null;
   const byId = new Map<string, PiSessionEntry>();
   for (const raw of entries) {
-    const entry = readPiSessionEntry(raw);
+    const entry = readPiSessionEntry(raw, includeAssistantText);
     if (entry === null || byId.has(entry[0])) return null;
     byId.set(...entry);
   }
   return byId;
 }
 
-function readPiSessionEntry(entry: unknown): [string, PiSessionEntry] | null {
+function piAssistantTextBlocks(content: unknown): ReadonlyArray<string> {
+  if (typeof content === "string") return content.trim().length === 0 ? [] : [content];
+  if (!Array.isArray(content)) return [];
+  const blocks: Array<string> = [];
+  for (const block of content) {
+    if (recordField(block, "type") !== "text") continue;
+    const text = recordString(block, "text");
+    if (text !== undefined && text.trim().length > 0) blocks.push(text);
+  }
+  return blocks;
+}
+
+function readPiSessionEntry(
+  entry: unknown,
+  includeAssistantText = false,
+): [string, PiSessionEntry] | null {
   const id = recordString(entry, "id");
   const parentId = recordField(entry, "parentId");
   if (id === undefined || (parentId !== null && typeof parentId !== "string")) return null;
+  const type = recordField(entry, "type");
+  const message = recordField(entry, "message");
+  const role = recordString(message, "role");
+  const assistantTextBlocks =
+    includeAssistantText && type === "message" && role === "assistant"
+      ? piAssistantTextBlocks(recordField(message, "content"))
+      : undefined;
   const timestamp = recordString(entry, "timestamp");
   return [
     id,
     {
       parentId,
-      isUserMessage:
-        recordField(entry, "type") === "message" &&
-        recordString(recordField(entry, "message"), "role") === "user",
-      isLabel: recordField(entry, "type") === "label",
+      isUserMessage: type === "message" && role === "user",
+      isLabel: type === "label",
+      ...(assistantTextBlocks === undefined ? {} : { assistantTextBlocks }),
       timestamp:
         timestamp === undefined
           ? null
@@ -7176,6 +7422,7 @@ function walkPiBranch(
   entries: ReadonlyMap<string, PiSessionEntry>,
   leafId: string | null,
   stopAt: string | null,
+  onEntry?: (id: string, entry: PiSessionEntry) => void,
 ): {
   readonly entryCount: number;
   readonly userEntryIds: ReadonlyArray<string>;
@@ -7190,6 +7437,7 @@ function walkPiBranch(
     if (visited.has(current)) return null;
     visited.add(current);
     if (entry.isUserMessage) userEntryIds.push(current);
+    onEntry?.(current, entry);
     current = entry.parentId;
   }
   return { entryCount: visited.size, userEntryIds, reachedStop: current === stopAt };
@@ -7222,6 +7470,70 @@ function piRetainedCheckpoint(
       return entry.parentId === null ? undefined : { headId: entry.parentId, forkEntryId: id };
   }
   return { headId: listing.leafId };
+}
+
+function piSameOmoEntry(a: OmoHistoryEntry[1], b: OmoHistoryEntry[1]): boolean {
+  return (
+    a.parentId === b.parentId &&
+    a.isLabel === b.isLabel &&
+    a.message?.id === b.message?.id &&
+    a.message?.role === b.message?.role &&
+    a.message?.text === b.message?.text
+  );
+}
+
+function piSameOmoMessages(
+  a: ReadonlyArray<NonNullable<OmoHistoryEntry[1]["message"]>>,
+  b: ReadonlyArray<NonNullable<OmoHistoryEntry[1]["message"]>>,
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every((message, index) => {
+      const other = b[index];
+      return (
+        other !== undefined &&
+        message.id === other.id &&
+        message.role === other.role &&
+        message.text === other.text
+      );
+    })
+  );
+}
+
+function piMetadataOnlyDescendant(
+  before: {
+    readonly entries: ReadonlyArray<OmoHistoryEntry>;
+    readonly leafId: string | null;
+  },
+  beforeMessages: ReadonlyArray<NonNullable<OmoHistoryEntry[1]["message"]>>,
+  current: {
+    readonly entries: ReadonlyArray<OmoHistoryEntry>;
+    readonly leafId: string | null;
+  },
+): boolean {
+  if (before.leafId === null || current.leafId === null || current.leafId === before.leafId)
+    return false;
+  const beforeById = new Map(before.entries);
+  const currentById = new Map(current.entries);
+  const checked = new Set<string>();
+  for (let id: string | null = before.leafId; id !== null;) {
+    if (checked.has(id)) return false;
+    checked.add(id);
+    const original = beforeById.get(id);
+    const now = currentById.get(id);
+    if (original === undefined || now === undefined || !piSameOmoEntry(original, now)) return false;
+    id = original.parentId;
+  }
+  const descendants = new Set<string>();
+  for (let id: string | null = current.leafId; id !== before.leafId;) {
+    if (id === null || descendants.has(id)) return false;
+    descendants.add(id);
+    const entry = currentById.get(id);
+    if (entry === undefined || entry.message !== undefined) return false;
+    id = entry.parentId;
+  }
+  const projection = projectOmoHistory(current.entries, current.leafId);
+  return projection !== null && piSameOmoMessages(projection.messages, beforeMessages);
 }
 
 // Pi's fork drops label entries from the copied path and re-adds them with new ids at the leaf.

@@ -11,7 +11,7 @@ export function projectOmoHistory(
   let rows = projection.visibleTurnItems;
   for (const provider of projection.providerThreads) {
     const history = provider.nativeMetadata?.omoHistory;
-    if (history === undefined || provider.driver !== "omo") continue;
+    if (history === undefined || (provider.driver !== "omo" && provider.driver !== "omp")) continue;
     const coveredRunList = projection.runs.filter(
       (run) => run.providerThreadId === provider.id && run.ordinal <= history.throughRunOrdinal,
     );

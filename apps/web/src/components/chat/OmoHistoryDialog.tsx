@@ -126,7 +126,7 @@ export function OmoHistoryDialog({ request }: { readonly request: OmoHistoryDial
     }
     if (!isAtomCommandInterrupted(result)) {
       setFeedback({
-        message: "Could not load OMO history.",
+        message: "Could not load session history.",
         detail: failureDetail(result),
         error: true,
       });
@@ -223,7 +223,7 @@ export function OmoHistoryDialog({ request }: { readonly request: OmoHistoryDial
     >
       <DialogPopup width="2xl">
         <DialogHeader>
-          <DialogTitle>{t("OMO history")}</DialogTitle>
+          <DialogTitle>{t("Session history")}</DialogTitle>
           <DialogDescription>
             {t(
               "Edit replies on the active branch, continue from the last reply, or switch between branch tips.",
@@ -380,7 +380,7 @@ export function OmoHistoryDialog({ request }: { readonly request: OmoHistoryDial
         </DialogPanel>
         <div className="space-y-1 px-6 pb-3 text-sm empty:hidden">
           <p role="status" className="text-muted-foreground empty:hidden">
-            {snapshot === null && pending ? t("Loading OMO history…") : null}
+            {snapshot === null && pending ? t("Loading session history…") : null}
             {busy ? t("Wait for the current turn to finish before changing history.") : null}
             {editingLost ? t("That reply is no longer on the active branch.") : null}
             {feedback && !feedback.error ? t(feedback.message) : null}

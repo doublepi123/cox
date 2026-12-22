@@ -8,12 +8,15 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Subagent,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
@@ -1441,6 +1444,7 @@ it.effect("thread.stop marks a turn it cannot interrupt so a late agent watch is
 it.effect.each([
   "missing session",
   "missing OmO session",
+  "missing OMP session",
   "completed",
   "failed",
   "cancelled",
@@ -1459,9 +1463,14 @@ it.effect.each([
       const run = before.runs[0]!;
       const now = yield* DateTime.now;
       const omo = providerState === "missing OmO session";
-      const nativeDriver = omo ? ProviderDriverKind.make("omo") : CLAUDE_PROVIDER;
-      const nativeInstance = ProviderInstanceId.make(omo ? "omo" : "claudeAgent");
-      const nativeTaskId = omo ? "st_abcd0123" : "claude-task";
+      const omp = providerState === "missing OMP session";
+      const nativeDriver = omo
+        ? ProviderDriverKind.make("omo")
+        : omp
+          ? ProviderDriverKind.make("omp")
+          : CLAUDE_PROVIDER;
+      const nativeInstance = ProviderInstanceId.make(omo ? "omo" : omp ? "omp" : "claudeAgent");
+      const nativeTaskId = omo ? "st_abcd0123" : omp ? "child-1" : "claude-task";
       const subagent = {
         ...before.subagents[0]!,
         origin: "provider_native" as const,
@@ -1560,7 +1569,7 @@ it.effect.each([
           driver: nativeDriver,
           providerInstanceId: nativeInstance,
           providerSessionId: ProviderSessionId.make("session:native-child-stop"),
-          ...(omo
+          ...(omo || omp
             ? {
                 appThreadId: threadId,
                 status: "idle" as const,
@@ -1600,8 +1609,8 @@ it.effect.each([
         payload: { ...run, status: "completed", startedAt: now, completedAt: now },
       });
       // The generic send fixture creates a new active Codex provider thread.
-      // Keep the OmO task's native parent bound for the missing-runtime variant.
-      if (!omo) yield* send(threadId, "queued", "queue_after_active");
+      // Keep a native task's parent bound for the missing-runtime variants.
+      if (!omo && !omp) yield* send(threadId, "queued", "queue_after_active");
       const stateBefore = yield* threadState(threadId);
       const eventStore = yield* EventStore.EventStoreV2;
       const afterSequence = yield* eventStore.latestSequence({ threadId });
@@ -1649,7 +1658,7 @@ it.effect.each([
       assert.isTrue(Exit.isFailure(unrelated));
       yield* TestClock.adjust("1 second");
       yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE command_id != ${commandId}`;
-      if (providerState === "missing session" || omo) {
+      if (providerState === "missing session" || omo || omp) {
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         yield* worker.drain();
       } else {
@@ -1756,6 +1765,232 @@ it.effect.each([
         )?.status,
         "running",
       );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "subagent.stop refuses stale, foreign, and coordinator OMP tasks and stops a live leaf",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:omp-stop-guard");
+      yield* createWatchingThread(threadId, 21);
+      yield* send(threadId, "owner", "start_immediately");
+      yield* delegate(threadId, "omp-native-fixture");
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const run = before.runs[0]!;
+      const now = yield* DateTime.now;
+      const omp = ProviderDriverKind.make("omp");
+      const instance = ProviderInstanceId.make("omp");
+      const providerThread: OrchestrationV2ProviderThread = {
+        ...before.providerThreads.find((thread) => thread.id === run.providerThreadId)!,
+        driver: omp,
+        providerInstanceId: instance,
+        providerSessionId: ProviderSessionId.make("session:omp-stop-guard"),
+        appThreadId: threadId,
+        status: "idle",
+        nativeThreadRef: {
+          driver: omp,
+          nativeId: "/parent.jsonl",
+          strength: "strong",
+        },
+      };
+      const providerTurnId = ProviderTurnId.make("turn:omp-stop-guard");
+      yield* projections.apply({
+        id: EventId.make("event:omp-stop-guard:provider-thread"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: providerThread,
+      });
+      yield* projections.apply({
+        id: EventId.make("event:omp-stop-guard:provider-turn"),
+        type: "provider-turn.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: providerTurnId,
+          providerThreadId: providerThread.id,
+          nodeId: run.rootNodeId!,
+          runAttemptId: run.activeAttemptId!,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+      const validSubagent: OrchestrationV2Subagent = {
+        ...before.subagents[0]!,
+        origin: "provider_native",
+        driver: omp,
+        providerInstanceId: instance,
+        providerThreadId: providerThread.id,
+        nativeTaskRef: { driver: omp, nativeId: "child-1", strength: "strong" },
+        status: "running",
+        startedAt: now,
+      };
+      let sequence = 0;
+      const apply = (
+        subagent: OrchestrationV2Subagent,
+        thread: OrchestrationV2ProviderThread = providerThread,
+      ) =>
+        Effect.gen(function* () {
+          yield* projections.apply({
+            id: EventId.make(`event:omp-stop-guard:thread:${sequence}`),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: thread,
+          });
+          yield* projections.apply({
+            id: EventId.make(`event:omp-stop-guard:agent:${sequence++}`),
+            type: "subagent.updated",
+            threadId,
+            runId: run.id,
+            nodeId: subagent.id,
+            occurredAt: now,
+            payload: subagent,
+          });
+        });
+      const effectCount = (commandId: CommandId) =>
+        sql<{ count: number }>`
+          SELECT COUNT(*) AS count
+          FROM orchestration_v2_effect_outbox
+          WHERE command_id = ${commandId}
+        `.pipe(Effect.map((rows) => Number(rows[0]?.count ?? 0)));
+      const rejected: ReadonlyArray<{
+        readonly name: string;
+        readonly subagent: OrchestrationV2Subagent;
+        readonly providerThread?: OrchestrationV2ProviderThread;
+        readonly commandRunId?: RunId;
+      }> = [
+        {
+          name: "stale run",
+          subagent: { ...validSubagent, runId: RunId.make("run:stale-omp-stop") },
+        },
+        {
+          name: "weak native ref",
+          subagent: {
+            ...validSubagent,
+            nativeTaskRef: { driver: omp, nativeId: "child-1", strength: "weak" },
+          },
+        },
+        {
+          name: "foreign native driver",
+          subagent: {
+            ...validSubagent,
+            nativeTaskRef: {
+              driver: ProviderDriverKind.make("omo"),
+              nativeId: "child-1",
+              strength: "strong",
+            },
+          },
+        },
+        {
+          name: "foreign thread provider",
+          subagent: validSubagent,
+          providerThread: {
+            ...providerThread,
+            appThreadId: ThreadId.make("thread:foreign-omp"),
+          },
+        },
+        {
+          name: "stale provider binding",
+          subagent: {
+            ...validSubagent,
+            providerThreadId: ProviderThreadId.make("provider-thread:old-omp"),
+          },
+        },
+        {
+          name: "foreign provider instance",
+          subagent: validSubagent,
+          providerThread: {
+            ...providerThread,
+            providerInstanceId: ProviderInstanceId.make("omp-other"),
+          },
+        },
+        {
+          name: "foreign provider driver",
+          subagent: validSubagent,
+          providerThread: { ...providerThread, driver: ProviderDriverKind.make("omo") },
+        },
+        {
+          name: "workflow coordinator",
+          subagent: { ...validSubagent, workflow: { phases: [], agents: [] } },
+        },
+      ];
+      for (const entry of rejected) {
+        yield* apply(entry.subagent, entry.providerThread ?? providerThread);
+        const commandId = CommandId.make(`omp-stop-guard:${entry.name}`);
+        const outcome = yield* Effect.exit(
+          orchestrator.dispatch({
+            type: "subagent.stop",
+            commandId,
+            threadId,
+            runId: entry.commandRunId ?? run.id,
+            subagentId: validSubagent.id,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(outcome), entry.name);
+        assert.equal(yield* effectCount(commandId), 0, entry.name);
+      }
+      yield* apply(validSubagent);
+      yield* projections.apply({
+        id: EventId.make("event:omp-stop-guard:newer-active"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...providerThread,
+          id: ProviderThreadId.make("provider-thread:newer-omp"),
+        },
+      });
+      const staleActive = yield* Effect.exit(
+        orchestrator.dispatch({
+          type: "subagent.stop",
+          commandId: CommandId.make("omp-stop-guard:stale-active-thread"),
+          threadId,
+          runId: run.id,
+          subagentId: validSubagent.id,
+        }),
+      );
+      assert.isTrue(Exit.isFailure(staleActive));
+      assert.equal(yield* effectCount(CommandId.make("omp-stop-guard:stale-active-thread")), 0);
+      yield* apply({ ...validSubagent, status: "completed" });
+      const inactive = yield* Effect.exit(
+        orchestrator.dispatch({
+          type: "subagent.stop",
+          commandId: CommandId.make("omp-stop-guard:inactive"),
+          threadId,
+          runId: run.id,
+          subagentId: validSubagent.id,
+        }),
+      );
+      assert.isTrue(Exit.isSuccess(inactive));
+      assert.equal(yield* effectCount(CommandId.make("omp-stop-guard:inactive")), 0);
+      yield* apply(validSubagent);
+      const commandId = CommandId.make("omp-stop-guard:live-leaf");
+      yield* orchestrator.dispatch({
+        type: "subagent.stop",
+        commandId,
+        threadId,
+        runId: run.id,
+        subagentId: validSubagent.id,
+      });
+      const effects = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_effect_outbox WHERE command_id = ${commandId}
+      `;
+      assert.lengthOf(effects, 1);
+      assert.deepEqual(JSON.parse(effects[0]!.payload_json), {
+        type: "provider-turn.interrupt",
+        providerSessionId: "session:omp-stop-guard",
+        providerThreadId: providerThread.id,
+        providerTurnId,
+        subagent: { id: validSubagent.id, nativeTaskId: "child-1" },
+      });
     }).pipe(Effect.provide(layerTest)),
 );
 

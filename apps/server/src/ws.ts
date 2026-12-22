@@ -2585,6 +2585,7 @@ export const layerWsRpc = (
           threadManagement.omoSubagentConsole(input),
         [ORCHESTRATION_V2_WS_METHODS.nativeHandoff]: (input) =>
           threadManagement.nativeHandoff(input),
+        [ORCHESTRATION_V2_WS_METHODS.ompControl]: (input) => threadManagement.ompControl(input),
         [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionAsk]: (input) =>
           threadManagement.nativeSideQuestionAsk(input),
         [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionCancel]: (input) =>

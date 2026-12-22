@@ -305,7 +305,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "omo-history" as const,
-            label: "OMO history…",
+            label: "Session history…",
             icon: "history",
             separatorBefore: true,
           },

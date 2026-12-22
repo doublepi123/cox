@@ -14,6 +14,7 @@ import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
+  resolveOverviewSubagentStopTarget,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
 } from "./threadSubagents.ts";
@@ -447,6 +448,108 @@ describe("resolveSubagentStopTarget", () => {
     expect(resolveSubagentStopTarget({ ...native, status: "completed" })).toBeNull();
     expect(
       resolveSubagentStopTarget({ ...native, driver: ProviderDriverKind.make("codex") }),
+    ).toBeNull();
+  });
+
+  const ompNative = {
+    ...stopAgent,
+    origin: "provider_native" as const,
+    driver: ProviderDriverKind.make("omp"),
+    childThreadId: null,
+    nativeTaskRef: {
+      driver: ProviderDriverKind.make("omp"),
+      strength: "strong" as const,
+      nativeId: "omp-child",
+    },
+  };
+
+  it("targets an active OMP native leaf task without interrupting its parent run", () => {
+    expect(resolveSubagentStopTarget(ompNative)).toEqual({
+      kind: "subagent",
+      input: { threadId: ompNative.threadId, subagentId: ompNative.id },
+    });
+  });
+
+  it("hides OMP native Stop when the task is terminal or lacks a run id", () => {
+    expect(resolveSubagentStopTarget({ ...ompNative, status: "completed" })).toBeNull();
+    expect(resolveSubagentStopTarget({ ...ompNative, status: "cancelled" })).toBeNull();
+    expect(resolveSubagentStopTarget({ ...ompNative, runId: null })).toBeNull();
+  });
+
+  it("hides OMP native Stop when the native task ref is weak or from another driver", () => {
+    expect(
+      resolveSubagentStopTarget({
+        ...ompNative,
+        nativeTaskRef: { ...ompNative.nativeTaskRef, strength: "weak" },
+      }),
+    ).toBeNull();
+    expect(
+      resolveSubagentStopTarget({
+        ...ompNative,
+        nativeTaskRef: { ...ompNative.nativeTaskRef, nativeId: null },
+      }),
+    ).toBeNull();
+    expect(
+      resolveSubagentStopTarget({
+        ...ompNative,
+        nativeTaskRef: { ...ompNative.nativeTaskRef, driver: ProviderDriverKind.make("omo") },
+      }),
+    ).toBeNull();
+    expect(
+      resolveSubagentStopTarget({
+        ...ompNative,
+        driver: ProviderDriverKind.make("codex"),
+      }),
+    ).toBeNull();
+    const workflow = { name: "Graph", phases: [], agents: [] };
+    expect(resolveSubagentStopTarget({ ...ompNative, workflow })).toBeNull();
+  });
+
+  it("never falls back to a whole-thread stop for OMP overview rows", () => {
+    const childThreadId = ThreadId.make("omp-child-thread");
+    const childShell = {
+      lineage: {
+        rootThreadId: ompNative.threadId,
+        parentThreadId: ompNative.threadId,
+        relationshipToParent: "subagent" as const,
+      },
+    } as unknown as OrchestrationV2ThreadShell;
+    const ompLeaf = subagent({
+      id: "omp-leaf",
+      origin: "provider_native",
+      driver: ProviderDriverKind.make("omp"),
+      childThreadId,
+      nativeTaskRef: ompNative.nativeTaskRef,
+    });
+    expect(
+      resolveOverviewSubagentStopTarget({
+        subagent: ompLeaf,
+        childThreadId,
+        childShell,
+        active: true,
+      }),
+    ).toEqual({
+      kind: "subagent",
+      input: { threadId: ompLeaf.threadId, subagentId: ompLeaf.id },
+    });
+    expect(
+      resolveOverviewSubagentStopTarget({
+        subagent: {
+          ...ompLeaf,
+          workflow: { name: "Graph", phases: [], agents: [] },
+        },
+        childThreadId,
+        childShell,
+        active: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveOverviewSubagentStopTarget({
+        subagent: { ...ompLeaf, runId: null },
+        childThreadId,
+        childShell,
+        active: true,
+      }),
     ).toBeNull();
   });
 

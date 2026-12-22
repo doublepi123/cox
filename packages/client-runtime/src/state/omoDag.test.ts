@@ -12,6 +12,8 @@ import { deriveOmoDagRuns, type OmoDagGraph, type OmoDagProjectionSubagent } fro
 
 const parentThreadId = ThreadId.make("parent");
 const providerInstanceId = ProviderInstanceId.make("omo-main");
+const ompProviderInstanceId = ProviderInstanceId.make("omp-main");
+const ompDriver = ProviderDriverKind.make("omp");
 
 function graph(overrides: Partial<OmoDagGraph> = {}): OmoDagGraph {
   return {
@@ -232,6 +234,269 @@ describe("OMO dependency graph projection", () => {
     expect(first.flatMap((run) => run.nodes)).not.toContainEqual(
       expect.objectContaining({ id: "coordinator" }),
     );
+  });
+
+  it("derives OMP graphs and links nodes to the current agent task scoped by provider and session", () => {
+    const ompGraph = graph({
+      runId: "batch-2",
+      name: "OmpNativeDelivery batch 2",
+      nodes: [
+        {
+          id: "inspect",
+          label: "Inspect OMP graph",
+          prompt: "Inspect native batch",
+          state: "running",
+          attempt: 2,
+          taskId: "Anna",
+        },
+        {
+          id: "verify",
+          label: "Verify OMP projection",
+          prompt: "Verify native batch",
+          state: "failed",
+          attempt: 3,
+          taskId: "Bob",
+        },
+      ],
+      edges: [{ from: "inspect", to: "verify" }],
+      waves: [
+        { index: 0, nodeIds: ["inspect"] },
+        { index: 1, nodeIds: ["verify"] },
+      ],
+    });
+    const failedHistoricalAnna = subagent({
+      id: NodeId.make("omp-anna-old"),
+      driver: ompDriver,
+      providerInstanceId: ompProviderInstanceId,
+      nativeTaskRef: nativeRef("Anna", ompDriver),
+      status: "failed",
+      result: "Earlier historical failure",
+      model: "omp/stale-model",
+      progress: "Stale progress",
+    });
+    const matchingAnna = subagent({
+      id: NodeId.make("omp-anna"),
+      driver: ompDriver,
+      providerInstanceId: ompProviderInstanceId,
+      nativeTaskRef: nativeRef("Anna", ompDriver),
+      status: "running",
+      model: "omp/current-model",
+      progress: "Updating OMP graph",
+    });
+    const matchingBob = subagent({
+      id: NodeId.make("omp-bob"),
+      driver: ompDriver,
+      providerInstanceId: ompProviderInstanceId,
+      nativeTaskRef: nativeRef("Bob", ompDriver),
+      status: "failed",
+      result: "Bob native failure",
+    });
+    const [run] = deriveOmoDagRuns([
+      subagent({
+        id: NodeId.make("omp-coordinator"),
+        driver: ompDriver,
+        providerInstanceId: ompProviderInstanceId,
+        workflow: { phases: [], agents: [], graph: ompGraph },
+      }),
+      failedHistoricalAnna,
+      matchingAnna,
+      matchingBob,
+      subagent({
+        id: NodeId.make("omp-wrong-instance"),
+        driver: ompDriver,
+        providerInstanceId: ProviderInstanceId.make("omp-other"),
+        nativeTaskRef: nativeRef("Anna", ompDriver),
+        status: "running",
+        model: "omp/wrong-instance",
+      }),
+      subagent({
+        id: NodeId.make("omp-wrong-parent"),
+        threadId: ThreadId.make("other-parent"),
+        driver: ompDriver,
+        providerInstanceId: ompProviderInstanceId,
+        nativeTaskRef: nativeRef("Anna", ompDriver),
+        status: "running",
+        model: "omp/wrong-parent",
+      }),
+      subagent({
+        id: NodeId.make("omp-wrong-session"),
+        driver: ompDriver,
+        providerInstanceId: ompProviderInstanceId,
+        providerThreadId: ProviderThreadId.make("old-provider-thread"),
+        nativeTaskRef: nativeRef("Anna", ompDriver),
+        status: "running",
+        model: "omp/wrong-session",
+      }),
+      subagent({
+        id: NodeId.make("omo-wrong-driver"),
+        driver: ProviderDriverKind.make("omo"),
+        providerInstanceId: ompProviderInstanceId,
+        nativeTaskRef: nativeRef("Anna"),
+        status: "running",
+        model: "omo/wrong-driver",
+      }),
+      subagent({
+        id: NodeId.make("omp-wrong-ref-driver"),
+        driver: ompDriver,
+        providerInstanceId: ompProviderInstanceId,
+        nativeTaskRef: nativeRef("Anna"),
+        status: "running",
+        model: "omp/wrong-ref-driver",
+      }),
+    ]);
+
+    expect(run).toMatchObject({
+      id: "omp-coordinator:batch-2",
+      name: "OmpNativeDelivery batch 2",
+      driver: "omp",
+    });
+    expect(run?.nodes[0]).toMatchObject({
+      id: "inspect",
+      model: "omp/current-model",
+      progress: "Updating OMP graph",
+      subagentId: "omp-anna",
+      subagentStatus: "running",
+    });
+    expect(run?.nodes[1]).toMatchObject({
+      id: "verify",
+      subagentId: "omp-bob",
+      subagentStatus: "failed",
+      lastError: { code: "native_task_failed", message: "Bob native failure" },
+    });
+  });
+
+  it("does not link an unmatched or historical terminal worker as live", () => {
+    const ompGraph = graph({
+      runId: "retry-batch",
+      nodes: [
+        {
+          id: "retry",
+          label: "Retry OMP task",
+          prompt: "Retry work",
+          state: "running",
+          attempt: 2,
+          taskId: "Anna",
+        },
+        {
+          id: "missing",
+          label: "Unmatched OMP task",
+          prompt: "Missing work",
+          state: "running",
+          attempt: 1,
+          taskId: "Carol",
+        },
+      ],
+      edges: [{ from: "retry", to: "missing" }],
+      waves: [
+        { index: 0, nodeIds: ["retry"] },
+        { index: 1, nodeIds: ["missing"] },
+      ],
+    });
+    const coordinator = subagent({
+      id: NodeId.make("omp-coordinator"),
+      driver: ompDriver,
+      providerInstanceId: ompProviderInstanceId,
+      workflow: { phases: [], agents: [], graph: ompGraph },
+    });
+    const failedAnna = subagent({
+      id: NodeId.make("omp-anna-old"),
+      driver: ompDriver,
+      providerInstanceId: ompProviderInstanceId,
+      nativeTaskRef: nativeRef("Anna", ompDriver),
+      status: "failed",
+      result: "Old attempt failed",
+      model: "omp/stale-model",
+      progress: "Old attempt progress",
+    });
+    const [historical] = deriveOmoDagRuns([
+      coordinator,
+      failedAnna,
+      subagent({
+        id: NodeId.make("omp-carol-old"),
+        driver: ompDriver,
+        providerInstanceId: ompProviderInstanceId,
+        nativeTaskRef: nativeRef("Carol", ompDriver),
+        status: "completed",
+        model: "omp/completed-model",
+      }),
+    ]);
+    expect(historical?.nodes[0]).toMatchObject({
+      id: "retry",
+      state: "running",
+      attempt: 2,
+    });
+    expect(historical?.nodes[0]?.subagentId).toBeUndefined();
+    expect(historical?.nodes[0]?.subagentStatus).toBeUndefined();
+    expect(historical?.nodes[0]?.model).toBeUndefined();
+    expect(historical?.nodes[0]?.progress).toBeUndefined();
+    expect(historical?.nodes[1]?.subagentId).toBeUndefined();
+
+    const liveAnna = subagent({
+      id: NodeId.make("omp-anna-current"),
+      driver: ompDriver,
+      providerInstanceId: ompProviderInstanceId,
+      nativeTaskRef: nativeRef("Anna", ompDriver),
+      status: "running",
+      model: "omp/live-model",
+      progress: "Current attempt progress",
+    });
+    const [live] = deriveOmoDagRuns([coordinator, failedAnna, liveAnna]);
+    expect(live?.nodes[0]).toMatchObject({
+      subagentId: "omp-anna-current",
+      subagentStatus: "running",
+      model: "omp/live-model",
+      progress: "Current attempt progress",
+    });
+    expect(live?.nodes[1]?.subagentId).toBeUndefined();
+  });
+
+  it("keeps OMO and OMP native task links isolated by driver in the same session", () => {
+    const sharedGraph = graph({
+      nodes: [
+        {
+          id: "shared",
+          label: "Shared task id",
+          prompt: "Work",
+          state: "completed",
+          attempt: 1,
+          taskId: "shared-task",
+        },
+      ],
+      edges: [],
+      waves: [{ index: 0, nodeIds: ["shared"] }],
+    });
+    const runs = deriveOmoDagRuns([
+      subagent({
+        id: NodeId.make("omo-coordinator"),
+        providerInstanceId: ProviderInstanceId.make("shared-instance"),
+        workflow: { phases: [], agents: [], graph: { ...sharedGraph, runId: "omo-run" } },
+      }),
+      subagent({
+        id: NodeId.make("omo-worker"),
+        providerInstanceId: ProviderInstanceId.make("shared-instance"),
+        nativeTaskRef: nativeRef("shared-task"),
+        status: "completed",
+        model: "omo/model",
+      }),
+      subagent({
+        id: NodeId.make("omp-coordinator"),
+        driver: ompDriver,
+        providerInstanceId: ProviderInstanceId.make("shared-instance"),
+        workflow: { phases: [], agents: [], graph: { ...sharedGraph, runId: "omp-run" } },
+      }),
+      subagent({
+        id: NodeId.make("omp-worker"),
+        driver: ompDriver,
+        providerInstanceId: ProviderInstanceId.make("shared-instance"),
+        nativeTaskRef: nativeRef("shared-task", ompDriver),
+        status: "completed",
+        model: "omp/model",
+      }),
+    ]);
+    expect(runs.map((run) => [run.id, run.nodes[0]?.subagentId, run.nodes[0]?.model])).toEqual([
+      ["omo-coordinator:omo-run", "omo-worker", "omo/model"],
+      ["omp-coordinator:omp-run", "omp-worker", "omp/model"],
+    ]);
   });
 
   it("ignores non-OMO and graph-less subagents without changing snapshot state", () => {

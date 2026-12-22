@@ -2,8 +2,10 @@ import * as Deferred from "effect/Deferred";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import type { OrchestrationV2OmoSubagentConsoleResult } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { OmpControlAction, type OrchestrationV2OmoSubagentConsoleResult } from "@t3tools/contracts";
 import {
   makePiRpcConnection,
   PiRpcError,
@@ -24,6 +26,11 @@ import {
 import { OmpSubagentMessages } from "./subagentExecution.ts";
 import { OmpTodoUpdates } from "./todo.ts";
 import { ompForkBeforeEntry } from "./session.ts";
+import { makeOmpControls } from "./controls.ts";
+import { createOmpExtensionControl } from "./extensionControl.ts";
+import { ompHistoryRequest } from "./history.ts";
+
+const decodeOmpControlAction = Schema.decodeUnknownOption(OmpControlAction);
 
 export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* (
   options: PiRpcSpawnOptions,
@@ -31,17 +38,27 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
 ) {
   const scope = yield* Effect.scope;
   const decoder = new OmpFrameDecoder();
+  const extension = createOmpExtensionControl();
   const connection = yield* makePiRpcConnection({
     ...options,
+    env: { ...options.env, ...extension.env },
     decodeIncomingRecord: (record) => decoder.incoming(record, options.decodeIncomingRecord),
   });
   const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
   const ready = yield* Deferred.make<void, PiRpcError>();
   const agents = new OmpSubagents();
   const todos = new OmpTodoUpdates();
+  const controls = makeOmpControls({
+    request: connection.request,
+    send: connection.send,
+    extension,
+    nativeThreadId: () =>
+      typeof todos.nativeThreadId === "string" ? todos.nativeThreadId : undefined,
+  });
   const prompts = new OmpPromptFrames();
   const compactions = new OmpCompactionFrames();
   let stopped = false;
+  let canContinueOmoHistory = false;
   let localHandoffSupported: boolean | undefined;
   let btwInjectSupportedValue: boolean | undefined;
   const btwInjectSupported = Effect.gen(function* () {
@@ -53,9 +70,11 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
     btwInjectSupportedValue = supported;
     return supported;
   });
-  const reset = () => {
+  const reset = (options?: { readonly sessionChanged?: boolean }) => {
     todos.reset();
     agents.reset();
+    if (options?.sessionChanged !== false) controls.reset();
+    extension.reset();
     prompts.reset();
     compactions.reset();
     stopped = false;
@@ -63,9 +82,10 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
   };
   const bind = (
     value: unknown,
+    options?: { readonly sessionChanged?: boolean },
   ): PiRpcRecord & { readonly generation: string; readonly revision: number } => {
     const next = ompRecord(value);
-    if (!todos.matches(next)) reset();
+    if (!todos.matches(next)) reset(options);
     return todos.bind(next);
   };
   const refreshTodos = Effect.fnUntraced(function* () {
@@ -92,7 +112,7 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
   });
   const subagentConsole = Effect.fnUntraced(function* (value: unknown, timeoutMs: number) {
     const input = ompRecord(value);
-    const { action, taskId, nativeThreadId, message, transcriptFromByte } = input;
+    const { action, taskId, nativeThreadId, message, transcriptFromByte, requestedAt } = input;
     const readonly = { canSend: false, canStop: false };
     const denied = (detail: string) => new PiRpcError({ operation: "subagent-console", detail });
     if (
@@ -106,7 +126,9 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
       (transcriptFromByte !== undefined &&
         (typeof transcriptFromByte !== "number" ||
           !Number.isInteger(transcriptFromByte) ||
-          transcriptFromByte < 0))
+          transcriptFromByte < 0)) ||
+      (requestedAt !== undefined &&
+        (typeof requestedAt !== "number" || !Number.isFinite(requestedAt) || requestedAt < 0))
     ) {
       if (action === "inspect") return readonly;
       return yield* denied(
@@ -129,7 +151,8 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
       if (action === "inspect") return readonly;
       return yield* denied("The Oh My Pi subagent is no longer listed by this session.");
     }
-    const active = agent.status === "pending" || agent.status === "running";
+    const superseded = typeof requestedAt === "number" && agents.startedAfter(taskId, requestedAt);
+    const active = !superseded && (agent.status === "pending" || agent.status === "running");
     if (action === "inspect") {
       let transcript:
         | NonNullable<OrchestrationV2OmoSubagentConsoleResult["transcript"]>
@@ -223,7 +246,26 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
         ...(transcriptNextByte === undefined ? {} : { transcriptNextByte }),
       };
     }
+    if (superseded) return yield* denied("The Oh My Pi subagent was replaced by a newer run.");
     if (!active) return yield* denied("The Oh My Pi subagent is no longer running.");
+    const latestRoster = readOmpSubagents(
+      yield* connection.request({ type: "get_subagents" }, timeoutMs),
+    );
+    if (latestRoster === undefined)
+      return yield* denied("Invalid Oh My Pi subagent list response.");
+    if (typeof requestedAt === "number" && agents.startedAfter(taskId, requestedAt))
+      return yield* denied("The Oh My Pi subagent was replaced by a newer run.");
+    const latest = latestRoster.find((candidate) => candidate.id === taskId);
+    if (latest === undefined)
+      return yield* denied("The Oh My Pi subagent is no longer listed by this session.");
+    if (latest.status !== "pending" && latest.status !== "running")
+      return yield* denied("The Oh My Pi subagent is no longer running.");
+    if (
+      agent.sessionFile !== undefined &&
+      latest.sessionFile !== undefined &&
+      agent.sessionFile !== latest.sessionFile
+    )
+      return yield* denied("The Oh My Pi subagent was replaced by a newer run.");
     if (action === "send") {
       if (typeof message !== "string" || message.trim().length === 0)
         return yield* denied("Invalid Oh My Pi subagent console request.");
@@ -406,6 +448,24 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
         if (record.name === "cox.omp.btw") {
           return yield* btwRequest(ompRecord(record.data), timeoutMs);
         }
+        if (record.name === "cox.omp.control") {
+          const input = ompRecord(record.data);
+          if (
+            typeof input.nativeThreadId !== "string" ||
+            input.nativeThreadId !== todos.nativeThreadId
+          )
+            return yield* new PiRpcError({
+              operation: "extension_request",
+              detail: "The owning Oh My Pi session is no longer active.",
+            });
+          const action = decodeOmpControlAction(input.action);
+          if (Option.isNone(action))
+            return yield* new PiRpcError({
+              operation: "extension_request",
+              detail: "Invalid Oh My Pi control action.",
+            });
+          return yield* controls.control(action.value);
+        }
         return yield* new PiRpcError({
           operation: "extension_request",
           detail: `Unknown Cox request: ${String(record.name)}`,
@@ -423,8 +483,7 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
       case "new_session":
       case "switch_session":
       case "open_session":
-      case "fork":
-      case "navigate_tree": {
+      case "fork": {
         const command =
           record.type === "fork" && typeof record.entryId === "string"
             ? yield* ompForkBeforeEntry(
@@ -438,6 +497,38 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
         yield* refreshTodos();
         return result;
       }
+      case "navigate_tree":
+      case "edit_assistant_message": {
+        const result = yield* ompHistoryRequest(
+          record,
+          connection,
+          (edit) => {
+            const nativeThreadId = todos.nativeThreadId;
+            if (typeof nativeThreadId !== "string")
+              return Effect.fail(
+                new PiRpcError({
+                  operation: "extension_request",
+                  detail: "The owning Oh My Pi session is no longer active.",
+                }),
+              );
+            return extension.request(connection.send, nativeThreadId, edit);
+          },
+          timeoutMs,
+        );
+        reset({ sessionChanged: false });
+        bind(yield* connection.request({ type: "get_state" }, timeoutMs), {
+          sessionChanged: false,
+        });
+        yield* refreshTodos();
+        return result;
+      }
+      case "continue_from_leaf":
+        if (!canContinueOmoHistory)
+          return yield* new PiRpcError({
+            operation: "history",
+            detail: "This Oh My Pi version cannot continue from a conversation leaf.",
+          });
+        return yield* connection.request({ type: "resume" }, timeoutMs);
       default:
         return yield* connection.request(record, timeoutMs);
     }
@@ -473,10 +564,14 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
   yield* Effect.gen(function* () {
     while (true) {
       const record = yield* Queue.take(connection.events);
+      if (extension.observe(record)) continue;
       const next = compactions.mayRetryOverflow(record)
         ? yield* Queue.peek(connection.events).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
       const event = ompCompactionEvent(record, compactions, next);
+      controls.observe(event);
+      const now = yield* Clock.currentTimeMillis;
+      const workflowChanged = agents.observeWorkflow(event, now);
       switch (event.type) {
         case "ready":
           yield* Deferred.succeed(ready, undefined);
@@ -499,8 +594,11 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
         case "subagent_lifecycle":
         case "subagent_progress":
         case "subagent_event": {
-          const changed = agents.observe(event, yield* Clock.currentTimeMillis);
-          if (changed !== undefined && typeof todos.nativeThreadId === "string")
+          const changed = agents.observe(event, now);
+          if (
+            (workflowChanged || changed !== undefined) &&
+            typeof todos.nativeThreadId === "string"
+          )
             yield* Queue.offer(events, agents.snapshot(todos.nativeThreadId, changed));
           continue;
         }
@@ -517,6 +615,8 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
           if (event.toolName === "todo" && event.isError !== true) yield* refreshTodos();
           break;
       }
+      if (workflowChanged && typeof todos.nativeThreadId === "string")
+        yield* Queue.offer(events, agents.snapshot(todos.nativeThreadId));
       yield* Queue.offer(events, event);
     }
   }).pipe(
@@ -548,6 +648,13 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
       detail: "OMP did not confirm protocol v2",
     });
   yield* startupRequest({ type: "set_subagent_subscription", level: "events" });
-  bind(yield* startupRequest({ type: "get_state" }));
-  return { ...connection, send, request, events } satisfies PiRpcConnection;
+  const startupState = bind(yield* startupRequest({ type: "get_state" }));
+  canContinueOmoHistory = Array.isArray(startupState.continueShortcuts);
+  return {
+    ...connection,
+    send,
+    request,
+    events,
+    ...(canContinueOmoHistory ? { canContinueOmoHistory: true } : {}),
+  } satisfies PiRpcConnection;
 });

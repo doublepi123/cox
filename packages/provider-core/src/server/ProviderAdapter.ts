@@ -2,8 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import type {
+  OmpControlAction,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2NativeHandoffResult,
+  OrchestrationV2OmpControlResult,
   OrchestrationV2NativeSideQuestionAskResult,
   OrchestrationV2NativeSideQuestionCancelResult,
   OrchestrationV2NativeSideQuestionHistoryResult,
@@ -928,6 +930,10 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly local?: boolean;
     readonly customInstructions?: string;
   }) => Effect.Effect<OrchestrationV2NativeHandoffResult, ProviderAdapterV2Error>;
+  readonly ompControl?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly action: OmpControlAction;
+  }) => Effect.Effect<OrchestrationV2OmpControlResult, ProviderAdapterProtocolError>;
   readonly nativeSideQuestionAsk?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly question: string;

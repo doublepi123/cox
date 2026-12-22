@@ -18,6 +18,7 @@ const RPC_AGGREGATES = {
   [ORCHESTRATION_V2_WS_METHODS.omoHistory]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.nativeHandoff]: "orchestration",
+  [ORCHESTRATION_V2_WS_METHODS.ompControl]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionAsk]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionCancel]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionHistory]: "orchestration",

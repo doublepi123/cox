@@ -956,4 +956,192 @@ describe("OMP native subagents", () => {
       expect(running).not.toHaveProperty("completedAt");
     }),
   );
+
+  it("tracks the latest lifecycle start for delayed stop guards across progress and reuse", () => {
+    const agents = new OmpSubagents();
+    const emit = (event: PiRpcRecord, at: number) => {
+      agents.observeWorkflow(event, at);
+      agents.observe(event, at);
+    };
+    emit(
+      {
+        type: "subagent_lifecycle",
+        payload: { id: "worker", agent: "worker", sessionFile: "/one", status: "started" },
+      },
+      1000,
+    );
+    expect(agents.startedAfter("worker", 999)).toBe(true);
+    expect(agents.startedAfter("worker", 1000)).toBe(false);
+    emit(
+      {
+        type: "subagent_progress",
+        payload: { progress: { id: "worker", status: "running", stage: "Working" } },
+      },
+      1200,
+    );
+    expect(agents.startedAfter("worker", 1100)).toBe(false);
+    emit(
+      {
+        type: "subagent_lifecycle",
+        payload: { id: "worker", agent: "worker", sessionFile: "/one", status: "completed" },
+      },
+      1500,
+    );
+    expect(agents.startedAfter("worker", 1400)).toBe(false);
+    expect(agents.snapshot("/parent").details).toMatchObject({
+      results: [{ startedAt: "1970-01-01T00:00:01.000Z", completedAt: "1970-01-01T00:00:01.500Z" }],
+    });
+    emit(
+      {
+        type: "subagent_lifecycle",
+        payload: { id: "worker", agent: "worker", sessionFile: "/two", status: "started" },
+      },
+      2000,
+    );
+    expect(agents.startedAfter("worker", 1500)).toBe(true);
+    expect(agents.startedAfter("worker", 2000)).toBe(false);
+    expect(agents.snapshot("/parent").details).toMatchObject({
+      results: [{ startedAt: "1970-01-01T00:00:02.000Z" }],
+    });
+    emit(
+      {
+        type: "subagent_lifecycle",
+        payload: { id: "worker", agent: "worker", sessionFile: "/one", status: "started" },
+      },
+      2500,
+    );
+    expect(agents.startedAfter("worker", 2400)).toBe(true);
+    expect(agents.snapshot("/parent").details).toMatchObject({
+      results: [{ status: "running", startedAt: "1970-01-01T00:00:02.500Z" }],
+    });
+    agents.reset();
+    expect(agents.startedAfter("worker", 0)).toBe(false);
+  });
+
+  it("keeps ordinary child controls and appends one non-controllable workpool coordinator", () => {
+    const agents = new OmpSubagents();
+    const prompt = [
+      '<workpool pool="review" batch="review-1-b1">',
+      "## Item 1",
+      "Inspect auth",
+      "</workpool>",
+    ].join("\n");
+    const child = { id: "review-1", agent: "worker", sessionFile: "/review-1" };
+    const emit = (event: PiRpcRecord, at: number) => {
+      agents.observeWorkflow(event, at);
+      agents.observe(event, at);
+    };
+    emit(
+      {
+        type: "irc_message",
+        message: {
+          role: "custom",
+          customType: "irc:workpool",
+          details: { pool: "review", to: "review-1", body: prompt, mode: "batch" },
+        },
+      },
+      100,
+    );
+    emit({ type: "subagent_lifecycle", payload: { ...child, status: "started" } }, 110);
+    emit(
+      {
+        type: "subagent_progress",
+        payload: {
+          ...child,
+          task: prompt,
+          assignment: prompt,
+          progress: { ...child, status: "running", stage: "Checking" },
+        },
+      },
+      120,
+    );
+    const snapshot = agents.snapshot("/parent");
+    const results = ompRecord(snapshot.details).results;
+    const list = Array.isArray(results) ? results : [];
+    expect(list).toHaveLength(2);
+    expect(list[0]).toMatchObject({
+      taskRef: "review-1",
+      agent: "worker",
+      status: "running",
+      task: prompt,
+    });
+    expect(list[1]).toMatchObject({
+      nativeTaskId: "/parent/workpool:review",
+      taskRef: "review",
+      status: "running",
+      finished: false,
+    });
+    expect(ompRecord(ompRecord(ompRecord(list[1]).workflow).graph)).toMatchObject({
+      runId: "review",
+      nodes: [{ id: "review-1-b1", taskId: "review-1", state: "running", progress: "Checking" }],
+    });
+    const repeated = ompRecord(agents.snapshot("/parent").details).results;
+    expect(Array.isArray(repeated) ? repeated.length : 0).toBe(2);
+    agents.reset();
+    expect(ompRecord(agents.snapshot("/parent").details).results).toEqual([]);
+  });
+
+  it.effect("projects refreshed workpool roster state without duplicating coordinators", () =>
+    Effect.gen(function* () {
+      const agents = new OmpSubagents();
+      const prompt = [
+        '<workpool pool="review" batch="review-1-b1">',
+        "## Item 1",
+        "Inspect auth",
+        "</workpool>",
+      ].join("\n");
+      const refresh = () =>
+        agents.refresh((record) =>
+          Effect.succeed(
+            record.type === "get_subagents"
+              ? {
+                  subagents: [
+                    {
+                      id: "review-1",
+                      agent: "worker",
+                      status: "running",
+                      sessionFile: "/review-1",
+                      lastUpdate: 1000,
+                      assignment: prompt,
+                      task: prompt,
+                      progress: { stage: "Checking" },
+                    },
+                  ],
+                }
+              : {
+                  sessionFile: "/review-1",
+                  fromByte: record.fromByte,
+                  nextByte: record.fromByte,
+                  reset: false,
+                  messages: [],
+                },
+          ),
+        );
+      yield* refresh();
+      const first = agents.snapshot("/parent");
+      const firstResults = ompRecord(first.details).results;
+      expect(Array.isArray(firstResults) ? firstResults.length : 0).toBe(2);
+      const firstList = Array.isArray(firstResults) ? firstResults : [];
+      expect(firstList).toMatchObject([
+        {},
+        {
+          taskRef: "review",
+          workflow: {
+            graph: {
+              runId: "review",
+              nodes: [
+                { id: "review-1-b1", taskId: "review-1", state: "running", progress: "Checking" },
+              ],
+            },
+          },
+        },
+      ]);
+      yield* refresh();
+      const second = agents.snapshot("/parent");
+      const secondResults = ompRecord(second.details).results;
+      expect(Array.isArray(secondResults) ? secondResults.length : 0).toBe(2);
+      const secondList = Array.isArray(secondResults) ? secondResults : [];
+      expect(secondList).toMatchObject(firstList);
+    }),
+  );
 });

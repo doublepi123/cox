@@ -44,14 +44,14 @@ export const makeOmoHistory = Effect.gen(function* () {
         p.id === thread.activeProviderThreadId &&
         p.appThreadId === threadId &&
         p.providerInstanceId === thread.modelSelection.instanceId &&
-        p.driver === "omo",
+        (p.driver === "omo" || p.driver === "omp"),
     );
     if (
       thread.deletedAt !== null ||
       providerThread?.providerSessionId == null ||
       providerThread.nativeThreadRef?.nativeId == null
     )
-      return yield* fail("This thread has no OMO session history.");
+      return yield* fail("This thread has no compatible session history.");
     return {
       records,
       thread,
@@ -97,10 +97,10 @@ export const makeOmoHistory = Effect.gen(function* () {
             providerThread.providerSessionId !== providerSessionId ||
             providerThread.nativeThreadRef?.nativeId !== initialNativeThreadId
           )
-            return yield* fail("[stale_leaf] The active OMO session changed.");
+            return yield* fail("[stale_leaf] The active session changed.");
           const mutates = action.type !== "export" && action.type !== "inspect";
           if (mutates && thread.archivedAt !== null)
-            return yield* fail("Unarchive the thread before changing its OMO history.");
+            return yield* fail("Unarchive the thread before changing its history.");
           const limit = yield* DispatchModeLimit;
           if (
             mutates &&
@@ -139,11 +139,11 @@ export const makeOmoHistory = Effect.gen(function* () {
             });
           }
           if (
-            runtime.driver !== "omo" ||
+            (runtime.driver !== "omo" && runtime.driver !== "omp") ||
             runtime.instanceId !== providerThread.providerInstanceId ||
             runtime.omoHistory === undefined
           )
-            return yield* fail("OMO session history is unavailable.");
+            return yield* fail("Session history is unavailable.");
           const throughRunOrdinal = records.runs.reduce(
             (max, run) => Math.max(max, run.ordinal),
             0,

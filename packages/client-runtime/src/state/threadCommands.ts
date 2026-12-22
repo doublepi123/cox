@@ -386,6 +386,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:native-handoff",
       tag: ORCHESTRATION_V2_WS_METHODS.nativeHandoff,
     }),
+    ompControl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:omp-control",
+      tag: ORCHESTRATION_V2_WS_METHODS.ompControl,
+    }),
     nativeSideQuestionAsk: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:native-side-question-ask",
       tag: ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionAsk,

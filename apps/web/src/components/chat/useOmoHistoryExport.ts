@@ -33,7 +33,7 @@ export function useOmoHistoryExport(): (threadRef: ScopedThreadRef) => Promise<v
       input: { threadId: threadRef.threadId, action: { type: "export" } },
     });
     if (result._tag === "Success" && result.value.type === "export") {
-      saveHtml(result.value.html, `omo-session-${threadRef.threadId}.html`);
+      saveHtml(result.value.html, `session-${threadRef.threadId}.html`);
       toastManager.add({ type: "success", title: translateCurrent("HTML export downloaded") });
       return;
     }

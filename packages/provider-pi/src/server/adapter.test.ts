@@ -10772,6 +10772,631 @@ describe("PiAdapterV2", () => {
   );
 });
 
+describe("Oh My Pi assistant reply entry refs", () => {
+  const ompHistoryRuntime: NonNullable<PiAdapterV2Options["runtime"]> = {
+    ...ompRuntime,
+    capabilities: {
+      ...PiProviderCapabilitiesV2,
+      threads: { ...PiProviderCapabilitiesV2.threads, canUseOmoHistory: true },
+    },
+  };
+
+  const streamAssistantReply = Effect.fnUntraced(function* (fake: FakePi, text: string) {
+    yield* fake.emit({ type: "agent_start" });
+    yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+    yield* fake.emit({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_start", contentIndex: 0 },
+    });
+    yield* fake.emit({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: text },
+    });
+    yield* fake.emit({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_end", contentIndex: 0, content: text },
+    });
+    yield* fake.emit({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" },
+    });
+  });
+
+  it.effect("attaches a native assistant entry to an Oh My Pi reply without entry_appended", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent, observed } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompHistoryRuntime,
+      );
+      fake.queueEntries({ entries: [], leafId: null });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      fake.queueEntries({
+        entries: [
+          sessionMessage("u1", null, "user", 10),
+          {
+            ...sessionMessage("a1", "u1", "assistant", 20),
+            message: { role: "assistant", content: [{ type: "text", text: "Hello there" }] },
+          },
+        ],
+        leafId: "a1",
+      });
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* streamAssistantReply(fake, "Hello there");
+      yield* fake.emit({ type: "agent_settled" });
+      const attached = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.nativeItemRef?.fingerprint === "omo-session-entry",
+      );
+      assert.isTrue(
+        attached.type === "turn_item.updated" && attached.turnItem.type === "assistant_message",
+      );
+      if (attached.type !== "turn_item.updated" || attached.turnItem.type !== "assistant_message")
+        return;
+      assert.equal(attached.turnItem.nativeItemRef?.nativeId, "a1");
+      assert.equal(attached.turnItem.nativeItemRef?.fingerprint, "omo-session-entry");
+      assert.isTrue(attached.turnItem.status === "completed" && !attached.turnItem.streaming);
+      const turn = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.isTrue(turn.type === "provider_turn.updated");
+      assert.equal(
+        observed.filter(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.role === "assistant" &&
+            event.message.text === "Hello there",
+        ).length,
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("matches reused reply text only against the fresh active-branch entry", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompHistoryRuntime,
+      );
+      fake.queueEntries({
+        entries: [
+          sessionMessage("u0", null, "user", 10),
+          {
+            ...sessionMessage("a0", "u0", "assistant", 20),
+            message: { role: "assistant", content: [{ type: "text", text: "Same reply" }] },
+          },
+        ],
+        leafId: "a0",
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      fake.queueEntries({
+        entries: [
+          sessionMessage("u1", "a0", "user", 30),
+          {
+            ...sessionMessage("a1", "u1", "assistant", 40),
+            message: { role: "assistant", content: [{ type: "text", text: "Same reply" }] },
+          },
+        ],
+        leafId: "a1",
+      });
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* streamAssistantReply(fake, "Same reply");
+      yield* fake.emit({ type: "agent_settled" });
+      const attached = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.nativeItemRef?.fingerprint === "omo-session-entry",
+      );
+      assert.isTrue(
+        attached.type === "turn_item.updated" && attached.turnItem.type === "assistant_message",
+      );
+      if (attached.type !== "turn_item.updated" || attached.turnItem.type !== "assistant_message")
+        return;
+      assert.equal(attached.turnItem.nativeItemRef?.nativeId, "a1");
+      const turn = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.isTrue(turn.type === "provider_turn.updated");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("does not attach a stale reply when the fresh turn has no assistant entry", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent, observed } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompHistoryRuntime,
+      );
+      fake.queueEntries({
+        entries: [
+          sessionMessage("u0", null, "user", 10),
+          {
+            ...sessionMessage("a0", "u0", "assistant", 20),
+            message: { role: "assistant", content: [{ type: "text", text: "Same reply" }] },
+          },
+        ],
+        leafId: "a0",
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      fake.queueEntries({
+        entries: [sessionMessage("u1", "a0", "user", 30)],
+        leafId: "u1",
+      });
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* streamAssistantReply(fake, "Same reply");
+      yield* fake.emit({ type: "agent_settled" });
+      const turn = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.isTrue(turn.type === "provider_turn.updated");
+      assert.isFalse(
+        observed.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.nativeItemRef?.fingerprint === "omo-session-entry",
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+});
+
+describe("Oh My Pi session controls", () => {
+  const controlResult = {
+    goal: null,
+    queue: { steering: [], followUp: [], liveSteered: 0 },
+    cacheWarming: "off" as const,
+    autoRetry: true,
+    retrying: false,
+    goalSupported: true,
+  };
+  const historyCapabilities = {
+    ...PiProviderCapabilitiesV2,
+    threads: { ...PiProviderCapabilitiesV2.threads, canUseOmoHistory: true },
+  };
+
+  it.effect("exposes typed controls only for Oh My Pi and validates thread ownership", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePiWithResponses((request, response) =>
+        Effect.succeed(
+          request["type"] === "extension_request" && request["name"] === "cox.omp.control"
+            ? { ...response, data: controlResult }
+            : response,
+        ),
+      );
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const ompControl = runtime.ompControl;
+      assert.isDefined(ompControl);
+      const inspected = yield* ompControl!({ providerThread, action: { type: "inspect" } });
+      assert.deepEqual(inspected, controlResult);
+      const requests = fake
+        .allRequests()
+        .filter(
+          (request) =>
+            request["type"] === "extension_request" && request["name"] === "cox.omp.control",
+        );
+      assert.lengthOf(requests, 1);
+      assert.deepEqual(requests[0]?.["data"], {
+        nativeThreadId: FAKE_SESSION_FILE,
+        action: { type: "inspect" },
+      });
+      const foreign = yield* ompControl!({
+        providerThread: { ...providerThread, appThreadId: ThreadId.make("other-thread") },
+        action: { type: "inspect" },
+      }).pipe(Effect.flip);
+      assert.match(foreign.detail, /does not own the requested thread/);
+      assert.lengthOf(
+        fake
+          .allRequests()
+          .filter(
+            (request) =>
+              request["type"] === "extension_request" && request["name"] === "cox.omp.control",
+          ),
+        1,
+      );
+      const pi = yield* openRuntime(yield* makeFakePi);
+      assert.isUndefined(pi.runtime.ompControl);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects malformed Oh My Pi control responses", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePiWithResponses((request, response) =>
+        Effect.succeed(
+          request["type"] === "extension_request" && request["name"] === "cox.omp.control"
+            ? { ...response, data: { goal: "invalid" } }
+            : response,
+        ),
+      );
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const ompControl = runtime.ompControl;
+      assert.isDefined(ompControl);
+      const error = yield* ompControl!({ providerThread, action: { type: "inspect" } }).pipe(
+        Effect.flip,
+      );
+      assert.match(error.detail, /Invalid Oh My Pi control response/);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("cancels a matching unread steer when Oh My Pi removes a steering entry", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePiWithResponses((request, response) =>
+        Effect.succeed(
+          request["type"] === "extension_request" && request["name"] === "cox.omp.control"
+            ? { ...response, data: controlResult }
+            : response,
+        ),
+      );
+      fake.setStreaming(false);
+      const { runtime, takeEvent, observed } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      const running = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+      );
+      const providerTurnId =
+        running.type === "provider_turn.updated" ? running.providerTurn.id : undefined;
+      assert.isDefined(providerTurnId);
+      fake.setStreaming(true);
+      yield* fake.emit({ type: "agent_start" });
+      const messageId = "message:thread-pi-test:omp-remove-steer" as never;
+      yield* runtime.steerTurn({
+        threadId: THREAD_ID,
+        runId: RunId.make("run:thread-pi-test:1"),
+        providerThread,
+        providerTurnId: providerTurnId!,
+        message: {
+          messageId,
+          text: "Remove me",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      const queued = yield* takeEvent(
+        (event) => event.type === "steer.updated" && event.status === "pending",
+      );
+      assert.deepInclude(queued, { messageId, status: "pending" });
+      const ompControl = runtime.ompControl;
+      assert.isDefined(ompControl);
+      yield* ompControl!({
+        providerThread,
+        action: { type: "remove", queue: "steering", message: "Remove me" },
+      });
+      const removed = yield* takeEvent(
+        (event) => event.type === "steer.updated" && event.status === "cancelled",
+      );
+      assert.deepInclude(removed, { messageId, status: "cancelled" });
+      assert.isFalse(
+        observed.some(
+          (event) =>
+            event.type === "steer.updated" &&
+            event.messageId === messageId &&
+            event.status === "completed",
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("blocks Oh My Pi controls while history is changing", () =>
+    Effect.gen(function* () {
+      let holdEntries = false;
+      const entriesStarted = yield* Deferred.make<void>();
+      const entriesGate = yield* Deferred.make<void>();
+      const fake = yield* makeFakePiWithResponses((request, response) => {
+        if (request["type"] === "get_entries" && holdEntries)
+          return Effect.gen(function* () {
+            yield* Deferred.succeed(entriesStarted, undefined);
+            yield* Deferred.await(entriesGate);
+            return response;
+          });
+        if (request["type"] === "extension_request" && request["name"] === "cox.omp.control")
+          return Effect.succeed({ ...response, data: controlResult });
+        return Effect.succeed(response);
+      });
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        { ...ompRuntime, capabilities: historyCapabilities },
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const ompControl = runtime.ompControl;
+      assert.isDefined(ompControl);
+      const omoHistory = runtime.omoHistory;
+      assert.isDefined(omoHistory);
+      holdEntries = true;
+      const changing = yield* omoHistory!({
+        providerThread,
+        action: { type: "inspect" },
+        throughRunOrdinal: 0,
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(entriesStarted);
+      const blocked = yield* ompControl!({ providerThread, action: { type: "inspect" } }).pipe(
+        Effect.flip,
+      );
+      assert.match(blocked.detail, /while the session is changing/);
+      yield* Deferred.succeed(entriesGate, undefined);
+      holdEntries = false;
+      const inspected = yield* Fiber.join(changing);
+      assert.isTrue(
+        inspected.result.type === "history" && inspected.result.outcome === "inspected",
+      );
+      const allowed = yield* ompControl!({ providerThread, action: { type: "inspect" } });
+      assert.deepEqual(allowed, controlResult);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("blocks Oh My Pi controls during registration and rollback", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePiWithResponses((request, response) =>
+        Effect.succeed(
+          request["type"] === "extension_request" && request["name"] === "cox.omp.control"
+            ? { ...response, data: controlResult }
+            : response,
+        ),
+      );
+      const { runtime } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        ompRuntime,
+      );
+      let providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const ompControl = runtime.ompControl;
+      assert.isDefined(ompControl);
+      fake.deferNextLifecycle("switch_session");
+      const resuming = yield* runtime.resumeThread({ providerThread }).pipe(Effect.forkScoped);
+      const switchRequest = yield* fake.takeRequest("switch_session");
+      const duringRegistration = yield* ompControl!({
+        providerThread,
+        action: { type: "inspect" },
+      }).pipe(Effect.flip);
+      assert.match(duringRegistration.detail, /while the session is changing/);
+      yield* fake.emit({
+        type: "response",
+        id: switchRequest["id"],
+        command: "switch_session",
+        success: true,
+        data: { cancelled: false },
+      });
+      yield* Fiber.join(resuming);
+      fake.deferNextLifecycle("fork");
+      const rollingBack = yield* runtime
+        .rollbackThread({
+          providerThread: { ...providerThread, createdAt: at(0) },
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-omp-control"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: [
+            {
+              id: ProviderTurnId.make("previous-turn"),
+              providerThreadId: providerThread.id,
+              nodeId: NodeId.make("previous-node"),
+              runAttemptId: null,
+              nativeTurnRef: {
+                driver: ProviderDriverKind.make("omp"),
+                nativeId: "user-before-control",
+                strength: "strong",
+              },
+              ordinal: 1,
+              status: "completed",
+              startedAt: providerThread.createdAt,
+              completedAt: providerThread.createdAt,
+            },
+          ],
+        })
+        .pipe(Effect.result, Effect.forkScoped);
+      const forkRequest = yield* fake.takeRequest("fork");
+      const duringRollback = yield* ompControl!({
+        providerThread,
+        action: { type: "inspect" },
+      }).pipe(Effect.flip);
+      assert.match(duringRollback.detail, /while the session is changing/);
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some(
+            (request) =>
+              request["type"] === "extension_request" && request["name"] === "cox.omp.control",
+          ),
+      );
+      fake.queueState({ sessionFile: "/fake/rolled-back-session.jsonl" });
+      yield* fake.emit({
+        type: "response",
+        id: forkRequest["id"],
+        command: "fork",
+        success: true,
+        data: { cancelled: false },
+      });
+      const rolledBack = yield* Fiber.join(rollingBack);
+      assert.equal(rolledBack._tag, "Success");
+      if (rolledBack._tag !== "Success") return;
+      providerThread = rolledBack.success.providerThread;
+      const afterRollback = yield* ompControl!({ providerThread, action: { type: "inspect" } });
+      assert.deepEqual(afterRollback, controlResult);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("offers an Oh My Pi continuation as a tracked turn after history continue", () =>
+    Effect.gen(function* () {
+      const continuations =
+        yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const continueStarted = yield* Deferred.make<void>();
+      const continueGate = yield* Deferred.make<void>();
+      const entries = [
+        {
+          type: "message",
+          id: "u1",
+          parentId: null,
+          timestamp: "2026-01-01T00:00:10.000Z",
+          message: { role: "user", content: [{ type: "text", text: "Question" }] },
+        },
+        {
+          type: "message",
+          id: "a1",
+          parentId: "u1",
+          timestamp: "2026-01-01T00:00:20.000Z",
+          message: { role: "assistant", content: [{ type: "text", text: "Answer" }] },
+        },
+      ];
+      const fake = yield* makeFakePiWithResponses((request, response) => {
+        if (request["type"] === "get_entries")
+          return Effect.succeed({ ...response, data: { entries, leafId: "a1" } });
+        if (request["type"] === "continue_from_leaf")
+          return Effect.gen(function* () {
+            yield* Deferred.succeed(continueStarted, undefined);
+            yield* Deferred.await(continueGate);
+            return response;
+          });
+        if (request["type"] === "extension_request" && request["name"] === "cox.omp.control")
+          return Effect.succeed({ ...response, data: controlResult });
+        return Effect.succeed(response);
+      });
+      const adapter = yield* makePiAdapterV2({
+        instanceId: PI_INSTANCE_ID,
+        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+        environment: {},
+        runtime: {
+          ...ompRuntime,
+          capabilities: historyCapabilities,
+          connect: (options) =>
+            makePiRpcConnection(options).pipe(
+              Effect.map((connection) => ({ ...connection, canContinueOmoHistory: true })),
+            ),
+        },
+        continuationRequests: {
+          offer: (request) => Queue.offer(continuations, request).pipe(Effect.asVoid),
+        },
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const omoHistory = runtime.omoHistory;
+      assert.isDefined(omoHistory);
+      const continuing = yield* omoHistory!({
+        providerThread,
+        action: { type: "continue", expectedLeafId: "a1" },
+        throughRunOrdinal: 0,
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(continueStarted);
+      yield* fake.emit({ type: "agent_start" });
+      yield* Deferred.succeed(continueGate, undefined);
+      const outcome = yield* Fiber.join(continuing);
+      assert.isTrue(outcome.result.type === "history" && outcome.result.outcome === "continued");
+      const wake = yield* Queue.take(continuations);
+      assert.equal(wake.threadId, THREAD_ID);
+      assert.equal(wake.providerThreadId, providerThread.id);
+      assert.equal(wake.driver, ProviderDriverKind.make("omp"));
+      assert.equal(wake.delivery, "adapter_buffered");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+});
+
 describe("Pi prompt suggestion reply", () => {
   const update = (assistantMessageEvent: Record<string, unknown>) => ({
     type: "message_update",

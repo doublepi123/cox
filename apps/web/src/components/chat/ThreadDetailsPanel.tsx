@@ -1,4 +1,4 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useTranslation } from "../../i18n";
 import {
   type EditorId,
@@ -15,7 +15,7 @@ import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import BaseGitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
-import { Fragment, memo, useState, type ComponentProps } from "react";
+import { Fragment, lazy, memo, Suspense, useId, useState, type ComponentProps } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -41,13 +41,14 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { useProject } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
+import { useProject, useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { useEnvironmentProviders } from "../../state/environments";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
-import { SlidersHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon, SlidersHorizontalIcon } from "lucide-react";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
@@ -60,6 +61,71 @@ import type { ComputerRunTiming } from "../../lib/computerRunTiming";
 import { ComputerRunTimingSection } from "./ComputerRunTimingSection";
 
 const GitActionsControl = memo(BaseGitActionsControl);
+
+const LazyOmpControls = lazy(() =>
+  import("./OmpControls").then((module) => ({ default: module.OmpControls })),
+);
+
+function OmpThreadDetailsSection({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const controlsId = useId();
+  const ref = scopeThreadRef(environmentId, threadId);
+  const thread = useQuietThreadProjection(ref);
+  const shell = useQuietThreadShell(ref);
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const projection = thread?.projection;
+  const providerThreads = projection?.providerThreads ?? [];
+  const activeProviderThread = providerThreads.find(
+    (candidate) => candidate.id === projection?.thread?.activeProviderThreadId,
+  );
+  const providerInstanceId = projection?.thread?.providerInstanceId ?? shell?.providerInstanceId;
+  const provider = providers.find((candidate) => candidate.instanceId === providerInstanceId);
+  const isOmp = activeProviderThread?.driver === "omp" || provider?.driver === "omp";
+  if (!isOmp) return null;
+  return (
+    <ThreadDetailsSection
+      headingId={`thread-details-omp-${threadId}`}
+      title={t("Oh My Pi")}
+      data-omp-section
+    >
+      <div className="min-w-0 px-0.5">
+        <button
+          type="button"
+          className="flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-start text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          aria-expanded={open}
+          aria-controls={controlsId}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span className="min-w-0 truncate">{t("Session controls")}</span>
+          <ChevronDownIcon
+            aria-hidden
+            className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")}
+          />
+        </button>
+        {open ? (
+          <div id={controlsId} className="min-w-0 pt-1">
+            <Suspense
+              fallback={
+                <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
+                  {t("Loading…")}
+                </p>
+              }
+            >
+              <LazyOmpControls environmentId={environmentId} threadId={threadId} />
+            </Suspense>
+          </div>
+        ) : null}
+      </div>
+    </ThreadDetailsSection>
+  );
+}
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -405,6 +471,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               {resolveThreadDetailsOrder(order).map((id) => (
                 <Fragment key={id}>{sections[id]}</Fragment>
               ))}
+              {!props.draftId ? (
+                <OmpThreadDetailsSection
+                  key={`${props.environmentId}:${props.threadId}`}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              ) : null}
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[>section>:last-child:not(:empty)]/details-items:hidden">

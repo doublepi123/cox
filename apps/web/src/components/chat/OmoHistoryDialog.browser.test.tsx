@@ -107,6 +107,7 @@ it("edits a reply by its entry id with the full reply text and keeps branch posi
     ),
   );
   await using _screen = await openHistory();
+  await expect.element(page.getByRole("heading", { name: "Session history" })).toBeVisible();
   await expect.element(page.getByText("Branch 1 of 2")).toBeVisible();
   await expect
     .element(page.getByText(/Switching branches changes only the conversation context/))
@@ -306,7 +307,7 @@ it("downloads the exported session as an HTML attachment", async () => {
     .mockResolvedValueOnce(success({ type: "export", html }));
   await using _screen = await openHistory();
   await page.getByRole("button", { name: "Export HTML" }).click();
-  await expect.poll(() => download?.name).toBe("omo-session-thread.html");
+  await expect.poll(() => download?.name).toBe("session-thread.html");
   const blob = create.mock.calls[0]![0] as Blob;
   expect(download?.url).toBe(create.mock.results[0]!.value);
   expect(blob.type).toBe("text/html;charset=utf-8");
@@ -321,7 +322,7 @@ it("renders the history controls in Chinese", async () => {
   using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
   state.history.mockResolvedValue(success(snapshot()));
   await using _screen = await openHistory();
-  await expect.element(page.getByRole("heading", { name: "OMO 历史" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "会话历史" })).toBeVisible();
   await expect.element(page.getByText("分支 1/2")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "继续" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "导出 HTML" })).toBeVisible();

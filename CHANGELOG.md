@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Oh My Pi: stop one worker without interrupting its siblings or the parent. Thread details show Workpool batches, dependencies, progress, failures and retry attempts.
+- Use **Session history** in Oh My Pi or OMO to edit a reply on a new branch, switch branches, restore earlier conversations and export HTML. Oh My Pi also offers **Continue** on versions with native resume support.
+- In **Thread details → Oh My Pi → Session controls**, manage a goal and token budget, adjust the native queue, control cache warming and retries, and inspect, search or save memories when the active backend permits it.
+
 ## 0.2.106 — 2026-12-22
 
 - Settings now use grouped navigation on phones and a compact two-column layout on the web. Returning to the phone menu restores the search and scroll position. Preview themes, fonts and chat width, and manage device alerts and remote notifications in one place.

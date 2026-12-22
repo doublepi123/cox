@@ -40,7 +40,7 @@ function boundForRedaction(value: string): string {
   return target.length > 0 && !target.includes("@") ? `${prefix}@` : prefix;
 }
 
-function redactSensitive(value: string): string {
+export function redactOmpSensitiveText(value: string): string {
   return value
     .replace(SENSITIVE_AUTH, "$1 [redacted]")
     .replace(SENSITIVE_URL_USERINFO, "$1[redacted]@")
@@ -49,6 +49,10 @@ function redactSensitive(value: string): string {
     .replace(SENSITIVE_TOKEN_PREFIX, "[redacted]")
     .replace(SENSITIVE_GITHUB_TOKEN, "[redacted]")
     .replace(SENSITIVE_AWS_KEY, "[redacted]");
+}
+
+function redactSensitive(value: string): string {
+  return redactOmpSensitiveText(boundForRedaction(value));
 }
 
 function label(value: unknown): string | undefined {

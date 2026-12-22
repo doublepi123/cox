@@ -41,7 +41,11 @@ export type OmpAdapterEnv = PiAdapterV2DriverEnv | Path.Path;
 
 const OMP_CAPABILITIES = {
   ...PiProviderCapabilitiesV2,
-  threads: { ...PiProviderCapabilitiesV2.threads, supportsNativeSideQuestions: true },
+  threads: {
+    ...PiProviderCapabilitiesV2.threads,
+    supportsNativeSideQuestions: true,
+    canUseOmoHistory: true,
+  },
   runtimePolicy: { enforcement: "native" },
   planning: {
     ...PiProviderCapabilitiesV2.planning,

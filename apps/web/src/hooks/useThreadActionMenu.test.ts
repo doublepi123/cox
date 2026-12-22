@@ -238,38 +238,87 @@ describe("thread menu mark unread", () => {
   });
 });
 
-describe("thread menu OMO history", () => {
-  it("opens history for a thread whose detached OMO session file persists", async () => {
-    state.granted.add("secondary");
-    state.structure = {
+describe("thread menu session history", () => {
+  type HistoryStructureInput = {
+    readonly driver: "omo" | "omp" | "pi";
+    readonly providerSessionId?: string | null;
+    readonly session?: { readonly canUseOmoHistory?: boolean };
+    readonly nativeId?: string | null;
+  };
+
+  const historyStructure = (input: HistoryStructureInput) => {
+    const providerSessionId =
+      input.providerSessionId === undefined ? "provider-session" : input.providerSessionId;
+    return {
       thread: { activeProviderThreadId: "provider-thread" },
       providerThreads: [
         {
           id: "provider-thread",
-          driver: "omo",
-          providerSessionId: "released-session",
-          nativeThreadRef: { driver: "omo", nativeId: "/sessions/one.jsonl", strength: "strong" },
+          driver: input.driver,
+          providerSessionId,
+          nativeThreadRef:
+            input.nativeId === null
+              ? null
+              : {
+                  driver: input.driver,
+                  nativeId: input.nativeId ?? "/sessions/one.jsonl",
+                  strength: "strong",
+                },
         },
       ],
-      providerSessions: [],
+      providerSessions:
+        input.session === undefined
+          ? []
+          : [{ id: providerSessionId, capabilities: { threads: input.session } }],
     };
+  };
+
+  it.each([
+    ["a live OMO session", { driver: "omo", session: { canUseOmoHistory: true } }],
+    ["a live OMP session", { driver: "omp", session: { canUseOmoHistory: true } }],
+    ["a detached OMO session file", { driver: "omo" }],
+    ["a detached OMP session file", { driver: "omp" }],
+  ] as const)("opens session history for %s", async (_, input) => {
+    state.granted.add("secondary");
+    state.structure = historyStructure(input);
     useOmoHistoryDialogRequest.setState({ request: null });
-    const opened = new Promise<unknown>((resolve) => {
-      const unsubscribe = useOmoHistoryDialogRequest.subscribe(({ request }) => {
-        if (request === null) return;
-        unsubscribe();
-        resolve(request);
-      });
+    const opened = deferred<unknown>();
+    const unsubscribe = useOmoHistoryDialogRequest.subscribe(({ request }) => {
+      if (request === null) return;
+      unsubscribe();
+      opened.resolve(request);
     });
     state.show.mockResolvedValue("omo-history");
     createMenu().openMenu(position);
-    expect(await opened).toEqual({ threadRef: target });
+    expect(await opened.promise).toEqual({ threadRef: target });
     expect(
       state.show.mock.calls[0]![0].filter((item) => item.id.startsWith("omo-history")),
     ).toMatchObject([
-      { id: "omo-history", label: "OMO history…" },
+      { id: "omo-history", label: "Session history…" },
       { id: "omo-history-export", label: "Export HTML" },
     ]);
+  });
+
+  it.each([
+    [
+      "a live OMO session without history support",
+      { driver: "omo", session: { canUseOmoHistory: false } },
+    ],
+    ["a live OMP session without history support", { driver: "omp", session: {} }],
+    [
+      "a live Pi session even with history support",
+      { driver: "pi", session: { canUseOmoHistory: true } },
+    ],
+    ["a detached OMO session without a native file", { driver: "omo", nativeId: null }],
+    ["a detached OMP session without a native file", { driver: "omp", nativeId: null }],
+    ["an OMO thread without a provider session", { driver: "omo", providerSessionId: null }],
+    ["an OMP thread without a provider session", { driver: "omp", providerSessionId: null }],
+  ] as const)("hides session history for %s", (_, input) => {
+    state.granted.add("secondary");
+    state.structure = historyStructure(input);
+    createMenu().openMenu(position);
+    const items = state.show.mock.calls[0]![0];
+    expect(items.some((item) => item.id.startsWith("omo-history"))).toBe(false);
   });
 });
 

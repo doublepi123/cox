@@ -4175,6 +4175,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   forceStopThread: "orchestration.forceStopThread",
   omoSubagentConsole: "orchestration.omoSubagentConsole",
   nativeHandoff: "orchestration.nativeHandoff",
+  ompControl: "orchestration.ompControl",
   nativeSideQuestionAsk: "orchestration.nativeSideQuestionAsk",
   nativeSideQuestionCancel: "orchestration.nativeSideQuestionCancel",
   nativeSideQuestionHistory: "orchestration.nativeSideQuestionHistory",
@@ -4783,6 +4784,124 @@ export class OrchestrationV2NativeHandoffError extends Schema.TaggedError<Orches
   { message: Schema.String },
 ) {}
 
+const OmpControlBoundedText = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(32_000),
+);
+const OmpControlIdentifier = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
+const OmpControlTokenBudget = Schema.Int.check(Schema.isFinite(), Schema.isGreaterThan(0));
+const OmpControlCacheMode = Schema.Literals(["off", "streaming", "idle"]);
+const OmpControlQueueDeliveryMode = Schema.Literals(["one-at-a-time", "all"]);
+const OmpControlInterruptMode = Schema.Literals(["wait", "immediate"]);
+
+export const OmpControlAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("inspect") }),
+  Schema.Struct({
+    type: Schema.Literal("goal"),
+    op: Schema.Literals(["create", "get", "pause", "resume", "drop"]),
+    objective: Schema.optional(OmpControlBoundedText),
+    tokenBudget: Schema.optional(OmpControlTokenBudget),
+    expectedId: Schema.optional(OmpControlIdentifier),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("remove"),
+    queue: Schema.Literals(["steering", "followUp"]),
+    message: OmpControlBoundedText,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("promote"),
+    message: OmpControlBoundedText,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("cache"),
+    mode: OmpControlCacheMode,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("retry"),
+    enabled: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steeringMode"),
+    mode: OmpControlQueueDeliveryMode,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("followUpMode"),
+    mode: OmpControlQueueDeliveryMode,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("interruptMode"),
+    mode: OmpControlInterruptMode,
+  }),
+  Schema.Struct({ type: Schema.Literal("abortRetry") }),
+  Schema.Struct({ type: Schema.Literal("memoryStatus") }),
+  Schema.Struct({
+    type: Schema.Literal("memorySearch"),
+    query: OmpControlBoundedText,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("memorySave"),
+    content: OmpControlBoundedText,
+  }),
+]);
+export type OmpControlAction = typeof OmpControlAction.Type;
+
+export const OrchestrationV2OmpControlInput = Schema.Struct({
+  threadId: ThreadId,
+  action: OmpControlAction,
+});
+export type OrchestrationV2OmpControlInput = typeof OrchestrationV2OmpControlInput.Type;
+
+const OmpControlGoal = Schema.Struct({
+  id: OmpControlIdentifier,
+  objective: OmpControlBoundedText,
+  status: Schema.Literals(["active", "paused", "budget-limited", "complete", "dropped"]),
+  tokenBudget: Schema.optional(OmpControlTokenBudget),
+  tokensUsed: NonNegativeInt,
+  timeUsedSeconds: NonNegativeInt,
+});
+
+const OmpControlQueue = Schema.Struct({
+  steering: Schema.Array(Schema.String),
+  followUp: Schema.Array(Schema.String),
+  liveSteered: NonNegativeInt,
+});
+
+const OmpControlMemoryItem = Schema.Struct({
+  content: Schema.String,
+  source: Schema.optional(Schema.String),
+});
+
+const OmpControlMemoryStatus = Schema.Struct({
+  backend: Schema.String,
+  active: Schema.Boolean,
+  writable: Schema.Boolean,
+  searchable: Schema.Boolean,
+  scope: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  items: Schema.optional(Schema.Array(OmpControlMemoryItem)),
+  stored: Schema.optional(NonNegativeInt),
+  queued: Schema.optional(Schema.Boolean),
+});
+
+export const OrchestrationV2OmpControlResult = Schema.Struct({
+  goal: Schema.NullOr(OmpControlGoal),
+  queue: Schema.NullOr(OmpControlQueue),
+  cacheWarming: Schema.optional(OmpControlCacheMode),
+  autoRetry: Schema.optional(Schema.Boolean),
+  retrying: Schema.optional(Schema.Boolean),
+  steeringMode: Schema.optional(OmpControlQueueDeliveryMode),
+  followUpMode: Schema.optional(OmpControlQueueDeliveryMode),
+  interruptMode: Schema.optional(OmpControlInterruptMode),
+  memory: Schema.optional(OmpControlMemoryStatus),
+  goalSupported: Schema.Boolean,
+});
+export type OrchestrationV2OmpControlResult = typeof OrchestrationV2OmpControlResult.Type;
+
+export class OrchestrationV2OmpControlError extends Schema.TaggedError<OrchestrationV2OmpControlError>()(
+  "OrchestrationV2OmpControlError",
+  { message: Schema.String },
+) {}
+
 export const OrchestrationV2NativeSideQuestionImage = Schema.Struct({
   type: Schema.Literal("image"),
   data: Schema.String,
@@ -5127,6 +5246,10 @@ export const OrchestrationV2RpcSchemas = {
   nativeHandoff: {
     input: OrchestrationV2NativeHandoffInput,
     output: OrchestrationV2NativeHandoffResult,
+  },
+  ompControl: {
+    input: OrchestrationV2OmpControlInput,
+    output: OrchestrationV2OmpControlResult,
   },
   nativeSideQuestionAsk: {
     input: OrchestrationV2NativeSideQuestionAskInput,

@@ -21,6 +21,9 @@ import {
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2OmoSubagentConsoleError,
   OrchestrationV2NativeHandoffError,
+  OrchestrationV2OmpControlError,
+  type OrchestrationV2OmpControlInput,
+  type OrchestrationV2OmpControlResult,
   OrchestrationV2NativeSideQuestionError,
   type OrchestrationV2NativeSideQuestionAskInput,
   type OrchestrationV2NativeSideQuestionAskResult,
@@ -574,6 +577,9 @@ export interface ThreadManagementServiceShape {
   readonly nativeHandoff: (
     input: OrchestrationV2NativeHandoffInput,
   ) => Effect.Effect<OrchestrationV2NativeHandoffResult, OrchestrationV2NativeHandoffError>;
+  readonly ompControl: (
+    input: OrchestrationV2OmpControlInput,
+  ) => Effect.Effect<OrchestrationV2OmpControlResult, OrchestrationV2OmpControlError>;
   readonly nativeSideQuestionAsk: (
     input: OrchestrationV2NativeSideQuestionAskInput,
   ) => Effect.Effect<
@@ -2320,6 +2326,129 @@ const make = Effect.gen(function* () {
         );
     });
 
+  const ompControlMutates = (action: OrchestrationV2OmpControlInput["action"]): boolean => {
+    switch (action.type) {
+      case "inspect":
+      case "memoryStatus":
+      case "memorySearch":
+        return false;
+      case "goal":
+        return action.op !== "get";
+      default:
+        return true;
+    }
+  };
+
+  const ompControlThread = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    fail: (message: string) => OrchestrationV2OmpControlError,
+    mutates: boolean,
+  ) {
+    const records = yield* orchestrator
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.mapError(() => fail("The thread could not be read for Oh My Pi controls.")));
+    if (records.thread.deletedAt != null) return yield* fail("This thread has been deleted.");
+    if (mutates && records.thread.archivedAt != null)
+      return yield* fail("Unarchive the thread before changing its Oh My Pi session.");
+    const providerThread = records.providerThreads.find(
+      (candidate) =>
+        candidate.id === records.thread.activeProviderThreadId &&
+        candidate.appThreadId === threadId &&
+        candidate.providerInstanceId === records.thread.modelSelection.instanceId &&
+        candidate.driver === "omp" &&
+        candidate.providerSessionId !== null &&
+        candidate.nativeThreadRef != null &&
+        candidate.nativeThreadRef.nativeId != null &&
+        candidate.nativeThreadRef.driver === candidate.driver,
+    );
+    if (providerThread?.providerSessionId == null)
+      return yield* fail("This thread has no live Oh My Pi session.");
+    return { records, providerThread };
+  });
+
+  const ompControl: ThreadManagementServiceShape["ompControl"] = Effect.fn(
+    "ThreadManagementService.ompControl",
+  )(function* (input) {
+    const fail = (message: string) => new OrchestrationV2OmpControlError({ message });
+    const mutates = ompControlMutates(input.action);
+    const initial = yield* ompControlThread(input.threadId, fail, mutates);
+    return yield* threadDispatch.withLock(
+      input.threadId,
+      Effect.gen(function* () {
+        const current = yield* ompControlThread(input.threadId, fail, mutates);
+        if (
+          current.providerThread.id !== initial.providerThread.id ||
+          current.providerThread.providerInstanceId !== initial.providerThread.providerInstanceId ||
+          current.providerThread.driver !== initial.providerThread.driver ||
+          current.providerThread.providerSessionId !== initial.providerThread.providerSessionId ||
+          current.providerThread.nativeThreadRef?.driver !==
+            initial.providerThread.nativeThreadRef?.driver ||
+          current.providerThread.nativeThreadRef?.nativeId !==
+            initial.providerThread.nativeThreadRef?.nativeId ||
+          current.providerThread.nativeThreadRef?.strength !==
+            initial.providerThread.nativeThreadRef?.strength
+        )
+          return yield* fail("[stale_leaf] The active Oh My Pi session changed.");
+        if (mutates) {
+          const limit = yield* DispatchModeLimit;
+          if (
+            limit !== undefined &&
+            exceededDispatchModeLimit(limit, current.records.thread) !== undefined
+          )
+            return yield* fail(
+              "This connection cannot change Oh My Pi controls in the current thread mode.",
+            );
+        }
+        if (
+          mutates &&
+          current.records.thread.rollbackRequestId !== undefined &&
+          (yield* orchestrator
+            .hasPendingRollback(current.records.thread.rollbackRequestId)
+            .pipe(
+              Effect.mapError(() =>
+                fail("The thread's checkpoint rollback state could not be read."),
+              ),
+            ))
+        )
+          return yield* fail(
+            "Wait for the checkpoint rollback to finish before changing Oh My Pi controls.",
+          );
+        if (
+          input.action.type === "memorySave" &&
+          (current.records.thread.runtimeMode !== "full-access" ||
+            current.records.thread.interactionMode !== "default")
+        )
+          return yield* fail("Saving memory requires full access in Default mode.");
+        const { providerThread } = current;
+        const providerSessionId = providerThread.providerSessionId;
+        if (providerSessionId == null)
+          return yield* fail("This thread has no live Oh My Pi session.");
+        const label = PROVIDER_DISPLAY_NAMES[providerThread.driver] ?? providerThread.driver;
+        const unavailable = () => fail(`The ${label} session is not live.`);
+        const runtime = yield* sessions.get(providerSessionId).pipe(Effect.mapError(unavailable));
+        if (
+          Option.isNone(runtime) ||
+          runtime.value.driver !== providerThread.driver ||
+          runtime.value.instanceId !== providerThread.providerInstanceId ||
+          runtime.value.providerSessionId !== providerSessionId
+        )
+          return yield* unavailable();
+        if (runtime.value.ompControl === undefined)
+          return yield* fail(`The ${label} session does not support Oh My Pi controls.`);
+        return yield* runtime.value.ompControl({ providerThread, action: input.action }).pipe(
+          Effect.timeout("45 seconds"),
+          Effect.mapError((cause) =>
+            fail(
+              isProviderAdapterProtocolError(cause)
+                ? cause.detail
+                : `${label} did not complete the control action.`,
+            ),
+          ),
+        );
+      }),
+    );
+  });
+
   const stopOmoBrowser: ThreadManagementServiceShape["stopOmoBrowser"] = Effect.fn(
     "ThreadManagementService.stopOmoBrowser",
   )(
@@ -2653,6 +2782,7 @@ const make = Effect.gen(function* () {
     forceStopThread,
     omoSubagentConsole,
     nativeHandoff,
+    ompControl,
     nativeSideQuestionAsk,
     nativeSideQuestionCancel,
     nativeSideQuestionHistory,

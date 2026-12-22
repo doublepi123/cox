@@ -2,6 +2,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { buildPiRpcLaunch, materializePiT3McpExtension } from "@t3tools/provider-pi/server";
 import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  OMP_CONTROL_CHALLENGE_ENV,
+  OMP_CONTROL_INPUT_PREFIX,
+  OMP_CONTROL_RESULT_PREFIX,
+} from "./extensionControl.ts";
 
 export const OMP_T3_MCP_EXTENSION_FILENAME = "cox-omp-extension.ts";
 export const OMP_APPROVAL_MODE_ENV = "COX_OMP_APPROVAL_MODE";
@@ -36,8 +41,207 @@ const APPROVAL_ENV = ${JSON.stringify(OMP_APPROVAL_MODE_ENV)};
 const MCP_PREFIX = "mcp__cox__";
 const READ_TOOLS = new Set(["orchestrator_capabilities", "task_status"]);
 const DIRECT_TOOLS = new Set([...READ_TOOLS, "delegate_task", "html_render"]);
+const CONTROL_ENV = ${JSON.stringify(OMP_CONTROL_CHALLENGE_ENV)};
+const CONTROL_INPUT_PREFIX = ${JSON.stringify(OMP_CONTROL_INPUT_PREFIX)};
+const CONTROL_RESULT_PREFIX = ${JSON.stringify(OMP_CONTROL_RESULT_PREFIX)};
+const CONTROL_TEXT_LIMIT = 32000;
+
+const controlFailure = (code, message) => {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+};
+
+const controlMemory = (status) => {
+  const value = status !== null && typeof status === "object" ? status : {};
+  const base = {
+    backend: typeof value.backend === "string" ? value.backend : "off",
+    active: value.active === true,
+    writable: value.writable === true,
+    searchable: value.searchable === true,
+  };
+  if (typeof value.scope === "string") base.scope = value.scope;
+  if (typeof value.message === "string") base.message = value.message;
+  return base;
+};
+
+const controlAssistantText = (message) => {
+  const content = message && typeof message === "object" ? message.content : undefined;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .flatMap((block) => {
+      if (!block || typeof block !== "object" || block.type !== "text" || typeof block.text !== "string") return [];
+      return [block.text];
+    })
+    .join("");
+};
+
+const controlMemoryStatus = async (ctx) => {
+  const memory = ctx.memory;
+  if (!memory || typeof memory.status !== "function") {
+    return {
+      backend: "off",
+      active: false,
+      writable: false,
+      searchable: false,
+      message: "Memory is unavailable in this Oh My Pi session.",
+    };
+  }
+  return controlMemory(await memory.status());
+};
+
+const controlRunMemory = async (ctx, action) => {
+  const memory = ctx.memory;
+  const base = await controlMemoryStatus(ctx);
+  if (action.type === "memoryStatus") return base;
+  if (action.type === "memorySearch") {
+    if (typeof action.query !== "string" || action.query.trim().length === 0 || action.query.length > CONTROL_TEXT_LIMIT)
+      throw controlFailure("invalid_request", "The memory search query must be non-empty text.");
+    if (base.active !== true)
+      throw controlFailure("memory_unavailable", base.message || "Memory is not active.");
+    if (base.searchable !== true)
+      throw controlFailure("memory_unavailable", "Memory search is not available in this Oh My Pi session.");
+    if (!memory || typeof memory.search !== "function")
+      throw controlFailure("memory_unavailable", "Memory search is not available.");
+    const result = await memory.search(action.query);
+    const value = result !== null && typeof result === "object" ? result : {};
+    const items = Array.isArray(value.items)
+      ? value.items.flatMap((item) => {
+          if (!item || typeof item !== "object" || typeof item.content !== "string") return [];
+          const row = { content: item.content };
+          if (typeof item.source === "string") row.source = item.source;
+          return [row];
+        })
+      : [];
+    const next = { ...base, items };
+    if (typeof value.backend === "string" && value.backend.length > 0) next.backend = value.backend;
+    if (typeof value.message === "string") next.message = value.message;
+    return next;
+  }
+  if (action.type === "memorySave") {
+    if (typeof action.content !== "string" || action.content.trim().length === 0 || action.content.length > CONTROL_TEXT_LIMIT)
+      throw controlFailure("invalid_request", "The memory content must be non-empty text.");
+    if (base.active !== true)
+      throw controlFailure("memory_unavailable", base.message || "Memory is not active.");
+    if (base.writable !== true)
+      throw controlFailure("memory_unavailable", "Memory is not writable in this Oh My Pi session.");
+    if (!memory || typeof memory.save !== "function")
+      throw controlFailure("memory_unavailable", "Memory is not writable in this Oh My Pi session.");
+    const result = await memory.save(action.content);
+    const value = result !== null && typeof result === "object" ? result : {};
+    const next = { ...base };
+    if (typeof value.backend === "string" && value.backend.length > 0) next.backend = value.backend;
+    if (typeof value.stored === "number" && Number.isInteger(value.stored) && value.stored >= 0) next.stored = value.stored;
+    if (typeof value.queued === "boolean") next.queued = value.queued;
+    if (typeof value.message === "string") next.message = value.message;
+    return next;
+  }
+  throw controlFailure("invalid_request", "Invalid Oh My Pi memory control request.");
+};
+
+const controlRunEdit = async (ctx, action) => {
+  const manager = ctx.sessionManager;
+  if (!manager || typeof manager.getLeafId !== "function" || typeof manager.getEntry !== "function" || typeof manager.getBranch !== "function" || typeof manager.appendMessageToBranch !== "function")
+    throw controlFailure("unsupported", "This Oh My Pi session cannot append a branch reply.");
+  const entryId = action.entryId;
+  const expectedLeafId = action.expectedLeafId;
+  const text = action.text;
+  if (typeof entryId !== "string" || entryId.length === 0 || typeof expectedLeafId !== "string" || expectedLeafId.length === 0)
+    throw controlFailure("invalid_request", "Invalid Oh My Pi assistant edit.");
+  if (typeof text !== "string" || text.trim().length === 0 || text.length > CONTROL_TEXT_LIMIT)
+    throw controlFailure("invalid_request", "The edited reply must be non-empty text.");
+  if (manager.getLeafId() !== expectedLeafId)
+    throw controlFailure("stale_leaf", "The Oh My Pi conversation has moved since it was opened.");
+  const entry = manager.getEntry(entryId);
+  if (!entry || entry.type !== "message" || !entry.message || entry.message.role !== "assistant")
+    throw controlFailure("not_assistant", "The entry is not an assistant reply on the active Oh My Pi branch.");
+  const branch = manager.getBranch();
+  if (!Array.isArray(branch) || !branch.some((item) => item && item.id === entryId))
+    throw controlFailure("not_assistant", "The entry is not an assistant reply on the active Oh My Pi branch.");
+  const original = entry.message;
+  if (controlAssistantText(original) === text) return { leafId: expectedLeafId };
+  const message = {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    api: original.api,
+    provider: original.provider,
+    model: original.model,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "stop",
+    timestamp: Date.now(),
+  };
+  const appended = manager.appendMessageToBranch(message, entry.parentId, { preserveActiveLeaf: true });
+  if (typeof appended !== "string" || appended.length === 0)
+    throw controlFailure("invalid_response", "Oh My Pi did not append the edited reply.");
+  if (manager.getLeafId() !== expectedLeafId)
+    throw controlFailure("invalid_response", "Oh My Pi moved the active branch during the edit.");
+  return { leafId: appended };
+};
+
+const controlAction = async (ctx, action, nativeThreadId) => {
+  if (!action || typeof action !== "object" || Array.isArray(action))
+    throw controlFailure("invalid_request", "Invalid Oh My Pi control request.");
+  const manager = ctx.sessionManager;
+  const currentThread = manager && typeof manager.getSessionFile === "function" ? manager.getSessionFile() : undefined;
+  if (typeof nativeThreadId !== "string" || nativeThreadId.length === 0 || currentThread !== nativeThreadId)
+    throw controlFailure("stale_session", "The Oh My Pi session changed since this control was opened.");
+  if (action.type === "memoryStatus" || action.type === "memorySearch" || action.type === "memorySave")
+    return controlRunMemory(ctx, action);
+  if (action.type === "edit") return controlRunEdit(ctx, action);
+  throw controlFailure("unsupported", "This Oh My Pi control action is not available.");
+};
+
+const startControl = (ctx, challenge) => {
+  const inputTitle = CONTROL_INPUT_PREFIX + challenge;
+  const resultPrefix = CONTROL_RESULT_PREFIX + challenge + ":";
+  const ui = ctx.ui;
+  const run = async () => {
+    while (true) {
+      let raw;
+      try {
+        raw = await ui.input(inputTitle);
+      } catch {
+        return;
+      }
+      if (typeof raw !== "string") return;
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.v !== 1 || typeof parsed.id !== "string")
+        continue;
+      let envelope;
+      try {
+        const result = await controlAction(ctx, parsed.action, parsed.nativeThreadId);
+        envelope = JSON.stringify({ v: 1, id: parsed.id, ok: true, result });
+      } catch (error) {
+        const code = error && typeof error === "object" && typeof error.code === "string" ? error.code : "failed";
+        const message = error instanceof Error ? error.message : String(error);
+        envelope = JSON.stringify({ v: 1, id: parsed.id, ok: false, error: { code, message } });
+      }
+      try {
+        ui.notify(resultPrefix + envelope, "info");
+      } catch {
+        return;
+      }
+    }
+  };
+  void run().catch(() => {});
+};
 
 export default async function coxOmpExtension(omp) {
+  const controlChallenge = process.env[CONTROL_ENV];
+  delete process.env[CONTROL_ENV];
   const pendingToolUpdates = new Set();
   const trackToolUpdate = (promise) => {
     pendingToolUpdates.add(promise);
@@ -96,6 +300,16 @@ export default async function coxOmpExtension(omp) {
     bridgeInstructions: ${JSON.stringify(OMP_BRIDGE_INSTRUCTIONS)},
   });
   await settleToolUpdates();
+  if (typeof controlChallenge === "string" && controlChallenge.length > 0 && typeof omp.on === "function") {
+    let controlStarted = false;
+    adapted.on("session_start", (_event, ctx) => {
+      if (controlStarted || !ctx || ctx.mode !== "rpc") return;
+      if (!ctx.agent || ctx.agent.kind !== "main") return;
+      if (!ctx.ui || typeof ctx.ui.input !== "function" || typeof ctx.ui.notify !== "function") return;
+      controlStarted = true;
+      startControl(ctx, controlChallenge);
+    });
+  }
   return bridge;
 }
 `;

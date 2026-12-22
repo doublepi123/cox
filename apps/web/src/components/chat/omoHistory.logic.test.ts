@@ -71,6 +71,30 @@ describe("threadSupportsOmoHistory", () => {
     expect(threadSupportsOmoHistory(projection({ providerSessionId: null }))).toBe(false);
     expect(threadSupportsOmoHistory(null)).toBe(false);
   });
+
+  it("gates Oh My Pi history on the live session capability and persisted session file", () => {
+    expect(
+      threadSupportsOmoHistory(projection({ driver: "omp", session: { canUseOmoHistory: true } })),
+    ).toBe(true);
+    expect(
+      threadSupportsOmoHistory(projection({ driver: "omp", session: { canUseOmoHistory: false } })),
+    ).toBe(false);
+    expect(threadSupportsOmoHistory(projection({ driver: "omp", session: {} }))).toBe(false);
+    expect(threadSupportsOmoHistory(projection({ driver: "omp", session: null }))).toBe(true);
+    expect(
+      threadSupportsOmoHistory(projection({ driver: "omp", session: null, nativeThreadId: null })),
+    ).toBe(false);
+    expect(threadSupportsOmoHistory(projection({ driver: "omp", providerSessionId: null }))).toBe(
+      false,
+    );
+  });
+
+  it("never offers session history for Pi", () => {
+    expect(
+      threadSupportsOmoHistory(projection({ driver: "pi", session: { canUseOmoHistory: true } })),
+    ).toBe(false);
+    expect(threadSupportsOmoHistory(projection({ driver: "pi", session: null }))).toBe(false);
+  });
 });
 
 describe("omoHistoryAssistantEntryId", () => {

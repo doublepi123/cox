@@ -8,12 +8,7 @@ import {
   type OmoDagRunStatus,
 } from "@t3tools/client-runtime/state/omoDag";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import {
-  ProviderDriverKind,
-  type EnvironmentId,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ServerProvider, ThreadId } from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   CheckCircleIcon,
@@ -927,7 +922,11 @@ function GraphNodeDetails({
               environmentId={environmentId}
               threadId={run.parentThreadId}
               subagentId={node.subagentId}
-              inactive={["cancelled", "completed", "failed", "skipped"].includes(node.state)}
+              inactive={
+                ["cancelled", "completed", "failed", "skipped"].includes(node.state) ||
+                (node.subagentStatus !== undefined &&
+                  ["cancelled", "completed", "failed", "interrupted"].includes(node.subagentStatus))
+              }
             />
           ) : null}
         </div>
@@ -1056,6 +1055,8 @@ function OmoDagRunsPanel({
   const providerEntry = deriveProviderInstanceEntries(providers).find(
     (candidate) => candidate.instanceId === run.providerInstanceId,
   );
+  const providerLabel =
+    providerEntry?.displayName ?? (run.driver === "omp" ? t("Oh My Pi") : "OMO");
   const onSelect = (nodeId: string) => setSelection({ runId: run.id, nodeId });
   const closeExpanded = () => setExpandedRunId(null);
   return (
@@ -1068,8 +1069,8 @@ function OmoDagRunsPanel({
       <div className="min-w-0 px-2.5 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <ProviderInstanceIcon
-            driverKind={provider?.driver ?? ProviderDriverKind.make("omo")}
-            displayName={providerEntry?.displayName ?? "OMO"}
+            driverKind={provider?.driver ?? run.driver}
+            displayName={providerLabel}
             accentColor={providerEntry?.accentColor}
             acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
             showBadge={providerEntry?.accentColor !== undefined}
@@ -1095,11 +1096,8 @@ function OmoDagRunsPanel({
           <RunStatusPill status={run.status} />
         </div>
         <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-          <span
-            className="min-w-0 truncate text-2xs text-muted-foreground"
-            title={providerEntry?.displayName ?? "OMO"}
-          >
-            {providerEntry?.displayName ?? "OMO"}
+          <span className="min-w-0 truncate text-2xs text-muted-foreground" title={providerLabel}>
+            {providerLabel}
             {" · "}
             {t("Generation {generation}", { generation: run.generation })}
           </span>

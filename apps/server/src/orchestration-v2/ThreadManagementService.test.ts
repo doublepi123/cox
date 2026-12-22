@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2OmpControlInput,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
   ProviderThreadId,
@@ -43,6 +44,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import {
@@ -1585,6 +1587,370 @@ it.effect("routes native side questions to the active provider runtime", () =>
       { kind: "cancel", recordId: "btw-1", providerThread: { id: providerThreadId } },
       { kind: "history", providerThread: { id: providerThreadId } },
     ]);
+  }),
+);
+
+function ompControlFixture(input: {
+  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly providerThread?: Readonly<Record<string, unknown>>;
+  readonly thread?: Readonly<Record<string, unknown>>;
+  readonly pendingRollback?: boolean;
+}) {
+  const threadId = ThreadId.make("thread:omp-control");
+  const providerThreadId = ProviderThreadId.make("provider-thread:omp-control");
+  const providerSessionId = ProviderSessionId.make("provider-session:omp-control");
+  const providerInstanceId = ProviderInstanceId.make("ompControl");
+  const driver = ProviderDriverKind.make("omp");
+  const providerThread = {
+    id: providerThreadId,
+    appThreadId: threadId,
+    driver,
+    providerInstanceId,
+    providerSessionId,
+    nativeThreadRef: { driver, nativeId: "native-omp", strength: "strong" },
+    ...input.providerThread,
+  };
+  const thread = {
+    id: threadId,
+    deletedAt: null,
+    archivedAt: null,
+    activeProviderThreadId: providerThreadId,
+    modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    ...input.thread,
+  };
+  const records = {
+    thread,
+    providerThreads: [providerThread],
+  };
+  const layerTest = ThreadManagementService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed(records as unknown as OrchestrationV2ThreadProjection),
+          hasPendingRollback: () => Effect.succeed(input.pendingRollback ?? false),
+        }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: () => Effect.succeedSome(input.runtime),
+        }),
+      ),
+    ),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(layerReceiptsTest),
+  );
+  return { threadId, providerThreadId, providerSessionId, providerInstanceId, layerTest };
+}
+
+it.effect("routes omp controls to the active Oh My Pi runtime", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const result = {
+      goal: null,
+      queue: null,
+      cacheWarming: "off" as const,
+      autoRetry: true,
+      retrying: false,
+      memory: {
+        backend: "local",
+        active: true,
+        writable: true,
+        searchable: true,
+        stored: 1,
+        queued: false,
+      },
+      goalSupported: true,
+    };
+    const runtime = {
+      instanceId: ProviderInstanceId.make("ompControl"),
+      driver: ProviderDriverKind.make("omp"),
+      providerSessionId: ProviderSessionId.make("provider-session:omp-control"),
+      ompControl: (input: unknown) =>
+        Effect.sync(() => {
+          calls.push(input);
+          return result;
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = ompControlFixture({ runtime });
+    const action = { type: "memorySave" as const, content: "Remember the project setup." };
+    const actual = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      return yield* service.ompControl({ threadId: fixture.threadId, action });
+    }).pipe(Effect.provide(fixture.layerTest));
+    expect(actual).toEqual(result);
+    expect(calls).toMatchObject([
+      {
+        providerThread: { id: fixture.providerThreadId },
+        action: { type: "memorySave", content: "Remember the project setup." },
+      },
+    ]);
+  }),
+);
+
+const ompControlOwnershipCases: ReadonlyArray<{
+  readonly label: string;
+  readonly providerThread?: Readonly<Record<string, unknown>>;
+  readonly thread?: Readonly<Record<string, unknown>>;
+}> = [
+  {
+    label: "the active provider thread belongs to another driver",
+    providerThread: { driver: ProviderDriverKind.make("omo") },
+  },
+  {
+    label: "the active provider thread belongs to another thread",
+    providerThread: { appThreadId: ThreadId.make("thread:other-omp-control") },
+  },
+  {
+    label: "the thread points at another provider thread",
+    thread: { activeProviderThreadId: ProviderThreadId.make("provider-thread:other-omp") },
+  },
+];
+
+it.effect.each(ompControlOwnershipCases)(
+  "omp control rejects $label",
+  ({ providerThread, thread }) =>
+    Effect.gen(function* () {
+      const calls: Array<unknown> = [];
+      const runtime = {
+        instanceId: ProviderInstanceId.make("ompControl"),
+        driver: ProviderDriverKind.make("omp"),
+        providerSessionId: ProviderSessionId.make("provider-session:omp-control"),
+        ompControl: (input: unknown) =>
+          Effect.sync(() => {
+            calls.push(input);
+            return {
+              goal: null,
+              queue: null,
+              goalSupported: false,
+            };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      const fixture = ompControlFixture({
+        runtime,
+        ...(providerThread === undefined ? {} : { providerThread }),
+        ...(thread === undefined ? {} : { thread }),
+      });
+      const failure = yield* Effect.gen(function* () {
+        const service = yield* ThreadManagementService.ThreadManagementService;
+        return yield* Effect.flip(
+          service.ompControl({ threadId: fixture.threadId, action: { type: "inspect" } }),
+        );
+      }).pipe(Effect.provide(fixture.layerTest));
+      expect(failure).toMatchObject({
+        _tag: "OrchestrationV2OmpControlError",
+        message: expect.stringContaining("Oh My Pi"),
+      });
+      expect(calls).toEqual([]);
+    }),
+);
+
+it.effect("omp control rejects a runtime that does not match the active provider thread", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const runtime = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      providerSessionId: ProviderSessionId.make("provider-session:omp-control"),
+      ompControl: (input: unknown) =>
+        Effect.sync(() => {
+          calls.push(input);
+          return {
+            goal: null,
+            queue: null,
+            goalSupported: false,
+          };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = ompControlFixture({ runtime });
+    const failure = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      return yield* Effect.flip(
+        service.ompControl({ threadId: fixture.threadId, action: { type: "inspect" } }),
+      );
+    }).pipe(Effect.provide(fixture.layerTest));
+    expect(failure).toMatchObject({
+      _tag: "OrchestrationV2OmpControlError",
+      message: expect.stringContaining("not live"),
+    });
+    expect(calls).toEqual([]);
+  }),
+);
+
+it.effect.each([
+  { runtimeMode: "approval-required", interactionMode: "default" },
+  { runtimeMode: "full-access", interactionMode: "plan" },
+])(
+  "omp control rejects memory writes outside full-access Default ($runtimeMode/$interactionMode)",
+  ({ runtimeMode, interactionMode }) =>
+    Effect.gen(function* () {
+      const calls: Array<unknown> = [];
+      const runtime = {
+        instanceId: ProviderInstanceId.make("ompControl"),
+        driver: ProviderDriverKind.make("omp"),
+        providerSessionId: ProviderSessionId.make("provider-session:omp-control"),
+        ompControl: (input: unknown) =>
+          Effect.sync(() => {
+            calls.push(input);
+            return {
+              goal: null,
+              queue: null,
+              goalSupported: false,
+            };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      const fixture = ompControlFixture({
+        runtime,
+        thread: { runtimeMode, interactionMode },
+      });
+      const failure = yield* Effect.gen(function* () {
+        const service = yield* ThreadManagementService.ThreadManagementService;
+        return yield* Effect.flip(
+          service.ompControl({
+            threadId: fixture.threadId,
+            action: { type: "memorySave", content: "Remember this." },
+          }),
+        );
+      }).pipe(Effect.provide(fixture.layerTest));
+      expect(failure).toMatchObject({
+        _tag: "OrchestrationV2OmpControlError",
+        message: expect.stringContaining("Default"),
+      });
+      expect(calls).toEqual([]);
+    }),
+);
+
+it.effect("omp control blocks mutating controls during a pending checkpoint rollback", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const runtime = {
+      instanceId: ProviderInstanceId.make("ompControl"),
+      driver: ProviderDriverKind.make("omp"),
+      providerSessionId: ProviderSessionId.make("provider-session:omp-control"),
+      ompControl: (input: unknown) =>
+        Effect.sync(() => {
+          calls.push(input);
+          return {
+            goal: null,
+            queue: null,
+            goalSupported: false,
+          };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = ompControlFixture({
+      runtime,
+      thread: { rollbackRequestId: CommandId.make("command:omp-control-rollback") },
+      pendingRollback: true,
+    });
+    const failure = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      return yield* Effect.flip(
+        service.ompControl({
+          threadId: fixture.threadId,
+          action: { type: "goal", op: "create", objective: "Finish the task." },
+        }),
+      );
+    }).pipe(Effect.provide(fixture.layerTest));
+    expect(failure).toMatchObject({
+      _tag: "OrchestrationV2OmpControlError",
+      message: expect.stringContaining("checkpoint rollback"),
+    });
+    expect(calls).toEqual([]);
+  }),
+);
+
+it.effect("omp control refuses mutating actions on a limited connection without dispatching", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const runtime = {
+      instanceId: ProviderInstanceId.make("ompControl"),
+      driver: ProviderDriverKind.make("omp"),
+      providerSessionId: ProviderSessionId.make("provider-session:omp-control"),
+      ompControl: (input: unknown) =>
+        Effect.sync(() => {
+          calls.push(input);
+          return {
+            goal: null,
+            queue: null,
+            goalSupported: false,
+          };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = ompControlFixture({ runtime });
+    const actions: ReadonlyArray<OrchestrationV2OmpControlInput["action"]> = [
+      { type: "goal", op: "resume" },
+      { type: "memorySave", content: "Remember this." },
+      { type: "goal", op: "pause" },
+      { type: "cache", mode: "idle" },
+    ];
+    const failures = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      const flipped = actions.map((action) =>
+        Effect.flip(service.ompControl({ threadId: fixture.threadId, action })),
+      );
+      return yield* Effect.all(flipped);
+    }).pipe(
+      Effect.provideService(DispatchModeLimit, {
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      }),
+      Effect.provide(fixture.layerTest),
+    );
+    expect(failures).toHaveLength(actions.length);
+    expect(failures.every((failure) => failure._tag === "OrchestrationV2OmpControlError")).toBe(
+      true,
+    );
+    expect(failures).toMatchObject(
+      actions.map(() => ({
+        _tag: "OrchestrationV2OmpControlError",
+        message: expect.stringContaining("thread mode"),
+      })),
+    );
+    expect(calls).toEqual([]);
+  }),
+);
+
+it.effect("omp control rejects writes on an archived thread while allowing reads", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const runtime = {
+      instanceId: ProviderInstanceId.make("ompControl"),
+      driver: ProviderDriverKind.make("omp"),
+      providerSessionId: ProviderSessionId.make("provider-session:omp-control"),
+      ompControl: (input: unknown) =>
+        Effect.sync(() => {
+          calls.push(input);
+          return {
+            goal: null,
+            queue: null,
+            goalSupported: false,
+          };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const fixture = ompControlFixture({
+      runtime,
+      thread: { archivedAt: "2026-12-22T00:00:00.000Z" },
+    });
+    const result = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      const inspected = yield* service.ompControl({
+        threadId: fixture.threadId,
+        action: { type: "inspect" },
+      });
+      const failure = yield* Effect.flip(
+        service.ompControl({
+          threadId: fixture.threadId,
+          action: { type: "memorySave", content: "Remember this." },
+        }),
+      );
+      return { inspected, failure };
+    }).pipe(Effect.provide(fixture.layerTest));
+    expect(result.inspected).toMatchObject({ goalSupported: false });
+    expect(result.failure).toMatchObject({
+      _tag: "OrchestrationV2OmpControlError",
+      message: expect.stringContaining("Unarchive"),
+    });
+    expect(calls).toHaveLength(1);
   }),
 );
 

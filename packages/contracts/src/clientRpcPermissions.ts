@@ -11,7 +11,7 @@ import {
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2OmpControlInput } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
@@ -90,6 +90,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.nativeHandoff]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.ompControl]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionAsk]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionCancel]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.omoHistory]: AuthOrchestrationOperateScope,
@@ -100,6 +101,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
+const decodeOmpControlInput = Schema.decodeUnknownSync(OrchestrationV2OmpControlInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -126,6 +128,22 @@ export function clientRpcRequiredScopes(
       (payload.action === "create_pr" || payload.action === "commit_push_pr")
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
+  }
+  if (method === ORCHESTRATION_V2_WS_METHODS.ompControl && input !== undefined) {
+    const { action } = decodeOmpControlInput(input);
+    switch (action.type) {
+      case "inspect":
+        return [AuthOrchestrationReadScope];
+      case "goal":
+        return [action.op === "get" ? AuthOrchestrationReadScope : AuthOrchestrationOperateScope];
+      case "memoryStatus":
+      case "memorySearch":
+        return [AuthOrchestrationReadScope, AuthProvidersManageScope];
+      case "memorySave":
+        return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
+      default:
+        return [AuthOrchestrationOperateScope];
+    }
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

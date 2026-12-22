@@ -262,6 +262,7 @@ import {
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2OmoSubagentConsoleError,
   OrchestrationV2NativeHandoffError,
+  OrchestrationV2OmpControlError,
   OrchestrationV2NativeSideQuestionError,
   OrchestrationV2StopOmoBrowserError,
   OrchestrationV2DispatchCommandError,
@@ -1975,6 +1976,12 @@ const WsOrchestrationV2NativeHandoffRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.n
   error: Schema.Union([OrchestrationV2NativeHandoffError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2OmpControlRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.ompControl, {
+  payload: OrchestrationV2RpcSchemas.ompControl.input,
+  success: OrchestrationV2RpcSchemas.ompControl.output,
+  error: Schema.Union([OrchestrationV2OmpControlError, EnvironmentAuthorizationError]),
+});
+
 const WsOrchestrationV2NativeSideQuestionAskRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.nativeSideQuestionAsk,
   {
@@ -2502,6 +2509,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2OmoSubagentConsoleRpc,
   WsOrchestrationV2NativeHandoffRpc,
+  WsOrchestrationV2OmpControlRpc,
   WsOrchestrationV2NativeSideQuestionAskRpc,
   WsOrchestrationV2NativeSideQuestionCancelRpc,
   WsOrchestrationV2NativeSideQuestionHistoryRpc,

@@ -632,6 +632,89 @@ it.effect("denies an OmO subagent mutation before its handler without operate pe
   }).pipe(Effect.scoped),
 );
 
+it.effect("requires orchestration operations and provider management for OMP control actions", () =>
+  Effect.gen(function* () {
+    const tag = ORCHESTRATION_V2_WS_METHODS.ompControl;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (method): method is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof tag> => method !== tag,
+      ),
+    );
+    let calls = 0;
+    const handler = group.toLayerHandler(tag, () =>
+      Effect.sync(() => {
+        calls++;
+        return { goal: null, queue: null, goalSupported: true };
+      }),
+    );
+    const clientFor = (
+      scopes: ReadonlyArray<
+        | typeof AuthOrchestrationReadScope
+        | typeof AuthOrchestrationOperateScope
+        | typeof AuthProvidersManageScope
+      >,
+    ) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.mergeAll(handler, RpcAuthorization.layer(scopes))),
+      );
+    const request = (
+      action:
+        | { type: "inspect" }
+        | { type: "goal"; op: "create" | "get"; objective?: string }
+        | { type: "memoryStatus" }
+        | { type: "memorySearch"; query: string }
+        | { type: "memorySave"; content: string }
+        | { type: "remove"; queue: "steering" | "followUp"; message: string },
+    ) => ({ threadId: ThreadId.make("thread:omp"), action });
+    const inspect = request({ type: "inspect" });
+    const goalGet = request({ type: "goal", op: "get" });
+    const goalCreate = request({ type: "goal", op: "create", objective: "Finish the task" });
+    const memorySearch = request({ type: "memorySearch", query: "preferences" });
+    const memorySave = request({ type: "memorySave", content: "Prefers concise replies" });
+    const remove = request({ type: "remove", queue: "steering", message: "old message" });
+
+    const readOnly = yield* clientFor([AuthOrchestrationReadScope]);
+    expect(yield* readOnly[tag](inspect)).toMatchObject({ goalSupported: true });
+    expect(yield* readOnly[tag](goalGet)).toMatchObject({ goalSupported: true });
+    expect(yield* readOnly[tag](memorySearch).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* readOnly[tag](memorySave).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* readOnly[tag](remove).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+
+    const operator = yield* clientFor([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    expect(yield* operator[tag](remove)).toMatchObject({ goalSupported: true });
+    expect(yield* operator[tag](goalCreate)).toMatchObject({ goalSupported: true });
+    expect(yield* operator[tag](memorySearch).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* operator[tag](memorySave).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+
+    const manageOnly = yield* clientFor([AuthProvidersManageScope]);
+    expect(yield* manageOnly[tag](memorySearch).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    expect(yield* manageOnly[tag](memorySave).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+
+    const full = yield* clientFor([
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+      AuthProvidersManageScope,
+    ]);
+    expect(yield* full[tag](memorySearch)).toMatchObject({ goalSupported: true });
+    expect(yield* full[tag](memorySave)).toMatchObject({ goalSupported: true });
+    expect(calls).toBe(6);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("requires terminal access to set or clear a scheduled gate", () =>
   Effect.gen(function* () {
     const tag = WS_METHODS.scheduledTasksUpsert;

@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { ompRecord } from "./framing.ts";
 import { OmpSubagentMessages, ompSubagentDetails } from "./subagentExecution.ts";
+import { OmpWorkflow } from "./workflow.ts";
 
 const RecordSchema = Schema.Record(Schema.String, Schema.Unknown);
 const Agent = Schema.Struct({
@@ -118,7 +119,9 @@ export class OmpSubagents {
   private readonly agents = new Map<string, typeof Agent.Type>();
   private readonly startedAt = new Map<string, number>();
   private readonly completedAt = new Map<string, number>();
+  private readonly lifecycleStarts = new Map<string, number>();
   private readonly live = new Map<string, OmpSubagentMessages>();
+  private readonly workflow = new OmpWorkflow();
   private readonly transcripts = new Map<
     string,
     {
@@ -134,13 +137,48 @@ export class OmpSubagents {
     this.agents.clear();
     this.startedAt.clear();
     this.completedAt.clear();
+    this.lifecycleStarts.clear();
     this.live.clear();
     this.transcripts.clear();
+    this.workflow.reset();
+  }
+
+  observeWorkflow(event: PiRpcRecord, now: number): boolean {
+    return this.workflow.observe(event, now);
+  }
+
+  startedAfter(id: string, requestedAt: number): boolean {
+    if (!Number.isFinite(requestedAt)) return false;
+    const started = this.lifecycleStarts.get(id);
+    return started !== undefined && started > requestedAt;
   }
 
   retainedTerminal(id: string) {
     const agent = this.agents.get(id);
     return agent && agent.status !== "pending" && agent.status !== "running" ? agent : undefined;
+  }
+
+  private recordLifecycleStart(id: string, updatedAt: number) {
+    const current = this.agents.get(id);
+    const terminal =
+      current !== undefined && ["completed", "failed", "aborted"].includes(current.status);
+    if (terminal && current.lastUpdate !== undefined && updatedAt <= current.lastUpdate) return;
+    const previousStarted = this.startedAt.get(id);
+    if (previousStarted === undefined || updatedAt >= previousStarted) {
+      this.startedAt.set(id, updatedAt);
+      if (terminal || (previousStarted !== undefined && updatedAt > previousStarted))
+        this.completedAt.delete(id);
+    }
+    const previousLifecycle = this.lifecycleStarts.get(id);
+    if (previousLifecycle === undefined || updatedAt >= previousLifecycle) {
+      this.lifecycleStarts.delete(id);
+      this.lifecycleStarts.set(id, updatedAt);
+      while (this.lifecycleStarts.size > 512) {
+        const oldest = this.lifecycleStarts.keys().next();
+        if (oldest.done) break;
+        this.lifecycleStarts.delete(oldest.value);
+      }
+    }
   }
 
   observe(event: PiRpcRecord, updatedAt: number) {
@@ -150,6 +188,8 @@ export class OmpSubagents {
     if (typeof id !== "string") return;
     const previous = this.agents.get(id);
     if (previous === undefined && payload.status !== "started") return;
+    if (event.type === "subagent_lifecycle" && payload.status === "started")
+      this.recordLifecycleStart(id, updatedAt);
     if (
       previous?.sessionFile !== undefined &&
       payload.sessionFile !== undefined &&
@@ -223,8 +263,6 @@ export class OmpSubagents {
       )
         return;
       this.agents.set(id, parsed.value);
-      if (payload.status === "started" && !this.startedAt.has(id))
-        this.startedAt.set(id, updatedAt);
       if (
         ["completed", "failed", "aborted"].includes(parsed.value.status) &&
         !this.completedAt.has(id)
@@ -248,51 +286,58 @@ export class OmpSubagents {
       type: "t3.native_subagents",
       nativeThreadId,
       details: {
-        results: (changed ? [changed] : [...this.agents.values()]).map((agent) => {
-          const finished = !["pending", "running"].includes(agent.status);
-          const progress = agent.progress ?? {};
-          const transcript = this.transcripts.get(agent.id);
-          const { output, ...details } = ompSubagentDetails(
-            progress,
-            finished,
-            this.live.get(agent.id),
-            transcript?.messages,
-          );
-          const startedAt = this.startedAt.get(agent.id);
-          const completedAt = this.completedAt.get(agent.id);
-          return {
-            nativeTaskId: `${nativeThreadId}/${agent.id}`,
-            taskRef: agent.id,
-            childSessionId: agent.sessionFile,
-            agent: agent.agent,
-            ...(agent.description?.trim() ? { description: agent.description.trim() } : {}),
-            task:
-              nonEmpty(agent.assignment) ??
-              nonEmpty(agent.task) ??
-              nonEmpty(agent.description) ??
-              agent.id,
-            status: agent.status === "aborted" ? "cancelled" : agent.status,
-            finished,
-            stopReason:
-              agent.status === "aborted" ? "aborted" : agent.status === "failed" ? "error" : "stop",
-            ...(startedAt !== undefined
-              ? { startedAt: DateTime.formatIso(DateTime.makeUnsafe(startedAt)) }
-              : {}),
-            ...(completedAt !== undefined
-              ? {
-                  completedAt: DateTime.formatIso(DateTime.makeUnsafe(completedAt)),
-                }
-              : {}),
-            ...(agent.lastUpdate === undefined
-              ? {}
-              : { updatedAt: DateTime.formatIso(DateTime.makeUnsafe(agent.lastUpdate)) }),
-            ...details,
-            messages: [{ role: "assistant", content: [{ type: "text", text: output }] }],
-            ...(transcript === undefined
-              ? {}
-              : { transcript: { entries: transcript.entries, truncated: transcript.truncated } }),
-          };
-        }),
+        results: [
+          ...(changed ? [changed] : [...this.agents.values()]).map((agent) => {
+            const finished = !["pending", "running"].includes(agent.status);
+            const progress = agent.progress ?? {};
+            const transcript = this.transcripts.get(agent.id);
+            const { output, ...details } = ompSubagentDetails(
+              progress,
+              finished,
+              this.live.get(agent.id),
+              transcript?.messages,
+            );
+            const startedAt = this.startedAt.get(agent.id);
+            const completedAt = this.completedAt.get(agent.id);
+            return {
+              nativeTaskId: `${nativeThreadId}/${agent.id}`,
+              taskRef: agent.id,
+              childSessionId: agent.sessionFile,
+              agent: agent.agent,
+              ...(agent.description?.trim() ? { description: agent.description.trim() } : {}),
+              task:
+                nonEmpty(agent.assignment) ??
+                nonEmpty(agent.task) ??
+                nonEmpty(agent.description) ??
+                agent.id,
+              status: agent.status === "aborted" ? "cancelled" : agent.status,
+              finished,
+              stopReason:
+                agent.status === "aborted"
+                  ? "aborted"
+                  : agent.status === "failed"
+                    ? "error"
+                    : "stop",
+              ...(startedAt !== undefined
+                ? { startedAt: DateTime.formatIso(DateTime.makeUnsafe(startedAt)) }
+                : {}),
+              ...(completedAt !== undefined
+                ? {
+                    completedAt: DateTime.formatIso(DateTime.makeUnsafe(completedAt)),
+                  }
+                : {}),
+              ...(agent.lastUpdate === undefined
+                ? {}
+                : { updatedAt: DateTime.formatIso(DateTime.makeUnsafe(agent.lastUpdate)) }),
+              ...details,
+              messages: [{ role: "assistant", content: [{ type: "text", text: output }] }],
+              ...(transcript === undefined
+                ? {}
+                : { transcript: { entries: transcript.entries, truncated: transcript.truncated } }),
+            };
+          }),
+          ...this.workflow.snapshotResults(nativeThreadId),
+        ],
       },
     };
   }
@@ -328,6 +373,7 @@ export class OmpSubagents {
         progress: mergeProgress(previous?.progress, agent.progress),
       });
     }
+    this.workflow.observeRoster(roster.subagents);
     for (const agent of [...this.agents.values()].slice(-32)) {
       if (agent.sessionFile === undefined) continue;
       const transcript = this.transcripts.get(agent.id) ?? {
