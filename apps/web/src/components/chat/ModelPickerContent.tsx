@@ -678,16 +678,22 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const isLocked = lockedProvider !== null;
   const isSearching = searchQuery.trim().length > 0;
   // Fit the tallest tab so switching tabs never resizes the popup and moves the rail under the cursor.
-  const tallestTabRows = (() => {
+  const { tallestTabRows, hasFavoritesInScope } = (() => {
     const rowsByTab = new Map<ProviderInstanceId | "favorites", number>();
     const addRow = (tab: ProviderInstanceId | "favorites") => {
       rowsByTab.set(tab, (rowsByTab.get(tab) ?? 0) + 1);
     };
     const tabsWithLegacyRow = new Set<ProviderInstanceId>();
+    let hasFavoritesInScope = false;
     for (const model of flatModels) {
       if (!matchesLockedProvider(model)) continue;
       const isFavorite = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
-      if (isFavorite) addRow("favorites");
+      if (isFavorite) {
+        addRow("favorites");
+        if (providerFilter === null || model.instanceId === providerFilter) {
+          hasFavoritesInScope = true;
+        }
+      }
       if (model.isLegacy && !isFavorite) {
         tabsWithLegacyRow.add(model.instanceId);
       } else {
@@ -695,8 +701,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }
     }
     for (const instanceId of tabsWithLegacyRow) addRow(instanceId);
-    return Math.max(0, ...rowsByTab.values());
+    return { tallestTabRows: Math.max(0, ...rowsByTab.values()), hasFavoritesInScope };
   })();
+  if (sheet && sheetFavoritesOnly && !hasFavoritesInScope) {
+    setSheetFavoritesOnly(false);
+  }
   const tallestTabUnits =
     tallestTabRows === 0
       ? 0
@@ -1003,6 +1012,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             selectedInstanceId={sheetProvider}
             onSelectInstance={setSheetProvider}
             favoritesOnly={sheetFavoritesOnly}
+            favoritesDisabled={!hasFavoritesInScope}
             onToggleFavorites={() => setSheetFavoritesOnly((enabled) => !enabled)}
             showAllProviders={!isLocked}
             instanceEntries={sidebarInstanceEntries}

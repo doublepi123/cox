@@ -34,6 +34,7 @@ export function ModelPickerProviderChips(props: {
   selectedInstanceId: ProviderInstanceId | null;
   onSelectInstance: (instanceId: ProviderInstanceId | null) => void;
   favoritesOnly: boolean;
+  favoritesDisabled?: boolean;
   onToggleFavorites: () => void;
   showAllProviders: boolean;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -74,6 +75,7 @@ export function ModelPickerProviderChips(props: {
       <Toolbar.Button
         type="button"
         aria-pressed={props.favoritesOnly}
+        disabled={props.favoritesDisabled}
         onClick={props.onToggleFavorites}
         className={CHIP}
       >

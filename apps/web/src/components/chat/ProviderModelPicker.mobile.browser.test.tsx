@@ -6,6 +6,7 @@ import {
   type RuntimeMode,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   createBrowserHistory,
   createRootRoute,
@@ -18,7 +19,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  persistClientSettingsUpdate,
+} from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ComposerEffortColumn, ComposerPickerFooter } from "./ComposerModelEffort";
 import { ProviderModelPicker } from "./ProviderModelPicker";
@@ -52,7 +58,7 @@ const runtimeModes = (["approval-required", "full-access"] as const).map((mode) 
   ...runtimeModeConfig[mode],
 }));
 
-function Picker({ omp = false }: { omp?: boolean }) {
+function Picker({ omp = false, multiple = false }: { omp?: boolean; multiple?: boolean }) {
   const driver = ProviderDriverKind.make(omp ? "omp" : "codex");
   const instanceId = ProviderInstanceId.make(driver);
   const pickerModels = omp
@@ -79,6 +85,14 @@ function Picker({ omp = false }: { omp?: boolean }) {
         },
       }))
     : models;
+  const entries = [{ instanceId, driver, models: [...pickerModels] }];
+  if (multiple) {
+    entries.push({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      models: [{ ...models[0]!, name: "Claude Model 1" }],
+    });
+  }
   const [model, setModel] = useState("model-1");
   const [modelOptions, setModelOptions] = useState<
     ReadonlyArray<ProviderOptionSelection> | undefined
@@ -99,22 +113,20 @@ function Picker({ omp = false }: { omp?: boolean }) {
       activeInstanceId={instanceId}
       model={model}
       lockedProvider={null}
-      instanceEntries={deriveProviderInstanceEntries([
-        {
-          instanceId,
-          driver,
+      instanceEntries={deriveProviderInstanceEntries(
+        entries.map((entry) => ({
+          ...entry,
           enabled: true,
           installed: true,
           version: null,
           status: "ready",
           auth: { status: "authenticated" },
           checkedAt: "2026-01-01T00:00:00.000Z",
-          models: [...pickerModels],
           slashCommands: [],
           skills: [],
-        },
-      ])}
-      modelOptionsByInstance={new Map([[instanceId, pickerModels]])}
+        })),
+      )}
+      modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
       triggerAriaLabel="Choose model"
       onInstanceModelChange={(_, selected) => setModel(selected)}
       effortColumn={<ComposerEffortColumn traits={traits} />}
@@ -151,13 +163,13 @@ function coarsePointer() {
   return { [Symbol.dispose]: () => spy.mockRestore() };
 }
 
-async function openSheet(height: number, triggerTop: number) {
+async function openSheet(height: number, triggerTop: number, multiple = false) {
   const stack = new AsyncDisposableStack();
   stack.use(coarsePointer());
   stack.use(await phoneViewport(400, height));
   const container = document.createElement("div");
   container.style.cssText = `position:fixed;left:8px;top:${triggerTop}px`;
-  stack.use(await render(<Picker />, { container }));
+  stack.use(await render(<Picker multiple={multiple} />, { container }));
   await page.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("radio", { name: "Max" })).toBeInTheDocument();
   const sheet = document.querySelector<HTMLElement>("[data-model-picker-sheet]")!;
@@ -266,15 +278,18 @@ it("keeps the soft keyboard closed when a touch screen opens the picker", async 
 
   // Provider chips switch tabs without raising the keyboard.
   const favorites = page.getByRole("button", { name: "Favorites only" });
-  await favorites.click();
-  await expect.element(favorites).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "All providers" }).click();
-  await expect.element(favorites).toHaveAttribute("aria-pressed", "true");
-  await expect.element(page.getByText("No favorites yet")).toBeInTheDocument();
-  await favorites.click();
+  const allProviders = page.getByRole("button", { name: "All providers" });
+  await expect.element(favorites).toBeDisabled();
   await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
+  await allProviders.click();
+  await expect.element(allProviders).toHaveAttribute("aria-pressed", "true");
+  await expect.element(favorites).toBeDisabled();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("option", { name: /Model 1/ })).toBeVisible();
   await expect.element(page.getByText("No favorites yet")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Codex" }).click();
+  await expect.element(favorites).toBeDisabled();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
   await expect.element(search).not.toHaveFocus();
   await expect.element(page.getByRole("option", { name: /Model 1/ })).toBeVisible();
 
@@ -285,6 +300,60 @@ it("keeps the soft keyboard closed when a touch screen opens the picker", async 
 
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("turns off favorites-only when the current scope has no favorites", async () => {
+  const previousSettings = getClientSettings();
+  using _settings = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(previousSettings),
+  };
+  const saved = [{ provider: ProviderInstanceId.make("codex"), model: "model-1" }];
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, favorites: saved });
+  await using _picker = await openSheet(869, 420, true);
+  const favorites = page.getByRole("button", { name: "Favorites only" });
+  await expect.element(favorites).toBeEnabled();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByRole("option", { name: /Model 1/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Model 2/ })).not.toBeInTheDocument();
+
+  const search = page.getByPlaceholder("Search models...");
+  await search.fill("missing model");
+  await expect.element(favorites).toBeEnabled();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByText("No models found")).toBeVisible();
+  await search.fill("");
+  await expect.element(page.getByRole("option", { name: /Model 1/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "Claude" }).click();
+  await expect.element(favorites).toBeDisabled();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("option", { name: /Claude Model 1/ })).toBeVisible();
+  await expect.element(page.getByText("No favorites yet")).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Codex" }).click();
+  await expect.element(favorites).toBeEnabled();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("option", { name: /Model 2/ })).toBeVisible();
+
+  await favorites.click();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "true");
+  const updateFavorites = (favorites: typeof saved) =>
+    act(async () => {
+      await persistClientSettingsUpdate(
+        (current) => ({ ...current, favorites }),
+        async () => {},
+      );
+    });
+  await updateFavorites([]);
+  await expect.element(favorites).toBeDisabled();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("option", { name: /Model 2/ })).toBeVisible();
+  await expect.element(page.getByText("No favorites yet")).not.toBeInTheDocument();
+
+  await updateFavorites(saved);
+  await expect.element(favorites).toBeEnabled();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("option", { name: /Model 2/ })).toBeVisible();
 });
 
 it("keeps the list above the keyboard while searching on a short screen", async () => {

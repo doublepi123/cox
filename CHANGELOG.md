@@ -4,6 +4,7 @@
 
 - Oh My Pi charts and mockups now appear inline in chat. Reopening older conversations also shows pages previously hidden in command output.
 - On phones, workflow options keep their icons and show a checkmark when selected, without shifting the other options or shrinking the tap targets.
+- The mobile model picker turns off Favorites only when the selected provider has no favorites, so its other models stay visible.
 - Thread details group session usage, context and prompt cache information together. Project actions and completed subagents take less space, with details available on demand.
 - With agent memory and project knowledge tools enabled, Cox prompts agents to check relevant memories and save reusable corrections, lasting preferences and confirmed solutions. Saving requires full access in Default mode.
 
