@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.103 — 2026-12-22
+
+- Oh My Pi settings now show which role each built-in subagent follows and the model it resolves to when known, instead of showing the main model for every agent. Long labels wrap on phones. Existing overrides remain editable, including `seance` after its removal in Oh My Pi 18.20.3.
+
 ## 0.2.102 — 2026-12-22
 
 - Development, CI and Desktop 0.2.54 move to Node.js 26.15.1 LTS. Update older desktop clients before upgrading their local backend. Separately managed services need a separate Node update. The npm server's Node range is unchanged.
