@@ -28,7 +28,7 @@ function describeUnavailableInstance(entry: ProviderInstanceEntry): string {
 }
 
 const CHIP =
-  "relative flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border px-3 text-sm whitespace-nowrap outline-none transition-[background-color,border-color,color] pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-primary/45 aria-pressed:bg-primary/12 aria-pressed:text-foreground border-border/70 text-muted-foreground not-aria-pressed:not-disabled:active:bg-foreground/[0.06]";
+  "relative flex h-9 max-w-full shrink-0 cursor-pointer items-center gap-2 rounded-full border px-3 text-sm whitespace-nowrap outline-none transition-[background-color,border-color,color] pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-primary/45 aria-pressed:bg-primary/12 aria-pressed:text-foreground border-border/70 text-muted-foreground not-aria-pressed:not-disabled:active:bg-foreground/[0.06]";
 
 export function ModelPickerProviderChips(props: {
   selectedInstanceId: ProviderInstanceId | null;
@@ -59,80 +59,86 @@ export function ModelPickerProviderChips(props: {
     if (row.scrollLeft > start) row.scrollLeft = start;
     else if (row.scrollLeft < end) row.scrollLeft = end;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new selection or provider list moves the pressed chip, so the row re-scrolls to it.
-  }, [props.selectedInstanceId, props.instanceEntries]);
+  }, [props.selectedInstanceId, props.instanceEntries, props.showAllProviders, props.dimmed]);
 
   return (
     <Toolbar.Root
-      ref={rowRef}
       data-model-picker-sidebar="true"
       aria-label={t("Providers")}
       orientation="horizontal"
-      className={cn(
-        "flex shrink-0 gap-2 overflow-x-auto overscroll-x-contain px-4 pt-1 pb-3 transition-opacity [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-        props.dimmed && "opacity-55",
-      )}
+      className="flex min-w-0 shrink-0 items-center pb-2 pl-3"
     >
       <Toolbar.Button
         type="button"
+        aria-label={t("Favorites only")}
+        title={t("Favorites only")}
         aria-pressed={props.favoritesOnly}
         disabled={props.favoritesDisabled}
         onClick={props.onToggleFavorites}
-        className={CHIP}
+        className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-muted/60 text-muted-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:bg-warning/12 aria-pressed:text-warning not-aria-pressed:not-disabled:active:bg-muted"
       >
-        <StarIcon aria-hidden className="size-4 fill-current text-warning" />
-        {t("Favorites only")}
+        <StarIcon aria-hidden className={cn("size-5", props.favoritesOnly && "fill-current")} />
       </Toolbar.Button>
-      {props.showAllProviders ? (
-        <Toolbar.Button
-          type="button"
-          data-model-picker-provider="all"
-          aria-pressed={props.selectedInstanceId === null}
-          onClick={() => props.onSelectInstance(null)}
-          className={CHIP}
-        >
-          {t("All providers")}
-        </Toolbar.Button>
-      ) : null}
-      {props.instanceEntries.map((entry) => {
-        const isUnavailable = !isProviderInstancePickerReady(entry);
-        const isContextDisabled = props.disabledInstanceIds?.has(entry.instanceId) ?? false;
-        const reachable = props.selectableUnavailableInstanceIds?.has(entry.instanceId) ?? false;
-        const isDisabled = (isUnavailable && !reachable) || isContextDisabled;
-        const reason = isUnavailable
-          ? describeUnavailableInstance(entry)
-          : isContextDisabled
-            ? (props.getDisabledInstanceTooltip?.(entry) ?? entry.displayName)
-            : null;
-        return (
+      <div aria-hidden className="ml-2 h-5 w-px shrink-0 bg-border" />
+      <div
+        ref={rowRef}
+        className={cn(
+          "relative flex min-w-0 flex-1 scroll-px-3 gap-2 overflow-x-auto overscroll-x-contain py-1 pr-4 pl-3 transition-opacity [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          props.dimmed && "opacity-55",
+        )}
+      >
+        {props.showAllProviders ? (
           <Toolbar.Button
-            key={entry.instanceId}
             type="button"
-            data-model-picker-provider={entry.instanceId}
-            aria-pressed={!props.dimmed && props.selectedInstanceId === entry.instanceId}
-            aria-label={reason ?? entry.displayName}
-            title={reason ?? undefined}
-            disabled={isDisabled}
-            focusableWhenDisabled
-            onClick={() => !isDisabled && props.onSelectInstance(entry.instanceId)}
+            data-model-picker-provider="all"
+            aria-pressed={props.selectedInstanceId === null}
+            onClick={() => props.onSelectInstance(null)}
             className={CHIP}
           >
-            <ProviderInstanceIcon
-              driverKind={entry.driverKind}
-              displayName={entry.displayName}
-              accentColor={entry.accentColor}
-              acpRegistryAgentId={entry.acpRegistryAgentId}
-              acpRegistryIconUrl={entry.acpRegistryIconUrl}
-              showBadge={shouldShowInstanceBadge(entry, props.instanceEntries)}
-              badgeText={props.badgeTextByInstanceId.get(entry.instanceId)}
-              className="h-4"
-              size="compact"
-              iconClassName="size-4"
-              indicatorBackground="var(--popover)"
-            />
-            {entry.displayName}
+            {t("All providers")}
           </Toolbar.Button>
-        );
-      })}
+        ) : null}
+        {props.instanceEntries.map((entry) => {
+          const isUnavailable = !isProviderInstancePickerReady(entry);
+          const isContextDisabled = props.disabledInstanceIds?.has(entry.instanceId) ?? false;
+          const reachable = props.selectableUnavailableInstanceIds?.has(entry.instanceId) ?? false;
+          const isDisabled = (isUnavailable && !reachable) || isContextDisabled;
+          const reason = isUnavailable
+            ? describeUnavailableInstance(entry)
+            : isContextDisabled
+              ? (props.getDisabledInstanceTooltip?.(entry) ?? entry.displayName)
+              : null;
+          return (
+            <Toolbar.Button
+              key={entry.instanceId}
+              type="button"
+              data-model-picker-provider={entry.instanceId}
+              aria-pressed={!props.dimmed && props.selectedInstanceId === entry.instanceId}
+              aria-label={reason ?? entry.displayName}
+              title={reason ?? undefined}
+              disabled={isDisabled}
+              focusableWhenDisabled
+              onClick={() => !isDisabled && props.onSelectInstance(entry.instanceId)}
+              className={CHIP}
+            >
+              <ProviderInstanceIcon
+                driverKind={entry.driverKind}
+                displayName={entry.displayName}
+                accentColor={entry.accentColor}
+                acpRegistryAgentId={entry.acpRegistryAgentId}
+                acpRegistryIconUrl={entry.acpRegistryIconUrl}
+                showBadge={shouldShowInstanceBadge(entry, props.instanceEntries)}
+                badgeText={props.badgeTextByInstanceId.get(entry.instanceId)}
+                className="h-4"
+                size="compact"
+                iconClassName="size-4"
+                indicatorBackground="var(--popover)"
+              />
+              <span className="truncate">{entry.displayName}</span>
+            </Toolbar.Button>
+          );
+        })}
+      </div>
     </Toolbar.Root>
   );
 }

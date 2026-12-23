@@ -287,6 +287,76 @@ function SessionOptionsNote() {
   );
 }
 
+function SheetSessionOptions(props: {
+  descriptors: ReadonlyArray<SelectDescriptor>;
+  traits: TraitsSelection;
+}) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  let summary = "";
+  if (!expanded) {
+    for (const descriptor of props.descriptors) {
+      const value = props.traits.selectValue(descriptor);
+      if (value !== "on" && value !== "off") continue;
+      if (summary) summary += " · ";
+      summary += t("{label}: {value}", {
+        label: t(descriptor.label),
+        value: value === "on" ? t("On") : t("Off"),
+      });
+    }
+  }
+  return (
+    <div className="shrink-0">
+      <button
+        type="button"
+        data-effort-row
+        aria-expanded={expanded}
+        className="sticky top-0 z-10 flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg bg-popover px-1 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <span className="shrink-0 font-medium">{t("Session options")}</span>
+        <span className="ms-auto truncate text-muted-foreground text-xs">{summary}</span>
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn("size-4 shrink-0 text-muted-foreground", expanded && "rotate-90")}
+        />
+      </button>
+      {expanded ? (
+        <div className="flex flex-col gap-1">
+          {props.descriptors.map((descriptor) => {
+            const label = t(descriptor.label);
+            const value = props.traits.selectValue(descriptor);
+            return (
+              <div key={descriptor.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="min-w-[42%] max-w-full px-1 text-muted-foreground text-xs [overflow-wrap:anywhere]">
+                  {label}
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label={label}
+                  className={cn(SHEET_TRACK, "flex-1 basis-42 p-0.5")}
+                >
+                  {selectableProviderOptionChoices(descriptor).map((option) => (
+                    <SegmentRow
+                      key={option.id}
+                      label={t(option.label)}
+                      selected={option.id === value}
+                      isDefault={option.isDefault}
+                      level={false}
+                      onPick={() => props.traits.changeSelect(descriptor, option.id)}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+          <SessionOptionsNote />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" | "sheet" }) {
   const { t } = useTranslation();
   const traits = useTraitsSelection(props.traits);
@@ -335,10 +405,17 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
             onPick: () => traits.changeSelect(control.descriptor, option.id),
           }));
     const selected = choices.find((choice) => choice.selected);
+    const label =
+      isEffort &&
+      props.traits.provider === "omp" &&
+      descriptor.id === "thinking" &&
+      descriptor.label === "Thinking"
+        ? t("Reasoning effort")
+        : t(descriptor.label);
     return (
       <div key={descriptor.id} className="flex flex-col gap-1.5">
         <div className="flex items-baseline gap-2 px-0.5 text-xs">
-          <span className="font-medium text-muted-foreground">{t(descriptor.label)}</span>
+          <span className="font-medium text-muted-foreground">{label}</span>
           {selected?.isDefault ? (
             <span className="ms-auto text-muted-foreground/70">{t("Default")}</span>
           ) : null}
@@ -346,7 +423,7 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
         {locked ? (
           <div className="px-0.5 text-muted-foreground/80 text-xs">{ULTRATHINK_IN_BODY_NOTE}</div>
         ) : null}
-        <div role="radiogroup" aria-label={t(descriptor.label)} className={SHEET_TRACK}>
+        <div role="radiogroup" aria-label={label} className={SHEET_TRACK}>
           {choices.map((choice) => (
             <SegmentRow
               key={choice.key}
@@ -366,8 +443,17 @@ function EffortLevels(props: { traits: TraitsSelectionInput; layout: "popover" |
     return (
       <>
         {effort ? renderSegments(effort) : null}
-        {others.map(renderSegments)}
-        {hasSessionOptions ? <SessionOptionsNote /> : null}
+        {others.map((control) =>
+          hasSessionOptions && isOmpSessionOption(control.descriptor.id)
+            ? null
+            : renderSegments(control),
+        )}
+        {hasSessionOptions ? (
+          <SheetSessionOptions
+            descriptors={traits.selectDescriptors.filter(({ id }) => isOmpSessionOption(id))}
+            traits={traits}
+          />
+        ) : null}
       </>
     );
   }
@@ -590,7 +676,8 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
       <div
         className={cn(
           "flex flex-col gap-3 px-4 pt-3 pb-1",
-          props.traits?.provider === "omp" && "max-h-[36dvh] overflow-y-auto overscroll-contain",
+          props.traits?.provider === "omp" &&
+            "max-h-[36dvh] overflow-y-auto overscroll-contain has-[[aria-expanded]]:gap-1 has-[[aria-expanded=true]]:max-h-[clamp(9rem,85dvh-20rem-var(--workspace-safe-bottom),50dvh)] has-[[aria-expanded=true]]:scroll-pt-11",
         )}
       >
         {props.traits ? <EffortLevels traits={props.traits} layout="sheet" /> : <NoEffortRow />}

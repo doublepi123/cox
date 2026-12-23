@@ -3,6 +3,8 @@
 ## Unreleased
 
 - The Oh My Pi model picker shows the actual default model instead of a separate **Oh My Pi default** entry.
+- On phones, the model picker keeps the favorites filter in reach as you scroll through providers. Oh My Pi groups Advisor, long context and automatic compaction under **Session options**, leaving more room for models and reasoning levels.
+
 ## 0.2.109 — 2026-12-23
 
 - Project knowledge: schedule project memory maintenance daily, weekly or after 20 new memories. Preview suggestions, review changes and undo the latest batch. Local exact deduplication needs no model. Scheduling and automatic application are off by default.

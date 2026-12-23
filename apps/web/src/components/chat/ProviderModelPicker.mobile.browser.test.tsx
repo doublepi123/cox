@@ -58,7 +58,9 @@ const runtimeModes = (["approval-required", "full-access"] as const).map((mode) 
   ...runtimeModeConfig[mode],
 }));
 
-function Picker({ omp = false, multiple = false }: { omp?: boolean; multiple?: boolean }) {
+type PickerProps = { omp?: boolean; multiple?: boolean };
+
+function Picker({ omp = false, multiple = false }: PickerProps) {
   const driver = ProviderDriverKind.make(omp ? "omp" : "codex");
   const instanceId = ProviderInstanceId.make(driver);
   const pickerModels = omp
@@ -87,11 +89,18 @@ function Picker({ omp = false, multiple = false }: { omp?: boolean; multiple?: b
     : models;
   const entries = [{ instanceId, driver, models: [...pickerModels] }];
   if (multiple) {
-    entries.push({
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      driver: ProviderDriverKind.make("claudeAgent"),
-      models: [{ ...models[0]!, name: "Claude Model 1" }],
-    });
+    entries.push(
+      {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        models: [{ ...models[0]!, name: "Claude Model 1" }],
+      },
+      {
+        instanceId: ProviderInstanceId.make("opencode"),
+        driver: ProviderDriverKind.make("opencode"),
+        models: [{ ...models[0]!, name: "OpenCode Model 1" }],
+      },
+    );
   }
   const [model, setModel] = useState("model-1");
   const [modelOptions, setModelOptions] = useState<
@@ -163,13 +172,17 @@ function coarsePointer() {
   return { [Symbol.dispose]: () => spy.mockRestore() };
 }
 
-async function openSheet(height: number, triggerTop: number, multiple = false) {
+async function openSheet(
+  height: number,
+  triggerTop: number,
+  { width = 400, ...props }: PickerProps & { width?: number } = {},
+) {
   const stack = new AsyncDisposableStack();
   stack.use(coarsePointer());
-  stack.use(await phoneViewport(400, height));
+  stack.use(await phoneViewport(width, height));
   const container = document.createElement("div");
   container.style.cssText = `position:fixed;left:8px;top:${triggerTop}px`;
-  stack.use(await render(<Picker multiple={multiple} />, { container }));
+  stack.use(await render(<Picker {...props} />, { container }));
   await page.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("radio", { name: "Max" })).toBeInTheDocument();
   const sheet = document.querySelector<HTMLElement>("[data-model-picker-sheet]")!;
@@ -302,19 +315,34 @@ it("keeps the soft keyboard closed when a touch screen opens the picker", async 
   await expect.element(search).not.toBeInTheDocument();
 });
 
-it("turns off favorites-only when the current scope has no favorites", async () => {
+it("keeps favorites visible across providers and resets the filter if needed", async () => {
   const previousSettings = getClientSettings();
   using _settings = {
     [Symbol.dispose]: () => __setClientSettingsForTests(previousSettings),
   };
   const saved = [{ provider: ProviderInstanceId.make("codex"), model: "model-1" }];
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, favorites: saved });
-  await using _picker = await openSheet(869, 420, true);
+  await using picker = await openSheet(869, 420, { multiple: true, width: 320 });
   const favorites = page.getByRole("button", { name: "Favorites only" });
   await expect.element(favorites).toBeEnabled();
   await expect.element(favorites).toHaveAttribute("aria-pressed", "true");
   await expect.element(page.getByRole("option", { name: /Model 1/ })).toBeVisible();
   await expect.element(page.getByRole("option", { name: /Model 2/ })).not.toBeInTheDocument();
+
+  const providers = picker.sheet.querySelectorAll<HTMLElement>("[data-model-picker-provider]");
+  const first = providers[0]!;
+  const last = providers[providers.length - 1]!;
+  first.scrollIntoView({ block: "nearest", inline: "start" });
+  const start = first.getBoundingClientRect().left;
+  last.scrollIntoView({ block: "nearest", inline: "end" });
+  expect(first.getBoundingClientRect().left).toBeLessThan(start);
+  expect(isInside(last, picker.sheet)).toBe(true);
+  expect(isInside(favorites.element(), picker.sheet)).toBe(true);
+  await favorites.click();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("option", { name: /Model 2/ })).toBeVisible();
+  await favorites.click();
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "true");
 
   const search = page.getByPlaceholder("Search models...");
   await search.fill("missing model");
@@ -397,20 +425,67 @@ it("changes OMP session controls independently in the desktop model picker", asy
   await expect.element(page.getByRole("button", { name: "Advisor: On" })).toBeVisible();
 });
 
-it("keeps the OMP controls reachable without pushing the model list off a short phone", async () => {
-  using _coarse = coarsePointer();
-  await using _viewport = await phoneViewport(400, 650);
-  await using _screen = await render(<Picker omp />);
-  await page.getByRole("button", { name: "Choose model" }).click();
-  const group = page.getByRole("radiogroup", { name: "Automatic compaction" });
-  const off = group.getByRole("radio", { name: "Off" });
+it("keeps OMP session choices across disclosure toggles on a short phone", async () => {
+  await using picker = await openSheet(650, 325, { omp: true });
+  const { sheet, effort, list } = picker;
+  const disclosure = page.getByRole("button", { name: /^Session options/ });
+  const advisor = page.getByRole("radiogroup", { name: "Advisor" });
+  const context = page.getByRole("radiogroup", { name: "Long context" });
+  const compaction = page.getByRole("radiogroup", { name: "Automatic compaction" });
+  const note = page.getByText(
+    /Advisor and long context may cost more.*reopens this conversation in Oh My Pi/,
+  );
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+  for (const group of [advisor, context, compaction]) {
+    await expect.element(group).not.toBeInTheDocument();
+  }
+  expect(visibleRows(list).length).toBeGreaterThanOrEqual(3);
+  const reasoning = page.getByRole("radiogroup", { name: "Reasoning" });
+  await expect.element(reasoning).toBeVisible();
+  expect(isInside(reasoning.element(), sheet)).toBe(true);
+  expect(isInside(disclosure.element(), sheet)).toBe(true);
+
+  await disclosure.click();
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
+  for (const group of [advisor, context, compaction]) {
+    await expect
+      .element(group.getByRole("radio", { name: "Inherit" }))
+      .toHaveAttribute("aria-checked", "true");
+  }
+  await expect.element(note).toBeVisible();
+  note.element().scrollIntoView({ block: "nearest" });
+  expect(isInside(note.element(), effort)).toBe(true);
+  const off = compaction.getByRole("radio", { name: "Off" });
+  const on = advisor.getByRole("radio", { name: "On" });
+  const inherit = context.getByRole("radio", { name: "Inherit" });
   await off.click();
   await expect.element(off).toHaveAttribute("aria-checked", "true");
-  const sheet = document.querySelector<HTMLElement>("[data-model-picker-sheet]")!;
-  expect(visibleRows(sheet.querySelector<HTMLElement>("[role=listbox]")!).length).toBeGreaterThan(
-    0,
-  );
+  await on.click();
+  for (const choice of [on, inherit, off]) {
+    await expect.element(choice).toHaveAttribute("aria-checked", "true");
+  }
+  expect(visibleRows(list).length).toBeGreaterThanOrEqual(1);
   expect(sheet.scrollHeight - sheet.clientHeight).toBeLessThanOrEqual(1);
+
+  await disclosure.click();
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+  await expect.element(advisor).not.toBeInTheDocument();
+  await expect.poll(() => visibleRows(list).length).toBeGreaterThanOrEqual(3);
+  await disclosure.click();
+  for (const choice of [on, inherit, off]) {
+    await expect.element(choice).toHaveAttribute("aria-checked", "true");
+  }
+
+  const search = page.getByPlaceholder("Search models...");
+  await search.click();
+  await page.viewport(400, 350);
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("Model 8");
+  const result = page.getByRole("option", { name: /Model 8/ });
+  await expect.poll(() => isInside(result.element(), list)).toBe(true);
+  expect(isInside(list, sheet)).toBe(true);
+  await result.click();
+  await expect.element(result).toHaveAttribute("aria-selected", "true");
 });
 
 it("still puts a fine pointer straight into the search of a popover", async () => {

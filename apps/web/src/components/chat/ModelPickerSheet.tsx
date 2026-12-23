@@ -80,10 +80,10 @@ export function ModelPickerSheetPopup(props: {
           <div aria-hidden="true" className="flex shrink-0 justify-center pt-2 pb-1">
             <div className="h-1 w-10 rounded-full bg-foreground/20" />
           </div>
-          <div className="flex shrink-0 items-center gap-3 px-4 pt-0.5 pb-3">
+          <div className="flex shrink-0 items-center gap-3 px-4 pt-0.5 pb-2">
             <div className="min-w-0 flex-1">
               <Drawer.Title className="text-base leading-6 font-semibold">
-                {t("Model")}
+                {t("Select model")}
               </Drawer.Title>
               <Drawer.Description
                 render={<div />}
@@ -92,9 +92,7 @@ export function ModelPickerSheetPopup(props: {
                 {props.summary}
               </Drawer.Description>
             </div>
-            <Drawer.Close render={<Button variant="secondary" size="sm" />}>
-              {t("Done")}
-            </Drawer.Close>
+            <Drawer.Close render={<Button size="touch" />}>{t("Done")}</Drawer.Close>
           </div>
           {props.children}
         </Drawer.Popup>
