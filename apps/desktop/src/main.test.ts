@@ -54,7 +54,20 @@ class TestContents extends EventEmitter {
 }
 
 function createSession() {
+  type SocketResponse = {
+    webContents: TestContents;
+    frame: { url: string };
+    url: string;
+    statusCode: number;
+  };
+  let completed: ((details: SocketResponse) => void) | undefined;
   return {
+    webRequest: {
+      onCompleted: (_filter: unknown, listener: (details: SocketResponse) => void) => {
+        completed = listener;
+      },
+    },
+    completeSocket: (details: SocketResponse) => completed?.(details),
     setPermissionCheckHandler: vi.fn(),
     getSpellCheckerLanguages: () => ["en-US"],
     availableSpellCheckerLanguages: ["en-US", "en-GB"],
@@ -361,6 +374,15 @@ function send(channel: string, target: TestWindow, input?: unknown) {
   listener({ sender: target.webContents, senderFrame: target.webContents.mainFrame }, input);
 }
 
+function connectSocket({ webContents }: TestWindow, statusCode = 101) {
+  webContents.session.completeSocket({
+    webContents,
+    frame: webContents.mainFrame,
+    url: webContents.getURL().replace(/^https:/, "wss:") + "/ws?version=1",
+    statusCode,
+  });
+}
+
 function pages(kind: "settings" | "usage") {
   return fixture.windows.filter(
     (target) =>
@@ -618,6 +640,89 @@ describe("desktop connection manager windows", () => {
     expect(target.visible).toBe(true);
     expect(fixture.launchBackend).toHaveBeenCalledTimes(1);
     expect(fixture.quit).not.toHaveBeenCalled();
+  });
+
+  it("warms each remote owner's settings after login and reopens without a document load", async () => {
+    fixture.files.set(
+      connectionsFile,
+      JSON.stringify({
+        version: 1,
+        active: { kind: "remote", profileId: saved.id },
+        profiles: [saved],
+      }),
+    );
+    await start();
+    const first = primary();
+    await invoke("cox:connections-show", first);
+    const origin = "https://second.example.com";
+    fixture.inspect.mockResolvedValueOnce({ ...inspection, origin, environmentId: "second" });
+    await invoke("cox:connections-connect", manager(), { origin, openInNewWindow: true });
+    const second = satellites()[0]!;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      send("cox:desktop-ready", first, { settingsWindow: true });
+      connectSocket(first, 401);
+      connectSocket(second);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(pages("settings")).toHaveLength(0);
+      connectSocket(first);
+      send("cox:desktop-ready", second, { settingsWindow: true });
+      await vi.advanceTimersByTimeAsync(500);
+      const warmed = pages("settings");
+      expect(warmed).toHaveLength(2);
+      fixture.loadURL.mockClear();
+      for (const owner of [first, second]) {
+        const target = warmed.find(
+          (page) => page.webContents.session === owner.webContents.session,
+        )!;
+        expect(target.visible).toBe(false);
+        expect(target.webContents.getURL()).toBe(owner.webContents.getURL() + "/settings/general");
+        expect(() => invoke("cox:backend-update-state", target)).toThrow("Untrusted");
+        send("cox:desktop-ready", target, { settingsWindow: true });
+        await invoke("cox:settings-open", owner, "/settings");
+        expect(target.visible).toBe(true);
+        send("cox:settings-close", target);
+        await invoke("cox:settings-open", owner, "/settings/providers?instanceId=omp");
+        expect(target.visible).toBe(true);
+        expect(target.webContents.send).toHaveBeenCalledWith(
+          "cox:navigate",
+          "/settings/providers?instanceId=omp",
+        );
+      }
+      expect(fixture.loadURL).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not override an early settings deep link or warm a departed remote document", async () => {
+    await start();
+    await invoke("cox:connections-connect", manager(), {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    const owner = satellites()[0]!;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      send("cox:desktop-ready", owner, { settingsWindow: true });
+      connectSocket(owner);
+      owner.webContents.emit("did-start-navigation", {}, inspection.origin, false, true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(pages("settings")).toHaveLength(0);
+      send("cox:desktop-ready", owner, { settingsWindow: true });
+      connectSocket(owner);
+      await invoke("cox:settings-open", owner, "/settings/providers#models");
+      const target = pages("settings")[0]!;
+      send("cox:desktop-ready", target, { settingsWindow: true });
+      target.minimized = true;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(target.minimized).toBe(true);
+      expect(target.webContents.getURL()).toBe(inspection.origin + "/settings/providers#models");
+      expect(target.webContents.send).not.toHaveBeenCalledWith("cox:navigate", expect.anything());
+      expect(pages("settings")).toEqual([target]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens settings separately for the remote primary with its own session and restricted IPC", async () => {

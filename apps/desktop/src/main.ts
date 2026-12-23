@@ -158,7 +158,6 @@ app.setAppLogsPath(join(home, "logs"));
 app.setName("Cox");
 
 let window: BrowserWindow | undefined;
-let settingsWindow: BrowserWindow | undefined;
 const pageWindows = new Map<
   BrowserWindow,
   {
@@ -185,7 +184,6 @@ let revokeComputerAccess: () => void = () => {};
 let approvedQuit = false;
 let quitPending = false;
 let desktopReady = false;
-let supportsSettingsWindow = false;
 let stoppingBackend = false;
 let origin: string | undefined;
 let localOrigin: string | undefined;
@@ -941,7 +939,11 @@ function signInToGateway(
   const pending = gatewaySignIns.get(partition);
   if (pending) {
     for (const target of BrowserWindow.getAllWindows())
-      if (target.webContents.session === session.fromPartition(partition) && !target.isVisible())
+      if (
+        gatewaySignInOrigins.has(target.webContents) &&
+        target.webContents.session === session.fromPartition(partition) &&
+        !target.isVisible()
+      )
         target.show();
     return pending;
   }
@@ -2382,6 +2384,10 @@ async function start() {
     else await softwareUpdates?.check();
     await offerSoftwareUpdate();
   };
+  const settingsOwners = new WeakMap<
+    BrowserWindow,
+    { supported?: boolean; connected?: boolean; scheduled?: boolean }
+  >();
   ipcMain.on("cox:desktop-ready", (event, capabilities: unknown) => {
     const target = senderWindow(event);
     if (!target) return;
@@ -2389,13 +2395,17 @@ async function start() {
     if (target === window) {
       desktopReady = true;
       void acknowledgeMacLaunch();
-      supportsSettingsWindow = Boolean(
+    }
+    if (target === window || remoteWindows.has(target)) {
+      const state = settingsOwners.get(target) ?? {};
+      state.supported = Boolean(
         capabilities &&
         typeof capabilities === "object" &&
         "settingsWindow" in capabilities &&
         capabilities.settingsWindow === true,
       );
-      prewarmSettings();
+      settingsOwners.set(target, state);
+      prewarmSettings(target);
     }
     syncWindowControls(target);
     const page = pageWindows.get(target);
@@ -2653,7 +2663,6 @@ async function start() {
         connectionMode = "manager";
         origin = undefined;
         desktopReady = false;
-        supportsSettingsWindow = false;
         startingBackend = false;
       }
     } else {
@@ -2663,7 +2672,6 @@ async function start() {
         connectionMode = "manager";
         origin = undefined;
         desktopReady = false;
-        supportsSettingsWindow = false;
       }
     }
     if (result.released.some((item) => item.id === LOCAL_BACKEND_PROCESS_ID))
@@ -2781,6 +2789,7 @@ async function start() {
     target.webContents.on("did-start-navigation", (_event, _url, inPlace, isMainFrame) => {
       if (isMainFrame && !inPlace) {
         readyWindows.delete(target.webContents.id);
+        settingsOwners.delete(target);
         desktopReady = false;
         rendererUpdatesReady = false;
       }
@@ -2883,7 +2892,7 @@ async function start() {
       kind === "settings" &&
       owner === window &&
       access.kind === "local" &&
-      !supportsSettingsWindow
+      !settingsOwners.get(owner)?.supported
     ) {
       await owner.loadURL(destination);
       owner.show();
@@ -2894,12 +2903,11 @@ async function start() {
       ([target, page]) => !target.isDestroyed() && page.owner === owner && page.kind === kind,
     );
     if (existing) {
+      if (!visible) return;
       const [target, page] = existing;
       if (target.isMinimized()) target.restore();
-      if (visible) {
-        target.show();
-        target.focus();
-      }
+      target.show();
+      target.focus();
       if (path === undefined || path === (kind === "usage" ? "/usage" : "/settings")) {
         return;
       }
@@ -2963,7 +2971,6 @@ async function start() {
     pageWindows.set(target, { kind, owner, access });
     const ownerInstance = windowInstances.get(owner);
     if (ownerInstance) presentInstanceWindow(target, ownerInstance, kind);
-    if (kind === "settings" && owner === window) settingsWindow = target;
     if (bounds.x !== undefined && bounds.y !== undefined) target.setPosition(bounds.x, bounds.y);
     target.webContents.setWindowOpenHandler(({ url }) => {
       void openExternal(url);
@@ -3018,7 +3025,6 @@ async function start() {
     });
     target.on("closed", () => {
       readyWindows.delete(targetId);
-      if (settingsWindow === target) settingsWindow = undefined;
       pageWindows.delete(target);
     });
     if (process.platform === "win32") target.setMenuBarVisibility(false);
@@ -3068,15 +3074,29 @@ async function start() {
     destination?.show();
     destination?.focus();
   });
-  let prewarmSettingsTimer: ReturnType<typeof setTimeout> | undefined;
-  function prewarmSettings() {
-    if (prewarmSettingsTimer || settingsWindow || !supportsSettingsWindow) return;
-    prewarmSettingsTimer = setTimeout(() => {
-      prewarmSettingsTimer = undefined;
-      if (settingsWindow || !origin || quitPending || approvedQuit) return;
-      void openSettings("/settings/general", false).catch(() => {});
-    }, 250);
-    prewarmSettingsTimer.unref();
+  function prewarmSettings(owner: BrowserWindow) {
+    const state = settingsOwners.get(owner);
+    if (!state?.supported || state.scheduled) return;
+    if (accessForWindow(owner)?.kind === "remote" && !state.connected) return;
+    state.scheduled = true;
+    setTimeout(() => {
+      if (settingsOwners.get(owner) !== state || !state.supported || owner.isDestroyed()) return;
+      void openSettings(undefined, false, owner).catch(() => {});
+    }, 250).unref();
+  }
+  function onRemoteSocketConnected(details: Electron.OnCompletedListenerDetails) {
+    const contents = details.webContents;
+    if (!contents || details.statusCode !== 101 || !details.frame) return;
+    const owner = BrowserWindow.fromWebContents(contents);
+    if (!owner || (owner !== window && !remoteWindows.has(owner))) return;
+    const access = accessForWindow(owner);
+    if (access?.kind !== "remote" || details.frame !== contents.mainFrame) return;
+    const url = new URL(details.url);
+    if (url.pathname !== "/ws" || url.origin !== access.origin.replace(/^https:/, "wss:")) return;
+    const state = settingsOwners.get(owner) ?? {};
+    state.connected = true;
+    settingsOwners.set(owner, state);
+    prewarmSettings(owner);
   }
   const menu = createDesktopMenuTemplate(process.platform, systemLocale(), {
     openMain: () => {
@@ -3102,6 +3122,7 @@ async function start() {
           .catch(() => {});
         return;
       }
+      const supportsSettingsWindow = target && settingsOwners.get(target)?.supported;
       void (
         supportsSettingsWindow ? openSettings("/settings/about", true, target) : Promise.resolve()
       )
@@ -3590,10 +3611,9 @@ async function start() {
     const [currentWidth = 1360, currentHeight = 900] = previous.getSize();
     readyWindows.delete(previous.webContents.id);
     closeOwnerPages(previous);
-    settingsWindow = undefined;
+    settingsOwners.delete(previous);
     desktopReady = false;
     rendererUpdatesReady = false;
-    supportsSettingsWindow = false;
     localPageUrl = undefined;
     origin = undefined;
     window = createDesktopWindow(
@@ -3698,9 +3718,8 @@ async function start() {
     startingBackend = false;
     desktopReady = false;
     rendererUpdatesReady = false;
-    supportsSettingsWindow = false;
+    settingsOwners.delete(window);
     closeOwnerPages(window);
-    settingsWindow = undefined;
     localPageUrl = undefined;
     window.excludedFromShownWindowsMenu = true;
     window.hide();
@@ -3851,7 +3870,10 @@ async function start() {
     target.webContents.on("will-redirect", guard);
     target.webContents.on("will-attach-webview", (event) => event.preventDefault());
     target.webContents.on("did-start-navigation", (_event, _url, inPlace, isMainFrame) => {
-      if (isMainFrame && !inPlace) readyWindows.delete(target.webContents.id);
+      if (isMainFrame && !inPlace) {
+        readyWindows.delete(target.webContents.id);
+        settingsOwners.delete(target);
+      }
     });
     target.on("enter-full-screen", () => syncWindowControls(target));
     target.on("leave-full-screen", () => syncWindowControls(target));
@@ -3952,6 +3974,11 @@ async function start() {
       });
       if (manager && !manager.isDestroyed())
         manager.webContents.send("cox:connection-saved", profile);
+      const remoteSession = session.fromPartition(partition);
+      remoteSession.webRequest.onCompleted(
+        { urls: ["wss://*/ws*"], types: ["webSocket"] },
+        onRemoteSocketConnected,
+      );
       if (input.openInNewWindow || (owner && remoteWindows.has(owner))) {
         const target = await openRemoteWindow(profile);
         if (
