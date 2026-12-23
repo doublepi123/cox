@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off
 import { runLocalServiceCommand } from "./process.ts";
 import * as Effect from "effect/Effect";
-import * as Clock from "effect/Clock";
 import { backup, DatabaseSync } from "node:sqlite";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -149,7 +148,9 @@ export async function prepareLocalServiceUpdate(plan: LocalServiceUpdatePlan): P
     if (plan.backupDatabase !== false) {
       const database = new DatabaseSync(plan.databasePath, { readOnly: true });
       try {
-        await backup(database, join(staging, "statev2.sqlite"));
+        database.exec("BEGIN");
+        database.prepare("SELECT count(*) FROM sqlite_schema").get();
+        await backup(database, join(staging, "statev2.sqlite"), { rate: 1024 });
       } finally {
         database.close();
       }
@@ -180,17 +181,51 @@ function run(command: string, args: readonly string[], timeout = 30_000): Promis
   });
 }
 
-async function waitForVersion(plan: LocalServiceUpdatePlan, version: string): Promise<void> {
-  const deadline = await Effect.runPromise(
-    Effect.map(Clock.currentTimeMillis, (now) => now + 120_000),
-  );
-  while ((await Effect.runPromise(Clock.currentTimeMillis)) < deadline) {
+const restartTimeout = 120_000;
+const migrationTimeout = 30 * 60_000;
+
+export async function waitForVersion(
+  plan: LocalServiceUpdatePlan,
+  version: string,
+  clock = {
+    now: () => performance.now(),
+    pause: () => Effect.runPromise(Effect.sleep("500 millis")),
+  },
+): Promise<void> {
+  const migrating = plan.migrateDatabase === true && version === plan.targetVersion;
+  const started = clock.now();
+  const migrationPid = migrating
+    ? Number(
+        await run(
+          "systemctl",
+          ["--user", "show", "--property=MainPID", "--value", plan.serviceUnit],
+          5_000,
+        ),
+      )
+    : undefined;
+  if (
+    migrating &&
+    (!Number.isSafeInteger(migrationPid) ||
+      !migrationPid ||
+      migrationPid <= 0 ||
+      migrationPid === plan.pid)
+  )
+    throw new Error("The new Cox migration process did not start.");
+  let deadline = started + (migrating ? migrationTimeout : restartTimeout);
+  let nextPidCheck = started + restartTimeout;
+  while (clock.now() < deadline) {
+    if (migrationPid !== undefined && clock.now() >= nextPidCheck) {
+      await assertLocalServiceMainPid(plan.serviceUnit, migrationPid);
+      nextPidCheck = clock.now() + 10_000;
+    }
     try {
       const runtime = JSON.parse(await readFile(plan.runtimeStatePath, "utf8")) as {
         pid?: number;
         origin?: string;
       };
       if (runtime.pid !== plan.pid && typeof runtime.origin === "string") {
+        if (migrationPid !== undefined && runtime.pid === migrationPid)
+          deadline = Math.min(deadline, clock.now() + restartTimeout);
         const origin = new URL(runtime.origin);
         if (origin.protocol !== "http:")
           throw new Error("The update health check requires the service's HTTP origin.");
@@ -213,9 +248,11 @@ async function waitForVersion(plan: LocalServiceUpdatePlan, version: string): Pr
         }
       }
     } catch {}
-    await Effect.runPromise(Effect.sleep("500 millis"));
+    await clock.pause();
   }
-  throw new Error(`Cox ${version} did not become healthy after restart.`);
+  throw new Error(
+    `Cox ${version} did not become healthy after ${Math.round((clock.now() - started) / 1000)} seconds${migrating ? " during a database upgrade" : " after restart"}.`,
+  );
 }
 
 async function readDropIn(path: string): Promise<string | null> {
@@ -249,7 +286,7 @@ async function writeDropIn(path: string, contents: string | null): Promise<void>
 async function copyDatabase(source: string, destination: string): Promise<void> {
   const database = new DatabaseSync(source, { readOnly: true });
   try {
-    await backup(database, destination);
+    await backup(database, destination, { rate: 1024 });
   } finally {
     database.close();
   }

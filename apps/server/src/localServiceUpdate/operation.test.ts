@@ -8,10 +8,75 @@ import {
   activateLocalServiceUpdate,
   prepareLocalServiceUpdate,
   readLocalServiceReceipt,
+  waitForVersion,
 } from "./operation.ts";
 import { runLocalServiceCommand } from "./process.ts";
 
 vi.mock("./process.ts", () => ({ runLocalServiceCommand: vi.fn() }));
+
+it.each([
+  ["slow migration", true, "0.2.31", 420, 420],
+  ["stalled migration", true, "0.2.31", 1900, 1800],
+  ["ordinary restart", false, "0.2.31", 180, 120],
+  ["rollback", true, "0.2.30", 180, 120],
+  ["replaced process", true, "0.2.31", 420, 120],
+  ["unhealthy endpoint", true, "0.2.31", 0, 120],
+] as const)(
+  "bounds the health check for %s",
+  async (scenario, migrateDatabase, version, readyAt, expected) => {
+    const directory = await mkdtemp(join(tmpdir(), "cox-update-health-"));
+    const plan = {
+      schema: 1 as const,
+      fromVersion: "0.2.30",
+      targetVersion: "0.2.31",
+      pid: 123,
+      serviceUnit: "cox.service",
+      node: process.execPath,
+      entry: join(directory, "candidate.mjs"),
+      dropIn: join(directory, "90-cox-update.conf"),
+      baseDir: directory,
+      stateDir: directory,
+      databasePath: join(directory, "statev2.sqlite"),
+      migrateDatabase,
+      runtimeStatePath: join(directory, "runtime.json"),
+      environmentId: "test",
+      operation: directory,
+      nextUnit: "",
+    };
+    let elapsed = 0;
+    const publish = () =>
+      writeFile(plan.runtimeStatePath, JSON.stringify({ pid: 124, origin: "http://localhost" }));
+    try {
+      if (!readyAt) await publish();
+      vi.mocked(runLocalServiceCommand).mockImplementation(async () =>
+        scenario === "replaced process" && elapsed >= 120 ? "125" : "124",
+      );
+      vi.stubGlobal("fetch", async () =>
+        Response.json({
+          serverVersion: version,
+          environmentId: scenario === "unhealthy endpoint" ? "other" : "test",
+        }),
+      );
+      const result = waitForVersion(plan, version, {
+        now: () => elapsed * 1000,
+        pause: async () => {
+          elapsed += 10;
+          if (elapsed === readyAt) await publish();
+        },
+      });
+      if (scenario === "slow migration") await expect(result).resolves.toBeUndefined();
+      else
+        await expect(result).rejects.toThrow(
+          scenario === "replaced process" ? /does not own/ : /did not become healthy/,
+        );
+      expect(elapsed).toBe(expected);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetAllMocks();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 it.each([true, false])(
   "migrates the database from a stopped-service snapshot (new version healthy: %s)",
