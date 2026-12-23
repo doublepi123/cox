@@ -445,6 +445,17 @@ it("renders real dependencies, waves, run metadata and links only for available 
   expect(screen.container.textContent).not.toContain("Coordinator title must not become");
   expect(screen.container.textContent).toContain("Wave 1");
   expect(screen.container.textContent).toContain("Wave 3");
+  const bounds = (id: string) => {
+    const card = screen.container.querySelector(`[data-omo-dag-node="${id}"]`);
+    if (!card) throw new Error(`Missing graph node ${id}`);
+    return card.getBoundingClientRect();
+  };
+  const design = bounds("design");
+  const build = bounds("build");
+  expect(design.left).toBe(build.left);
+  expect(design.bottom).toBeLessThan(build.top);
+  expect(bounds("research").right).toBeLessThan(design.left);
+  expect(build.right).toBeLessThan(bounds("pending").left);
   expect(
     screen.container.querySelector('[data-omo-dag-node="research"]')?.getAttribute("data-state"),
   ).toBe("completed");

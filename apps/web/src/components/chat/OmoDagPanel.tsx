@@ -600,8 +600,8 @@ function GraphView({
           {layout.waves.map((wave) => (
             <span
               key={wave.index}
-              className="absolute left-5 text-2xs font-medium tracking-wide text-muted-foreground uppercase select-none"
-              style={{ top: wave.y }}
+              className="absolute text-2xs font-medium tracking-wide text-muted-foreground uppercase select-none"
+              style={{ left: wave.x, top: wave.y }}
             >
               {t("Wave {index}", { index: wave.index + 1 })}
             </span>

@@ -4,7 +4,7 @@ export const OMO_DAG_NODE_WIDTH = 220;
 export const OMO_DAG_NODE_HEIGHT = 92;
 
 const CANVAS_PADDING = 20;
-const COLUMN_GAP = 20;
+const ROW_GAP = 20;
 const WAVE_LABEL_HEIGHT = 24;
 const WAVE_GAP = 44;
 
@@ -28,6 +28,7 @@ export interface OmoDagLayout {
   readonly nodes: ReadonlyArray<OmoDagLayoutNode>;
   readonly waves: ReadonlyArray<{
     readonly index: number;
+    readonly x: number;
     readonly y: number;
     readonly nodes: ReadonlyArray<OmoDagLayoutNode>;
   }>;
@@ -88,31 +89,27 @@ export function layoutOmoDag(input: LayoutInput): OmoDagLayout {
   const waves = [...waveNodeIds.entries()]
     .filter(([, nodeIds]) => nodeIds.length > 0)
     .toSorted(([left], [right]) => left - right);
-  const maxColumns = Math.max(1, ...waves.map(([, nodeIds]) => nodeIds.length));
-  const width = Math.max(
-    280,
-    CANVAS_PADDING * 2 + maxColumns * OMO_DAG_NODE_WIDTH + (maxColumns - 1) * COLUMN_GAP,
-  );
-  const rowHeight = WAVE_LABEL_HEIGHT + OMO_DAG_NODE_HEIGHT;
-  const height =
-    CANVAS_PADDING * 2 + waves.length * rowHeight + Math.max(0, waves.length - 1) * WAVE_GAP;
-  const laidOutWaves = waves.map(([index, nodeIds], rowIndex) => {
-    const y = CANVAS_PADDING + rowIndex * (rowHeight + WAVE_GAP);
-    const rowWidth = nodeIds.length * OMO_DAG_NODE_WIDTH + (nodeIds.length - 1) * COLUMN_GAP;
-    const startX = (width - rowWidth) / 2;
-    const nodes = nodeIds.flatMap((nodeId, columnIndex) => {
+  const maxRows = Math.max(1, ...waves.map(([, nodeIds]) => nodeIds.length));
+  const rowStep = OMO_DAG_NODE_HEIGHT + ROW_GAP;
+  const columnStep = OMO_DAG_NODE_WIDTH + WAVE_GAP;
+  const width = CANVAS_PADDING * 2 + Math.max(1, waves.length) * columnStep - WAVE_GAP;
+  const height = CANVAS_PADDING * 2 + WAVE_LABEL_HEIGHT + maxRows * rowStep - ROW_GAP;
+  const laidOutWaves = waves.map(([index, nodeIds], columnIndex) => {
+    const x = CANVAS_PADDING + columnIndex * columnStep;
+    const y = CANVAS_PADDING + ((maxRows - nodeIds.length) * rowStep) / 2;
+    const nodes = nodeIds.flatMap((nodeId, rowIndex) => {
       const node = nodesById.get(nodeId);
       if (!node) return [];
       return [
         {
           node,
-          x: startX + columnIndex * (OMO_DAG_NODE_WIDTH + COLUMN_GAP),
-          y: y + WAVE_LABEL_HEIGHT,
+          x,
+          y: y + WAVE_LABEL_HEIGHT + rowIndex * rowStep,
           waveIndex: index,
         },
       ];
     });
-    return { index, y, nodes };
+    return { index, x, y, nodes };
   });
   const positions = new Map(
     laidOutWaves.flatMap((wave) => wave.nodes.map((node) => [node.node.id, node] as const)),
@@ -125,15 +122,15 @@ export function layoutOmoDag(input: LayoutInput): OmoDagLayout {
     const key = `${edge.from}\0${edge.to}`;
     if (source === undefined || target === undefined || seenEdges.has(key)) return [];
     seenEdges.add(key);
-    const sourceX = source.x + OMO_DAG_NODE_WIDTH / 2;
-    const sourceY = source.y + OMO_DAG_NODE_HEIGHT;
-    const targetX = target.x + OMO_DAG_NODE_WIDTH / 2;
-    const targetY = target.y;
-    const curve = Math.max(24, Math.abs(targetY - sourceY) / 2);
+    const sourceX = source.x + OMO_DAG_NODE_WIDTH;
+    const sourceY = source.y + OMO_DAG_NODE_HEIGHT / 2;
+    const targetX = target.x;
+    const targetY = target.y + OMO_DAG_NODE_HEIGHT / 2;
+    const curve = Math.abs(targetX - sourceX) / 2;
     return [
       {
         ...edge,
-        path: `M ${sourceX} ${sourceY} C ${sourceX} ${sourceY + curve}, ${targetX} ${targetY - curve}, ${targetX} ${targetY}`,
+        path: `M ${sourceX} ${sourceY} C ${sourceX + curve} ${sourceY}, ${targetX - curve} ${targetY}, ${targetX} ${targetY}`,
         critical: criticalPath.has(edge.from) && criticalPath.has(edge.to),
       },
     ];
