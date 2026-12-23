@@ -170,9 +170,8 @@ function ThreadComputerPanel({
       if (next) setSnapshot(next);
     } catch (failure) {
       setError(errorMessage(failure));
-    } finally {
-      setPendingAction(null);
     }
+    setPendingAction(null);
   };
 
   const abandonAndReplan = async () => {
@@ -194,9 +193,8 @@ function ThreadComputerPanel({
       onClose();
     } catch (failure) {
       setError(errorMessage(failure));
-    } finally {
-      setPendingAction(null);
     }
+    setPendingAction(null);
   };
 
   const mode = snapshot?.mode;

@@ -298,6 +298,67 @@ describe("application launch", () => {
       }),
     ).rejects.toMatchObject({ code: "timeout" });
   });
+
+  it("selects the exact discovered application when display names collide", async () => {
+    const duplicateApps = JSON.stringify([
+      { id: "com.example.EditorA", name: "Editor", path: "/Applications/EditorA.app" },
+      { id: "com.example.EditorB", name: "Editor", path: "/Applications/EditorB.app" },
+    ]);
+    const { runner, calls } = createRunner((file) =>
+      file === "/usr/bin/open" ? {} : duplicateApps,
+    );
+    const { ctx, calls: ctxCalls } = createCtx({
+      windows: async () => [windowRecord({ app: "Editor" })],
+    });
+    const result = await executeAppCommand({ op: "launch", app: "com.example.EditorB" }, ctx, {
+      runner,
+    });
+    expect(result).toMatchObject({
+      app: { id: "com.example.EditorB", path: "/Applications/EditorB.app" },
+    });
+    expect(ctxCalls.confirm[0]).toContain("/Applications/EditorB.app");
+    expect(calls.find((call) => call.file === "/usr/bin/open")?.args).toEqual([
+      "-a",
+      "/Applications/EditorB.app",
+    ]);
+  });
+
+  it("rejects an ambiguous application name and an application that changes after approval", async () => {
+    const duplicateApps = JSON.stringify([
+      { id: "com.example.EditorA", name: "Editor", path: "/Applications/EditorA.app" },
+      { id: "com.example.EditorB", name: "Editor", path: "/Applications/EditorB.app" },
+    ]);
+    const ambiguous = createRunner(() => duplicateApps);
+    const ambiguousCtx = createCtx();
+    await expect(
+      executeAppCommand({ op: "launch", app: "Editor" }, ambiguousCtx.ctx, {
+        runner: ambiguous.runner,
+      }),
+    ).rejects.toMatchObject({ code: "invalid" });
+    expect(ambiguousCtx.calls.confirm).toHaveLength(0);
+    expect(ambiguous.calls.some((call) => call.file === "/usr/bin/open")).toBe(false);
+
+    let discoveries = 0;
+    const changed = createRunner((file, args) => {
+      if (file === "/usr/bin/open") return {};
+      if (args[1] === "JavaScript") {
+        discoveries += 1;
+        return discoveries === 1
+          ? macApps
+          : JSON.stringify([
+              { id: "com.example.Other", name: "Other", path: "/Applications/Other.app" },
+            ]);
+      }
+      return {};
+    });
+    const rechecked = createCtx();
+    await expect(
+      executeAppCommand({ op: "launch", app: "com.apple.TextEdit" }, rechecked.ctx, {
+        runner: changed.runner,
+      }),
+    ).rejects.toMatchObject({ code: "not-found" });
+    expect(changed.calls.some((call) => call.file === "/usr/bin/open")).toBe(false);
+  });
 });
 
 describe("window actions", () => {
@@ -384,6 +445,119 @@ describe("window actions", () => {
     expect(result).toMatchObject({ action: "activate", window: { id: "win-1", focused: true } });
     expect(ctxCalls.rpc).toEqual([{ method: "raiseWindow", params: { windowId: "win-1" } }]);
     expect(ctxCalls.requireForeground).toBeGreaterThan(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rechecks focus and identity after approval and before the window action", async () => {
+    const other = windowRecord({ id: "win-2", focused: true });
+    let focusCalls = 0;
+    const focusRunner = createRunner(() => "ok");
+    const focusCtx = createCtx({
+      windows: async () => {
+        focusCalls += 1;
+        return focusCalls >= 5 ? [windowRecord({ focused: false }), other] : [windowRecord()];
+      },
+    });
+    await expect(
+      executeAppCommand({ op: "window", windowId: "win-1", action: "minimize" }, focusCtx.ctx, {
+        runner: focusRunner.runner,
+      }),
+    ).rejects.toMatchObject({ code: "control-required" });
+    expect(focusRunner.calls).toHaveLength(0);
+
+    let identityCalls = 0;
+    const identityRunner = createRunner(() => "ok");
+    const identityCtx = createCtx({
+      windows: async () => {
+        identityCalls += 1;
+        return identityCalls >= 4
+          ? [
+              windowRecord({
+                identity: { windowNumber: "win-1", pid: 4242, processStart: 9999 },
+              }),
+            ]
+          : [windowRecord()];
+      },
+    });
+    await expect(
+      executeAppCommand({ op: "window", windowId: "win-1", action: "minimize" }, identityCtx.ctx, {
+        runner: identityRunner.runner,
+      }),
+    ).rejects.toMatchObject({ code: "not-found" });
+    expect(identityRunner.calls).toHaveLength(0);
+  });
+
+  it("waits for exact focus after activation and rejects closed or ambiguous targets", async () => {
+    let raised = false;
+    let polls = 0;
+    let clock = 0;
+    const { runner, calls } = createRunner(() => "unexpected");
+    const waiting = createCtx({
+      rpc: async (method) => {
+        if (method === "raiseWindow") raised = true;
+        return null;
+      },
+      windows: async () => {
+        if (!raised) return [windowRecord()];
+        polls += 1;
+        return polls === 1
+          ? [windowRecord({ focused: false }), windowRecord({ id: "win-2", focused: true })]
+          : [windowRecord({ focused: true })];
+      },
+    });
+    const activated = await executeAppCommand(
+      { op: "window", windowId: "win-1", action: "activate" },
+      waiting.ctx,
+      {
+        runner,
+        now: () => clock,
+        delay: async () => {
+          clock += 100;
+        },
+      },
+    );
+    expect(activated).toMatchObject({
+      action: "activate",
+      window: { id: "win-1", focused: true },
+    });
+    expect(polls).toBe(2);
+    expect(waiting.calls.rpc).toEqual([{ method: "raiseWindow", params: { windowId: "win-1" } }]);
+
+    let closedRaised = false;
+    const closed = createCtx({
+      rpc: async (method) => {
+        if (method === "raiseWindow") closedRaised = true;
+        return null;
+      },
+      windows: async () => (closedRaised ? [] : [windowRecord()]),
+    });
+    await expect(
+      executeAppCommand({ op: "window", windowId: "win-1", action: "activate" }, closed.ctx, {
+        runner,
+      }),
+    ).rejects.toMatchObject({ code: "not-found" });
+
+    let ambiguousRaised = false;
+    let ambiguousClock = 0;
+    const ambiguous = createCtx({
+      rpc: async (method) => {
+        if (method === "raiseWindow") ambiguousRaised = true;
+        return null;
+      },
+      windows: async () =>
+        ambiguousRaised
+          ? [windowRecord({ focused: true }), windowRecord({ id: "win-2", focused: true })]
+          : [windowRecord()],
+    });
+    await expect(
+      executeAppCommand({ op: "window", windowId: "win-1", action: "activate" }, ambiguous.ctx, {
+        runner,
+        now: () => ambiguousClock,
+        delay: async () => {
+          ambiguousClock += 1_000;
+        },
+      }),
+    ).rejects.toMatchObject({ code: "failed", message: expect.stringContaining("ambiguous") });
     expect(calls).toHaveLength(0);
   });
 
@@ -488,6 +662,50 @@ describe("file dialogs", () => {
     await expect(
       executeAppCommand({ op: "file_dialog", windowId: "win-1", mode: "open" }, ctx, { runner }),
     ).resolves.toEqual({ cancelled: true, path: null });
+  });
+
+  it("rejects a target that closes or changes identity while the modal picker is open", async () => {
+    let closed = false;
+    let closedPick = 0;
+    const closePicker = createRunner(() => {
+      closed = true;
+      closedPick += 1;
+      return "/tmp/report.txt\n";
+    });
+    const closing = createCtx({ windows: async () => (closed ? [] : [windowRecord()]) });
+    await expect(
+      executeAppCommand(
+        { op: "file_dialog", windowId: "win-1", mode: "save", name: "report.txt" },
+        closing.ctx,
+        { runner: closePicker.runner },
+      ),
+    ).rejects.toMatchObject({ code: "not-found" });
+    expect(closedPick).toBe(1);
+
+    let swapped = false;
+    let swappedPick = 0;
+    const swapPicker = createRunner(() => {
+      swapped = true;
+      swappedPick += 1;
+      return "/tmp/report.txt\n";
+    });
+    const swapping = createCtx({
+      windows: async () => [
+        swapped
+          ? windowRecord({
+              identity: { windowNumber: "win-1", pid: 4242, processStart: 9999 },
+            })
+          : windowRecord(),
+      ],
+    });
+    await expect(
+      executeAppCommand(
+        { op: "file_dialog", windowId: "win-1", mode: "save", name: "report.txt" },
+        swapping.ctx,
+        { runner: swapPicker.runner },
+      ),
+    ).rejects.toMatchObject({ code: "not-found" });
+    expect(swappedPick).toBe(1);
   });
 
   it("declines without opening the picker or accepting unsafe names", async () => {

@@ -251,9 +251,8 @@ export function ComputerHandoff({
       setError(
         failure instanceof Error ? failure.message : t("Could not start the computer task."),
       );
-    } finally {
-      setSubmitting(false);
     }
+    setSubmitting(false);
     if (started) onClose(true);
   };
 

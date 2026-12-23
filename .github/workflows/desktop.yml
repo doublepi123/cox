@@ -6,6 +6,10 @@ on:
         description: Build only Windows for Windows-specific changes
         type: boolean
         default: false
+      computer_only:
+        description: Run only hosted macOS-15 and Windows-2025 computer adapter smoke verification
+        type: boolean
+        default: false
   pull_request:
     paths:
       - apps/desktop/**
@@ -24,6 +28,7 @@ permissions:
   contents: read
 jobs:
   desktop:
+    if: github.event_name != 'workflow_dispatch' || !inputs.computer_only
     strategy:
       fail-fast: false
       matrix:
@@ -63,3 +68,37 @@ jobs:
             release/desktop/${{ matrix.flavor }}/BUILD-*.json
             release/desktop/${{ matrix.flavor }}/UPDATE-*.json
           if-no-files-found: error
+  computer:
+    if: github.event_name == 'workflow_dispatch' && inputs.computer_only
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      COX_COMPUTER_SMOKE: "1"
+    steps:
+      - name: Require explicit hosted runner opt-in
+        shell: bash
+        env:
+          HOSTED_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          if [[ "$HOSTED_RUNNER" != "github-hosted" || "${COX_COMPUTER_SMOKE:-}" != "1" ]]; then
+            echo "::error::Computer smoke verification requires explicit opt-in on a GitHub-hosted runner."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm desktop:test
+      - run: pnpm --filter @cox/desktop typecheck
+      - run: pnpm --filter @cox/desktop electron:install
+      - run: pnpm --filter @cox/desktop build
+      - run: node apps/desktop/scripts/smoke-computer.mjs
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}

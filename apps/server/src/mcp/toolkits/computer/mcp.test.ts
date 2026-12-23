@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  type OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ThreadId,
   type DesktopComputerRequest,
@@ -21,6 +22,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import * as DesktopComputerLink from "../../../computer/DesktopComputerLink.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -90,6 +92,17 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
     if (request.type !== "cox:computer-request") return true;
     const windowId = "windowId" in request.action ? request.action.windowId : undefined;
     if (windowId === "offline") return false;
+    if (windowId === "stopped") {
+      queueMicrotask(() => {
+        deliver({
+          type: "cox:computer-reply",
+          id: request.id,
+          ok: false,
+          error: { code: "stopped", message: "The user stopped computer control." },
+        });
+      });
+      return true;
+    }
     if (
       windowId === "silent" ||
       (request.action.kind === "browserLink" &&
@@ -266,6 +279,38 @@ const layerState = ServerConfig.layerTest(process.cwd(), { prefix: "cox-computer
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layerTest = layerComputerTest.pipe(Layer.provideMerge(layerState));
+
+const providerIds = ["omo", "omp", "codex", "dsh"] as const;
+type ProviderId = (typeof providerIds)[number];
+const providerThreadId = (provider: ProviderId) => ThreadId.make(`computer-${provider}-thread`);
+const providerShell = (provider: ProviderId): OrchestrationV2ThreadShell => {
+  const id = providerThreadId(provider);
+  const instanceId = ProviderInstanceId.make(provider);
+  return {
+    ...McpToolAccessTestkit.liveThreadShell(id),
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "fixture" },
+  };
+};
+const providerScope = (provider: ProviderId): McpInvocationContext.McpInvocationScope => ({
+  ...invocation,
+  requestNamespace: `computer-${provider}-session`,
+  thread: {
+    threadId: providerThreadId(provider),
+    providerSessionId: `computer-${provider}-session`,
+    providerInstanceId: ProviderInstanceId.make(provider),
+  },
+});
+const layerWithThreads = (shells: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>) =>
+  McpHttpServer.layerComputerToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(DesktopComputerLink.layerChannel(channel, 1_000)),
+    Layer.provide(
+      Layer.succeed(ThreadManagementService.ThreadManagementService, {
+        getThreadShell: (id: ThreadId) => Effect.succeed(shells.get(id) ?? null),
+      } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+    ),
+  );
 
 const call = (
   name: string,
@@ -586,14 +631,14 @@ it.effect(
           Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
           Layer.provide(DesktopComputerLink.layerChannel(channel, 1_000)),
           Layer.provide(
-            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-              resolve: (token) =>
+            Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
+              resolve: (token: string) =>
                 Effect.succeed(
                   token === "computer-provider" && invocation.thread
                     ? { ...invocation, thread: invocation.thread, client: undefined }
                     : undefined,
                 ),
-            }),
+            } as unknown as McpSessionRegistry.McpSessionRegistry["Service"]),
           ),
           Layer.provide(layerState),
         );
@@ -1600,6 +1645,332 @@ it.effect("requires enabled computer control for linked Chrome visibility and in
     });
     expect(sent).toHaveLength(before);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("routes private screenshot images and artifacts for every provider instance", () =>
+  Effect.gen(function* () {
+    const shells = new Map<ThreadId, OrchestrationV2ThreadShell>(
+      providerIds.map((provider) => [providerThreadId(provider), providerShell(provider)] as const),
+    );
+    yield* Effect.gen(function* () {
+      enableComputer();
+      const savedArtifacts: Array<{
+        readonly provider: ProviderId;
+        readonly artifactId: string;
+        readonly screenshotPath: string;
+      }> = [];
+      for (const [index, provider] of providerIds.entries()) {
+        const scope = providerScope(provider);
+        const thread = scope.thread;
+        if (thread === undefined) return yield* Effect.die("Expected provider thread scope");
+        const before = sent.length;
+        const shot = yield* call("computer_screenshot", { window_id: "42" }, scope);
+        expect(shot.isError).not.toBe(true);
+        expect(shot.content.map((part) => part.type)).toEqual(["text", "image"]);
+        const imagePart = shot.content.find((part) => part.type === "image");
+        if (imagePart?.type !== "image") return yield* Effect.die("Expected screenshot image");
+        expect(imagePart.mimeType).toBe("image/png");
+        expect(Buffer.from(imagePart.data)).toEqual(png);
+        expect(shot.structuredContent).toMatchObject({
+          frameId: "f1",
+          width: 2,
+          height: 1,
+          screenshot: { mimeType: "image/png", width: 2, height: 1 },
+        });
+        const requests = sent.slice(before).filter(isRequest);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]).toMatchObject({
+          threadId: thread.threadId,
+          threadTitle: thread.threadId,
+          environmentId: invocation.environmentId,
+          agent: provider,
+          action: { kind: "screenshot", windowId: "42" },
+        });
+
+        const captures: Array<{ readonly artifactId: string; readonly screenshotPath: string }> =
+          [];
+        for (let capture = 0; capture < 2; capture += 1) {
+          const saveBefore = sent.length;
+          const saved = yield* call(
+            "computer_screenshot",
+            { window_id: "42", save: true, include_image: false },
+            scope,
+          );
+          expect(saved.isError).not.toBe(true);
+          expect(saved.content.map((part) => part.type)).toEqual(["text"]);
+          const metadata = saved.structuredContent;
+          if (
+            typeof metadata !== "object" ||
+            metadata === null ||
+            !("artifactId" in metadata) ||
+            typeof metadata.artifactId !== "string" ||
+            !("screenshotPath" in metadata) ||
+            typeof metadata.screenshotPath !== "string"
+          )
+            return yield* Effect.die("Expected saved screenshot artifact");
+          expect(sent.slice(saveBefore).filter(isRequest)).toHaveLength(1);
+          captures.push({
+            artifactId: metadata.artifactId,
+            screenshotPath: metadata.screenshotPath,
+          });
+        }
+        expect(captures[0]!.artifactId).not.toBe(captures[1]!.artifactId);
+        expect(captures[0]!.screenshotPath).not.toBe(captures[1]!.screenshotPath);
+        savedArtifacts.push(...captures.map((capture) => ({ provider, ...capture })));
+
+        const listed = yield* call("computer_screenshot_artifact", { action: "list" }, scope);
+        expect(listed.isError).not.toBe(true);
+        const listing = listed.structuredContent;
+        if (
+          typeof listing !== "object" ||
+          listing === null ||
+          !("artifacts" in listing) ||
+          !Array.isArray(listing.artifacts)
+        )
+          return yield* Effect.die("Expected listed artifacts");
+        const listedArtifacts: ReadonlyArray<unknown> = listing.artifacts;
+        const listedIds: Array<string> = [];
+        for (const entry of listedArtifacts) {
+          if (
+            typeof entry === "object" &&
+            entry !== null &&
+            "artifactId" in entry &&
+            typeof entry.artifactId === "string"
+          )
+            listedIds.push(entry.artifactId);
+        }
+        expect(new Set(listedIds).size).toBe(listedIds.length);
+        expect(listedIds).toEqual(
+          expect.arrayContaining(captures.map((capture) => capture.artifactId)),
+        );
+
+        const preview = yield* call(
+          "computer_screenshot_artifact",
+          { action: "get", artifact_id: captures[0]!.artifactId, include_image: true },
+          scope,
+        );
+        expect(preview.isError).not.toBe(true);
+        expect(preview.content.map((part) => part.type)).toEqual(["text", "image"]);
+        const previewImage = preview.content.find((part) => part.type === "image");
+        if (previewImage?.type !== "image")
+          return yield* Effect.die("Expected artifact image preview");
+        expect(previewImage.mimeType).toBe("image/png");
+        expect(Buffer.from(previewImage.data)).toEqual(png);
+
+        const otherProvider = providerIds[(index + 1) % providerIds.length]!;
+        const otherScope = providerScope(otherProvider);
+        const otherGet = yield* call(
+          "computer_screenshot_artifact",
+          { action: "get", artifact_id: captures[0]!.artifactId },
+          otherScope,
+        );
+        expect(otherGet.isError).toBe(true);
+        expect(otherGet.structuredContent).not.toHaveProperty("artifact");
+        const otherList = yield* call(
+          "computer_screenshot_artifact",
+          { action: "list" },
+          otherScope,
+        );
+        expect(otherList.isError).not.toBe(true);
+        const otherListing = otherList.structuredContent;
+        if (
+          typeof otherListing === "object" &&
+          otherListing !== null &&
+          "artifacts" in otherListing &&
+          Array.isArray(otherListing.artifacts)
+        ) {
+          const otherArtifacts: ReadonlyArray<unknown> = otherListing.artifacts;
+          expect(
+            otherArtifacts.some(
+              (entry) =>
+                typeof entry === "object" &&
+                entry !== null &&
+                "artifactId" in entry &&
+                entry.artifactId === captures[0]!.artifactId,
+            ),
+          ).toBe(false);
+        }
+
+        const otherEnvironment = {
+          ...scope,
+          environmentId: EnvironmentId.make(`computer-${provider}-other-environment`),
+        };
+        const environmentGet = yield* call(
+          "computer_screenshot_artifact",
+          { action: "get", artifact_id: captures[0]!.artifactId },
+          otherEnvironment,
+        );
+        expect(environmentGet.isError).toBe(true);
+        expect(environmentGet.structuredContent).not.toHaveProperty("artifact");
+
+        const external = {
+          ...scope,
+          client: { sessionId: "external", label: "MCP", access: "full-access" as const },
+        };
+        expect(
+          yield* call(
+            "computer_screenshot_artifact",
+            { action: "get", artifact_id: captures[0]!.artifactId },
+            external,
+          ).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "InvalidParams" });
+        const outsideBefore = sent.length;
+        const deniedSave = yield* call(
+          "computer_screenshot",
+          { window_id: "42", save: true },
+          external,
+        );
+        expect(deniedSave.isError).toBe(true);
+        expect(JSON.stringify(deniedSave.content)).toContain("internal Cox threads");
+        expect(sent).toHaveLength(outsideBefore);
+
+        const readOnly = {
+          ...scope,
+          client: { sessionId: "read-only", label: "MCP", access: "read-only" as const },
+        };
+        const deniedWrite = yield* call(
+          "computer_type",
+          { window_id: "42", text: "denied" },
+          readOnly,
+        );
+        expect(deniedWrite.isError).toBe(true);
+        expect(JSON.stringify(deniedWrite.content)).toContain("capability_denied");
+        expect(sent).toHaveLength(outsideBefore);
+      }
+      expect(savedArtifacts).toHaveLength(providerIds.length * 2);
+      expect(new Set(savedArtifacts.map((entry) => entry.provider))).toEqual(new Set(providerIds));
+      expect(new Set(savedArtifacts.map((entry) => entry.artifactId)).size).toBe(
+        savedArtifacts.length,
+      );
+      expect(new Set(savedArtifacts.map((entry) => entry.screenshotPath)).size).toBe(
+        savedArtifacts.length,
+      );
+    }).pipe(Effect.provide(layerWithThreads(shells).pipe(Layer.provideMerge(layerState))));
+  }),
+);
+
+it.effect(
+  "keeps stopped thread writes and stopped or disconnected desktops on no alternate route",
+  () =>
+    Effect.gen(function* () {
+      const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
+      for (const provider of providerIds)
+        shells.set(providerThreadId(provider), {
+          ...providerShell(provider),
+          activeRunId: null,
+        });
+      yield* Effect.gen(function* () {
+        for (const listener of listeners)
+          listener({
+            type: "cox:computer-availability",
+            enabled: true,
+            ready: true,
+            missing: [],
+            formFill: true,
+            browserLink: true,
+          });
+        for (const provider of providerIds) {
+          const scope = providerScope(provider);
+          const before = sent.length;
+          const typed = yield* call("computer_type", { window_id: "42", text: "no" }, scope);
+          expect(typed.isError).toBe(true);
+          expect(JSON.stringify(typed.content)).toContain("parent_not_active");
+          const filled = yield* call("computer_fill_form", { window_id: "42", fields }, scope);
+          expect(filled.isError).toBe(true);
+          expect(JSON.stringify(filled.content)).toContain("active thread run");
+          const linked = yield* call(
+            "computer_linked_browser",
+            { action: { operation: "verify", text: "Ready" } },
+            scope,
+          );
+          expect(linked.isError).toBe(true);
+          expect(JSON.stringify(linked.content)).toContain("parent_not_active");
+          const checkpoint = yield* call(
+            "computer_screenshot_artifact",
+            {
+              action: "begin",
+              artifact_id: "a2079118-2827-4a08-9444-f77894220e22",
+              document: "guide",
+              target: "figure-1",
+            },
+            scope,
+          );
+          expect(checkpoint.isError).toBe(true);
+          expect(JSON.stringify(checkpoint.content)).toContain("active thread run");
+          expect(sent).toHaveLength(before);
+        }
+
+        for (const [index, provider] of providerIds.entries()) {
+          const otherProvider = providerIds[(index + 1) % providerIds.length]!;
+          const mismatched = {
+            ...providerShell(otherProvider),
+            id: providerThreadId(provider),
+          };
+          shells.set(providerThreadId(provider), mismatched);
+          const scope = providerScope(provider);
+          const before = sent.length;
+          const denied = yield* call("computer_type", { window_id: "42", text: "no" }, scope);
+          expect(denied.isError).toBe(true);
+          expect(JSON.stringify(denied.content)).toContain("parent_not_active");
+          expect(sent).toHaveLength(before);
+        }
+
+        for (const provider of providerIds)
+          shells.set(providerThreadId(provider), providerShell(provider));
+
+        for (const provider of providerIds) {
+          const scope = providerScope(provider);
+          const offlineBefore = sent.length;
+          const offline = yield* call(
+            "computer_type",
+            { window_id: "offline", text: "no route" },
+            scope,
+          );
+          expect(offline.isError).toBe(true);
+          expect(JSON.stringify(offline.content)).toContain("unavailable");
+          const offlineRequests = sent.slice(offlineBefore).filter(isRequest);
+          expect(offlineRequests).toHaveLength(1);
+          expect(offlineRequests[0]).toMatchObject({
+            threadId: providerThreadId(provider),
+            agent: provider,
+            action: { kind: "type", windowId: "offline" },
+          });
+          expect(
+            sent
+              .slice(offlineBefore)
+              .filter(
+                (message) =>
+                  typeof message === "object" &&
+                  message !== null &&
+                  "type" in message &&
+                  message.type === "cox:computer-cancel" &&
+                  "id" in message &&
+                  message.id === offlineRequests[0]!.id,
+              ),
+          ).toEqual([]);
+
+          const stoppedBefore = sent.length;
+          const stopped = yield* call(
+            "computer_type",
+            { window_id: "stopped", text: "no retry" },
+            scope,
+          );
+          expect(stopped.isError).toBe(true);
+          expect(JSON.stringify(stopped.content)).toContain("stopped");
+          expect(sent.slice(stoppedBefore).filter(isRequest)).toHaveLength(1);
+
+          const directBefore = sent.length;
+          const direct = yield* call("computer_type", { window_id: "42", text: "direct" }, scope);
+          expect(direct.isError).not.toBe(true);
+          const directRequests = sent.slice(directBefore).filter(isRequest);
+          expect(directRequests).toHaveLength(1);
+          expect(directRequests[0]).toMatchObject({
+            threadId: providerThreadId(provider),
+            agent: provider,
+          });
+        }
+      }).pipe(Effect.provide(layerWithThreads(shells).pipe(Layer.provideMerge(layerState))));
+    }),
 );
 
 it.effect(

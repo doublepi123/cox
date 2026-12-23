@@ -3,6 +3,7 @@ import type { DesktopComputerAction } from "@t3tools/contracts";
 import {
   executeComputerWorkflow,
   isProtectedComputerNode,
+  readComputerTarget,
   readStableComputerNativeId,
   sameComputerTarget,
 } from "./workflow.ts";
@@ -453,6 +454,34 @@ describe("bounded computer workflow", () => {
     expect(sameComputerTarget({ ...target, title: "Form - Other" }, target)).toBe(false);
     expect(sameComputerTarget({ ...target, title: "Other * - Notepad" }, target)).toBe(false);
     expect(sameComputerTarget({ ...target, title: "Other — Saving..." }, target)).toBe(false);
+    expect(sameComputerTarget({ ...target, app: "Other" }, target)).toBe(false);
+    expect(sameComputerTarget({ ...target, pid: 13 }, target)).toBe(false);
+    expect(sameComputerTarget({ ...target, processStart: 902 }, target)).toBe(false);
+    expect(
+      sameComputerTarget({ app: "Fixture", title: "Form", pid: 12, processStart: 901 }, target),
+    ).toBe(true);
+    const window = {
+      id: "w",
+      app: "Fixture",
+      title: "Form",
+      pid: 12,
+      identity: { windowNumber: "w", pid: 12, processStart: 901 },
+    };
+    expect(readComputerTarget([window], "w")).toEqual({
+      app: "Fixture",
+      title: "Form",
+      pid: 12,
+      processStart: 901,
+    });
+    expect(
+      readComputerTarget([{ ...window, identity: { ...window.identity, pid: 13 } }], "w"),
+    ).toBeUndefined();
+    expect(
+      readComputerTarget(
+        [{ ...window, identity: { ...window.identity, windowNumber: "other" } }],
+        "w",
+      ),
+    ).toBeUndefined();
   });
 
   it("does not accept structured first hits from a partial or unreadable accessibility tree", async () => {

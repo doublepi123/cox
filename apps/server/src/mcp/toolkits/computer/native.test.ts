@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  type OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ThreadId,
   type DesktopComputerRequest,
@@ -15,6 +16,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 import * as DesktopComputerLink from "../../../computer/DesktopComputerLink.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -68,6 +70,18 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
     sent.push(message);
     const request = message as DesktopComputerRequest;
     if (request.type !== "cox:computer-request") return true;
+    if (
+      request.action.kind === "native" &&
+      request.action.command.op === "apps" &&
+      request.action.command.query === "offline"
+    )
+      return false;
+    if (
+      request.action.kind === "native" &&
+      request.action.command.op === "display_capture" &&
+      request.action.command.displayId === "offline"
+    )
+      return false;
     queueMicrotask(() => {
       if (request.action.kind === "screenshot")
         deliver({
@@ -123,6 +137,38 @@ const layerState = ServerConfig.layerTest(process.cwd(), { prefix: "cox-native-m
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layerTest = layerComputerTest.pipe(Layer.provideMerge(layerState));
+
+const providerIds = ["omo", "omp", "codex", "dsh"] as const;
+type ProviderId = (typeof providerIds)[number];
+const providerThreadId = (provider: ProviderId) => ThreadId.make(`native-${provider}-thread`);
+const providerShell = (provider: ProviderId): OrchestrationV2ThreadShell => {
+  const id = providerThreadId(provider);
+  const instanceId = ProviderInstanceId.make(provider);
+  return {
+    ...McpToolAccessTestkit.liveThreadShell(id),
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "fixture" },
+  };
+};
+const providerScope = (provider: ProviderId): McpInvocationContext.McpInvocationScope => ({
+  ...invocation,
+  requestNamespace: `native-${provider}-session`,
+  thread: {
+    threadId: providerThreadId(provider),
+    providerSessionId: `native-${provider}-session`,
+    providerInstanceId: ProviderInstanceId.make(provider),
+  },
+});
+const layerWithThreads = (shells: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>) =>
+  McpHttpServer.layerComputerToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(DesktopComputerLink.layerChannel(channel, 1_000)),
+    Layer.provide(
+      Layer.succeed(ThreadManagementService.ThreadManagementService, {
+        getThreadShell: (id: ThreadId) => Effect.succeed(shells.get(id) ?? null),
+      } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+    ),
+  );
 
 const call = (
   name: string,
@@ -361,4 +407,259 @@ it.effect("keeps at most the per-thread artifact quota", () =>
       return yield* Effect.die("Expected listed artifacts");
     expect(Array.isArray(metadata.artifacts) ? metadata.artifacts.length : 0).toBe(50);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("routes native image payloads and private artifacts for every provider instance", () =>
+  Effect.gen(function* () {
+    const shells = new Map<ThreadId, OrchestrationV2ThreadShell>(
+      providerIds.map((provider) => [providerThreadId(provider), providerShell(provider)] as const),
+    );
+    yield* Effect.gen(function* () {
+      enableNative();
+      const savedArtifacts: Array<{
+        readonly provider: ProviderId;
+        readonly artifactId: string;
+        readonly screenshotPath: string;
+      }> = [];
+      for (const [index, provider] of providerIds.entries()) {
+        const scope = providerScope(provider);
+        const thread = scope.thread;
+        if (thread === undefined) return yield* Effect.die("Expected provider thread scope");
+        const before = sent.length;
+        const apps = yield* call(
+          "computer_native",
+          { command: { op: "apps", query: "codex" } },
+          scope,
+        );
+        expect(apps.isError).not.toBe(true);
+        const requests = sent.slice(before).filter(isRequest);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]).toMatchObject({
+          threadId: thread.threadId,
+          threadTitle: thread.threadId,
+          environmentId: invocation.environmentId,
+          agent: provider,
+          action: { kind: "native", command: { op: "apps", query: "codex" } },
+        });
+
+        const captures: Array<{ readonly artifactId: string; readonly screenshotPath: string }> =
+          [];
+        for (let capture = 0; capture < 2; capture += 1) {
+          const saved = yield* call(
+            "computer_screenshot",
+            { window_id: "42", save: true, include_image: false },
+            scope,
+          );
+          expect(saved.isError).not.toBe(true);
+          const metadata = savedArtifact(saved);
+          if (!metadata) return yield* Effect.die("Expected saved screenshot artifact");
+          captures.push(metadata);
+        }
+        expect(captures[0]!.artifactId).not.toBe(captures[1]!.artifactId);
+        expect(captures[0]!.screenshotPath).not.toBe(captures[1]!.screenshotPath);
+
+        const preview = yield* call(
+          "computer_screenshot_artifact",
+          { action: "get", artifact_id: captures[0]!.artifactId, include_image: true },
+          scope,
+        );
+        expect(preview.isError).not.toBe(true);
+        expect(preview.content.map((part) => part.type)).toEqual(["text", "image"]);
+        const previewImage = preview.content.find((part) => part.type === "image");
+        if (previewImage?.type !== "image")
+          return yield* Effect.die("Expected private artifact image");
+        expect(previewImage.mimeType).toBe("image/png");
+        expect(Buffer.from(previewImage.data)).toEqual(png);
+
+        const clipboardBefore = sent.length;
+        const written = yield* call(
+          "computer_native",
+          {
+            command: {
+              op: "clipboard_write",
+              artifactId: captures[0]!.artifactId,
+              text: "caption",
+            },
+          },
+          scope,
+        );
+        expect(written.isError).not.toBe(true);
+        const clipboardRequests = sent.slice(clipboardBefore).filter(isRequest);
+        expect(clipboardRequests).toHaveLength(1);
+        expect(clipboardRequests[0]).toMatchObject({
+          threadId: thread.threadId,
+          agent: provider,
+          action: {
+            kind: "native",
+            pngBase64: png.toString("base64"),
+            command: {
+              op: "clipboard_write",
+              artifactId: captures[0]!.artifactId,
+              text: "caption",
+            },
+          },
+        });
+
+        const display = yield* call(
+          "computer_native",
+          { command: { op: "display_capture", displayId: "display-1" } },
+          scope,
+        );
+        expect(display.isError).not.toBe(true);
+        const displayArtifact = savedArtifact(display);
+        if (!displayArtifact) return yield* Effect.die("Expected display capture artifact");
+        expect(JSON.stringify(display.structuredContent)).not.toContain(png.toString("base64"));
+        const fs = yield* FileSystem.FileSystem;
+        expect(Buffer.from(yield* fs.readFile(displayArtifact.screenshotPath))).toEqual(png);
+
+        savedArtifacts.push(
+          ...[...captures, displayArtifact].map((artifact) => ({ provider, ...artifact })),
+        );
+
+        const otherProvider = providerIds[(index + 1) % providerIds.length]!;
+        const otherScope = providerScope(otherProvider);
+        const otherGet = yield* call(
+          "computer_screenshot_artifact",
+          { action: "get", artifact_id: captures[0]!.artifactId },
+          otherScope,
+        );
+        expect(otherGet.isError).toBe(true);
+        expect(otherGet.structuredContent).not.toHaveProperty("artifact");
+        const otherEnvironment = {
+          ...scope,
+          environmentId: EnvironmentId.make(`native-${provider}-other-environment`),
+        };
+        const environmentGet = yield* call(
+          "computer_screenshot_artifact",
+          { action: "get", artifact_id: captures[0]!.artifactId },
+          otherEnvironment,
+        );
+        expect(environmentGet.isError).toBe(true);
+        expect(environmentGet.structuredContent).not.toHaveProperty("artifact");
+
+        const external = {
+          ...scope,
+          client: { sessionId: "external", label: "MCP", access: "full-access" as const },
+        };
+        expect(
+          yield* call("computer_native", { command: { op: "apps" } }, external).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "InvalidParams" });
+        expect(
+          yield* call(
+            "computer_screenshot_artifact",
+            { action: "get", artifact_id: captures[0]!.artifactId },
+            external,
+          ).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "InvalidParams" });
+      }
+      expect(savedArtifacts).toHaveLength(providerIds.length * 3);
+      expect(new Set(savedArtifacts.map((entry) => entry.provider))).toEqual(new Set(providerIds));
+      expect(new Set(savedArtifacts.map((entry) => entry.artifactId)).size).toBe(
+        savedArtifacts.length,
+      );
+      expect(new Set(savedArtifacts.map((entry) => entry.screenshotPath)).size).toBe(
+        savedArtifacts.length,
+      );
+    }).pipe(Effect.provide(layerWithThreads(shells).pipe(Layer.provideMerge(layerState))));
+  }),
+);
+
+it.effect("refuses stopped native threads and disconnected native commands without fallback", () =>
+  Effect.gen(function* () {
+    const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    for (const provider of providerIds)
+      shells.set(providerThreadId(provider), {
+        ...providerShell(provider),
+        activeRunId: null,
+      });
+    yield* Effect.gen(function* () {
+      enableNative();
+      for (const provider of providerIds) {
+        const scope = providerScope(provider);
+        const before = sent.length;
+        const stopped = yield* call(
+          "computer_native",
+          { command: { op: "apps", query: "codex" } },
+          scope,
+        );
+        expect(stopped.isError).toBe(true);
+        expect(JSON.stringify(stopped.content)).toContain("parent_not_active");
+        expect(sent).toHaveLength(before);
+      }
+
+      for (const provider of providerIds)
+        shells.set(providerThreadId(provider), providerShell(provider));
+
+      for (const provider of providerIds) {
+        const scope = providerScope(provider);
+        const offlineBefore = sent.length;
+        const offline = yield* call(
+          "computer_native",
+          { command: { op: "apps", query: "offline" } },
+          scope,
+        );
+        expect(offline.isError).toBe(true);
+        expect(JSON.stringify(offline.content)).toContain("unavailable");
+        const offlineRequests = sent.slice(offlineBefore).filter(isRequest);
+        expect(offlineRequests).toHaveLength(1);
+        expect(offlineRequests[0]).toMatchObject({
+          threadId: providerThreadId(provider),
+          agent: provider,
+          action: { kind: "native", command: { op: "apps", query: "offline" } },
+        });
+        expect(
+          sent
+            .slice(offlineBefore)
+            .filter(
+              (message) =>
+                typeof message === "object" &&
+                message !== null &&
+                "type" in message &&
+                message.type === "cox:computer-cancel" &&
+                "id" in message &&
+                message.id === offlineRequests[0]!.id,
+            ),
+        ).toEqual([]);
+
+        const captureBefore = sent.length;
+        const displayOffline = yield* call(
+          "computer_native",
+          { command: { op: "display_capture", displayId: "offline" } },
+          scope,
+        );
+        expect(displayOffline.isError).toBe(true);
+        expect(JSON.stringify(displayOffline.content)).toContain("unavailable");
+        const captureRequests = sent.slice(captureBefore).filter(isRequest);
+        expect(captureRequests).toHaveLength(1);
+        expect(captureRequests[0]).toMatchObject({
+          threadId: providerThreadId(provider),
+          agent: provider,
+          action: {
+            kind: "native",
+            command: { op: "display_capture", displayId: "offline" },
+          },
+        });
+        const listed = yield* call("computer_screenshot_artifact", { action: "list" }, scope);
+        expect(listed.isError).not.toBe(true);
+        expect(listed.structuredContent).toMatchObject({
+          artifacts: [],
+          quota: { usedArtifacts: 0 },
+        });
+
+        const directBefore = sent.length;
+        const direct = yield* call(
+          "computer_native",
+          { command: { op: "apps", query: "codex" } },
+          scope,
+        );
+        expect(direct.isError).not.toBe(true);
+        const directRequests = sent.slice(directBefore).filter(isRequest);
+        expect(directRequests).toHaveLength(1);
+        expect(directRequests[0]).toMatchObject({
+          threadId: providerThreadId(provider),
+          agent: provider,
+        });
+      }
+    }).pipe(Effect.provide(layerWithThreads(shells).pipe(Layer.provideMerge(layerState))));
+  }),
 );

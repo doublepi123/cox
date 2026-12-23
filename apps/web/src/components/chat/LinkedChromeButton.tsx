@@ -78,21 +78,21 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
 
   if (!startBrowserLink) return null;
 
-  const perform = async (operation: () => Promise<void>) => {
+  const perform = (operation: () => Promise<void>) => {
     setBusy(true);
     setError(null);
     setNotice(null);
-    try {
-      await operation();
-    } catch (failure) {
-      setError(
-        failure instanceof Error && failure.message
-          ? failure.message
-          : t("Linked Chrome action failed."),
-      );
-    } finally {
-      setBusy(false);
-    }
+    void operation().then(
+      () => setBusy(false),
+      (failure: unknown) => {
+        setError(
+          failure instanceof Error && failure.message
+            ? failure.message
+            : t("Linked Chrome action failed."),
+        );
+        setBusy(false);
+      },
+    );
   };
 
   const handleOpenChange = (next: boolean) => {
@@ -115,14 +115,13 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
 
   const copyField = async (field: "endpoint" | "code", value: string, label: string) => {
     setError(null);
-    try {
-      const didCopy = await writeTextToClipboard(value, label);
-      if (!didCopy) throw new Error("Copy failed.");
-      setCopied(field);
-    } catch {
+    const didCopy = await writeTextToClipboard(value, label).catch(() => false);
+    if (!didCopy) {
       setCopied(null);
       setError(t("Failed to copy {label}", { label }));
+      return;
     }
+    setCopied(field);
   };
 
   const generatePairingCode = () => {
@@ -153,7 +152,10 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
 
   const showExtensionFolder = () => {
     void perform(async () => {
-      if (!openExtensionFolder) throw new Error(t("The extension folder could not be opened."));
+      if (!openExtensionFolder) {
+        setError(t("The extension folder could not be opened."));
+        return;
+      }
       await openExtensionFolder(threadId);
     });
   };

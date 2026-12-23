@@ -529,4 +529,108 @@ describe("native waits and delivery inspection", () => {
       run(unavailable.ctx, { op: "inspect_delivery", windowId: "win-1" }),
     ).rejects.toMatchObject({ code: "unavailable" });
   });
+
+  it("forwards exact frame-pixel coordinates without DPI rescaling and rejects out-of-range points", async () => {
+    const { ctx, calls } = createContext();
+    await run(ctx, { op: "move", windowId: "win-1", x: 0, y: 0, frameId: "frame-retina" });
+    await run(ctx, { op: "move", windowId: "win-1", x: 1599, y: 899, frameId: "frame-retina" });
+    await run(ctx, {
+      op: "drag",
+      windowId: "win-1",
+      x: 1599,
+      y: 899,
+      toX: 32768,
+      toY: 32767,
+      frameId: "frame-retina",
+    });
+    const moves = calls.filter((call) => call.method === "moveMouse").map((call) => call.params);
+    expect(moves).toEqual([
+      {
+        target: "win-1",
+        x: 0,
+        y: 0,
+        frameId: "frame-retina",
+        opts: { deliveryMode: "background" },
+      },
+      {
+        target: "win-1",
+        x: 1599,
+        y: 899,
+        frameId: "frame-retina",
+        opts: { deliveryMode: "background" },
+      },
+    ]);
+    expect(calls.find((call) => call.method === "drag")?.params).toEqual({
+      target: "win-1",
+      path: [
+        { x: 1599, y: 899 },
+        { x: 32768, y: 32767 },
+      ],
+      frameId: "frame-retina",
+      opts: { deliveryMode: "background" },
+    });
+
+    const rejected = createContext();
+    for (const command of [
+      { op: "move", windowId: "win-1", x: -1, y: 0, frameId: "f" },
+      { op: "move", windowId: "win-1", x: 0, y: 32769, frameId: "f" },
+      { op: "move", windowId: "win-1", x: Number.NaN, y: 0, frameId: "f" },
+      { op: "move", windowId: "win-1", x: Infinity, y: 0, frameId: "f" },
+      { op: "move", windowId: "win-1", x: 0, y: 0, frameId: "" },
+      { op: "move", windowId: "win-1", x: 0, y: 0, frameId: "bad\u0007" },
+    ])
+      await expect(run(rejected.ctx, command as DesktopNativeCommand)).rejects.toMatchObject({
+        code: "invalid",
+      });
+    expect(rejected.calls).toHaveLength(0);
+  });
+
+  it("preserves negative-origin display and window coordinates and matches bundle identifiers", async () => {
+    const displays = [
+      {
+        id: "left",
+        name: "Left",
+        x: -1920,
+        y: -200,
+        width: 1920,
+        height: 1080,
+        scaleFactor: 2,
+      },
+    ];
+    const scaledWindow = {
+      ...windowOne,
+      id: "win-left",
+      app: "Editor",
+      bundleId: "com.example.Editor",
+      bundleName: "Editor",
+      x: -1440,
+      y: -180,
+      width: 800,
+      height: 600,
+      focused: true,
+    };
+    const listing = createContext({
+      rpc: async (method) => (method === "displays" ? displays : null),
+    });
+    await expect(run(listing.ctx, { op: "displays" })).resolves.toEqual(displays);
+
+    const inspecting = createContext({ windows: async () => [scaledWindow] });
+    await expect(
+      run(inspecting.ctx, { op: "inspect_delivery", windowId: "win-left" }),
+    ).resolves.toMatchObject({
+      windowId: "win-left",
+      window: { id: "win-left", x: -1440, y: -180, width: 800, height: 600 },
+      focused: true,
+    });
+
+    const waiting = createContext({ windows: async () => [scaledWindow] });
+    await expect(
+      run(waiting.ctx, {
+        op: "wait_window",
+        app: "com.example.editor",
+        title: "draft",
+        timeoutMs: 1_000,
+      }),
+    ).resolves.toEqual({ window: scaledWindow });
+  });
 });
