@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
+  ComputerPanelAction,
+  ComputerPanelSnapshot,
   DesktopComputerAction,
   DesktopComputerDelivery,
   DesktopComputerError,
@@ -107,6 +109,7 @@ export type ComputerExecutorOptions = {
       DesktopComputerWorkflowIdentity & {
         windowId: string;
         resumeWorkflow?: true;
+        write?: boolean;
         signal?: AbortSignal;
       },
   ): Promise<boolean>;
@@ -185,10 +188,48 @@ type ActiveExecution = {
   readonly timing: ComputerWorkflowTiming;
   readonly controller: AbortController;
   readonly signal: AbortSignal | undefined;
+  readonly kind: DesktopComputerAction["kind"];
+  panelEpoch: number;
+  revalidate?: () => Promise<void>;
   reason(): unknown;
 };
 
+type PanelRect = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+type PanelFocus = {
+  readonly windowId: string;
+  readonly point?: { readonly x: number; readonly y: number; readonly kind: string };
+  readonly bounds?: PanelRect;
+};
+type PanelWindow = {
+  readonly windowId: string;
+  readonly bounds?: PanelRect;
+  readonly icon?: string;
+};
+
 const CANCELLED_THREAD = { code: "cancelled", message: "Thread action was cancelled." } as const;
+
+function panelRect(value: unknown): PanelRect | undefined {
+  const source = asComputerRecord(value);
+  if (!source) return undefined;
+  const { x, y, width, height } = source;
+  return typeof x === "number" &&
+    Number.isFinite(x) &&
+    typeof y === "number" &&
+    Number.isFinite(y) &&
+    typeof width === "number" &&
+    Number.isFinite(width) &&
+    width > 0 &&
+    typeof height === "number" &&
+    Number.isFinite(height) &&
+    height > 0
+    ? { x, y, width, height }
+    : undefined;
+}
 
 function abortReason(signal: AbortSignal): { code: "timeout" | "cancelled"; message: string } {
   const reason: unknown = signal.reason;
@@ -348,6 +389,15 @@ export class ComputerExecutor {
   private approvedWindows = new Map<string, AuthorizedWindow>();
   private activeCancels = new Map<string, (error: unknown) => void>();
   private executions = new Map<string, ActiveExecution>();
+  private panelMode: "active" | "paused" | "user" | "stopped" = "active";
+  private panelEpoch = 0;
+  private panelRevisions = new Map<string, number>();
+  private panelWaiters = new Set<() => void>();
+  private panelOwners = new Map<string, string>();
+  private panelTargets = new Map<string, AuthorizedWindow>();
+  private panelWindows = new Map<string, PanelWindow>();
+  private panelFocus = new Map<string, PanelFocus>();
+  private promptControllers = new Map<string, Set<AbortController>>();
   private resumeToken: string;
   private client: EngineClient;
   private options: ComputerExecutorOptions;
@@ -361,6 +411,11 @@ export class ComputerExecutor {
   }
   latchFromEngine() {
     this.stopped = true;
+    this.panelMode = "stopped";
+    this.panelEpoch += 1;
+    this.panelOwners.clear();
+    this.panelTargets.clear();
+    this.panelFocus.clear();
     const threads = new Set([...this.scheduler.threadIds(), ...this.activeCancels.keys()]);
     this.foregroundWindows.clear();
     this.foregroundHandbacks.clear();
@@ -369,11 +424,14 @@ export class ComputerExecutor {
     this.approvedWindows.clear();
     this.elementWindows.clear();
     void this.client.request("control.revoke", {}).catch(() => undefined);
-    for (const threadId of threads)
+    for (const threadId of threads) {
+      this.cancelPrompts(threadId, { code: "cancelled", message: "Computer control is stopped." });
       this.cancelThread(threadId, {
         code: "stopped",
         message: "Computer control is stopped.",
       });
+    }
+    this.wakePanelWaiters();
   }
   async stop() {
     this.latchFromEngine();
@@ -389,20 +447,27 @@ export class ComputerExecutor {
   async resume() {
     await this.client.request("stopPath.resume", { token: this.resumeToken });
     this.stopped = false;
+    this.panelMode = "active";
+    this.panelEpoch += 1;
+    this.wakePanelWaiters();
     return this.options.refreshState();
   }
   cancelThread(threadId: string, error: unknown = CANCELLED_THREAD) {
     this.scheduler.cancelThread(threadId, error);
     this.client.cancel(threadId);
     this.activeCancels.get(threadId)?.(error);
+    this.cancelPrompts(threadId, { code: "cancelled", message: "Thread action was cancelled." });
     this.forgetWindowTargets(threadId);
     void this.releaseForeground(threadId);
+    this.wakePanelWaiters();
   }
   async threadEvent(threadId: string, state: string) {
     if (state === "cancelled" || state === "stopped") this.cancelThread(threadId);
     if (state === "waiting-model" || state === "waiting-user") return;
     this.forgetWindowTargets(threadId);
     await this.releaseForeground(threadId);
+    this.cancelPrompts(threadId, { code: "cancelled", message: "Thread action finished." });
+    this.wakePanelWaiters();
   }
   private cancelForegroundAttempt(threadId: string) {
     const attempt = this.foregroundAttempt;
@@ -484,6 +549,385 @@ export class ComputerExecutor {
       return;
     }
   }
+  private bumpPanelRevision(threadId: string) {
+    const next = (this.panelRevisions.get(threadId) ?? 0) + 1;
+    this.panelRevisions.set(threadId, next);
+    return next;
+  }
+  private wakePanelWaiters() {
+    for (const wake of this.panelWaiters) wake();
+  }
+  private cancelPrompts(threadId: string, reason: unknown) {
+    const controllers = this.promptControllers.get(threadId);
+    if (!controllers) return;
+    this.promptControllers.delete(threadId);
+    for (const controller of controllers) if (!controller.signal.aborted) controller.abort(reason);
+  }
+  private panelBlocked() {
+    return this.stopped || this.panelMode === "stopped" || this.panelMode === "user";
+  }
+  private async withPrompt<A>(
+    threadId: string,
+    outer: AbortSignal | undefined,
+    run: (signal: AbortSignal) => Promise<A>,
+  ): Promise<A> {
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(outer?.reason);
+    if (outer?.aborted) controller.abort(outer.reason);
+    else outer?.addEventListener("abort", onAbort, { once: true });
+    const set = this.promptControllers.get(threadId) ?? new Set<AbortController>();
+    set.add(controller);
+    this.promptControllers.set(threadId, set);
+    const cancelled = new Promise<never>((_, reject) => {
+      const abort = () => reject(abortReason(controller.signal));
+      if (controller.signal.aborted) abort();
+      else controller.signal.addEventListener("abort", abort, { once: true });
+    });
+    const invocation = Promise.resolve().then(() => {
+      if (controller.signal.aborted) throw abortReason(controller.signal);
+      return run(controller.signal);
+    });
+    try {
+      return await Promise.race([invocation, cancelled]);
+    } finally {
+      set.delete(controller);
+      if (set.size === 0 && this.promptControllers.get(threadId) === set)
+        this.promptControllers.delete(threadId);
+      outer?.removeEventListener("abort", onAbort);
+      if (!controller.signal.aborted) controller.abort();
+    }
+  }
+  private async waitPanelActive(threadId: string, context?: ActiveExecution): Promise<void> {
+    for (;;) {
+      if (this.stopped)
+        throw {
+          code: "stopped",
+          message: "Computer control is stopped.",
+          recovery: "Resume computer control in Cox Settings.",
+        };
+      if (context?.controller.signal.aborted) throw context.reason();
+      if (this.panelMode === "active") return;
+      if (this.panelMode === "stopped")
+        throw {
+          code: "stopped",
+          message: "Computer control is stopped for this thread.",
+          recovery: "Resume computer control before continuing.",
+        };
+      if (this.panelMode === "user")
+        throw {
+          code: "user-intervened",
+          message: "The user has taken control of the computer.",
+          recovery: "Wait for the user to hand control back before continuing.",
+        };
+      await new Promise<void>((resolve, reject) => {
+        const signal = context?.controller.signal;
+        const wake = () => {
+          this.panelWaiters.delete(wake);
+          signal?.removeEventListener("abort", abort);
+          resolve();
+        };
+        const abort = () => {
+          this.panelWaiters.delete(wake);
+          reject(context!.reason());
+        };
+        this.panelWaiters.add(wake);
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
+      });
+    }
+  }
+  private rememberPanelWindow(threadId: string, windowId: string, windows: unknown) {
+    if (!Array.isArray(windows)) return;
+    const record = windows
+      .map(asComputerRecord)
+      .find((candidate): candidate is Record<string, unknown> => candidate?.id === windowId);
+    if (!record) return;
+    const bounds = panelRect(record.bounds) ?? panelRect(record);
+    const icon =
+      typeof record.icon === "string" &&
+      record.icon.startsWith("data:image/") &&
+      record.icon.length <= 200_000
+        ? record.icon
+        : undefined;
+    this.panelWindows.set(threadId, {
+      windowId,
+      ...(bounds ? { bounds } : {}),
+      ...(icon ? { icon } : {}),
+    });
+  }
+  private recordApproved(
+    threadId: string,
+    windowId: string,
+    identity: DesktopComputerWorkflowIdentity,
+  ) {
+    const target: AuthorizedWindow = { windowId, threadId, identity };
+    if (this.panelTargets.get(threadId)?.windowId !== windowId) this.panelFocus.delete(threadId);
+    this.panelTargets.set(threadId, target);
+    this.approvedWindows.set(windowId, target);
+    this.bumpPanelRevision(threadId);
+    return target;
+  }
+  private recordFramePoint(
+    threadId: string,
+    windowId: string,
+    x: number,
+    y: number,
+    frameId: string | undefined,
+    kind: string,
+  ) {
+    const frame = this.frames.get(windowId);
+    if (!frame || frame.width <= 0 || frame.height <= 0) return;
+    if (frame.frameId !== null && frameId !== undefined && frame.frameId !== frameId) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) return;
+    if (x > frame.width || y > frame.height) return;
+    const previous = this.panelFocus.get(threadId);
+    const point = {
+      x: Math.min(1, Math.max(0, x / frame.width)),
+      y: Math.min(1, Math.max(0, y / frame.height)),
+      kind,
+    };
+    this.panelFocus.set(threadId, {
+      windowId,
+      point,
+      ...(previous?.windowId === windowId && previous.bounds ? { bounds: previous.bounds } : {}),
+    });
+  }
+  private recordNodeFocus(
+    threadId: string,
+    windowId: string,
+    node: Record<string, unknown>,
+    kind: string,
+  ) {
+    if (asComputerRecord(node.evidence)?.bounds === "unknown") return;
+    const nodeBounds = panelRect(node.bounds) ?? panelRect(node.frame) ?? panelRect(node);
+    if (!nodeBounds) return;
+    const window = this.panelWindows.get(threadId);
+    if (!window || window.windowId !== windowId || !window.bounds) return;
+    const x = (nodeBounds.x - window.bounds.x) / window.bounds.width;
+    const y = (nodeBounds.y - window.bounds.y) / window.bounds.height;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < -0.1 || y < -0.1 || x > 1.1 || y > 1.1)
+      return;
+    const left = Math.min(1, Math.max(0, x));
+    const top = Math.min(1, Math.max(0, y));
+    const width = Math.min(1 - left, Math.max(0, nodeBounds.width / window.bounds.width));
+    const height = Math.min(1 - top, Math.max(0, nodeBounds.height / window.bounds.height));
+    this.panelFocus.set(threadId, {
+      windowId,
+      bounds: { x: left, y: top, width, height },
+      point: {
+        x: Math.min(1, Math.max(0, left + width / 2)),
+        y: Math.min(1, Math.max(0, top + height / 2)),
+        kind,
+      },
+    });
+  }
+  private panelSummary(threadId: string): Partial<ComputerPanelSnapshot> {
+    const target = this.panelTargets.get(threadId);
+    const receipt = this.workflowCheckpoints.receipt(threadId);
+    return {
+      threadId,
+      mode: this.panelMode,
+      owner:
+        this.panelMode === "stopped" || this.panelMode === "user"
+          ? null
+          : (this.panelOwners.get(threadId) ?? null),
+      foreground: target
+        ? Boolean(this.foregroundWindows.get(threadId)?.has(target.windowId))
+        : false,
+      ...(receipt ? { receipt } : {}),
+    };
+  }
+  private async releasePanelForeground(threadId: string) {
+    this.cancelForegroundAttempt(threadId);
+    if (this.foregroundOwner?.threadId === threadId) this.foregroundOwner = undefined;
+    this.foregroundWindows.delete(threadId);
+    const handback = this.foregroundHandbacks.get(threadId);
+    this.foregroundHandbacks.delete(threadId);
+    try {
+      if (handback) await this.handBackForeground(threadId, handback);
+    } finally {
+      await this.client.request("control.revoke", {}).catch(() => undefined);
+    }
+  }
+  async panel(threadId: string, preview: boolean): Promise<Partial<ComputerPanelSnapshot>> {
+    const token = this.bumpPanelRevision(threadId);
+    const summary = this.panelSummary(threadId);
+    const target = this.panelTargets.get(threadId);
+    if (!target) return summary;
+    const meta = this.panelWindows.get(threadId);
+    const focus = this.panelFocus.get(threadId);
+    const base: Partial<ComputerPanelSnapshot> = {
+      ...summary,
+      windowId: target.windowId,
+      app: target.identity.app,
+      title: target.identity.title,
+      ...(meta?.windowId === target.windowId && meta.icon ? { icon: meta.icon } : {}),
+      ...(focus?.windowId === target.windowId
+        ? {
+            ...(focus.point ? { point: focus.point } : {}),
+            ...(focus.bounds ? { bounds: focus.bounds } : {}),
+          }
+        : {}),
+    };
+    if (!preview || this.panelBlocked()) return base;
+    const approved = this.approvedWindows.get(target.windowId);
+    if (approved !== target || approved.threadId !== threadId) return base;
+    try {
+      const before = await this.currentTarget(threadId, target.windowId);
+      if (
+        this.panelRevisions.get(threadId) !== token ||
+        this.approvedWindows.get(target.windowId) !== target ||
+        this.panelBlocked()
+      )
+        return this.panelSummary(threadId);
+      if (!sameComputerTarget(before, target.identity)) return this.panelSummary(threadId);
+      const frame = this.frames.get(target.windowId);
+      if (!frame || frame.width <= 0 || frame.height <= 0) return base;
+      const result = await this.client.request(
+        "captureRegion",
+        {
+          target: target.windowId,
+          region: { x: 0, y: 0, width: frame.width, height: frame.height },
+          ...(frame.frameId === null ? {} : { frameId: frame.frameId }),
+          caps: { maxWidth: 640, maxHeight: 480 },
+        },
+        20_000,
+        threadId,
+        false,
+      );
+      if (
+        this.panelRevisions.get(threadId) !== token ||
+        this.approvedWindows.get(target.windowId) !== target ||
+        this.panelBlocked()
+      )
+        return this.panelSummary(threadId);
+      const after = await this.currentTarget(threadId, target.windowId);
+      if (
+        this.panelRevisions.get(threadId) !== token ||
+        this.approvedWindows.get(target.windowId) !== target ||
+        this.panelBlocked() ||
+        !sameComputerTarget(after, target.identity)
+      )
+        return this.panelSummary(threadId);
+      const image = captureImage(result);
+      if (!image || image.data.length === 0) return base;
+      return {
+        ...base,
+        image: `data:${image.mimeType};base64,${image.data}`,
+      };
+    } catch {
+      return base;
+    }
+  }
+  async controlPanel(threadId: string, action: ComputerPanelAction): Promise<void> {
+    this.bumpPanelRevision(threadId);
+    const target = this.panelTargets.get(threadId);
+    const matches =
+      target !== undefined &&
+      "pid" in action &&
+      target.identity.pid === action.pid &&
+      target.identity.processStart === action.processStart;
+    switch (action.kind) {
+      case "pause": {
+        if (this.panelMode === "stopped") return;
+        this.panelMode = "paused";
+        this.panelEpoch += 1;
+        this.cancelPrompts(threadId, {
+          code: "cancelled",
+          message: "The user paused computer control.",
+        });
+        await this.releasePanelForeground(threadId);
+        return;
+      }
+      case "takeover": {
+        this.panelMode = "user";
+        this.panelEpoch += 1;
+        this.panelOwners.delete(threadId);
+        this.cancelPrompts(threadId, {
+          code: "cancelled",
+          message: "The user took control of the computer.",
+        });
+        this.activeCancels.get(threadId)?.({
+          code: "user-intervened",
+          message: "The user took control of the computer.",
+        });
+        await this.releasePanelForeground(threadId);
+        this.wakePanelWaiters();
+        return;
+      }
+      case "resume": {
+        if (this.stopped || this.panelMode === "stopped") return;
+        if (this.panelMode === "active") return;
+        this.panelMode = "active";
+        this.wakePanelWaiters();
+        return;
+      }
+      case "stop": {
+        this.panelMode = "stopped";
+        this.panelEpoch += 1;
+        this.cancelPrompts(threadId, {
+          code: "cancelled",
+          message: "Computer control was stopped.",
+        });
+        this.activeCancels.get(threadId)?.({
+          code: "stopped",
+          message: "Computer control was stopped.",
+        });
+        this.forgetWindowTargets(threadId);
+        this.panelOwners.delete(threadId);
+        this.panelTargets.delete(threadId);
+        this.panelFocus.delete(threadId);
+        this.panelWindows.delete(threadId);
+        await this.releasePanelForeground(threadId);
+        this.wakePanelWaiters();
+        return;
+      }
+      case "abandon": {
+        this.workflowCheckpoints.abandon(threadId);
+        const active = this.executions.get(threadId);
+        if (active?.kind === "workflow")
+          this.activeCancels.get(threadId)?.({
+            code: "cancelled",
+            message: "The workflow was abandoned.",
+          });
+        this.wakePanelWaiters();
+        return;
+      }
+      case "revoke": {
+        this.panelEpoch += 1;
+        this.cancelPrompts(threadId, {
+          code: "cancelled",
+          message: "Computer access was revoked.",
+        });
+        if (matches) {
+          this.approvedWindows.delete(target!.windowId);
+          this.panelTargets.delete(threadId);
+          this.panelFocus.delete(threadId);
+          this.panelOwners.delete(threadId);
+        }
+        this.activeCancels.get(threadId)?.({
+          code: "cancelled",
+          message: "Computer access was revoked.",
+        });
+        await this.releasePanelForeground(threadId);
+        this.wakePanelWaiters();
+        return;
+      }
+      case "observe":
+      case "ask": {
+        this.panelEpoch += 1;
+        if (action.kind === "ask" && matches) {
+          this.approvedWindows.delete(target!.windowId);
+          this.cancelPrompts(threadId, {
+            code: "cancelled",
+            message: "Computer access changed.",
+          });
+        }
+        this.wakePanelWaiters();
+        return;
+      }
+    }
+  }
   private now() {
     return this.options.now?.() ?? performance.now();
   }
@@ -550,7 +994,17 @@ export class ComputerExecutor {
     const context = this.executions.get(threadId);
     if (!context)
       return this.client.request<T>(method, params, timeoutMs, threadId, cancelOnTimeout);
-    if (context.controller.signal.aborted) throw context.reason();
+    for (;;) {
+      await this.waitPanelActive(threadId, context);
+      if (context.controller.signal.aborted) throw context.reason();
+      if (context.budget.remainingMs() <= 0) throw this.timeoutFailure();
+      const epoch = this.panelEpoch;
+      if (context.panelEpoch === epoch || !context.revalidate) break;
+      context.panelEpoch = epoch;
+      await context.revalidate();
+      if (context.controller.signal.aborted) throw context.reason();
+      if (this.panelMode === "active" && this.panelEpoch === epoch) break;
+    }
     const remaining = context.budget.remainingMs();
     if (remaining <= 0) throw this.timeoutFailure();
     const limit = Math.max(1, Math.min(timeoutMs, remaining));
@@ -611,10 +1065,9 @@ export class ComputerExecutor {
       if (target.threadId === threadId) this.elementWindows.delete(ref);
   }
   private async currentTarget(threadId: string, windowId: string) {
-    return readComputerTarget(
-      await this.identifyWindows(await this.rpc(threadId, "windows", {}), windowId),
-      windowId,
-    );
+    const windows = await this.identifyWindows(await this.rpc(threadId, "windows", {}), windowId);
+    this.rememberPanelWindow(threadId, windowId, windows);
+    return readComputerTarget(windows, windowId);
   }
   private async identifyWindows(windows: unknown, onlyWindowId?: string): Promise<unknown[]> {
     if (!Array.isArray(windows)) return [];
@@ -662,27 +1115,36 @@ export class ComputerExecutor {
     caller: ComputerCaller,
     windowId: string,
     identity: DesktopComputerWorkflowIdentity,
-    resumeWorkflow?: true,
+    options: { resumeWorkflow?: true; write?: boolean } = {},
   ) {
     if (!this.options.authorizeTarget) return;
     const signal = this.executions.get(caller.threadId)?.signal;
     const allowed = await this.approvalWait(caller.threadId, () =>
-      this.options.authorizeTarget!({
-        ...caller,
-        ...identity,
-        windowId,
-        ...(resumeWorkflow ? { resumeWorkflow } : {}),
-        ...(signal ? { signal } : {}),
-      }),
+      this.withPrompt(caller.threadId, signal, (promptSignal) =>
+        this.options.authorizeTarget!({
+          ...caller,
+          ...identity,
+          windowId,
+          ...(options.resumeWorkflow ? { resumeWorkflow: options.resumeWorkflow } : {}),
+          ...(options.write === undefined ? {} : { write: options.write }),
+          signal: promptSignal,
+        }),
+      ),
     );
     const context = this.executions.get(caller.threadId);
     if (this.stopped) throw { code: "stopped", message: "Computer control is stopped." };
     if (context?.controller.signal.aborted) throw context.reason();
+    if (this.panelMode === "stopped")
+      throw { code: "stopped", message: "Computer control is stopped for this thread." };
     if (!allowed)
       throw {
         code: "declined",
         message: "The user did not authorize computer access to this target.",
       };
+    if (this.panelTargets.get(caller.threadId)?.windowId !== windowId)
+      this.panelFocus.delete(caller.threadId);
+    this.panelTargets.set(caller.threadId, { windowId, threadId: caller.threadId, identity });
+    this.bumpPanelRevision(caller.threadId);
   }
   private async authorizeAction(
     caller: ComputerCaller,
@@ -715,10 +1177,9 @@ export class ComputerExecutor {
       if (!identity)
         throw { code: "not-found", message: "Cox could not identify the selected window." };
       const target = { windowId, identity, threadId: caller.threadId };
-      await this.approveTarget(caller, windowId, identity);
+      await this.approveTarget(caller, windowId, identity, { write: true });
       await this.verifyAuthorizedWindow(target, guard);
-      this.approvedWindows.set(windowId, target);
-      return target;
+      return this.recordApproved(caller.threadId, windowId, identity);
     }
     const windowId = action.kind === "element" ? known!.windowId : action.windowId;
     const identity = known?.identity ?? (await this.currentTarget(caller.threadId, windowId));
@@ -726,10 +1187,11 @@ export class ComputerExecutor {
       throw { code: "stale-ref", message: "Cox could not identify the selected window." };
     const target = { windowId, identity, threadId: caller.threadId };
     if (known) await this.verifyAuthorizedWindow(target, guard);
-    await this.approveTarget(caller, windowId, identity);
+    await this.approveTarget(caller, windowId, identity, {
+      write: !readOnly.has(action.kind),
+    });
     await this.verifyAuthorizedWindow(target, guard);
-    this.approvedWindows.set(windowId, target);
-    return target;
+    return this.recordApproved(caller.threadId, windowId, identity);
   }
   execute(
     request: {
@@ -778,6 +1240,7 @@ export class ComputerExecutor {
       cancelError = error;
       this.cancelForegroundAttempt(request.threadId);
       controller.abort(error);
+      this.cancelPrompts(request.threadId, error);
       ticket?.cancel(error);
       if (started) {
         this.client.cancel(request.threadId);
@@ -803,10 +1266,13 @@ export class ComputerExecutor {
         timing,
         controller,
         signal,
+        kind: request.action.kind,
+        panelEpoch: this.panelEpoch,
         reason: currentError,
       };
       this.executions.set(request.threadId, active);
       this.activeCancels.set(request.threadId, cancel);
+      this.panelOwners.set(request.threadId, request.agent);
       const cleanupRun = () => {
         if (this.activeCancels.get(request.threadId) === cancel)
           this.activeCancels.delete(request.threadId);
@@ -864,7 +1330,23 @@ export class ComputerExecutor {
         if (cancelled) throw currentError();
         if (budget.remainingMs() <= 0) throw this.timeoutFailure();
       };
+      const revalidateTarget = async (
+        windowId: string,
+        identity: DesktopComputerWorkflowIdentity,
+        write: boolean,
+      ) => {
+        const target = { windowId, identity, threadId: request.threadId };
+        await this.verifyAuthorizedWindow(target, checkLive);
+        await this.approveTarget(request, windowId, identity, {
+          resumeWorkflow: true,
+          write,
+        });
+        await this.verifyAuthorizedWindow(target, checkLive);
+        this.recordApproved(request.threadId, windowId, identity);
+      };
       try {
+        await this.waitPanelActive(request.threadId, active);
+        checkLive();
         if (
           backgroundInput.has(request.action.kind) &&
           !(await this.safeMacActiveElementWrite(request, checkLive))
@@ -906,6 +1388,7 @@ export class ComputerExecutor {
                 message: "The user is active. No further workflow steps were attempted.",
               };
           };
+          active.revalidate = () => revalidateTarget(action.windowId, action.identity, true);
           const result = await executeComputerWorkflow(action, {
             guard,
             requireForeground: async () => {
@@ -928,8 +1411,11 @@ export class ComputerExecutor {
                 request,
                 action.windowId,
                 identity,
-                action.resumeToken === undefined ? undefined : true,
+                action.resumeToken === undefined
+                  ? { write: true }
+                  : { resumeWorkflow: true, write: true },
               );
+              this.recordApproved(request.threadId, action.windowId, identity);
               const paused = await this.idleWait(request.threadId, () =>
                 this.waitForUserPause(request, () => cancelled),
               );
@@ -951,9 +1437,16 @@ export class ComputerExecutor {
                   Math.min(FORM_RPC_LIMIT_MS, timeoutMs ?? Infinity),
                   true,
                 );
-                return method === "windows"
-                  ? this.identifyWindows(result, action.windowId)
-                  : result;
+                if (method === "ax.node") {
+                  const node = asComputerRecord(result);
+                  if (node) this.recordNodeFocus(request.threadId, action.windowId, node, "select");
+                }
+                if (method === "windows") {
+                  const identified = await this.identifyWindows(result, action.windowId);
+                  this.rememberPanelWindow(request.threadId, action.windowId, identified);
+                  return identified;
+                }
+                return result;
               }),
             failure: (error) => this.formFailure(error),
             now: () => this.now(),
@@ -982,6 +1475,7 @@ export class ComputerExecutor {
             };
           const target = await this.authorizeAction(request, request.action, checkLive);
           if (target) {
+            active.revalidate = () => revalidateTarget(target.windowId, target.identity, true);
             const paused = await this.idleWait(request.threadId, () =>
               this.waitForUserPause(request, () => cancelled),
             );
@@ -1026,6 +1520,9 @@ export class ComputerExecutor {
           resolveOnce({ ...result, timing: timing.finish() });
         } else {
           const target = await this.authorizeAction(request, request.action, checkLive);
+          if (target) {
+            active.revalidate = () => revalidateTarget(target.windowId, target.identity, true);
+          }
           if (
             target &&
             backgroundInput.has(request.action.kind) &&
@@ -1337,32 +1834,30 @@ export class ComputerExecutor {
     const confirm = this.options.confirmNative;
     if (!confirm) return false;
     const context = this.executions.get(threadId);
-    const signal = context?.signal;
-    const answer = confirm(detail);
-    let allowed: boolean;
-    if (signal === undefined) {
-      allowed = await answer;
-    } else if (signal.aborted) {
-      throw context!.reason();
-    } else {
-      const racing = Promise.withResolvers<boolean>();
-      const abort = () => racing.reject(context!.reason());
-      signal.addEventListener("abort", abort, { once: true });
-      answer.then(
-        (value) => {
-          signal.removeEventListener("abort", abort);
-          if (signal.aborted) racing.reject(context!.reason());
-          else racing.resolve(value);
-        },
-        (error: unknown) => {
-          signal.removeEventListener("abort", abort);
-          racing.reject(signal.aborted ? context!.reason() : error);
-        },
-      );
-      allowed = await racing.promise;
-    }
+    const answer = await this.approvalWait(threadId, () =>
+      this.withPrompt(threadId, context?.signal, (promptSignal) => {
+        const { promise, resolve, reject } = Promise.withResolvers<boolean>();
+        const abort = () => reject(abortReason(promptSignal));
+        if (promptSignal.aborted) abort();
+        else promptSignal.addEventListener("abort", abort, { once: true });
+        Promise.resolve()
+          .then(() => confirm(detail))
+          .then(
+            (value) => {
+              promptSignal.removeEventListener("abort", abort);
+              if (promptSignal.aborted) reject(abortReason(promptSignal));
+              else resolve(value);
+            },
+            (error: unknown) => {
+              promptSignal.removeEventListener("abort", abort);
+              reject(promptSignal.aborted ? abortReason(promptSignal) : error);
+            },
+          );
+        return promise;
+      }),
+    );
     guard();
-    return allowed === true;
+    return answer === true;
   }
   private async runNative(
     request: { threadId: string; threadTitle: string; agent: string },
@@ -1550,14 +2045,16 @@ export class ComputerExecutor {
       });
       const signal = this.executions.get(request.threadId)?.signal;
       const allowed = await this.approvalWait(request.threadId, () =>
-        this.options.confirmForeground({
-          agent: request.agent,
-          threadTitle: request.threadTitle,
-          windowId,
-          reason,
-          ...(identity ? { app: identity.app, title: identity.title } : {}),
-          ...(signal ? { signal } : {}),
-        }),
+        this.withPrompt(request.threadId, signal, (promptSignal) =>
+          this.options.confirmForeground({
+            agent: request.agent,
+            threadTitle: request.threadTitle,
+            windowId,
+            reason,
+            ...(identity ? { app: identity.app, title: identity.title } : {}),
+            signal: promptSignal,
+          }),
+        ),
       );
       const context = this.executions.get(request.threadId);
       if (this.stopped) throw { code: "stopped", message: "Computer control is stopped." };
@@ -1700,13 +2197,25 @@ export class ComputerExecutor {
     )
       throw { code: "invalid", message: "This request does not use the direct action dispatcher." };
     await verify();
-    if (action.kind === "native")
-      return this.runNative(
+    if (action.kind === "native") {
+      const result = await this.runNative(
         { threadId: request.threadId, threadTitle: request.threadTitle, agent: request.agent },
         action,
         verify,
         guard,
       );
+      const command = action.command;
+      if (command.op === "move" || command.op === "drag" || command.op === "hold_mouse")
+        this.recordFramePoint(
+          request.threadId,
+          command.windowId,
+          command.x,
+          command.y,
+          command.frameId,
+          command.op,
+        );
+      return result;
+    }
     if (action.kind === "screenshot") {
       const result = await this.rpc(request.threadId, "capture", { target: action.windowId });
       const image = captureImage(result);
@@ -1817,8 +2326,8 @@ export class ComputerExecutor {
       return delivery;
     };
     switch (action.kind) {
-      case "click":
-        return this.rpc(request.threadId, "click", {
+      case "click": {
+        const result = await this.rpc(request.threadId, "click", {
           target,
           x: action.x,
           y: action.y,
@@ -1829,6 +2338,16 @@ export class ComputerExecutor {
             ...(action.count ? { count: action.count } : {}),
           },
         });
+        this.recordFramePoint(
+          request.threadId,
+          action.windowId,
+          action.x,
+          action.y,
+          action.frameId,
+          "click",
+        );
+        return result;
+      }
       case "type":
         return this.rpc(request.threadId, "typeText", {
           target,
@@ -1841,8 +2360,8 @@ export class ComputerExecutor {
           keys: action.keys,
           opts: { deliveryMode: await deliver(action) },
         });
-      case "scroll":
-        return this.rpc(request.threadId, "scroll", {
+      case "scroll": {
+        const result = await this.rpc(request.threadId, "scroll", {
           target,
           x: action.x,
           y: action.y,
@@ -1851,6 +2370,16 @@ export class ComputerExecutor {
           frameId: action.frameId,
           opts: { deliveryMode: await deliver(action) },
         });
+        this.recordFramePoint(
+          request.threadId,
+          action.windowId,
+          action.x,
+          action.y,
+          action.frameId,
+          "scroll",
+        );
+        return result;
+      }
       case "element": {
         const platform = this.options.platform ?? process.platform;
         const mac = platform === "darwin";
@@ -1869,6 +2398,13 @@ export class ComputerExecutor {
             message: "Cox does not read or write protected fields.",
             recovery: "Ask the user to complete the protected field themselves.",
           };
+        if (authorized)
+          this.recordNodeFocus(
+            request.threadId,
+            authorized.windowId,
+            node,
+            action.action === "click" ? "click" : "select",
+          );
         if (authorized) {
           const ordinaryText = [node.role, node.nativeRole].some(
             (role) => typeof role === "string" && ORDINARY_TEXT_ROLE.test(role),

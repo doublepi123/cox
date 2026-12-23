@@ -72,6 +72,7 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useIsCompactPhoneViewport } from "~/mobile/mobileShellBridge";
 import { KnowledgeLauncher } from "../knowledge/KnowledgeLauncher";
 import { Button } from "../ui/button";
+import { ComputerPanel } from "./ComputerPanel";
 import { LinkedChromeButton } from "./LinkedChromeButton";
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -163,6 +164,10 @@ export const ChatHeader = memo(function ChatHeader({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [computerControlChrome, setComputerControlChrome] =
     useState<DesktopComputerChromeState>("unknown");
+  const [computerPanelState, setComputerPanelState] = useState<{
+    readonly threadKey: string;
+    readonly open: boolean;
+  } | null>(null);
   const compact = useIsCompactPhoneViewport();
   useEffect(() => {
     const bridge = window.coxDesktop;
@@ -504,260 +509,294 @@ export const ChatHeader = memo(function ChatHeader({
     }`,
   );
   const computerControlTooltip = computerControlLines.join("\n");
+  const activeThreadKey = `${activeThreadEnvironmentId}:${activeThreadId}`;
+  const computerPanelOpen =
+    computerPanelState?.threadKey === activeThreadKey && computerPanelState.open;
+  const computerPanelAvailable =
+    (primaryEnvironmentId === null || activeThreadEnvironmentId === primaryEnvironmentId) &&
+    typeof window.coxDesktop?.getComputerPanel === "function" &&
+    typeof window.coxDesktop?.controlComputerPanel === "function";
+  const openComputerControlSettings = () => {
+    if (window.coxDesktop?.openSettings) {
+      void window.coxDesktop.openSettings("/settings/tools#computer-control");
+    } else {
+      void navigate({ to: "/settings/tools", hash: "computer-control" });
+    }
+  };
   return (
-    <div
-      ref={breadcrumbContainerRef}
-      data-chat-header-title=""
-      className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3 [-webkit-app-region:no-drag]",
-        rightPanelOpen ? "pr-10" : "pr-28",
-      )}
-      onContextMenu={handleHeaderContextMenu}
-    >
-      <WorkspaceBreadcrumb
-        ariaLabel={t("Thread breadcrumb")}
-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+    <>
+      <div
+        ref={breadcrumbContainerRef}
+        data-chat-header-title=""
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-2 sm:gap-3 [-webkit-app-region:no-drag]",
+          rightPanelOpen ? "pr-10" : "pr-28",
+        )}
+        onContextMenu={handleHeaderContextMenu}
       >
-        {activeProject ? (
-          <>
-            <WorkspaceBreadcrumbItem className="shrink">
-              <SharedTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={t("New thread in {project}", {
-                      project: activeProjectName ?? "",
-                    })}
-                    onClick={onNewThreadInProject}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
-                }
-                side="top"
-                label={t("New thread in {project}", { project: activeProjectName ?? "" })}
-              >
-                <ProjectFavicon
-                  project={activeProject}
-                  fallbackProjects={iconFallbacks}
-                  className="size-3.5"
-                />
-                <WorkspaceBreadcrumbText className="max-w-40">
-                  {activeProjectName}
-                </WorkspaceBreadcrumbText>
-              </SharedTooltipTrigger>
-            </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbSeparator>
-          </>
-        ) : null}
-        {parentThreadLink ? (
-          <>
-            <WorkspaceBreadcrumbItem>
-              <SharedTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={t("Open parent thread: {title}", {
-                      title: parentThreadLink.title,
-                    })}
-                    onClick={() => onOpenThread(parentThreadLink.threadId)}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
-                }
-                side="top"
-                label={parentThreadLink.title}
-              >
-                <WorkspaceBreadcrumbText
-                  aria-hidden
-                  className={collapseParentTitle ? "w-0" : undefined}
+        <WorkspaceBreadcrumb
+          ariaLabel={t("Thread breadcrumb")}
+          className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+        >
+          {activeProject ? (
+            <>
+              <WorkspaceBreadcrumbItem className="shrink">
+                <SharedTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={t("New thread in {project}", {
+                        project: activeProjectName ?? "",
+                      })}
+                      onClick={onNewThreadInProject}
+                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    />
+                  }
+                  side="top"
+                  label={t("New thread in {project}", { project: activeProjectName ?? "" })}
                 >
-                  {parentThreadLink.title}
-                </WorkspaceBreadcrumbText>
-                {collapseParentTitle ? (
-                  <span aria-hidden data-parent-breadcrumb-ellipsis>
-                    ...
-                  </span>
-                ) : null}
-              </SharedTooltipTrigger>
-            </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbSeparator>
-          </>
-        ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
-          {renamingTitle !== null ? (
-            <input
-              autoFocus
-              dir="auto"
-              aria-label={t("Thread title")}
-              className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
-              defaultValue={renamingTitle}
-              onBlur={(event) => {
-                if (renameCommittedRef.current) return;
-                if (
-                  event.relatedTarget instanceof HTMLElement &&
-                  event.relatedTarget.closest("button")
-                ) {
-                  setRenaming(null);
-                  return;
+                  <ProjectFavicon
+                    project={activeProject}
+                    fallbackProjects={iconFallbacks}
+                    className="size-3.5"
+                  />
+                  <WorkspaceBreadcrumbText className="max-w-40">
+                    {activeProjectName}
+                  </WorkspaceBreadcrumbText>
+                </SharedTooltipTrigger>
+              </WorkspaceBreadcrumbItem>
+              <WorkspaceBreadcrumbSeparator>
+                <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+              </WorkspaceBreadcrumbSeparator>
+            </>
+          ) : null}
+          {parentThreadLink ? (
+            <>
+              <WorkspaceBreadcrumbItem>
+                <SharedTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={t("Open parent thread: {title}", {
+                        title: parentThreadLink.title,
+                      })}
+                      onClick={() => onOpenThread(parentThreadLink.threadId)}
+                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    />
+                  }
+                  side="top"
+                  label={parentThreadLink.title}
+                >
+                  <WorkspaceBreadcrumbText
+                    aria-hidden
+                    className={collapseParentTitle ? "w-0" : undefined}
+                  >
+                    {parentThreadLink.title}
+                  </WorkspaceBreadcrumbText>
+                  {collapseParentTitle ? (
+                    <span aria-hidden data-parent-breadcrumb-ellipsis>
+                      ...
+                    </span>
+                  ) : null}
+                </SharedTooltipTrigger>
+              </WorkspaceBreadcrumbItem>
+              <WorkspaceBreadcrumbSeparator>
+                <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+              </WorkspaceBreadcrumbSeparator>
+            </>
+          ) : null}
+          <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+            {renamingTitle !== null ? (
+              <input
+                autoFocus
+                dir="auto"
+                aria-label={t("Thread title")}
+                className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+                defaultValue={renamingTitle}
+                onBlur={(event) => {
+                  if (renameCommittedRef.current) return;
+                  if (
+                    event.relatedTarget instanceof HTMLElement &&
+                    event.relatedTarget.closest("button")
+                  ) {
+                    setRenaming(null);
+                    return;
+                  }
+                  commitRename(event.currentTarget.value);
+                }}
+                onFocus={(event) => event.currentTarget.select()}
+                onKeyDown={handleRenameKeyDown}
+              />
+            ) : isServerThread ? (
+              <SharedTooltipTrigger
+                render={
+                  <button
+                    ref={titleButtonRef}
+                    type="button"
+                    aria-label={t("Thread actions for {title}", { title: activeThreadTitle })}
+                    aria-haspopup="menu"
+                    onClick={openMenuFromTitle}
+                    onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
+                    onBlur={cancelPendingTitleMenu}
+                    className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:min-h-11 max-sm:flex-1 max-sm:overflow-hidden max-sm:rounded-md"
+                  />
                 }
-                commitRename(event.currentTarget.value);
-              }}
-              onFocus={(event) => event.currentTarget.select()}
-              onKeyDown={handleRenameKeyDown}
-            />
-          ) : isServerThread ? (
-            <SharedTooltipTrigger
-              render={
-                <button
-                  ref={titleButtonRef}
-                  type="button"
-                  aria-label={t("Thread actions for {title}", { title: activeThreadTitle })}
-                  aria-haspopup="menu"
-                  onClick={openMenuFromTitle}
-                  onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                  onBlur={cancelPendingTitleMenu}
-                  className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:min-h-11 max-sm:flex-1 max-sm:overflow-hidden max-sm:rounded-md"
+                side="top"
+                label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
+              >
+                <h2
+                  className="min-w-0 max-sm:flex-1 max-sm:overflow-hidden"
+                  dir={textDirection(activeThreadTitle)}
+                >
+                  <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+                </h2>
+                <ChevronDownIcon
+                  aria-hidden
+                  data-thread-title-chevron
+                  className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
                 />
-              }
-              side="top"
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
-            >
-              <h2
-                className="min-w-0 max-sm:flex-1 max-sm:overflow-hidden"
-                dir={textDirection(activeThreadTitle)}
+              </SharedTooltipTrigger>
+            ) : (
+              <SharedTooltipTrigger
+                render={
+                  <h2
+                    aria-label={activeThreadTitle}
+                    className="min-w-0 flex-1"
+                    dir={textDirection(activeThreadTitle)}
+                  />
+                }
+                side="top"
+                label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
               >
                 <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
-              </h2>
-              <ChevronDownIcon
-                aria-hidden
-                data-thread-title-chevron
-                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+              </SharedTooltipTrigger>
+            )}
+            {renamingTitle === null && activeThreadLinkOrigin ? (
+              <SharedTooltipTrigger
+                render={<Badge variant="info" size="sm" data-thread-origin="" />}
+                side="top"
+                label={t("Started by an agent on {environment} through a linked environment.", {
+                  environment: activeThreadLinkOrigin,
+                })}
+              >
+                <span className="in-data-compact-phone:truncate">
+                  {t("From {environment}", { environment: activeThreadLinkOrigin })}
+                </span>
+              </SharedTooltipTrigger>
+            ) : null}
+            <MobileBranchOverflowTrigger />
+          </WorkspaceBreadcrumbItem>
+        </WorkspaceBreadcrumb>
+        {!compact &&
+        !embedded &&
+        browserAvailable &&
+        canOperatePreview &&
+        onToggleBrowser !== undefined ? (
+          <SharedTooltipTrigger
+            side="bottom"
+            label={
+              browserShortcutLabel
+                ? t("{label} ({shortcut})", {
+                    label: t("Browser"),
+                    shortcut: browserShortcutLabel,
+                  })
+                : t("Browser")
+            }
+            render={
+              <Button
+                variant={browserOpen ? "secondary" : "ghost-muted"}
+                size="sidebar-trigger"
+                aria-label={t("Browser")}
+                aria-pressed={browserOpen}
+                aria-busy={browserOpening || undefined}
+                disabled={browserOpening}
+                onClick={() => onToggleBrowser()}
+                data-browser-toggle
               />
-            </SharedTooltipTrigger>
-          ) : (
-            <SharedTooltipTrigger
-              render={
-                <h2
-                  aria-label={activeThreadTitle}
-                  className="min-w-0 flex-1"
-                  dir={textDirection(activeThreadTitle)}
-                />
-              }
-              side="top"
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
-            >
-              <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
-            </SharedTooltipTrigger>
-          )}
-          {renamingTitle === null && activeThreadLinkOrigin ? (
-            <SharedTooltipTrigger
-              render={<Badge variant="info" size="sm" data-thread-origin="" />}
-              side="top"
-              label={t("Started by an agent on {environment} through a linked environment.", {
-                environment: activeThreadLinkOrigin,
-              })}
-            >
-              <span className="in-data-compact-phone:truncate">
-                {t("From {environment}", { environment: activeThreadLinkOrigin })}
-              </span>
-            </SharedTooltipTrigger>
-          ) : null}
-          <MobileBranchOverflowTrigger />
-        </WorkspaceBreadcrumbItem>
-      </WorkspaceBreadcrumb>
-      {!compact &&
-      !embedded &&
-      browserAvailable &&
-      canOperatePreview &&
-      onToggleBrowser !== undefined ? (
-        <SharedTooltipTrigger
-          side="bottom"
-          label={
-            browserShortcutLabel
-              ? t("{label} ({shortcut})", {
-                  label: t("Browser"),
-                  shortcut: browserShortcutLabel,
-                })
-              : t("Browser")
-          }
-          render={
-            <Button
-              variant={browserOpen ? "secondary" : "ghost-muted"}
-              size="sidebar-trigger"
-              aria-label={t("Browser")}
-              aria-pressed={browserOpen}
-              aria-busy={browserOpening || undefined}
-              disabled={browserOpening}
-              onClick={() => onToggleBrowser()}
-              data-browser-toggle
-            />
-          }
-        >
-          <Globe2 aria-hidden />
-        </SharedTooltipTrigger>
-      ) : null}
-      {activeProject &&
-      !activeProject.isScratch &&
-      activeProject.environmentId === activeThreadEnvironmentId ? (
-        <KnowledgeLauncher
-          key={scopedProjectKey({
-            environmentId: activeThreadEnvironmentId,
-            projectId: activeProject.id,
-          })}
-          environmentId={activeThreadEnvironmentId}
-          projectId={activeProject.id}
-          threadId={isServerThread ? activeThreadId : null}
+            }
+          >
+            <Globe2 aria-hidden />
+          </SharedTooltipTrigger>
+        ) : null}
+        {activeProject &&
+        !activeProject.isScratch &&
+        activeProject.environmentId === activeThreadEnvironmentId ? (
+          <KnowledgeLauncher
+            key={scopedProjectKey({
+              environmentId: activeThreadEnvironmentId,
+              projectId: activeProject.id,
+            })}
+            environmentId={activeThreadEnvironmentId}
+            projectId={activeProject.id}
+            threadId={isServerThread ? activeThreadId : null}
+          />
+        ) : null}
+        {activeThreadEnvironmentId === primaryEnvironmentId && canOperateThread ? (
+          <LinkedChromeButton key={activeThreadId} threadId={activeThreadId} />
+        ) : null}
+        {computerControlState &&
+        computerControlLabel &&
+        (computerControlPlatform === "darwin" || computerControlPlatform === "win32") ? (
+          <SharedTooltipTrigger
+            render={
+              <Badge
+                size="control"
+                variant={
+                  computerControlState === "ready"
+                    ? "success"
+                    : computerControlState === "waiting"
+                      ? "warning"
+                      : computerControlState === "stopped" ||
+                          computerControlState === "restart-required" ||
+                          computerControlState === "error"
+                        ? "error"
+                        : "secondary"
+                }
+                render={
+                  <button
+                    type="button"
+                    aria-label={
+                      computerPanelAvailable
+                        ? t("Open computer control panel: {label}", {
+                            label: computerControlLabel,
+                          })
+                        : t("Open computer control settings: {label}", {
+                            label: computerControlLabel,
+                          })
+                    }
+                    onClick={() => {
+                      if (computerPanelAvailable) {
+                        setComputerPanelState({ threadKey: activeThreadKey, open: true });
+                      } else {
+                        openComputerControlSettings();
+                      }
+                    }}
+                  />
+                }
+              />
+            }
+            side="bottom"
+            align="end"
+            textFormat="pre"
+            label={<>{computerControlTooltip}</>}
+          >
+            <MonitorIcon aria-hidden />
+            <span className="max-sm:hidden">{t("Computer control")}</span>
+          </SharedTooltipTrigger>
+        ) : null}
+      </div>
+      {computerPanelAvailable ? (
+        <ComputerPanel
+          open={computerPanelOpen}
+          threadId={activeThreadId}
+          threadRef={isServerThread ? activeThreadRef : null}
+          onClose={() => setComputerPanelState(null)}
+          onOpenSettings={() => {
+            setComputerPanelState(null);
+            openComputerControlSettings();
+          }}
         />
       ) : null}
-      {activeThreadEnvironmentId === primaryEnvironmentId && canOperateThread ? (
-        <LinkedChromeButton key={activeThreadId} threadId={activeThreadId} />
-      ) : null}
-      {computerControlState &&
-      computerControlLabel &&
-      (computerControlPlatform === "darwin" || computerControlPlatform === "win32") ? (
-        <SharedTooltipTrigger
-          render={
-            <Badge
-              size="control"
-              variant={
-                computerControlState === "ready"
-                  ? "success"
-                  : computerControlState === "waiting"
-                    ? "warning"
-                    : computerControlState === "stopped" ||
-                        computerControlState === "restart-required" ||
-                        computerControlState === "error"
-                      ? "error"
-                      : "secondary"
-              }
-              render={
-                <button
-                  type="button"
-                  aria-label={t("Open computer control settings: {label}", {
-                    label: computerControlLabel,
-                  })}
-                  onClick={() => {
-                    if (window.coxDesktop?.openSettings) {
-                      void window.coxDesktop.openSettings("/settings/tools#computer-control");
-                    } else {
-                      void navigate({ to: "/settings/tools", hash: "computer-control" });
-                    }
-                  }}
-                />
-              }
-            />
-          }
-          side="bottom"
-          align="end"
-          textFormat="pre"
-          label={<>{computerControlTooltip}</>}
-        >
-          <MonitorIcon aria-hidden />
-          <span className="max-sm:hidden">{t("Computer control")}</span>
-        </SharedTooltipTrigger>
-      ) : null}
-    </div>
+    </>
   );
 });

@@ -1448,6 +1448,7 @@ it("keeps a phone's live command and original background results in one accessib
 });
 
 it("sends /computer only to a new isolated side chat", async () => {
+  using _styles = withAppStyles();
   using _drafts = isolateComposerDrafts();
   returningUserSettings();
   const history = threadWithHistory("computer-scope", 2);
@@ -1460,6 +1461,10 @@ it("sends /computer only to a new isolated side chat", async () => {
   await expect.element(page.getByRole("option", { name: /^\/computer/ })).toBeVisible();
   await userEvent.keyboard(" Goal: preview with color Forest. Completed: form open.");
   await userEvent.keyboard("{Enter}");
+  const startTask = page.getByRole("button", { name: "Start computer task" });
+  await expect.element(startTask).toBeVisible();
+  expect(dispatchedCommands()).not.toContainEqual(expect.objectContaining({ type: "thread.fork" }));
+  await startTask.click();
 
   await vi.waitFor(() => {
     const fork = dispatchedCommands().find(

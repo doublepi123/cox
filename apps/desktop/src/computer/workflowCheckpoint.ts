@@ -81,8 +81,22 @@ export function makeWorkflowCheckpoints(now: () => number = () => performance.no
       ...(item.status === "blocked" ? { resume_token: item.token } : {}),
     };
   };
+  const receipt = (threadId: string) => {
+    const item = read(threadId);
+    if (!item) return null;
+    return {
+      status: item.status,
+      completed: item.completed,
+      total: item.steps.length,
+      uncertain: item.inFlight,
+      ...(item.status === "blocked" ? { resumeId: item.token } : {}),
+    };
+  };
+  const abandon = (threadId: string) => entries.delete(threadId);
   return {
     status,
+    receipt,
+    abandon,
     begin(threadId: string, action: Action, resumeToken: string | undefined) {
       const prior = read(threadId);
       const digest = createHmac("sha256", key)

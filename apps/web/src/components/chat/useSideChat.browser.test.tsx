@@ -1,8 +1,9 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ChatAttachmentId, EnvironmentId, ThreadId, type ChatAttachment } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { threadEnvironment } from "../../state/threads";
 import { useSideChat } from "./useSideChat";
@@ -204,6 +205,100 @@ it("opens a side chat without a turn for blank prompts", async () => {
       setItem.mockRestore();
       useRightPanelStore.setState({ openSideChat: before });
     }
+  }
+});
+
+it("forwards explicit handoff attachments and keeps the source draft on success", async () => {
+  fork.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  startTurn.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  confirmTurn.mockReset();
+  const threadRef = {
+    environmentId: EnvironmentId.make("side-chat-handoff-attachments"),
+    threadId: ThreadId.make("parent"),
+  };
+  const attachment: ChatAttachment = {
+    type: "image",
+    id: ChatAttachmentId.make("handoff-attachment"),
+    name: "composer-screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 12,
+  };
+  const handoff = {
+    text: "Goal: use the chosen screenshot",
+    attachments: [attachment],
+    titleSeed: "Computer task",
+  };
+  useComposerDraftStore.getState().setPrompt(threadRef, "Unsent source draft");
+  const openSideChat = vi.fn();
+  const before = useRightPanelStore.getState().openSideChat;
+  useRightPanelStore.setState({ openSideChat });
+  function Fixture() {
+    const sideChat = useSideChat({ threadRef, onError: () => undefined });
+    return (
+      <button type="button" onClick={() => void sideChat.open(handoff, true)}>
+        Hand off
+      </button>
+    );
+  }
+  try {
+    await using screen = await render(<Fixture />, { router: false });
+    await screen.getByRole("button", { name: "Hand off" }).click();
+    expect(fork).toHaveBeenCalledOnce();
+    expect(fork.mock.calls[0]?.[0].input).toEqual(expect.objectContaining({ isolated: true }));
+    expect(startTurn.mock.calls[0]?.[0].input.message).toEqual(
+      expect.objectContaining({
+        text: handoff.text,
+        attachments: [attachment],
+      }),
+    );
+    expect(startTurn.mock.calls[0]?.[0].input.titleSeed).toBe("Computer task");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+      "Unsent source draft",
+    );
+    expect(openSideChat).toHaveBeenCalledWith(
+      threadRef,
+      fork.mock.calls[0]?.[0].input.targetThreadId,
+    );
+  } finally {
+    useRightPanelStore.setState({ openSideChat: before });
+    useComposerDraftStore.getState().setPrompt(threadRef, "");
+  }
+});
+
+it("keeps the source thread and draft when the isolated fork fails", async () => {
+  fork
+    .mockReset()
+    .mockResolvedValueOnce({ _tag: "Failure", cause: Cause.die(new Error("fork failed")) });
+  startTurn.mockReset();
+  const threadRef = {
+    environmentId: EnvironmentId.make("side-chat-handoff-failure"),
+    threadId: ThreadId.make("parent"),
+  };
+  useComposerDraftStore.getState().setPrompt(threadRef, "Unsent source draft");
+  const onError = vi.fn();
+  const openSideChat = vi.fn();
+  const before = useRightPanelStore.getState().openSideChat;
+  useRightPanelStore.setState({ openSideChat });
+  function Fixture() {
+    const sideChat = useSideChat({ threadRef, onError });
+    return (
+      <button type="button" onClick={() => void sideChat.open("Goal", true)}>
+        Hand off
+      </button>
+    );
+  }
+  try {
+    await using screen = await render(<Fixture />, { router: false });
+    await screen.getByRole("button", { name: "Hand off" }).click();
+    expect(startTurn).not.toHaveBeenCalled();
+    expect(openSideChat).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledOnce();
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+      "Unsent source draft",
+    );
+  } finally {
+    useRightPanelStore.setState({ openSideChat: before });
+    useComposerDraftStore.getState().setPrompt(threadRef, "");
   }
 });
 

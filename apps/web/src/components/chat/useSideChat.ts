@@ -16,6 +16,8 @@ import {
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+
 import { requestConfirmDialog } from "../../confirmDialog";
 import { translateCurrent } from "../../i18n";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -26,10 +28,20 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 
+type SideChatAttachment = StartThreadTurnInput["message"]["attachments"][number];
+type SideChatContext = NonNullable<StartThreadTurnInput["message"]["context"]>;
+
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
   "text" | "attachments" | "context"
-> & { readonly titleSeed: string };
+> & { readonly titleSeed?: string };
+
+type SideChatContent = {
+  readonly text?: string;
+  readonly attachments?: ReadonlyArray<SideChatAttachment>;
+  readonly context?: SideChatContext;
+  readonly titleSeed?: string;
+};
 
 type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: string };
 
@@ -72,7 +84,7 @@ export function useSideChat(input: {
   };
   const start = async (
     threadRef: ScopedThreadRef,
-    prompt: string | undefined,
+    content: SideChatContent,
     isolated: boolean,
     reuseUnconfirmed = true,
     leaveUnsent = false,
@@ -107,15 +119,22 @@ export function useSideChat(input: {
       if (isolatedForks.current.get(mapKey)?.commandId === recordCommandId)
         isolatedForks.current.delete(mapKey);
     };
-    const trimmedPrompt = prompt?.trim();
-    const promptText = trimmedPrompt ? trimmedPrompt : undefined;
+    const attachments = content.attachments ?? [];
+    const trimmedText = content.text?.trim();
+    const promptText = trimmedText
+      ? trimmedText
+      : attachments.length > 0
+        ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
+        : undefined;
+    const context = content.context;
     const turnKey =
       promptText === undefined
         ? undefined
         : sideChatTurnKey({
             text: promptText,
-            attachments: [],
+            attachments,
             draftAttachments: [],
+            ...(context === undefined ? {} : { context }),
           });
     const reused = !reuseUnconfirmed
       ? null
@@ -195,7 +214,7 @@ export function useSideChat(input: {
       return false;
     }
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(threadRef, prompt, isolated, false, leaveUnsent);
+      return start(threadRef, content, isolated, false, leaveUnsent);
     }
     const discard = () => {
       if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;
@@ -222,8 +241,14 @@ export function useSideChat(input: {
         input: {
           commandId: turnId,
           threadId: targetThreadId,
-          message: { messageId, role: "user", text: promptText, attachments: [] },
-          titleSeed: deriveThreadTitleSeed({ text: promptText, attachments: [] }),
+          message: {
+            messageId,
+            role: "user",
+            text: promptText,
+            attachments,
+            ...(context === undefined ? {} : { context }),
+          },
+          titleSeed: content.titleSeed ?? deriveThreadTitleSeed({ text: promptText, attachments }),
           runtimeMode: "approval-required",
           interactionMode: "default",
           createdAt: new Date().toISOString(),
@@ -249,18 +274,25 @@ export function useSideChat(input: {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, prompt, isolated).finally(() => {
+    return start(threadRef, prompt === undefined ? {} : { text: prompt }, isolated).finally(() => {
       pendingRef.current = false;
     });
   };
-  const begin = async (content: SideChatStart) => {
+  const begin = async (content: SideChatStart, isolated = false) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
+    const message = content.message;
+    const text = message?.text ?? content.draft;
     return start(
       threadRef,
-      content.message?.text ?? content.draft,
-      false,
+      {
+        ...(text === undefined ? {} : { text }),
+        ...(message?.attachments === undefined ? {} : { attachments: message.attachments }),
+        ...(message?.context === undefined ? {} : { context: message.context }),
+        ...(message?.titleSeed === undefined ? {} : { titleSeed: message.titleSeed }),
+      },
+      isolated,
       true,
       content.draft !== undefined,
     ).finally(() => {
@@ -273,7 +305,7 @@ export function useSideChat(input: {
       (messageOrPrompt?: SideChatMessage | string, isolated: boolean = false) =>
         typeof messageOrPrompt === "string"
           ? open(messageOrPrompt, isolated)
-          : begin(messageOrPrompt ? { message: messageOrPrompt } : {}),
+          : begin(messageOrPrompt ? { message: messageOrPrompt } : {}, isolated),
     ),
     openDraft: useStableCallback((draft: string) => {
       if (!input.threadRef || pendingRef.current) return false;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { createComputerAppApprovals } from "./app-approval.ts";
+import { createComputerAppApprovals, type ComputerAppDecision } from "./app-approval.ts";
 
 const target = {
   threadId: "task:one",
@@ -80,7 +80,12 @@ describe("native app approvals", () => {
     await expect(approvals.authorize(target)).resolves.toBe(true);
     expect(prompt).toHaveBeenCalledTimes(3);
     expect(approvals.list(target.threadId)).toEqual([
-      { app: target.app, pid: target.pid, processStart: target.processStart },
+      {
+        app: target.app,
+        pid: target.pid,
+        processStart: target.processStart,
+        access: "session",
+      },
     ]);
   });
 
@@ -101,7 +106,12 @@ describe("native app approvals", () => {
     await expect(approvals.authorize(target)).resolves.toBe(true);
     expect(prompt).toHaveBeenCalledTimes(2);
     expect(approvals.list(target.threadId)).toEqual([
-      { app: target.app, pid: target.pid, processStart: target.processStart },
+      {
+        app: target.app,
+        pid: target.pid,
+        processStart: target.processStart,
+        access: "session",
+      },
     ]);
   });
 
@@ -126,13 +136,18 @@ describe("native app approvals", () => {
     await expect(approvals.authorize({ ...target, app: "Other", pid: 102 })).resolves.toBe(true);
     await expect(approvals.authorize(target)).resolves.toBe(true);
     expect(approvals.list(target.threadId)).toEqual([
-      { app: "Other", pid: 102, processStart: target.processStart },
-      { app: target.app, pid: target.pid, processStart: target.processStart },
+      { app: "Other", pid: 102, processStart: target.processStart, access: "session" },
+      {
+        app: target.app,
+        pid: target.pid,
+        processStart: target.processStart,
+        access: "session",
+      },
     ]);
     expect(approvals.list("task:two")).toEqual([]);
     approvals.revokeApp(target.threadId, target.pid, target.processStart);
     expect(approvals.list(target.threadId)).toEqual([
-      { app: "Other", pid: 102, processStart: target.processStart },
+      { app: "Other", pid: 102, processStart: target.processStart, access: "session" },
     ]);
     await expect(approvals.authorize(target)).resolves.toBe(true);
     expect(prompt).toHaveBeenCalledTimes(3);
@@ -151,5 +166,125 @@ describe("native app approvals", () => {
     prompt.mockResolvedValueOnce(false);
     await expect(approvals.authorize(target)).resolves.toBe(false);
     expect(approvals.list(target.threadId)).toEqual([]);
+  });
+
+  it("grants observe for reads and blocks writes, foreground actions and resume", async () => {
+    const prompt = vi.fn(async (): Promise<ComputerAppDecision> => "observe");
+    const approvals = createComputerAppApprovals(prompt);
+    await expect(approvals.authorize(target)).resolves.toBe(true);
+    expect(approvals.list(target.threadId)).toEqual([
+      {
+        app: target.app,
+        pid: target.pid,
+        processStart: target.processStart,
+        access: "observe",
+      },
+    ]);
+    await expect(approvals.authorize({ ...target, write: true })).resolves.toBe(false);
+    await expect(approvals.authorize({ ...target, resumeWorkflow: true })).resolves.toBe(false);
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
+  it("blocks writes when the user selects observe for a write request", async () => {
+    const prompt = vi.fn(async (): Promise<ComputerAppDecision> => "observe");
+    const approvals = createComputerAppApprovals(prompt);
+    await expect(approvals.authorize({ ...target, write: true })).resolves.toBe(false);
+    expect(prompt).toHaveBeenCalledOnce();
+    await expect(approvals.authorize(target)).resolves.toBe(true);
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
+  it("consumes a once grant immediately", async () => {
+    const prompt = vi
+      .fn<() => Promise<ComputerAppDecision>>()
+      .mockResolvedValueOnce("once")
+      .mockResolvedValueOnce(false);
+    const approvals = createComputerAppApprovals(prompt);
+    await expect(approvals.authorize({ ...target, write: true })).resolves.toBe(true);
+    expect(approvals.list(target.threadId)).toEqual([]);
+    await expect(approvals.authorize(target)).resolves.toBe(false);
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(approvals.list(target.threadId)).toEqual([]);
+  });
+
+  it("keeps a task grant until endTask and invalidates pending task approvals", async () => {
+    const prompt = vi.fn(async (): Promise<ComputerAppDecision> => "task");
+    const approvals = createComputerAppApprovals(prompt);
+    await expect(approvals.authorize(target)).resolves.toBe(true);
+    expect(approvals.list(target.threadId)).toEqual([
+      {
+        app: target.app,
+        pid: target.pid,
+        processStart: target.processStart,
+        access: "task",
+      },
+    ]);
+    await expect(approvals.authorize({ ...target, write: true })).resolves.toBe(true);
+    expect(prompt).toHaveBeenCalledOnce();
+    approvals.endTask(target.threadId);
+    expect(approvals.list(target.threadId)).toEqual([]);
+    const pendingResult = Promise.withResolvers<ComputerAppDecision>();
+    const pendingPrompt = vi.fn(() => pendingResult.promise);
+    const pendingApprovals = createComputerAppApprovals(pendingPrompt);
+    const pending = pendingApprovals.authorize(target);
+    await Promise.resolve();
+    pendingApprovals.endTask(target.threadId);
+    pendingResult.resolve("task");
+    await expect(pending).resolves.toBe(false);
+    expect(pendingApprovals.list(target.threadId)).toEqual([]);
+  });
+
+  it("downgrades grants to observe and invalidates pending approvals", async () => {
+    const prompt = vi.fn(async (): Promise<ComputerAppDecision> => true);
+    const approvals = createComputerAppApprovals(prompt);
+    await expect(approvals.authorize(target)).resolves.toBe(true);
+    approvals.restrict(target.threadId, target.pid, target.processStart, "observe");
+    expect(approvals.list(target.threadId)).toEqual([
+      {
+        app: target.app,
+        pid: target.pid,
+        processStart: target.processStart,
+        access: "observe",
+      },
+    ]);
+    await expect(approvals.authorize({ ...target, write: true })).resolves.toBe(false);
+    expect(prompt).toHaveBeenCalledOnce();
+    const pendingResult = Promise.withResolvers<ComputerAppDecision>();
+    const pendingPrompt = vi
+      .fn<() => Promise<ComputerAppDecision>>()
+      .mockImplementationOnce(() => pendingResult.promise)
+      .mockResolvedValueOnce(true);
+    const pendingApprovals = createComputerAppApprovals(pendingPrompt);
+    const pending = pendingApprovals.authorize(target);
+    await Promise.resolve();
+    pendingApprovals.restrict(target.threadId, target.pid, target.processStart, "observe");
+    pendingResult.resolve(true);
+    await expect(pending).resolves.toBe(false);
+    expect(pendingApprovals.list(target.threadId)).toEqual([]);
+    await expect(pendingApprovals.authorize(target)).resolves.toBe(true);
+    expect(pendingApprovals.list(target.threadId)).toEqual([
+      {
+        app: target.app,
+        pid: target.pid,
+        processStart: target.processStart,
+        access: "session",
+      },
+    ]);
+  });
+
+  it("clears grants and cached denials when the user chooses to ask again", async () => {
+    const prompt = vi
+      .fn<() => Promise<ComputerAppDecision>>()
+      .mockResolvedValueOnce("task")
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const approvals = createComputerAppApprovals(prompt);
+    await expect(approvals.authorize(target)).resolves.toBe(true);
+    approvals.restrict(target.threadId, target.pid, target.processStart, "ask");
+    expect(approvals.list(target.threadId)).toEqual([]);
+    await expect(approvals.authorize(target)).resolves.toBe(false);
+    approvals.restrict(target.threadId, target.pid, target.processStart, "ask");
+    await expect(approvals.authorize(target)).resolves.toBe(true);
+    expect(prompt).toHaveBeenCalledTimes(3);
   });
 });

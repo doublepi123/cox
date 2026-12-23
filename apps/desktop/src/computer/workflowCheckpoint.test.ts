@@ -153,3 +153,23 @@ it.each([true, false])("never dispatches a checkbox toggle twice (applied=%s)", 
   expect(toggles).toHaveBeenCalledOnce();
   expect(requireForeground).toHaveBeenCalledOnce();
 });
+
+it("reports a redacted uncertain receipt and abandons its resume token", () => {
+  const ledger = makeWorkflowCheckpoints();
+  const running = ledger.begin("thread", action, undefined);
+  running.checkpoint.beforeDispatch(0);
+  const stopped = running.finish({ status: "blocked" });
+  const receipt = ledger.receipt("thread");
+  expect(receipt).toEqual({
+    status: "blocked",
+    completed: 0,
+    total: 1,
+    uncertain: true,
+    resumeId: stopped?.resume_token,
+  });
+  expect(JSON.stringify(receipt)).not.toMatch(/secret|Private|window/);
+  expect(ledger.abandon("thread")).toBe(true);
+  expect(ledger.receipt("thread")).toBeNull();
+  expect(() => ledger.begin("thread", action, stopped?.resume_token)).toThrow();
+  expect(() => ledger.begin("thread", action, undefined)).not.toThrow();
+});

@@ -6,8 +6,10 @@ import type {
   DesktopClientUpdateState,
   DesktopComputerPermission,
   DesktopComputerUseState,
+  ComputerPanelAction,
 } from "@t3tools/contracts";
 import type { RemoteConnectionProfile } from "./connections.ts";
+import type { ComputerOverlayState } from "./computer/overlay-page.ts";
 
 const { contextBridge, ipcRenderer, webUtils } = require("electron") as typeof import("electron");
 const shellBridge: DesktopShellBridge = {
@@ -79,6 +81,10 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
         : {}),
       ...(process.platform === "darwin" || process.platform === "win32"
         ? {
+            getComputerPanel: (threadId: string, preview: boolean) =>
+              ipcRenderer.invoke("cox:computer-panel-get", threadId, preview),
+            controlComputerPanel: (threadId: string, action: ComputerPanelAction) =>
+              ipcRenderer.invoke("cox:computer-panel-control", threadId, action),
             onComputerUse: (listener: (state: DesktopComputerUseState) => void) => {
               const handler = (_event: Electron.IpcRendererEvent, state: DesktopComputerUseState) =>
                 listener(state);
@@ -134,11 +140,26 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
     };
 if (process.argv.includes("--cox-computer-overlay=true")) {
   contextBridge.exposeInMainWorld("coxComputerOverlay", {
-    action: (action: "stop" | "resume" | "settings" | "dismiss" | "revoke") =>
-      ipcRenderer.invoke("cox:computer-overlay-action", action),
+    action: (
+      action:
+        | "stop"
+        | "resume"
+        | "settings"
+        | "dismiss"
+        | "revoke"
+        | "pause"
+        | "takeover"
+        | "continue",
+    ) => ipcRenderer.invoke("cox:computer-overlay-action", action),
     navigate: (path: string) => ipcRenderer.invoke("cox:computer-overlay-navigate", path),
     collapse: (collapsed: boolean) =>
       ipcRenderer.invoke("cox:computer-overlay-collapse", collapsed),
+    onUpdate: (listener: (state: ComputerOverlayState) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, state: ComputerOverlayState) =>
+        listener(state);
+      ipcRenderer.on("cox:computer-overlay-update", handler);
+      return () => ipcRenderer.removeListener("cox:computer-overlay-update", handler);
+    },
   });
 } else contextBridge.exposeInMainWorld("coxDesktop", bridge);
 

@@ -20,6 +20,7 @@ function deferred<T>() {
 function loadBridge(args: string[], globals: Record<string, unknown> = {}, protocol = "https:") {
   const exposed = new Map<string, Record<string, unknown>>();
   const invoke = vi.fn(async () => undefined);
+  const removeListener = vi.fn();
   const listeners = new Map<string, (...args: unknown[]) => void>();
   runInNewContext(source, {
     require: () => ({
@@ -31,7 +32,7 @@ function loadBridge(args: string[], globals: Record<string, unknown> = {}, proto
         invoke,
         on: (name: string, handler: (...args: unknown[]) => void) => listeners.set(name, handler),
         send: vi.fn(),
-        removeListener: vi.fn(),
+        removeListener,
       },
       webUtils: { getPathForFile: (file: File) => "/local/" + file.name },
     }),
@@ -39,7 +40,7 @@ function loadBridge(args: string[], globals: Record<string, unknown> = {}, proto
     window: { location: { protocol } },
     ...globals,
   });
-  return { bridge: exposed.get("coxDesktop")!, exposed, invoke, listeners };
+  return { bridge: exposed.get("coxDesktop")!, exposed, invoke, listeners, removeListener };
 }
 
 describe("desktop preload connection roles", () => {
@@ -549,5 +550,56 @@ describe("desktop preload connection roles", () => {
     const connections = exposed.get("coxConnections")!;
     await (connections.disconnect as (id: string) => Promise<void>)("profile-1");
     expect(invoke).toHaveBeenCalledWith("cox:connections-disconnect", "profile-1");
+  });
+
+  it("exposes computer panel methods only on local supported platforms", async () => {
+    const local = loadBridge(["--cox-window-kind=main"]);
+    expect(local.bridge.getComputerPanel).toBeTypeOf("function");
+    expect(local.bridge.controlComputerPanel).toBeTypeOf("function");
+    await (
+      local.bridge.getComputerPanel as (threadId: string, preview: boolean) => Promise<unknown>
+    )("thread-1", true);
+    expect(local.invoke).toHaveBeenCalledWith("cox:computer-panel-get", "thread-1", true);
+    await (
+      local.bridge.controlComputerPanel as (
+        threadId: string,
+        action: { kind: "revoke"; pid: number; processStart: number },
+      ) => Promise<void>
+    )("thread-1", { kind: "revoke", pid: 42, processStart: 1000 });
+    expect(local.invoke).toHaveBeenCalledWith("cox:computer-panel-control", "thread-1", {
+      kind: "revoke",
+      pid: 42,
+      processStart: 1000,
+    });
+    const remote = loadBridge(["--cox-window-kind=main", "--cox-remote=true"]);
+    expect(remote.bridge.getComputerPanel).toBeUndefined();
+    expect(remote.bridge.controlComputerPanel).toBeUndefined();
+    const unsupported = loadBridge(["--cox-window-kind=main"], {
+      process: { platform: "linux", argv: ["--cox-window-kind=main"] },
+    });
+    expect(unsupported.bridge.getComputerPanel).toBeUndefined();
+    expect(unsupported.bridge.controlComputerPanel).toBeUndefined();
+  });
+
+  it("subscribes and unsubscribes the computer overlay to updates", async () => {
+    const { exposed, listeners, invoke, removeListener } = loadBridge([
+      "--cox-computer-overlay=true",
+    ]);
+    expect(exposed.has("coxDesktop")).toBe(false);
+    const overlay = exposed.get("coxComputerOverlay")!;
+    const listener = vi.fn();
+    const unsubscribe = (overlay.onUpdate as (cb: (state: unknown) => void) => () => void)(
+      listener,
+    );
+    const handler = listeners.get("cox:computer-overlay-update")!;
+    const state = { threadId: "thread-1", mode: "paused" };
+    handler({}, state);
+    expect(listener).toHaveBeenCalledWith(state);
+    unsubscribe();
+    expect(removeListener).toHaveBeenCalledWith("cox:computer-overlay-update", handler);
+    await (overlay.action as (action: string) => Promise<void>)("pause");
+    expect(invoke).toHaveBeenCalledWith("cox:computer-overlay-action", "pause");
+    await (overlay.action as (action: string) => Promise<void>)("takeover");
+    expect(invoke).toHaveBeenCalledWith("cox:computer-overlay-action", "takeover");
   });
 });

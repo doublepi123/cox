@@ -392,6 +392,51 @@ export const DesktopComputerAvailability = Schema.Struct({
 });
 export type DesktopComputerAvailability = typeof DesktopComputerAvailability.Type;
 
+export type ComputerPanelAction =
+  | { readonly kind: "pause" | "takeover" | "resume" | "stop" | "abandon" }
+  | {
+      readonly kind: "revoke" | "observe" | "ask";
+      readonly pid: number;
+      readonly processStart: number;
+    };
+
+export type ComputerPanelSnapshot = {
+  readonly threadId: string;
+  readonly mode: "active" | "paused" | "user" | "stopped";
+  readonly owner: string | null;
+  readonly activities: ReadonlyArray<{
+    readonly step: string;
+    readonly state: string;
+    readonly at: number;
+  }>;
+  readonly grants: ReadonlyArray<{
+    readonly pid: number;
+    readonly processStart: number;
+    readonly app: string;
+    readonly access: "observe" | "session" | "once" | "task";
+  }>;
+  readonly windowId?: string;
+  readonly app?: string;
+  readonly title?: string;
+  readonly icon?: string;
+  readonly image?: string;
+  readonly point?: { readonly x: number; readonly y: number; readonly kind: string };
+  readonly bounds?: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly receipt?: {
+    readonly status: string;
+    readonly completed: number;
+    readonly total: number;
+    readonly uncertain: boolean;
+    readonly resumeId?: string;
+  };
+  readonly foreground: boolean;
+};
+
 export interface DesktopComputerBridge {
   listComputerHandoffWindows?(): Promise<ReadonlyArray<{ id: string; title: string }>>;
   previewComputerHandoffWindow?(
@@ -404,4 +449,6 @@ export interface DesktopComputerBridge {
   restartForComputerUse?(): Promise<void>;
   resumeComputerUse?(): Promise<DesktopComputerUseState>;
   onComputerUse?(listener: (state: DesktopComputerUseState) => void): () => void;
+  getComputerPanel?(threadId: string, preview: boolean): Promise<ComputerPanelSnapshot>;
+  controlComputerPanel?(threadId: string, action: ComputerPanelAction): Promise<void>;
 }

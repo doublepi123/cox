@@ -467,7 +467,12 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import { ComputerHandoff, type ComputerHandoffResult } from "./chat/ComputerHandoff";
+import {
+  draftFanoutSelectionsAtom,
+  draftSendState,
+  prepareTurnAttachments,
+} from "./chat/chatViewSend";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
@@ -3470,6 +3475,107 @@ export default function ChatView(props: ChatViewProps) {
         return t("Image input support for this model is unknown. Choose a model with image input.");
     }
   };
+  const [computerHandoff, setComputerHandoff] = useState<{
+    readonly id: number;
+    readonly goal: string;
+    readonly images: ReadonlyArray<ComposerImageAttachment>;
+    readonly files: ReadonlyArray<ComposerFileAttachment>;
+  } | null>(null);
+  const computerHandoffIdRef = useRef(0);
+  const computerHandoffResolveRef = useRef<((started: boolean) => void) | null>(null);
+  const openComputerHandoffStable = useStableCallback(
+    (input: {
+      readonly goal: string;
+      readonly images: ReadonlyArray<ComposerImageAttachment>;
+      readonly files: ReadonlyArray<ComposerFileAttachment>;
+    }) => {
+      if (!sideChat.available) return Promise.resolve(false);
+      if (computerControlBridgeAvailable) {
+        const reason = desktopComputerUnavailableReason(
+          computer.state,
+          computerControlStartSupport,
+        );
+        if (reason !== null) {
+          toastManager.add({
+            type: "warning",
+            title: t("Computer task not started"),
+            description: computerControlUnavailableDescription(reason),
+          });
+          return Promise.resolve(false);
+        }
+        if (computerControlAgentSupport.imageInput === "unknown") {
+          toastManager.add({
+            type: "warning",
+            title: t("Computer control support unknown"),
+            description: t(
+              "Image input support for this model is unknown. Choose a model with image input.",
+            ),
+          });
+        }
+      }
+      const pending = computerHandoffResolveRef.current;
+      computerHandoffResolveRef.current = null;
+      pending?.(false);
+      let resolve!: (started: boolean) => void;
+      const promise = new Promise<boolean>((done) => {
+        resolve = done;
+      });
+      computerHandoffResolveRef.current = resolve;
+      setComputerHandoff({
+        id: ++computerHandoffIdRef.current,
+        goal: input.goal,
+        images: input.images,
+        files: input.files,
+      });
+      return promise;
+    },
+  );
+  const closeComputerHandoffStable = useStableCallback((started: boolean) => {
+    setComputerHandoff(null);
+    const resolve = computerHandoffResolveRef.current;
+    computerHandoffResolveRef.current = null;
+    resolve?.(started);
+  });
+  const sendComputerHandoffStable = useStableCallback(
+    async (result: ComputerHandoffResult): Promise<boolean> => {
+      if (!activeThreadRef) return false;
+      try {
+        const preparedComposer =
+          result.composerAttachments.length > 0
+            ? await prepareTurnAttachments({
+                environmentId,
+                attachments: result.composerAttachments,
+                usesAttachmentUploads: attachmentEnvironmentConfig !== null,
+              })
+            : [];
+        const started = await sideChat.open(
+          {
+            text: result.prompt,
+            attachments: [...result.attachments, ...preparedComposer],
+          },
+          true,
+        );
+        if (started) {
+          for (const attachment of result.composerAttachments) {
+            if (attachment.type === "image") {
+              useComposerDraftStore.getState().removeImage(composerDraftTarget, attachment.id);
+            } else {
+              useComposerDraftStore.getState().removeFile(composerDraftTarget, attachment.id);
+            }
+          }
+        }
+        return started;
+      } catch (failure) {
+        toastManager.add({
+          type: "warning",
+          title: t("Computer task not started"),
+          description:
+            failure instanceof Error ? failure.message : t("Could not start the computer task."),
+        });
+        return false;
+      }
+    },
+  );
   const sendSideChatStable = useStableCallback((prompt: string, isolated?: boolean) => {
     if (isolated === true && computerControlBridgeAvailable) {
       const reason = desktopComputerUnavailableReason(computer.state, computerControlStartSupport);
@@ -3691,6 +3797,7 @@ export default function ChatView(props: ChatViewProps) {
     acknowledgeActiveThreadWoke,
     handleInteractionModeChange,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
+    onComputerHandoff: sideChat.available ? openComputerHandoffStable : undefined,
     onNativeSideQuestion:
       nativeSideQuestionsOffered && activeThreadRef !== null
         ? askNativeSideQuestionStable
@@ -4923,6 +5030,17 @@ export default function ChatView(props: ChatViewProps) {
         onConfirm={onConfirmRevertStable}
       />
       {embedded ? null : <LinkPullRequestDialogHost />}
+      {computerHandoff ? (
+        <ComputerHandoff
+          key={computerHandoff.id}
+          goal={computerHandoff.goal}
+          messages={timelineMessages}
+          images={computerHandoff.images}
+          files={computerHandoff.files}
+          onConfirm={sendComputerHandoffStable}
+          onClose={closeComputerHandoffStable}
+        />
+      ) : null}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}

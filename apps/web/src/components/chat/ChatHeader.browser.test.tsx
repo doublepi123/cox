@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  type ComputerPanelSnapshot,
   type DesktopComputerUseState,
   type KnowledgeEntry,
   type KnowledgeSnapshot,
@@ -408,4 +409,87 @@ it("shows the Windows computer-control indicator and capability names", async ()
   await expect
     .element(page.getByText("Not ready: Screen capture, Input and stop shortcut", { exact: false }))
     .toBeVisible();
+});
+
+it("opens the computer panel from the header status and keeps settings accessible", async () => {
+  using _language = englishLanguage();
+  const state: DesktopComputerUseState = {
+    supported: true,
+    enabled: true,
+    engine: "ready",
+    engineMessage: null,
+    permissions: { screenRecording: "denied", accessibility: "granted", input: "denied" },
+    appName: "Cox",
+    appPath: "C:\\Program Files\\Cox\\Cox.exe",
+    macosVersion: null,
+    restartRequired: false,
+    stopped: false,
+    ready: false,
+  };
+  const snapshot: ComputerPanelSnapshot = {
+    threadId: "thread",
+    mode: "active",
+    owner: "Cox agent",
+    activities: [],
+    grants: [],
+    foreground: false,
+  };
+  const getComputerPanel = vi.fn(async () => snapshot);
+  const openSettings = vi.fn(async () => {});
+  using _bridge = stubGlobal("coxDesktop", {
+    platform: "win32",
+    getComputerUse: vi.fn(async () => state),
+    onComputerUse: vi.fn(() => () => {}),
+    getComputerPanel,
+    controlComputerPanel: vi.fn(async () => {}),
+    openSettings,
+  });
+  await using screen = await render(header("Panel", true));
+  const indicator = screen.getByRole("button", {
+    name: "Open computer control panel: Computer control waiting for setup",
+    exact: true,
+  });
+  await expect.element(indicator).toBeVisible();
+  await indicator.click();
+  const dialog = page.getByRole("dialog", { name: "Computer control" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(page.getByText("Owner: Cox agent")).toBeVisible();
+  expect(getComputerPanel).toHaveBeenCalledWith("thread", true);
+
+  await page.getByRole("button", { name: "Computer control settings" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(openSettings).toHaveBeenCalledWith("/settings/tools#computer-control");
+});
+
+it("falls back to settings from the header status when the panel API is absent", async () => {
+  using _language = englishLanguage();
+  const state: DesktopComputerUseState = {
+    supported: true,
+    enabled: true,
+    engine: "ready",
+    engineMessage: null,
+    permissions: { screenRecording: "denied", accessibility: "granted", input: "denied" },
+    appName: "Cox",
+    appPath: "C:\\Program Files\\Cox\\Cox.exe",
+    macosVersion: null,
+    restartRequired: false,
+    stopped: false,
+    ready: false,
+  };
+  const openSettings = vi.fn(async () => {});
+  using _bridge = stubGlobal("coxDesktop", {
+    platform: "win32",
+    getComputerUse: vi.fn(async () => state),
+    onComputerUse: vi.fn(() => () => {}),
+    openSettings,
+  });
+  await using screen = await render(header("Fallback", true));
+  await screen
+    .getByRole("button", {
+      name: "Open computer control settings: Computer control waiting for setup",
+      exact: true,
+    })
+    .click();
+  expect(openSettings).toHaveBeenCalledWith("/settings/tools#computer-control");
+  expect(page.getByRole("dialog", { name: "Computer control" })).not.toBeInTheDocument();
 });

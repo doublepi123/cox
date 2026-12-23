@@ -30,6 +30,9 @@ const chinese = {
     "此应用授权不等于同意破坏性操作或上传文件。",
   "Don't Allow": "不允许",
   "Allow for This Conversation": "允许此对话使用",
+  "Allow Once": "仅允许一次",
+  "Allow for This Task": "允许此任务使用",
+  "Observe Only": "仅查看",
   "Resume computer control?": "恢复电脑控制吗？",
   "Check the task before continuing. Previous actions will not be replayed.":
     "继续前请确认当前任务。不会重放之前的操作。",

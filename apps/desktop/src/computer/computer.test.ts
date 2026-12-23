@@ -32,6 +32,46 @@ async function fakeEngine(script: string) {
   await writeFile(source, script);
   return new EngineClient(process.execPath, [source]);
 }
+async function twoWriteEngine() {
+  const client = await fakeEngine(`
+    const rl = require("node:readline").createInterface({ input: process.stdin });
+    const nodes = [
+      { ref: "f", title: "First", role: "AXTextField", nativeRole: "AXTextField", enabled: true, value: "before" },
+      { ref: "s", title: "Second", role: "AXTextField", nativeRole: "AXTextField", enabled: true, value: "before" },
+    ];
+    const calls = [], values = [];
+    let processStart = 123, heldQuery = null, heldSecond = false;
+    const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+    rl.on("line", line => {
+      const m = JSON.parse(line);
+      if (m.id === undefined) return;
+      calls.push(m.method);
+      if (m.method === "test.calls") return write(m.id, calls);
+      if (m.method === "test.values") return write(m.id, values);
+      if (m.method === "test.swap") { processStart = 999; return write(m.id, null); }
+      if (m.method === "test.releaseQuery") { const held = heldQuery; heldQuery = null; held?.(); return write(m.id, null); }
+      if (m.method === "windows") return write(m.id, [{ id: "w", app: "Fixture", title: "Local form", pid: 10, identity: { processStart } }]);
+      if (m.method === "ax.snapshot") return write(m.id, { complete: true, truncated: false, text: "Fixture" });
+      if (m.method === "ax.query") {
+        if (m.params.query.title === "Second" && !heldSecond) {
+          heldSecond = true;
+          heldQuery = () => write(m.id, nodes.filter(n => n.title === m.params.query.title));
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "test.queryHeld" }) + "\\n");
+          return;
+        }
+        return write(m.id, nodes.filter(n => n.title === m.params.query.title));
+      }
+      if (m.method === "ax.node") return write(m.id, nodes.find(n => n.ref === m.params.ref) ?? null);
+      if (m.method === "ax.setValue") {
+        values.push(m.params.value);
+        const node = nodes.find(n => n.ref === m.params.ref);
+        if (node) node.value = m.params.value;
+      }
+      write(m.id, null);
+    });
+  `);
+  return { client };
+}
 function engineEvents(client: EngineClient, method: string) {
   let count = 0;
   const waiters = new Set<() => void>();
@@ -1190,8 +1230,9 @@ describe("desktop computer host", () => {
     prompt.resolve(true);
     await Promise.resolve();
     await Promise.resolve();
-    expect(targetSignals[0]).toBe(controller.signal);
-    expect(confirmSignals).toEqual([controller.signal]);
+    expect(targetSignals[0]?.aborted).toBe(true);
+    expect(confirmSignals).toHaveLength(1);
+    expect(confirmSignals[0]?.aborted).toBe(true);
     expect(confirmations[0]).toMatchObject({ app: identity.app, title: identity.title });
     const methods = await client.request<string[]>("test.methods");
     expect(methods).not.toContain("control.grant");
@@ -2027,5 +2068,311 @@ describe("desktop computer host", () => {
     await client.request("test.releaseMoves");
     await expect(blocked).resolves.toMatchObject({ method: "moveMouse" });
     await client.close();
+  });
+  it("reports real pointer, selected bounds, foreground, preview and takeover state", async () => {
+    const identity = { app: "Fixture", title: "Doc", pid: 10, processStart: 123 };
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [];
+      const node = { ref: "e1", title: "Field", role: "AXTextField", nativeRole: "AXTextField", enabled: true, value: "before", bounds: { x: 150, y: 75, width: 100, height: 50 } };
+      const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        if (m.method === "test.methods") return write(m.id, methods);
+        if (m.method === "windows") return write(m.id, [{ id: "w", ...${JSON.stringify(identity)}, identity: { processStart: 123 }, bounds: { x: 100, y: 50, width: 200, height: 100 }, focused: true, icon: "data:image/png;base64,ico" }]);
+        if (m.method === "capture") return write(m.id, { mimeType: "image/png", width: 200, height: 100, frameId: "f1", data: "frame" });
+        if (m.method === "captureRegion") return write(m.id, { mimeType: "image/png", width: 200, height: 100, data: "preview" });
+        if (m.method === "click") return write(m.id, { method: "click", params: m.params });
+        if (m.method === "ax.snapshot") return write(m.id, { complete: true, truncated: false, text: "Fixture" });
+        if (m.method === "ax.query") return write(m.id, [node]);
+        if (m.method === "ax.node") return write(m.id, node);
+        if (m.method === "ax.setValue") { node.value = m.params.value; return write(m.id, null); }
+        if (m.method === "control.grant" || m.method === "raiseWindow") return write(m.id, { method: m.method });
+        write(m.id, null);
+      });
+    `);
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      authorizeTarget: async () => true,
+      confirmForeground: async () => true,
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const run = (threadId: string, action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId, threadTitle: "Thread", agent: "Agent", action });
+    try {
+      const result = await run("t", {
+        kind: "workflow",
+        windowId: "w",
+        identity,
+        steps: [{ kind: "set_text", title: "Field", from: "before", value: "after" }],
+      });
+      expect(result).toMatchObject({ status: "completed", completed: 1 });
+      expect(await executor.panel("t", false)).toMatchObject({
+        mode: "active",
+        owner: "Agent",
+        windowId: "w",
+        app: "Fixture",
+        title: "Doc",
+        icon: "data:image/png;base64,ico",
+        bounds: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        point: { x: 0.5, y: 0.5, kind: "select" },
+        foreground: false,
+        receipt: { status: "completed", completed: 1, total: 1, uncertain: false },
+      });
+      await run("t", { kind: "screenshot", windowId: "w" });
+      await run("t", { kind: "click", windowId: "w", x: 150, y: 75, frameId: "f1" });
+      const clicked = await executor.panel("t", false);
+      expect(clicked).toMatchObject({
+        point: { x: 0.75, y: 0.75, kind: "click" },
+        bounds: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+      });
+      expect(await executor.panel("t", true)).toMatchObject({
+        image: "data:image/png;base64,preview",
+      });
+      const other = await executor.panel("other", true);
+      expect(other).toMatchObject({
+        threadId: "other",
+        mode: "active",
+        owner: null,
+        foreground: false,
+      });
+      expect(other).not.toHaveProperty("image");
+      expect(other).not.toHaveProperty("windowId");
+      await run("t", { kind: "foreground", windowId: "w", reason: "Use keys" });
+      expect(await executor.panel("t", false)).toMatchObject({ foreground: true });
+      await executor.controlPanel("t", { kind: "takeover" });
+      expect(await executor.panel("t", true)).toMatchObject({
+        mode: "user",
+        owner: null,
+        foreground: false,
+      });
+      const methods = await client.request<string[]>("test.methods");
+      expect(methods).toContain("control.revoke");
+      expect(methods.filter((method) => method === "captureRegion")).toHaveLength(1);
+    } finally {
+      await client.close();
+    }
+  });
+  it("aborts takeover between two writes, redacts receipts and abandons the token", async () => {
+    const { client } = await twoWriteEngine();
+    const queryHeld = engineEvents(client, "test.queryHeld");
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      authorizeTarget: async () => true,
+      confirmForeground: async () => {
+        throw new Error("Unexpected foreground");
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const action = {
+      kind: "workflow",
+      windowId: "w",
+      identity: { app: "Fixture", title: "Local form", pid: 10, processStart: 123 },
+      steps: [
+        { kind: "set_text", title: "First", from: "before", value: "secret one" },
+        { kind: "set_text", title: "Second", from: "before", value: "secret two" },
+      ],
+    } as const;
+    const run = (value: typeof action | (typeof action & { resumeToken: string })) =>
+      executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action: value });
+    try {
+      const running = run(action);
+      await queryHeld(1);
+      await executor.controlPanel("t", { kind: "takeover" });
+      await client.request("test.releaseQuery");
+      expect(await running).toMatchObject({
+        status: "blocked",
+        completed: 1,
+        failure: { code: "user-intervened" },
+      });
+      const calls = await client.request<string[]>("test.calls");
+      expect(calls.filter((method) => method === "ax.setValue")).toHaveLength(1);
+      const panel = await executor.panel("t", false);
+      expect(panel.receipt).toMatchObject({ status: "blocked", completed: 1, total: 2 });
+      const token = panel.receipt?.resumeId;
+      expect(token).toBeDefined();
+      expect(JSON.stringify(panel.receipt)).not.toMatch(/secret|First|Second|Fixture/);
+      await executor.controlPanel("t", { kind: "abandon" });
+      expect((await executor.panel("t", false)).receipt).toBeUndefined();
+      await executor.controlPanel("t", { kind: "resume" });
+      await expect(run({ ...action, resumeToken: token! })).rejects.toMatchObject({
+        code: "stale-ref",
+      });
+    } finally {
+      await client.close();
+    }
+  });
+  it("suspends before the next write and requires fresh permission after resume", async () => {
+    const { client } = await twoWriteEngine();
+    const queryHeld = engineEvents(client, "test.queryHeld");
+    const approvals: Array<Record<string, unknown>> = [];
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      authorizeTarget: async (target) => {
+        approvals.push({ ...target });
+        return true;
+      },
+      confirmForeground: async () => true,
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const action = {
+      kind: "workflow",
+      windowId: "w",
+      identity: { app: "Fixture", title: "Local form", pid: 10, processStart: 123 },
+      steps: [
+        { kind: "set_text", title: "First", from: "before", value: "after one" },
+        { kind: "set_text", title: "Second", from: "before", value: "after two" },
+      ],
+    } as const;
+    try {
+      const running = executor.execute({
+        threadId: "t",
+        threadTitle: "Thread",
+        agent: "Agent",
+        action,
+      });
+      await queryHeld(1);
+      await executor.controlPanel("t", { kind: "pause" });
+      expect(
+        (await client.request<string[]>("test.calls")).filter((m) => m === "ax.setValue"),
+      ).toHaveLength(1);
+      expect(approvals).toHaveLength(1);
+      await client.request("test.releaseQuery");
+      await executor.controlPanel("t", { kind: "resume" });
+      expect(await running).toMatchObject({ status: "completed", completed: 2 });
+      expect(approvals).toHaveLength(2);
+      expect(approvals[1]).toMatchObject({ resumeWorkflow: true, write: true });
+      expect(await client.request<string[]>("test.values")).toEqual(["after one", "after two"]);
+    } finally {
+      await client.close();
+    }
+  });
+  it("refuses stale identity and timed-out input after resume", async () => {
+    const { client } = await twoWriteEngine();
+    const queryHeld = engineEvents(client, "test.queryHeld");
+    let clock = 0;
+    const executor = new ComputerExecutor(client, "resume", {
+      now: () => clock,
+      state: () => state(),
+      authorizeTarget: async () => true,
+      confirmForeground: async () => true,
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const action = {
+      kind: "workflow",
+      windowId: "w",
+      identity: { app: "Fixture", title: "Local form", pid: 10, processStart: 123 },
+      steps: [
+        { kind: "set_text", title: "First", from: "before", value: "after one" },
+        { kind: "set_text", title: "Second", from: "before", value: "after two" },
+      ],
+    } as const;
+    try {
+      const stale = executor.execute({
+        threadId: "t",
+        threadTitle: "Thread",
+        agent: "Agent",
+        action,
+      });
+      await queryHeld(1);
+      await executor.controlPanel("t", { kind: "pause" });
+      await client.request("test.swap");
+      await client.request("test.releaseQuery");
+      await executor.controlPanel("t", { kind: "resume" });
+      expect(await stale).toMatchObject({
+        status: "blocked",
+        failure: { code: "stale-ref" },
+      });
+      expect(
+        (await client.request<string[]>("test.calls")).filter((m) => m === "ax.setValue"),
+      ).toHaveLength(1);
+    } finally {
+      await client.close();
+    }
+    const second = await twoWriteEngine();
+    const secondHeld = engineEvents(second.client, "test.queryHeld");
+    const timedExecutor = new ComputerExecutor(second.client, "resume", {
+      now: () => clock,
+      state: () => state(),
+      authorizeTarget: async () => true,
+      confirmForeground: async () => true,
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    try {
+      const running = timedExecutor.execute({
+        threadId: "t",
+        threadTitle: "Thread",
+        agent: "Agent",
+        action,
+      });
+      await secondHeld(1);
+      await timedExecutor.controlPanel("t", { kind: "pause" });
+      clock = 50_000;
+      await second.client.request("test.releaseQuery");
+      await timedExecutor.controlPanel("t", { kind: "resume" });
+      expect(await running).toMatchObject({ status: "blocked", failure: { code: "timeout" } });
+      expect(
+        (await second.client.request<string[]>("test.calls")).filter((m) => m === "ax.setValue"),
+      ).toHaveLength(1);
+    } finally {
+      await second.client.close();
+    }
+  });
+  it("discards stale preview replies after control changes or identity swaps", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      let processStart = 123, held = null;
+      const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        if (m.method === "windows") return write(m.id, [{ id: "w", app: "Fixture", title: "Doc", pid: 10, identity: { processStart } }]);
+        if (m.method === "capture") return write(m.id, { mimeType: "image/png", width: 200, height: 100, frameId: "f1", data: "frame" });
+        if (m.method === "test.swap") { processStart = 124; return write(m.id, null); }
+        if (m.method === "test.releaseCapture") { const release = held; held = null; release?.(); return write(m.id, null); }
+        if (m.method === "captureRegion") {
+          held = () => write(m.id, { mimeType: "image/png", width: 200, height: 100, data: "preview" });
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "test.captureHeld" }) + "\\n");
+          return;
+        }
+        write(m.id, null);
+      });
+    `);
+    const captureHeld = engineEvents(client, "test.captureHeld");
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      authorizeTarget: async () => true,
+      confirmForeground: async () => true,
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    try {
+      await executor.execute({
+        threadId: "t",
+        threadTitle: "Thread",
+        agent: "Agent",
+        action: { kind: "screenshot", windowId: "w" },
+      });
+      const first = executor.panel("t", true);
+      await captureHeld(1);
+      await executor.controlPanel("t", { kind: "pause" });
+      await client.request("test.releaseCapture");
+      expect((await first).image).toBeUndefined();
+      await executor.controlPanel("t", { kind: "resume" });
+      const second = executor.panel("t", true);
+      await captureHeld(2);
+      await client.request("test.swap");
+      await client.request("test.releaseCapture");
+      expect((await second).image).toBeUndefined();
+    } finally {
+      await client.close();
+    }
   });
 });

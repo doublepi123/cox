@@ -285,6 +285,14 @@ interface ComposerSendInput {
   readonly handleInteractionModeChange: (mode: ProviderInteractionMode) => void;
   /** Resolves true once the side chat started and got the prompt. */
   readonly onSideChat?: ((prompt: string, isolated?: boolean) => Promise<boolean>) | undefined;
+  /** Opens the explicit computer handoff review and resolves once the isolated task started. */
+  readonly onComputerHandoff?:
+    | ((input: {
+        readonly goal: string;
+        readonly images: ReadonlyArray<ComposerImageAttachment>;
+        readonly files: ReadonlyArray<ComposerFileAttachment>;
+      }) => Promise<boolean>)
+    | undefined;
   readonly onNativeSideQuestion?: ((prompt: string) => Promise<boolean>) | undefined;
   readonly providerSupportsNativeSideQuestions?: boolean;
   readonly computerTaskAvailable: boolean;
@@ -378,6 +386,7 @@ export function useComposerSend(input: ComposerSendInput) {
     acknowledgeActiveThreadWoke,
     handleInteractionModeChange,
     onSideChat,
+    onComputerHandoff,
     onNativeSideQuestion,
     providerSupportsNativeSideQuestions,
     computerTaskAvailable,
@@ -669,10 +678,10 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     if (
       sideChatCommand?.command === "computer" &&
-      (!sideChatCommand.prompt ||
-        !computerTaskAvailable ||
+      (!computerTaskAvailable ||
         sideChatDisabledReason !== null ||
-        !onSideChat)
+        !onSideChat ||
+        (!sideChatCommand.prompt && !onComputerHandoff))
     ) {
       toastManager.add(
         stackedThreadToast({
@@ -701,28 +710,37 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
-      if (
-        sendCtx.images.length > 0 ||
-        sendCtx.files.length > 0 ||
+      const isComputer = sideChatCommand.command === "computer";
+      const hasOtherContext =
         filterTerminalContextsWithText(sendCtx.terminalContexts).length > 0 ||
         sendCtx.previewAnnotations.length > 0 ||
         sendCtx.reviewComments.length > 0 ||
         sendCtx.threadContexts.length > 0 ||
-        sendCtx.environmentContexts.length > 0
+        sendCtx.environmentContexts.length > 0;
+      if (
+        isComputer
+          ? hasOtherContext
+          : sendCtx.images.length > 0 || sendCtx.files.length > 0 || hasOtherContext
       ) {
         toastManager.add(
           stackedThreadToast({
             type: "warning",
-            title: t("Side chats take text only"),
+            title: isComputer
+              ? t("Computer handoffs take images and files only")
+              : t("Side chats take text only"),
             description: t("Remove the attachments and context, then send it again."),
           }),
         );
         return;
       }
-      const started = await onSideChat(
-        sideChatCommand.prompt,
-        sideChatCommand.command === "computer",
-      );
+      const started =
+        isComputer && onComputerHandoff
+          ? await onComputerHandoff({
+              goal: sideChatCommand.prompt,
+              images: sendCtx.images,
+              files: sendCtx.files,
+            })
+          : await onSideChat(sideChatCommand.prompt, isComputer);
       // Clear only what was sent; the user may have edited the draft or left meanwhile.
       if (
         started &&
