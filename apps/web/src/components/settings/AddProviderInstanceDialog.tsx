@@ -89,7 +89,9 @@ const DRIVER_OPTIONS = providerClients.definitions.filter(
   (option) =>
     option.driverKind !== ACP_REGISTRY_DRIVER_KIND && !isRetiredProviderDriver(option.driverKind),
 );
-const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
+const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false).sort(
+  (a, b) => Number(b.driverKind === "omp") - Number(a.driverKind === "omp"),
+);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
 const MODEL_SERVICE_MANAGED_CONFIG_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {

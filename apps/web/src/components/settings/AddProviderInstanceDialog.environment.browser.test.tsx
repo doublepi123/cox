@@ -134,7 +134,7 @@ function button(label: string) {
 const click = (label: string) => act(async () => button(label).click());
 const radio = (label: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((element) =>
-    element.textContent?.trim().endsWith(label),
+    element.innerText.trim() === label,
   );
 async function chooseDriver(label: string) {
   const option = radio(label);
@@ -181,12 +181,13 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
-  it("opens with OMO Native selected and uses the standard configuration flow", async () => {
+  it("lists Oh My Pi first but keeps OMO Native selected for configuration", async () => {
     setup();
     await using _screen = await render(dialog());
 
-    const omoOption = radio("OMO Native");
-    expect(omoOption).toBeDefined();
+    const [ompOption, omoOption] = document.querySelectorAll<HTMLElement>('[role="radio"]');
+    expect(ompOption?.innerText.trim()).toBe("Oh My Pi");
+    expect(omoOption?.innerText.trim()).toBe("OMO Native");
     expect(omoOption?.getAttribute("aria-checked")).toBe("true");
     expect(document.body.textContent).not.toContain("Continue with ChatGPT");
     await click("Next");
