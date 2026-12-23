@@ -6,11 +6,20 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
+  StoredCapture,
+  captureView,
+  configureCapture,
+  reserveCapture,
+  type CaptureCursor,
+  type CaptureDirection,
+} from "./capturePolicy.ts";
+import {
   KnowledgeChange,
   KnowledgeEntry,
   KnowledgeSnapshot,
   KnowledgeSource,
   MemoryMaintenanceSettings,
+  type MemoryCaptureSettings,
   MemorySuggestion,
   isUnsafeKnowledgeMemory,
   type ProjectId,
@@ -74,6 +83,7 @@ const Local = Schema.Struct({
   ),
   baseline: Schema.Record(Schema.String, Schema.String),
   maintenance: Schema.optionalKey(StoredMaintenance),
+  capture: Schema.optionalKey(StoredCapture),
 });
 type Local = typeof Local.Type;
 const decodeLocal = Schema.decodeUnknownSync(Schema.fromJsonString(Local));
@@ -81,6 +91,7 @@ const decodePersonal = Schema.decodeUnknownSync(
   Schema.fromJsonString(KnowledgeSnapshot.fields.entries),
 );
 const decodeChange = Schema.decodeUnknownSync(KnowledgeChange);
+const decodeCapturedEntry = Schema.decodeUnknownSync(KnowledgeEntry);
 const decodeSettings = Schema.decodeUnknownSync(MemoryMaintenanceSettings);
 const decodeSuggestions = Schema.decodeUnknownSync(Schema.Array(MemorySuggestion));
 const stringify = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -99,6 +110,23 @@ const empty: Local = {
 };
 
 export type MaintenanceMutation =
+  | {
+      readonly type: "capture";
+      readonly serviceRevision: number;
+      readonly settings: MemoryCaptureSettings;
+      readonly endpoint: string;
+      readonly at: string;
+    }
+  | {
+      readonly type: "captureReserve";
+      readonly direction: CaptureDirection;
+      readonly cursor: CaptureCursor;
+      readonly at: string;
+    }
+  | {
+      readonly type: "captureResult";
+      readonly facts: readonly { title: string; body: string }[] | null;
+    }
   | { readonly type: "settings"; readonly settings: MemoryMaintenanceSettings }
   | {
       readonly type: "result";
@@ -568,6 +596,7 @@ function revisionOf(scope: KnowledgeScope, local: Local) {
     links: local.links,
     baseline: local.baseline,
     maintenance: normalizeMaintenance(local.maintenance),
+    capture: local.capture,
   });
 }
 
@@ -828,6 +857,26 @@ function autoApplicable(
   );
 }
 
+function retainCaptureTitles(
+  capture: StoredCapture,
+  entries: readonly KnowledgeEntry[],
+  enabled: boolean,
+): StoredCapture {
+  const titles = new Set(
+    entries.filter((e) => e.kind === "memory" && !e.personal).map((e) => e.title),
+  );
+  return {
+    ...capture,
+    view: {
+      ...capture.view,
+      lastTitles: capture.view.lastTitles.filter((title) => titles.has(title)),
+      settings: enabled
+        ? capture.view.settings
+        : { ...capture.view.settings, enabled: false, history: false },
+    },
+  };
+}
+
 function maintenanceState(scope: KnowledgeScope, local: Local) {
   const maintenance = normalizeMaintenance(local.maintenance);
   const enabled = local.snapshot.memoryEnabled;
@@ -855,6 +904,9 @@ function maintenanceState(scope: KnowledgeScope, local: Local) {
     ? entries.filter((entry) => !baseline.has(entry.id)).length
     : entries.length;
   const state: MemoryMaintenanceState = {
+    ...(enabled && local.capture
+      ? { capture: captureView(local.capture, DateTime.formatIso(DateTime.nowUnsafe())) }
+      : {}),
     revision: revisionOf(scope, local),
     settings: enabled ? maintenance.settings : { ...maintenance.settings, schedule: "off" },
     suggestions,
@@ -868,12 +920,17 @@ function maintenanceState(scope: KnowledgeScope, local: Local) {
   return { state, entries };
 }
 
-export function readMaintenance(
-  scope: KnowledgeScope,
-): Promise<{ state: MemoryMaintenanceState; entries: readonly KnowledgeEntry[] }> {
+export function readMaintenance(scope: KnowledgeScope): Promise<{
+  state: MemoryMaintenanceState;
+  entries: readonly KnowledgeEntry[];
+  capture?: StoredCapture;
+}> {
   return serialize(async () => {
     const local = await loadLocal(locations(scope).local);
-    return maintenanceState(scope, local);
+    return {
+      ...maintenanceState(scope, local),
+      ...(local.snapshot.memoryEnabled && local.capture ? { capture: local.capture } : {}),
+    };
   });
 }
 
@@ -897,7 +954,65 @@ export function writeMaintenance(
     let next: NormalizedMaintenance = current;
     let nextEntries: readonly KnowledgeEntry[] = local.snapshot.entries;
     let shouldValidate = false;
-    if (change.type === "settings") {
+    let capture = local.capture;
+    if (change.type === "capture") {
+      if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
+      capture = configureCapture(
+        capture,
+        change.settings,
+        change.endpoint,
+        change.at,
+        change.serviceRevision,
+      );
+    } else if (change.type === "captureReserve") {
+      if (!enabled || !capture) throw new KnowledgeFailure("Memory is disabled.");
+      capture = reserveCapture(capture, change.at, change.direction, change.cursor);
+    } else if (change.type === "captureResult") {
+      if (!enabled || !capture || !capture.view.lastRunAt)
+        throw new KnowledgeFailure("Memory is disabled.");
+      const keys = new Set<string>();
+      const unique = (title: string, body: string) => {
+        const values = [title, body].map((text) =>
+          text.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " "),
+        );
+        const exists = values.some((value) => value && keys.has(value));
+        for (const value of values) if (value) keys.add(value);
+        return !exists;
+      };
+      for (const entry of local.snapshot.entries)
+        if (entry.kind === "memory") unique(entry.title, entry.body);
+      const at = capture.view.lastRunAt;
+      const additions = (change.facts ?? []).flatMap(({ title, body }) => {
+        if (!body.trim() || unsafeOutput(title, body) || !unique(title, body)) return [];
+        return [
+          decodeCapturedEntry({
+            ...newEntry("memory", title, "agent", NodeCrypto.randomUUID(), at),
+            body,
+          }),
+        ];
+      });
+      capture = {
+        ...capture,
+        view: {
+          ...capture.view,
+          error: change.facts === null ? "Memory capture failed. Check the selected model." : null,
+          saved: capture.view.saved + additions.length,
+          lastTitles: additions.map((e) => e.title),
+        },
+      };
+      if (additions.length) {
+        nextEntries = [...nextEntries, ...additions];
+        next = {
+          ...current,
+          before: {
+            entries: [],
+            createdIds: additions.map((e) => e.id),
+            binding: digest([...eligible, ...additions]),
+          },
+        };
+        shouldValidate = true;
+      }
+    } else if (change.type === "settings") {
       next = { ...current, settings: decodeSettingsSafe(change.settings) };
     } else if (change.type === "result") {
       if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
@@ -1012,7 +1127,17 @@ export function writeMaintenance(
         ],
       });
     }
-    const stored = fitStoredLocal(storeMaintenance(local, next, nextEntries), false);
+    const stored = fitStoredLocal(
+      storeMaintenance(
+        {
+          ...local,
+          ...(capture ? { capture: retainCaptureTitles(capture, nextEntries, enabled) } : {}),
+        },
+        next,
+        nextEntries,
+      ),
+      false,
+    );
     await saveFile(paths.local, stored);
     return maintenanceState(scope, await loadLocal(paths.local)).state;
   });
@@ -1148,6 +1273,9 @@ export function writeKnowledge(
           ? Object.fromEntries(repository.map((entry) => [entry.id, digest(withoutLinks(entry))]))
           : local.baseline,
       ...(local.maintenance !== undefined ? { maintenance: local.maintenance } : {}),
+      ...(local.capture
+        ? { capture: retainCaptureTitles(local.capture, privateEntries, next.memoryEnabled) }
+        : {}),
     };
     const stored = fitStoredLocal(baseStored, true);
     const personal = next.entries.filter((entry) => entry.personal);

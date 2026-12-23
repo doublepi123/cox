@@ -7716,6 +7716,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           [...latest.values()].filter((item) => item.text).map((item) => item.text),
           ["Checking the sources", "The completed reply"],
         );
+        assert.deepEqual(
+          [...latest.values()]
+            .filter((item) => item.phase === "final_answer" && item.text)
+            .map((item) => item.text),
+          ["The completed reply"],
+        );
         assert.isTrue([...latest.values()].every((item) => !item.streaming));
       }).pipe(
         Effect.provide(

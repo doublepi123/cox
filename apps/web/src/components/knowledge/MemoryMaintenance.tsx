@@ -51,6 +51,7 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { MemoryCapture } from "./MemoryCapture";
 import { useMemoryMaintenance } from "./useMemoryMaintenance";
 
 type MaintenanceModel = {
@@ -284,10 +285,11 @@ export function MemoryMaintenanceView({
 
   async function perform(action: MemoryMaintenanceAction) {
     const succeeded = await send(action);
-    if (!succeeded) return;
+    if (!succeeded) return false;
     if (action.type === "apply" || action.type === "dismiss" || action.type === "undo") {
       setSelection(null);
     }
+    return true;
   }
 
   function updateSettings(change: Partial<MemoryMaintenanceSettings>) {
@@ -597,6 +599,13 @@ export function MemoryMaintenanceView({
                       />
                     </div>
                   </section>
+
+                  <MemoryCapture
+                    capture={state.capture}
+                    busy={working}
+                    models={models}
+                    send={perform}
+                  />
 
                   <section aria-labelledby="memory-maintenance-suggestions" className="min-w-0">
                     <div className="mb-2.5 flex flex-wrap items-center gap-2">

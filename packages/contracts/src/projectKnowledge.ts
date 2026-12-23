@@ -153,6 +153,24 @@ export const MemoryMaintenanceSettings = knowledgeStruct({
 });
 export type MemoryMaintenanceSettings = typeof MemoryMaintenanceSettings.Type;
 
+export const MemoryCaptureSettings = knowledgeStruct({
+  enabled: Schema.Boolean,
+  history: Schema.Boolean,
+  model: MemoryMaintenanceSettings.fields.model,
+  dailyLimit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
+}).check(Schema.makeFilter((s) => (!s.enabled && !s.history) || s.model !== null));
+export type MemoryCaptureSettings = typeof MemoryCaptureSettings.Type;
+
+export const MemoryCaptureState = knowledgeStruct({
+  settings: MemoryCaptureSettings,
+  lastRunAt: Schema.NullOr(Timestamp),
+  error: Schema.NullOr(Schema.String),
+  saved: Schema.Int,
+  usedToday: Schema.Int,
+  lastTitles: Schema.Array(KnowledgeEntry.fields.title),
+});
+export type MemoryCaptureState = typeof MemoryCaptureState.Type;
+
 export const MemorySuggestion = knowledgeStruct({
   kind: Schema.Literals(["merge", "conflict", "distill", "archive"]),
   ids: EntryIds.check(Schema.isMinLength(1)),
@@ -163,6 +181,7 @@ export const MemorySuggestion = knowledgeStruct({
 export type MemorySuggestion = typeof MemorySuggestion.Type;
 
 export const MemoryMaintenanceState = knowledgeStruct({
+  capture: Schema.optionalKey(MemoryCaptureState),
   revision: Revision,
   settings: MemoryMaintenanceSettings,
   suggestions: Schema.Array(MemorySuggestion).check(Schema.isMaxLength(maxEntries)),
@@ -176,6 +195,11 @@ export const MemoryMaintenanceState = knowledgeStruct({
 export type MemoryMaintenanceState = typeof MemoryMaintenanceState.Type;
 
 export const MemoryMaintenanceAction = Schema.Union([
+  knowledgeStruct({
+    type: Schema.Literal("capture"),
+    settings: MemoryCaptureSettings,
+    serviceRevision: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
   knowledgeStruct({ type: Schema.Literal("settings"), settings: MemoryMaintenanceSettings }),
   knowledgeStruct({
     type: Schema.Literal("apply"),

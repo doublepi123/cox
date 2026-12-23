@@ -4698,6 +4698,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             completedAt,
             updatedAt,
             type: "assistant_message",
+            ...(context.taggedFinalAnswerIds.has(item.id)
+              ? { phase: "final_answer" as const }
+              : {}),
             ...(context.asyncMessageIds.has(item.id) ? { delivery: "async" as const } : {}),
             messageId,
             text: item.text,

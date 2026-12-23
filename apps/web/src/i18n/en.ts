@@ -9057,4 +9057,53 @@ export const en = {
   "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.":
     "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.",
   "Allow model and enable schedule": "Allow model and enable schedule",
+  "Automatic memory capture": "Automatic memory capture",
+  "Save useful project details from conversations.":
+    "Save useful project details from conversations.",
+  "Turn off both capture sources before removing the capture model.":
+    "Turn off both capture sources before removing the capture model.",
+  "Choose a capture model before turning on a source.":
+    "Choose a capture model before turning on a source.",
+  "Capture finished replies": "Capture finished replies",
+  "Check for new batches every 5 minutes after final assistant replies, not immediately when you send.":
+    "Check for new batches every 5 minutes after final assistant replies, not immediately when you send.",
+  "Review older conversations weekly": "Review older conversations weekly",
+  "Separately include older conversations in a weekly review. This source is off by default.":
+    "Separately include older conversations in a weekly review. This source is off by default.",
+  "Capture model": "Capture model",
+  "Used only for memory capture, not for chats or maintenance.":
+    "Used only for memory capture, not for chats or maintenance.",
+  "Daily reserved attempt limit": "Daily reserved attempt limit",
+  "Save limit": "Save limit",
+  "Reserve 1–20 attempts per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily the number of billable calls.":
+    "Reserve 1–20 attempts per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily the number of billable calls.",
+  "Enter a whole number from 1 to 20.": "Enter a whole number from 1 to 20.",
+  "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.":
+    "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.",
+  "Choose a separate model before enabling either source. Nothing is sent while both sources are off.":
+    "Choose a separate model before enabling either source. Nothing is sent while both sources are off.",
+  "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.":
+    "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.",
+  "Last capture": "Last capture",
+  "Reserved attempts today (UTC): {used} / {limit}":
+    "Reserved attempts today (UTC): {used} / {limit}",
+  "Project memories saved: {count}": "Project memories saved: {count}",
+  "Latest saved titles": "Latest saved titles",
+  "Memory capture failed. Check the selected model.":
+    "Memory capture failed. Check the selected model.",
+  "Memory capture interrupted.": "Memory capture interrupted.",
+  "Allow automatic memory capture?": "Allow automatic memory capture?",
+  "Change memory capture settings?": "Change memory capture settings?",
+  "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.":
+    "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.",
+  "Weekly history is on, so older conversations are also included.":
+    "Weekly history is on, so older conversations are also included.",
+  "Weekly history is off, so older conversations are not included.":
+    "Weekly history is off, so older conversations are not included.",
+  "Each request reserves one attempt, up to {count} per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily a count of billable calls. Model charges and the provider's privacy terms apply.":
+    "Each request reserves one attempt, up to {count} per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily a count of billable calls. Model charges and the provider's privacy terms apply.",
+  "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.":
+    "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.",
+  "Allow and turn on": "Allow and turn on",
+  "Allow and save changes": "Allow and save changes",
 } as const;

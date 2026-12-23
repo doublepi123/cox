@@ -204,6 +204,14 @@ a proposed plan with a link back to the conversation.
   tools are also on, agents are asked to save a memory on their own when you correct how they
   work, state a lasting preference or confirm an approach worked. Don't store secrets.
 - **Memory maintenance.** Open Project knowledge → Memories → Project → Memory maintenance.
+  **Automatic memory capture** is separate from tidying existing entries. Choose a dedicated
+  model and opt in to completed replies, weekly history review, or both. Cox checks every five
+  minutes while running. Each batch covers up to five eligible turns, using ordinary user text,
+  final answers, prior-turn context and eligible project memories. The model may charge for
+  requests. Both sources share a daily UTC budget (default three, maximum twenty); attempts
+  are reserved before dispatch and interrupted batches aren't automatically retried. New facts
+  are saved as project memories, never as personal entries or edits to existing memories.
+
   Check for duplicates locally or choose a model service for semantic merges, conflict review,
   distillation and archiving. The model receives eligible project memory text and may charge
   for requests; personal memories are excluded. Remote model endpoints must use HTTPS.
@@ -213,6 +221,7 @@ a proposed plan with a link back to the conversation.
   Automatic changes are opt-in and limited to exact duplicates and archiving low-priority
   memories older than 90 days. Other suggestions always require confirmation.
   Undo restores the latest applied batch if the relevant memory state has not changed.
+
 - **Agent access.** The **Project knowledge tools** switch is on by default, independently of
   pins and memory. These tools require a private thread in a registered project, not a scratch
   thread. `cox_project_knowledge_read` can search even unpinned entries. `cox_project_knowledge_write`

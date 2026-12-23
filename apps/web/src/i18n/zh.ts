@@ -8721,4 +8721,49 @@ export const zh = {
   "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.":
     "自动维护开始前，{model} 将在每次计划运行时收到此项目的记忆标题和正文。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
   "Allow model and enable schedule": "允许使用模型并启用计划",
+  "Automatic memory capture": "自动提取项目记忆",
+  "Save useful project details from conversations.": "从对话中保存有用的项目信息。",
+  "Turn off both capture sources before removing the capture model.":
+    "移除提取模型前，请先关闭完成回复提取和每周历史记录检查。",
+  "Choose a capture model before turning on a source.": "启用任一来源前，请先选择提取模型。",
+  "Capture finished replies": "从完成的回复中提取",
+  "Check for new batches every 5 minutes after final assistant replies, not immediately when you send.":
+    "助手最终回复完成后，每 5 分钟检查一次新批次，而不是在你发送消息后立即检查。",
+  "Review older conversations weekly": "每周检查较早的对话",
+  "Separately include older conversations in a weekly review. This source is off by default.":
+    "单独选择每周检查较早的对话。此来源默认关闭。",
+  "Capture model": "提取模型",
+  "Used only for memory capture, not for chats or maintenance.":
+    "仅用于提取记忆，不影响聊天或维护模型。",
+  "Daily reserved attempt limit": "每日预留尝试上限",
+  "Save limit": "保存上限",
+  "Reserve 1–20 attempts per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily the number of billable calls.":
+    "每个项目每个 UTC 日可预留 1–20 次尝试。已过滤或中断的批次也会计入，因此此数字不一定是实际计费调用次数。",
+  "Enter a whole number from 1 to 20.": "请输入 1 到 20 之间的整数。",
+  "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.":
+    "{model} 每次请求会收到最多 5 个目标轮次的用户消息和助手最终回复文本。每个目标轮次都会附带上一轮作为上下文，并附现有项目记忆。启用每周历史记录后，还会包含较早的对话。可能产生模型费用，并适用服务提供商的隐私条款。",
+  "Choose a separate model before enabling either source. Nothing is sent while both sources are off.":
+    "启用任一来源前，请选择一个独立模型。两个来源都关闭时，不会发送任何内容。",
+  "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.":
+    "Cox 只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
+  "Last capture": "上次提取",
+  "Reserved attempts today (UTC): {used} / {limit}": "今日预留尝试（UTC）：{used} / {limit}",
+  "Project memories saved: {count}": "已保存项目记忆：{count}",
+  "Latest saved titles": "最近保存的标题",
+  "Memory capture failed. Check the selected model.": "记忆提取失败。请检查所选模型。",
+  "Memory capture interrupted.": "记忆提取已中断。",
+  "Allow automatic memory capture?": "允许自动提取项目记忆吗？",
+  "Change memory capture settings?": "更改记忆提取设置吗？",
+  "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.":
+    "{model} 每次请求会收到最多 5 个目标轮次的用户消息和助手最终回复文本。每个目标轮次都会附带上一轮作为上下文，并附现有项目记忆。",
+  "Weekly history is on, so older conversations are also included.":
+    "每周历史记录已开启，因此还会包含较早的对话。",
+  "Weekly history is off, so older conversations are not included.":
+    "每周历史记录已关闭，因此不会包含较早的对话。",
+  "Each request reserves one attempt, up to {count} per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily a count of billable calls. Model charges and the provider's privacy terms apply.":
+    "每次请求会预留一次尝试，每个项目每个 UTC 日最多 {count} 次。已过滤或中断的批次也会计入预留次数，因此此数字不一定是实际计费调用次数。可能产生模型费用，并适用服务提供商的隐私条款。",
+  "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.":
+    "只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
+  "Allow and turn on": "允许并开启",
+  "Allow and save changes": "允许并保存更改",
 } as const;

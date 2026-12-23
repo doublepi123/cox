@@ -17,7 +17,12 @@ export function useMemoryMaintenance(environmentId: EnvironmentId, projectId: Pr
     service.enabled
       ? service.models
           .filter((m) => m.available !== false)
-          .map((m) => ({ serviceId, modelId: m.id, label: `${m.name || m.id} · ${service.name}` }))
+          .map((m) => ({
+            serviceId,
+            serviceRevision: service.revision,
+            modelId: m.id,
+            label: `${m.name || m.id} · ${service.name}`,
+          }))
       : [],
   );
   const [snapshot, setSnapshot] = useState<{
