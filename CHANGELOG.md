@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Desktop 0.2.55 and Mobile 0.1.18 improve Cloudflare Access sign-in for interactive verification. Clients recognize challenge responses, keep verification separate from the workspace and report loading failures without logging login URLs or credentials.
 - T3 follow-through: port behavior, fixes and tests across 1,131 T3 commits through `31c4531333db`, including migrations 149–156, document and Office previews, checkpoint and orchestration flows, provider and ACP updates, source control, shared UI and web changes. The [T3 review](docs/upstream-audit-2026-12-22/README.md) records every disposition; ten items remain deferred, including `#56301`, `#57906`, `#59955`, `#59040`, `#59475` and `#60929`.
 - DSH (DeepSeek Harness): follow `@deepseek-ai/dsh` 0.3.0-rc.4 and `dsh-acp-plus` `92bbd0e`, version-gating session metadata, permission presets and other new behavior. Requested permission restrictions and reused-session ACP presets are rechecked and fail closed before prompting when they cannot be verified. The [DSH review](docs/upstream-audit-2026-12-22-dsh/README.md) lists what changed; authenticated model turns remain unverified.
 - OMO Native: reviewed through npm 5.1.164 and tags v5.1.180. On 5.1.168 and later, `librarian` is retired and the retired categories fold into current ones; older releases and saved custom choices keep working.
