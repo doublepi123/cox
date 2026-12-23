@@ -1834,6 +1834,13 @@ html[data-software-keyboard] [data-chat-composer-safe-pad] {
   box-shadow: none;
 }
 
+[data-provider-detail] [data-settings-scroll-target]:not([data-slot="settings-group"]),
+[data-provider-detail] [data-slot="settings-group"] > [data-slot="settings-row"] {
+  @variant sm {
+    padding-inline: 1rem;
+  }
+}
+
 @container settings-row (width < 32rem) {
   [data-slot="settings-control"]
     :is([data-slot="input"], [data-slot="number-field-input"], textarea) {
