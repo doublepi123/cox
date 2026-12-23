@@ -1073,6 +1073,7 @@ describe("desktop computer host", () => {
       });
     `);
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       state: () => state(),
       authorizeTarget: async (target) => {
         await client.request("test.approve", { threadId: target.threadId });
@@ -1459,6 +1460,7 @@ describe("desktop computer host", () => {
     const confirmSignals: Array<AbortSignal | undefined> = [];
     const confirmations: Array<{ app?: string; title?: string }> = [];
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       state: () => state(),
       authorizeTarget: async (target) => {
         targetSignals.push(target.signal);
@@ -2415,6 +2417,7 @@ describe("desktop computer host", () => {
       });
     `);
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       state: () => state(),
       authorizeTarget: async () => true,
       confirmForeground: async () => true,
@@ -2481,6 +2484,7 @@ describe("desktop computer host", () => {
     const { client } = await twoWriteEngine();
     const queryHeld = engineEvents(client, "test.queryHeld");
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       state: () => state(),
       authorizeTarget: async () => true,
       confirmForeground: async () => {
@@ -2532,6 +2536,7 @@ describe("desktop computer host", () => {
     const queryHeld = engineEvents(client, "test.queryHeld");
     const approvals: Array<Record<string, unknown>> = [];
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       state: () => state(),
       authorizeTarget: async (target) => {
         approvals.push({ ...target });
@@ -2578,6 +2583,7 @@ describe("desktop computer host", () => {
     const queryHeld = engineEvents(client, "test.queryHeld");
     const approvals: Array<Record<string, unknown>> = [];
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       state: () => state(),
       authorizeTarget: async (target) => {
         approvals.push({ ...target });
@@ -2628,6 +2634,7 @@ describe("desktop computer host", () => {
     const queryHeld = engineEvents(client, "test.queryHeld");
     let clock = 0;
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       now: () => clock,
       state: () => state(),
       authorizeTarget: async () => true,
