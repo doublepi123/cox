@@ -1031,6 +1031,12 @@ export const OrchestrationV2WorkflowGraph = Schema.Struct({
       ]),
       attempt: WorkflowGraphCounter,
       taskId: Schema.optional(WorkflowGraphId),
+      upstreamTask: Schema.optional(
+        Schema.Struct({
+          runId: WorkflowGraphId,
+          nodeId: WorkflowGraphId,
+        }),
+      ),
       model: Schema.optional(
         workflowGraphString(ORCHESTRATION_V2_WORKFLOW_GRAPH_LIMITS.modelBytes),
       ),
@@ -1102,6 +1108,8 @@ export const OrchestrationV2WorkflowGraph = Schema.Struct({
         node.label,
         node.prompt,
         node.taskId,
+        node.upstreamTask?.runId,
+        node.upstreamTask?.nodeId,
         node.model,
         node.childThreadId,
         node.progress,

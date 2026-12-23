@@ -198,6 +198,39 @@ describe("OrchestrationV2WorkflowGraph", () => {
     expect(() => decode({ ...input, edges: edges.slice(0, limits.edges + 1) })).toThrow();
   });
 
+  it("round-trips optional upstreamTask references and enforces their identity limits", () => {
+    const input = graph();
+    const linked = {
+      ...input,
+      nodes: input.nodes.map((node, index) =>
+        index === 0
+          ? { ...node, upstreamTask: { runId: "parent-pool", nodeId: "parent-node" } }
+          : node,
+      ),
+    };
+    const decoded = decode(linked);
+    expect(decoded.nodes[0]?.upstreamTask).toEqual({
+      runId: "parent-pool",
+      nodeId: "parent-node",
+    });
+    expect(decodeJson(encodeJson(decoded))).toEqual(decoded);
+    expect(decode(graph()).nodes[0]?.upstreamTask).toBeUndefined();
+    for (const upstreamTask of [
+      { runId: " ", nodeId: "parent-node" },
+      { runId: "parent-pool", nodeId: " " },
+      { runId: "r".repeat(limits.idBytes + 1), nodeId: "parent-node" },
+      { runId: "parent-pool", nodeId: "n".repeat(limits.idBytes + 1) },
+      {
+        runId: "界".repeat(Math.ceil(limits.idBytes / 3)),
+        nodeId: "parent-node",
+      },
+    ]) {
+      expect(() =>
+        decode({ ...input, nodes: [{ ...input.nodes[0], upstreamTask }, input.nodes[1]] }),
+      ).toThrow();
+    }
+  });
+
   it("bounds aggregate text even when each node is individually valid", () => {
     const nodes = Array.from({ length: 65 }, (_, index) => ({
       id: `node-${index}`,
@@ -207,6 +240,26 @@ describe("OrchestrationV2WorkflowGraph", () => {
       attempt: 0,
     }));
     expect(() => decode({ ...graph(), nodes, edges: [], waves: [], criticalPath: [] })).toThrow();
+  });
+
+  it("counts node upstreamTask identities in aggregate text", () => {
+    const nodes = Array.from({ length: 63 }, (_, index) => ({
+      id: `node-${index}`,
+      label: `Node ${index}`,
+      prompt: "a".repeat(limits.promptBytes),
+      state: "pending",
+      attempt: 0,
+    }));
+    const base = { ...graph(), nodes, edges: [], waves: [], criticalPath: [] };
+    expect(decode(base).nodes).toHaveLength(63);
+    const linked = nodes.map((node) => ({
+      ...node,
+      upstreamTask: {
+        runId: "r".repeat(limits.idBytes),
+        nodeId: "n".repeat(limits.idBytes),
+      },
+    }));
+    expect(() => decode({ ...base, nodes: linked })).toThrow();
   });
 
   it("rejects duplicate nodes, duplicate edges, foreign references and cycles", () => {

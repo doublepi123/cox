@@ -283,6 +283,7 @@ export class OmpWorkflow {
   private readonly runs = new Map<string, PoolRun>();
   private readonly workers = new Map<string, WorkerState>();
   private readonly changedRuns = new Set<PoolRun>();
+  private readonly relationshipChanges = new Set<PoolRun>();
   private readonly history = new Map<
     string,
     { readonly lastSeq: number; readonly updatedAt: number }
@@ -299,6 +300,7 @@ export class OmpWorkflow {
     this.runs.clear();
     this.workers.clear();
     this.changedRuns.clear();
+    this.relationshipChanges.clear();
     this.toolCallOwners.clear();
     this.runOrder = 0;
     this.batchOrder = 0;
@@ -426,19 +428,74 @@ export class OmpWorkflow {
   }
 
   private finalize(at: number): boolean {
-    if (this.changedRuns.size === 0) return false;
+    if (this.changedRuns.size === 0 && this.relationshipChanges.size === 0) return false;
     for (const run of this.changedRuns) {
       run.lastSeq++;
       run.updatedAt = Math.max(run.updatedAt, at, run.createdAt);
       run.dirty = true;
       this.history.set(run.key, { lastSeq: run.lastSeq, updatedAt: run.updatedAt });
     }
+    for (const run of this.relationshipChanges) {
+      if (this.changedRuns.has(run)) continue;
+      run.lastSeq++;
+      if (!this.runIsTerminal(run)) run.updatedAt = Math.max(run.updatedAt, at, run.createdAt);
+      run.dirty = true;
+      this.history.set(run.key, { lastSeq: run.lastSeq, updatedAt: run.updatedAt });
+    }
     this.changedRuns.clear();
+    this.relationshipChanges.clear();
     return true;
   }
 
   private touch(run: PoolRun): void {
     this.changedRuns.add(run);
+  }
+
+  private runIsTerminal(run: PoolRun): boolean {
+    if (run.batches.size === 0) return false;
+    for (const batch of run.batches.values()) if (!isTerminalStatus(batch.status)) return false;
+    return true;
+  }
+
+  private exportedNodeIds(run: PoolRun): Set<string> {
+    const all = [...run.batches.values()].sort(
+      (left, right) => left.order - right.order || left.nodeId.localeCompare(right.nodeId),
+    );
+    const retained = all.length > maxNodes ? all.slice(all.length - maxNodes) : all;
+    return new Set(retained.map((batch) => batch.nodeId));
+  }
+
+  private markRelationshipChange(run: PoolRun): void {
+    if (run.cached === undefined) return;
+    const next = this.buildGraph(run, run.cached.parentSessionId);
+    if (next === undefined || !relationshipsChanged(run.cached, next)) return;
+    run.cached = next;
+    run.dirty = true;
+    this.relationshipChanges.add(run);
+  }
+
+  private invalidateParentToolCall(callId: string): void {
+    for (const run of this.runs.values()) {
+      let affected = false;
+      for (const batch of run.batches.values()) {
+        if (batch.parentToolCallId !== callId) continue;
+        affected = true;
+        break;
+      }
+      if (affected) this.markRelationshipChange(run);
+    }
+  }
+
+  private invalidateUpstreamReferences(ownerRun: PoolRun): void {
+    const retained = this.exportedNodeIds(ownerRun);
+    for (const run of this.runs.values()) {
+      if (run === ownerRun || run.cached === undefined) continue;
+      const affected = run.cached.nodes.some(
+        (node) =>
+          node.upstreamTask?.runId === ownerRun.runId && !retained.has(node.upstreamTask.nodeId),
+      );
+      if (affected) this.markRelationshipChange(run);
+    }
   }
 
   private poolKey(value: string): string {
@@ -849,6 +906,7 @@ export class OmpWorkflow {
         clipped: prompt.clipped || label.clipped,
       };
       run.batches.set(key, batch);
+      if (run.batches.size > maxNodes) this.invalidateUpstreamReferences(run);
       changed = true;
     } else if (!isTerminalStatus(batch.status)) {
       worker.activeRunKey = run.key;
@@ -1274,12 +1332,21 @@ export class OmpWorkflow {
   private recordToolOwner(callId: string, worker: WorkerState): void {
     const active = this.activeBatch(worker);
     if (active === undefined) return;
+    const previous = this.toolCallOwners.get(callId);
+    const owner = { runKey: active.run.key, batchKey: active.batch.key };
     this.toolCallOwners.delete(callId);
-    this.toolCallOwners.set(callId, { runKey: active.run.key, batchKey: active.batch.key });
+    this.toolCallOwners.set(callId, owner);
+    if (
+      previous === undefined ||
+      previous.runKey !== owner.runKey ||
+      previous.batchKey !== owner.batchKey
+    )
+      this.invalidateParentToolCall(callId);
     while (this.toolCallOwners.size > maxToolCalls) {
       const oldest = this.toolCallOwners.keys().next();
       if (oldest.done) break;
       this.toolCallOwners.delete(oldest.value);
+      this.invalidateParentToolCall(oldest.value);
     }
   }
 
@@ -1358,6 +1425,34 @@ export class OmpWorkflow {
     if (run.poolError?.clipped === true) truncated = true;
     for (const batch of batches) if (batch.clipped) truncated = true;
     const selected = new Map(batches.map((batch) => [batch.nodeId, batch]));
+    const exportedOwnerNodes = new Map<string, Set<string>>();
+    const ownerNodeIds = (ownerRun: PoolRun): Set<string> => {
+      const existing = exportedOwnerNodes.get(ownerRun.key);
+      if (existing !== undefined) return existing;
+      const ids = this.exportedNodeIds(ownerRun);
+      exportedOwnerNodes.set(ownerRun.key, ids);
+      return ids;
+    };
+    const upstreamTaskFor = (
+      batch: BatchState,
+    ): { readonly runId: string; readonly nodeId: string } | undefined => {
+      if (batch.parentToolCallId === undefined) return undefined;
+      const owner = this.toolCallOwners.get(batch.parentToolCallId);
+      if (owner === undefined || owner.runKey === run.key) return undefined;
+      const ownerRun = this.runs.get(owner.runKey);
+      if (ownerRun === undefined) return undefined;
+      const ownerBatch = ownerRun.batches.get(owner.batchKey);
+      if (ownerBatch === undefined || ownerBatch === batch) return undefined;
+      if (ownerBatch.order >= batch.order) return undefined;
+      const runId = identity(ownerRun.runId);
+      const nodeId = identity(ownerBatch.nodeId);
+      if (runId === undefined || nodeId === undefined) return undefined;
+      if (!ownerNodeIds(ownerRun).has(nodeId)) {
+        truncated = true;
+        return undefined;
+      }
+      return { runId, nodeId };
+    };
     const nodes = batches.map((batch) => {
       const error = batch.lastError ?? batch.failedItem;
       const state: GraphNodeState =
@@ -1370,6 +1465,7 @@ export class OmpWorkflow {
               : batch.status === "failed" || batch.failedItem !== undefined
                 ? "failed"
                 : "completed";
+      const upstreamTask = upstreamTaskFor(batch);
       return {
         id: batch.nodeId,
         label: batch.label.trim().length > 0 ? batch.label : batch.batchId,
@@ -1377,6 +1473,7 @@ export class OmpWorkflow {
         state,
         attempt: batch.attempt,
         ...(identity(batch.agentId) === undefined ? {} : { taskId: batch.agentId }),
+        ...(upstreamTask === undefined ? {} : { upstreamTask }),
         ...(batch.model === undefined ? {} : { model: batch.model }),
         ...(batch.startedAt === undefined ? {} : { startedAt: batch.startedAt }),
         ...(batch.completedAt === undefined ? {} : { completedAt: batch.completedAt }),
@@ -1465,6 +1562,27 @@ export class OmpWorkflow {
     const decoded = decodeGraph(graph);
     return Option.isSome(decoded) ? decoded.value : undefined;
   }
+}
+
+function relationshipsChanged(
+  previous: OrchestrationV2WorkflowGraph,
+  next: OrchestrationV2WorkflowGraph,
+): boolean {
+  if (previous.edges.length !== next.edges.length) return true;
+  for (let index = 0; index < previous.edges.length; index++) {
+    const left = previous.edges[index];
+    const right = next.edges[index];
+    if (left?.from !== right?.from || left?.to !== right?.to) return true;
+  }
+  const previousTasks = new Map(previous.nodes.map((node) => [node.id, node.upstreamTask]));
+  if (previousTasks.size !== next.nodes.length) return true;
+  for (const node of next.nodes) {
+    if (!previousTasks.has(node.id)) return true;
+    const task = previousTasks.get(node.id);
+    if (task?.runId !== node.upstreamTask?.runId || task?.nodeId !== node.upstreamTask?.nodeId)
+      return true;
+  }
+  return false;
 }
 
 function completionStatus(completion: JobCompletion): PoolStatus {
