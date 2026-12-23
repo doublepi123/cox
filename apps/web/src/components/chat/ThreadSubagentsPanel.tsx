@@ -112,7 +112,13 @@ function SubagentDetail({
   );
 }
 
-function NativeSubagentDetails({ agent }: { readonly agent: VisibleSubagentInstance }) {
+function NativeSubagentDetails({
+  agent,
+  modelLabel,
+}: {
+  readonly agent: VisibleSubagentInstance;
+  readonly modelLabel: string | null;
+}) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
   const omp = agent.driver === "omp";
@@ -137,9 +143,9 @@ function NativeSubagentDetails({ agent }: { readonly agent: VisibleSubagentInsta
         </SubagentDetail>
       ) : null}
       {agent.role ? <SubagentDetail label={t("Role")}>{agent.role}</SubagentDetail> : null}
-      {omp && agent.model ? (
+      {omp && modelLabel ? (
         <SubagentDetail label={agent.isFallback ? t("Fallback model") : t("Model")}>
-          {agent.model}
+          {modelLabel}
         </SubagentDetail>
       ) : null}
       {omp && agent.effort ? (
@@ -255,11 +261,12 @@ function SubagentInstanceRow({
     (candidate) => candidate.instanceId === agent.providerInstanceId,
   );
   const provider = providers.find((candidate) => candidate.instanceId === agent.providerInstanceId);
-  const { modelLabel } = resolveSubagentMetadata({
+  const { modelLabel, modelSlug } = resolveSubagentMetadata({
     model: agent.model,
     modelSelection: agent.modelSelection,
     provider,
   });
+  const displayedModel = modelSlug ? modelLabel : null;
   const title = formatSubagentDisplayTitle(agent.title) || t("Untitled subagent");
   const running = agent.status === "running";
   const waiting = agent.status === "waiting";
@@ -431,7 +438,7 @@ function SubagentInstanceRow({
             {content}
           </button>
           <div id={detailsId} hidden={!expanded}>
-            {expanded ? <NativeSubagentDetails agent={agent} /> : null}
+            {expanded ? <NativeSubagentDetails agent={agent} modelLabel={displayedModel} /> : null}
             {expanded && supportsConsole ? (
               <OmoSubagentConsole
                 key={`${environmentId}:${threadId}:${agent.id}`}

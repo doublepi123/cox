@@ -107,6 +107,20 @@ describe("subagent card text", () => {
 });
 
 describe("resolveSubagentMetadata", () => {
+  it("keeps the routing slug but displays a readable Cox model without a catalog", () => {
+    const model = "cox/deepseek-v4.1-flash~82538bff7a";
+    expect(resolveSubagentMetadata({ model })).toMatchObject({
+      modelSlug: model,
+      modelLabel: "DeepSeek V4.1 Flash",
+    });
+    expect(resolveSubagentMetadata({ model: `cox/custom~${"a".repeat(64)}` }).modelLabel).toBe(
+      "custom",
+    );
+    for (const slug of ["cox/custom~preview", "vendor/custom~82538bff7a"]) {
+      expect(resolveSubagentMetadata({ model: slug }).modelLabel).toBe(slug);
+    }
+  });
+
   it("labels a reported ID outside the catalog by its catalog selection", () => {
     const provider = {
       driver: ProviderDriverKind.make("antigravity"),

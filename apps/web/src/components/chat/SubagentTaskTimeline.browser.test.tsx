@@ -1,3 +1,4 @@
+import { RegistryProvider } from "@effect/atom-react";
 import {
   EnvironmentId,
   NodeId,
@@ -9,6 +10,7 @@ import {
   TurnItemId,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -21,6 +23,7 @@ import { render } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
 import { LANGUAGE_STORAGE_KEY, parseLanguagePreference } from "../../i18n/language";
 import type { TimelineEntry } from "../../session-logic";
+import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { deriveMessagesTimelineRows } from "./MessagesTimeline.logic";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
@@ -250,6 +253,40 @@ it("shows a stable task title, secondary role and latest activity before expandi
   expect(detailRequests).toHaveLength(0);
   await screen.getByRole("button", { name: "Open full record for Inspect event delivery" }).click();
   expect(onOpenThread).toHaveBeenCalledWith(ThreadId.make("inspect-child"));
+});
+
+it("shows the OMP instance's catalog name instead of the subagent routing ID", async () => {
+  using _language = languageScope();
+  const model = "cox/deepseek-v4.1-flash~82538bff7a";
+  const item = subagent("worker", {
+    origin: "provider_native",
+    driver: ProviderDriverKind.make("omp"),
+    providerInstanceId: ProviderInstanceId.make("omp-work"),
+    childThreadId: null,
+  });
+  const provider: ServerProvider = {
+    instanceId: item.providerInstanceId,
+    driver: item.driver,
+    displayName: "Work OMP",
+    enabled: true,
+    installed: true,
+    status: "ready",
+    version: null,
+    auth: { status: "authenticated" },
+    checkedAt: DateTime.formatIso(at(0)),
+    models: [{ slug: model, name: "Review Flash", isCustom: true, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  };
+  using _records = mockRecords([record(item, { model })]);
+  await using screen = await render(
+    <RegistryProvider initialValues={[[providersIgnoringCheckedAtAtom(environmentId), [provider]]]}>
+      {view(batchRow([item]), context(new Set(), vi.fn(), vi.fn()))}
+    </RegistryProvider>,
+  );
+  await screen.getByRole("button", { name: "Details for subagent Task worker" }).click();
+  await expect.element(screen.getByText("Review Flash", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain(model);
 });
 
 it("loads the complete historical prompt and result only after expansion", async () => {

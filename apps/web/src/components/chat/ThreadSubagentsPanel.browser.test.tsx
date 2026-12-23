@@ -67,6 +67,14 @@ const ompProvider = Schema.decodeSync(ServerProvider)({
   instanceId: "omp-native",
   driver: "omp",
   displayName: "Oh My Pi",
+  models: [
+    {
+      slug: "cox/deepseek-v4.1-flash~82538bff7a",
+      name: "DeepSeek V4.1 Flash",
+      isCustom: true,
+      capabilities: null,
+    },
+  ],
 });
 
 function agent(overrides: Partial<OrchestrationV2Subagent> = {}): OrchestrationV2Subagent {
@@ -358,7 +366,7 @@ it("keeps OMP execution details visible after the child exits, even without a co
   const worker = nativeAgent({
     driver: ompProvider.driver,
     providerInstanceId: ompProvider.instanceId,
-    model: "route/worker-model",
+    model: "cox/deepseek-v4.1-flash~82538bff7a",
     progress: "Checking source files",
     execution: {
       thinkingLevel: "high",
@@ -378,7 +386,8 @@ it("keeps OMP execution details visible after the child exits, even without a co
     .element(toggle.getByText("0% Thinking · Checking source files", { exact: true }))
     .toBeVisible();
   await toggle.click();
-  await expect.element(screen.getByText("route/worker-model", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("DeepSeek V4.1 Flash", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("cox/deepseek-v4.1-flash~82538bff7a");
   await expect.element(screen.getByText("high", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Tokens excluding cache reads: 42")).toBeVisible();
   await expect.element(screen.getByText("Output tokens: 0")).toBeVisible();

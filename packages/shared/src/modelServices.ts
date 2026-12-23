@@ -202,13 +202,16 @@ const modelServiceFullDigest = (key: string) =>
   Hex.encode(sha256(new TextEncoder().encode(key))).toLowerCase();
 const managedModelId = (key: string) =>
   `cox-ms-${Hex.encode(sha256(new TextEncoder().encode(key)).subarray(0, 24))}`;
-const MODEL_SERVICE_GENERATED_ID_PATTERNS = [
-  /^cox-ms-[0-9a-f]{48}$/,
-  /^[A-Za-z0-9._-]{1,64}~[0-9a-f]{10}(?:[0-9a-f]{54})?$/,
-] as const;
+const READABLE_MODEL_SERVICE_ID = /^([A-Za-z0-9._-]{1,64})~[0-9a-f]{10}(?:[0-9a-f]{54})?$/;
 
 function isGeneratedModelServiceId(id: string): boolean {
-  return MODEL_SERVICE_GENERATED_ID_PATTERNS.some((pattern) => pattern.test(id));
+  return /^cox-ms-[0-9a-f]{48}$/.test(id) || READABLE_MODEL_SERVICE_ID.test(id);
+}
+
+export function modelServiceSlugFallbackName(slug: string): string | undefined {
+  if (!slug.startsWith("cox/")) return undefined;
+  const name = READABLE_MODEL_SERVICE_ID.exec(slug.slice(4))?.[1];
+  return name ? modelServiceDisplayName(name) : undefined;
 }
 
 function modelServiceSlugSegment(value: string, fallback: string): string {

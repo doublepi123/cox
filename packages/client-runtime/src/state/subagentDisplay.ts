@@ -6,6 +6,7 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
+import { modelServiceSlugFallbackName } from "@t3tools/shared/modelServices";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import {
@@ -101,7 +102,7 @@ export function resolveSubagentMetadata(input: {
   const reportedLabel = catalogModel
     ? (resolveModelShortName(catalogModel, input.provider?.driver) ?? catalogModel.name)
     : model
-      ? formatModelSlugName(model)
+      ? (modelServiceSlugFallbackName(model) ?? formatModelSlugName(model))
       : "Not reported";
   const qualifier = catalogModel?.subProvider?.trim();
   const modelLabel = qualifier

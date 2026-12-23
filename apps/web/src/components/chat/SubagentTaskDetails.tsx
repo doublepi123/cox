@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -20,6 +22,7 @@ import { use, type ReactNode } from "react";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
 import { useTurnItemDetail } from "../../state/queries";
+import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { formatFullTimestamp } from "../../timestampFormat";
 import { InlineButton } from "../ui/button";
 import { AgentElapsed } from "./AgentElapsed";
@@ -102,6 +105,14 @@ function SubagentTaskDetailContent({
   const fetchedItem = detail.data?.item;
   const fetched = fetchedItem?.type === "subagent";
   const item: SubagentTurnItem = fetched ? fetchedItem : wireItem;
+  const providers = useAtomValue(
+    providersIgnoringCheckedAtAtom(item.remoteChild?.environmentId ?? environmentId),
+  );
+  const { modelLabel, modelSlug } = resolveSubagentMetadata({
+    model: agent?.model ?? null,
+    modelSelection: agent?.modelSelection,
+    provider: providers.find((provider) => provider.instanceId === item.providerInstanceId),
+  });
   const status = agent?.status ?? item.status;
   const prompt = item.prompt;
   const parsedObjective = subagentTaskObjective(prompt);
@@ -155,10 +166,10 @@ function SubagentTaskDetailContent({
             <dd className="mt-0.5 break-words">{agent.role}</dd>
           </div>
         ) : null}
-        {agent?.model ? (
+        {modelSlug ? (
           <div className="min-w-0">
             <dt className="text-2xs font-medium text-muted-foreground">{t("Model")}</dt>
-            <dd className="mt-0.5 break-words">{agent.model}</dd>
+            <dd className="mt-0.5 break-words">{modelLabel}</dd>
           </div>
         ) : null}
         <div className="min-w-0">
