@@ -3802,6 +3802,31 @@ export const en = {
   "Computer control was stopped. Resume it in Tools settings.":
     "Computer control was stopped. Resume it in Tools settings.",
   "Open computer control settings": "Open computer control settings",
+  "Desktop connection": "Desktop connection",
+  Engine: "Engine",
+  "Restart needed": "Restart needed",
+  "System grants": "System grants",
+  "Agent MCP tools": "Agent MCP tools",
+  "Model image input": "Model image input",
+  "Application path": "Application path",
+  "Computer control diagnostics": "Computer control diagnostics",
+  "Restart Cox to finish setting up computer control.":
+    "Restart Cox to finish setting up computer control.",
+  "Computer control needs a restart": "Computer control needs a restart",
+  "Computer control support unknown": "Computer control support unknown",
+  "Computer control is not ready yet.": "Computer control is not ready yet.",
+  "This model cannot read images. Choose a model with image input.":
+    "This model cannot read images. Choose a model with image input.",
+  "Computer control support for this agent is unknown. Wait for the session to connect.":
+    "Computer control support for this agent is unknown. Wait for the session to connect.",
+  "Image input support for this model is unknown. Choose a model with image input.":
+    "Image input support for this model is unknown. Choose a model with image input.",
+  "Computer control is only available in the Cox desktop app.":
+    "Computer control is only available in the Cox desktop app.",
+  "Computer control is not supported on this platform.":
+    "Computer control is not supported on this platform.",
+  "Computer control is turned off. Turn it on in Tools settings.":
+    "Computer control is turned off. Turn it on in Tools settings.",
   "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each suggestion makes an extra model request. Requires a compatible provider version.":
     "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each suggestion makes an extra model request. Requires a compatible provider version.",
   "Suggest next prompt": "Suggest next prompt",

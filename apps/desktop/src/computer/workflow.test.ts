@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { DesktopComputerAction } from "@t3tools/contracts";
-import { executeComputerWorkflow, readStableComputerNativeId } from "./workflow.ts";
+import {
+  executeComputerWorkflow,
+  isProtectedComputerNode,
+  readStableComputerNativeId,
+  sameComputerTarget,
+} from "./workflow.ts";
 
 const identity = { app: "Fixture", pid: 12, processStart: 901, title: "Form" };
 type Workflow = Extract<DesktopComputerAction, { kind: "workflow" }>;
@@ -380,6 +385,74 @@ describe("bounded computer workflow", () => {
     expect(
       rpc.mock.calls.every(([method]) => ["windows", "ax.query", "ax.node"].includes(method)),
     ).toBe(true);
+  });
+
+  it("accepts safe dirty and saving title decorations during a workflow", async () => {
+    const { options, rpc, nodes } = fixture();
+    const aliases = [
+      "Form *",
+      "*Form",
+      "Form ●",
+      "Form — Edited",
+      "Form - Saving...",
+      "Form（正在保存…）",
+      "Form [已保存]",
+      "Form * - Notepad",
+      "Form - 未保存",
+    ];
+    let index = 0;
+    options.rpc = async (method, payload) => {
+      const result = await rpc(method, payload);
+      if (method !== "windows" || !Array.isArray(result)) return result;
+      const title = aliases[index % aliases.length]!;
+      index += 1;
+      return result.map((window) => ({ ...(window as Record<string, unknown>), title }));
+    };
+    expect(
+      await executeComputerWorkflow(
+        workflow([
+          { kind: "set_text", title: "Model", from: "", value: "draft" },
+          { kind: "set_text", title: "Model", from: "draft", value: "final" },
+        ]),
+        options,
+      ),
+    ).toMatchObject({ status: "completed", completed: 2 });
+    expect(nodes[0]!.value).toBe("final");
+  });
+
+  it("rejects another document title even when it reports a saving state", async () => {
+    const { options, rpc } = fixture();
+    let title = "Form";
+    options.rpc = async (method, payload) => {
+      const result = await rpc(method, payload);
+      if (method === "windows" && Array.isArray(result))
+        return result.map((window) => ({ ...(window as Record<string, unknown>), title }));
+      return result;
+    };
+    options.authorize = async () => {
+      title = "Other — Saving...";
+    };
+    expect(
+      await executeComputerWorkflow(
+        workflow([{ kind: "set_text", title: "Model", from: "", value: "no" }]),
+        options,
+      ),
+    ).toMatchObject({ status: "blocked", completed: 0, failure: { code: "stale-ref" } });
+    expect(rpc.mock.calls.every(([method]) => method === "windows")).toBe(true);
+  });
+
+  it("shares protected checks and safe title normalization for external callers", () => {
+    expect(isProtectedComputerNode({ secure: true })).toBe(true);
+    expect(isProtectedComputerNode({ password: true })).toBe(true);
+    expect(isProtectedComputerNode({ role: "AXSecureTextField" })).toBe(true);
+    expect(isProtectedComputerNode({ nativeRole: "AXPasswordField" })).toBe(true);
+    expect(isProtectedComputerNode({ role: "AXTextField", title: "Password" })).toBe(false);
+    const target = { app: "Fixture", pid: 12, processStart: 901, title: "Form" };
+    expect(sameComputerTarget({ ...target, title: "Form — 正在保存…" }, target)).toBe(true);
+    expect(sameComputerTarget({ ...target, title: "Form copy" }, target)).toBe(false);
+    expect(sameComputerTarget({ ...target, title: "Form - Other" }, target)).toBe(false);
+    expect(sameComputerTarget({ ...target, title: "Other * - Notepad" }, target)).toBe(false);
+    expect(sameComputerTarget({ ...target, title: "Other — Saving..." }, target)).toBe(false);
   });
 
   it("does not accept structured first hits from a partial or unreadable accessibility tree", async () => {

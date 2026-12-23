@@ -15,14 +15,22 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 const home = process.argv[process.argv.indexOf('--home-dir') + 1];
 const mode = process.env.FIXTURE_MODE;
+const record = (name, value) => {
+  writeFileSync(join(home, name + '.tmp'), JSON.stringify(value));
+  renameSync(join(home, name + '.tmp'), join(home, name));
+};
 if (mode === 'computer-ipc') process.on('message', message => {
-  const record = (name, value) => {
-    writeFileSync(join(home, name + '.tmp'), JSON.stringify(value));
-    renameSync(join(home, name + '.tmp'), join(home, name));
-  };
   if (message?.type === 'cox:computer-reply') record('computer-reply', message);
   if (message?.type === 'cox:computer-availability') record('computer-availability', message);
 });
+if (mode === 'computer-cancel') {
+  const replies = [];
+  process.on('message', message => {
+    if (message?.type !== 'cox:computer-reply') return;
+    replies.push(message);
+    record('computer-replies', replies);
+  });
+}
 writeFileSync(join(home, 'parent-flag'), String(process.env.COX_DESKTOP_PARENT_PID));
 if (mode === 'exit') process.exit(7);
 const server = createServer((request, response) => {
@@ -55,7 +63,21 @@ server.listen(0, '127.0.0.1', async () => {
   if (['stale-state', 'wrong-owner'].includes(mode)) await publish(1);
   else if (mode === 'wrong-origin') await publish(process.pid, origin.replace('127.0.0.1', '127.0.0.2'));
   else if (!['late-state', 'late-wrong-owner', 'missing-state'].includes(mode)) await publish();
-  if (mode === 'computer-ipc') setTimeout(() => process.send?.({ type: 'cox:computer-request', id: 'req', threadId: 'thread', threadTitle: 'Title', environmentId: 'env', agent: 'Agent', action: { kind: 'status' } }), 50);
+  const request = (id) => ({ type: 'cox:computer-request', id, threadId: 'thread', threadTitle: 'Title', environmentId: 'env', agent: 'Agent', action: { kind: 'status' } });
+  if (mode === 'computer-ipc') setTimeout(() => process.send?.(request('req')), 50);
+  if (mode === 'computer-cancel') {
+    setTimeout(() => process.send?.(request('req')), 50);
+    setTimeout(() => process.send?.({ type: 'cox:computer-cancel', id: 'other', threadId: 'thread' }), 75);
+    setTimeout(() => process.send?.({ type: 'cox:computer-cancel', id: 'req', threadId: 'other' }), 100);
+    setTimeout(() => process.send?.(request('probe')), 150);
+    setTimeout(() => process.send?.({ type: 'cox:computer-cancel', id: 'req', threadId: 'thread' }), 200);
+    setTimeout(() => process.send?.(request('after')), 250);
+  }
+  if (mode === 'computer-pending') setTimeout(() => process.send?.(request('req')), 50);
+  if (mode === 'computer-exit') {
+    setTimeout(() => process.send?.(request('req')), 150);
+    setTimeout(() => process.exit(9), 300);
+  }
   if (mode === 'timeout') { console.log('FIXTURE_WAITING'); return; }
   const announce = () => {
     process.stdout.write('Local UR');
@@ -78,6 +100,17 @@ server.listen(0, '127.0.0.1', async () => {
 `;
 const cleanups: Array<() => Promise<unknown>> = [];
 const preload = join(import.meta.dirname, "backend-parent.ts");
+
+async function waitForJson<T>(path: string, ready: (value: T) => boolean): Promise<T> {
+  return vi.waitFor(
+    async () => {
+      const value = JSON.parse(await readFile(path, "utf8")) as T;
+      if (!ready(value)) throw new Error(`Waiting for ${path}.`);
+      return value;
+    },
+    { timeout: 5_000, interval: 20 },
+  );
+}
 
 async function createBackend(
   mode = "normal",
@@ -130,11 +163,11 @@ describe("desktop backend supervisor", () => {
 
   it("round-trips computer requests and publishes availability through IPC", async () => {
     const { backend, home } = await createBackend("computer-ipc", {
-      onComputerRequest: async (request) => ({
+      onComputerRequest: async (request, signal) => ({
         type: "cox:computer-reply",
         id: request.id,
         ok: true,
-        result: { threadId: request.threadId },
+        result: { threadId: request.threadId, aborted: signal.aborted },
       }),
     });
     const observed = new Set<string>();
@@ -153,7 +186,7 @@ describe("desktop backend supervisor", () => {
     }
     const reply = JSON.parse(await readFile(join(home, "computer-reply"), "utf8")) as {
       id: string;
-      result: { threadId: string };
+      result: { threadId: string; aborted: boolean };
     };
     const availability = JSON.parse(
       await readFile(join(home, "computer-availability"), "utf8"),
@@ -162,9 +195,78 @@ describe("desktop backend supervisor", () => {
       type: "cox:computer-reply",
       id: "req",
       ok: true,
-      result: { threadId: "thread" },
+      result: { threadId: "thread", aborted: false },
     });
     expect(availability).toMatchObject({ enabled: true, ready: false, missing: ["input"] });
+  });
+
+  it("cancels only a matching request id and thread, and suppresses late replies", async () => {
+    let requestSignal: AbortSignal | undefined;
+    let probeSawAborted: boolean | undefined;
+    const { backend, home } = await createBackend("computer-cancel", {
+      onComputerRequest: async (request, signal) => {
+        if (request.id === "req") {
+          requestSignal = signal;
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return {
+            type: "cox:computer-reply",
+            id: request.id,
+            ok: true,
+            result: "late",
+          };
+        }
+        if (request.id === "probe") {
+          probeSawAborted = requestSignal?.aborted;
+          return { type: "cox:computer-reply", id: request.id, ok: true, result: "probe" };
+        }
+        return { type: "cox:computer-reply", id: request.id, ok: true, result: "after" };
+      },
+    });
+    await backend.start();
+    const replies = await waitForJson<Array<{ id: string }>>(
+      join(home, "computer-replies"),
+      (value) => value.length === 2 && value.some((reply) => reply.id === "after"),
+    );
+    expect(replies.map((reply) => reply.id)).toEqual(["probe", "after"]);
+    expect(probeSawAborted).toBe(false);
+    expect(requestSignal?.aborted).toBe(true);
+  });
+
+  it("aborts pending computer requests when the backend stops or exits", async () => {
+    const pending = Promise.withResolvers<AbortSignal>();
+    const { backend } = await createBackend("computer-pending", {
+      onComputerRequest: async (request, signal) => {
+        pending.resolve(signal);
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { type: "cox:computer-reply", id: request.id, ok: true, result: "late" };
+      },
+    });
+    await backend.start();
+    const signal = await pending.promise;
+    expect(signal.aborted).toBe(false);
+    await backend.stop();
+    expect(signal.aborted).toBe(true);
+
+    const exited = Promise.withResolvers<AbortSignal>();
+    const exitBackend = await createBackend("computer-exit", {
+      onComputerRequest: async (request, signal) => {
+        exited.resolve(signal);
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { type: "cox:computer-reply", id: request.id, ok: true, result: "late" };
+      },
+    });
+    await exitBackend.backend.start();
+    const exitSignal = await exited.promise;
+    await vi.waitFor(() => expect(exitSignal.aborted).toBe(true));
   });
 
   it("answers a computer request whose handler fails instead of leaving the server waiting", async () => {

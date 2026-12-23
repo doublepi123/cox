@@ -1,4 +1,5 @@
 import type { DesktopComputerAction, DesktopComputerError } from "@t3tools/contracts";
+import { isProtectedComputerNode, normalizeComputerTitle } from "./workflow.ts";
 
 type FormAction = Extract<DesktopComputerAction, { kind: "fillForm" }>;
 type Field = FormAction["fields"][number];
@@ -75,11 +76,7 @@ function readField(raw: unknown, field: Field): Node {
   if (!n || !sameField(n, field)) return stop("stale-ref", "The form field changed.");
   const role = typeof n.role === "string" ? n.role : "";
   const nativeRole = typeof n.nativeRole === "string" ? n.nativeRole : "";
-  if (
-    n.secure === true ||
-    /secure|password/i.test(nativeRole) ||
-    object(n.evidence)?.value === "unknown"
-  )
+  if (isProtectedComputerNode(n) || object(n.evidence)?.value === "unknown")
     return stop("protected", "Cox cannot safely verify this field.");
   if (!fieldRoles.has(role.toLowerCase()) && !fieldRoles.has(nativeRole.toLowerCase()))
     return stop("ax-unsupported", "Only editable text fields are supported by this tool.");
@@ -119,7 +116,7 @@ export async function fillComputerForm(
       current &&
       (previous.pid !== current.pid ||
         previous.app !== current.app ||
-        previous.title !== current.title ||
+        normalizeComputerTitle(previous.title) !== normalizeComputerTitle(current.title) ||
         previous.processStart !== current.processStart)
     )
       stop("not-found", "The selected window or page changed. No further fields were touched.");

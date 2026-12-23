@@ -166,6 +166,7 @@ let overlayImage: (bitmap: Buffer) => NativeImage = () => {
 const remoteWindows = new Map<BrowserWindow, RemoteConnectionProfile>();
 const readyWindows = new Set<number>();
 let backend: BackendProcess | undefined;
+let revokeComputerAccess: () => void = () => {};
 let approvedQuit = false;
 let quitPending = false;
 let desktopReady = false;
@@ -800,6 +801,7 @@ async function applySoftwareUpdates(clientOnly = false) {
 async function finishQuit() {
   if (stoppingBackend) return;
   stoppingBackend = true;
+  revokeComputerAccess();
   let backendStopped = false;
   try {
     if (!updateAfterQuit) {
@@ -1285,20 +1287,120 @@ async function start() {
   let computerOverlayWindow: BrowserWindow | undefined;
   let computerOverlayState: ComputerOverlayState | undefined;
   const browserLink = new BrowserLink();
+  let computerPromptAbort = new AbortController();
+  const browserLinkAvailable = () =>
+    computerSupported && computerUseEnabled && !computerState.stopped && connectionMode === "local";
+  const computerRequestInactive = (): DesktopComputerError | undefined => {
+    if (!computerUseEnabled)
+      return {
+        code: "disabled",
+        message: "Computer control is turned off on this Cox Desktop.",
+        recovery: "Ask the user to turn it on in Cox Settings → Tools → Computer control.",
+      };
+    if (connectionMode !== "local")
+      return {
+        code: "unavailable",
+        message: "Computer control is only available on the local connection.",
+      };
+    if (computerState.stopped)
+      return {
+        code: "stopped",
+        message: "Computer control is stopped.",
+        recovery: "Resume computer control in Cox Settings.",
+      };
+    return undefined;
+  };
   installBrowserLink({
     ipcMain,
     isTrustedLocalSender,
     browserLink,
-    canStart: () =>
-      computerSupported &&
-      computerUseEnabled &&
-      !computerState.stopped &&
-      connectionMode === "local",
+    canStart: browserLinkAvailable,
   });
+  const computerPromptCancelled = () => ({
+    code: "cancelled" as const,
+    message: "The computer approval request was cancelled.",
+  });
+  const computerPromptActive = () => {
+    const activeWindow = window;
+    return (
+      activeWindow !== undefined &&
+      !activeWindow.isDestroyed() &&
+      !computerState.stopped &&
+      computerUseEnabled &&
+      connectionMode === "local" &&
+      !quitPending &&
+      !approvedQuit
+    );
+  };
+  const computerPromptResponse = (
+    show: () => Promise<{ response: number }>,
+    signal?: AbortSignal,
+  ): Promise<number> => {
+    if (signal?.aborted) return Promise.reject(computerPromptCancelled());
+    let answer: Promise<{ response: number }>;
+    try {
+      answer = show();
+    } catch {
+      return Promise.reject(computerPromptCancelled());
+    }
+    const { promise, resolve, reject } = Promise.withResolvers<number>();
+    const abort = () => reject(computerPromptCancelled());
+    signal?.addEventListener("abort", abort, { once: true });
+    answer.then(
+      (result) => {
+        signal?.removeEventListener("abort", abort);
+        if (signal?.aborted) reject(computerPromptCancelled());
+        else resolve(result.response);
+      },
+      (error: unknown) => {
+        signal?.removeEventListener("abort", abort);
+        reject(signal?.aborted ? computerPromptCancelled() : error);
+      },
+    );
+    return promise;
+  };
+  const waitForComputerApprovalFocus = (
+    target: BrowserWindow,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    if (signal?.aborted) return Promise.reject(computerPromptCancelled());
+    if (target.isDestroyed()) return Promise.reject(computerPromptCancelled());
+    if (target.isFocused()) return Promise.resolve();
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (error?: { code: "timeout" | "cancelled"; message: string }) => {
+      clearTimeout(timer);
+      target.removeListener("focus", focused);
+      target.removeListener("closed", closed);
+      signal?.removeEventListener("abort", aborted);
+      if (error) reject(error);
+      else resolve();
+    };
+    const focused = () => finish();
+    const closed = () => finish(computerPromptCancelled());
+    const aborted = () => finish(computerPromptCancelled());
+    timer = setTimeout(
+      () =>
+        finish({
+          code: "timeout",
+          message: "The computer approval request expired.",
+        }),
+      25_000,
+    );
+    target.once("focus", focused);
+    target.once("closed", closed);
+    signal?.addEventListener("abort", aborted, { once: true });
+    return promise;
+  };
   const computerAppApprovals = createComputerAppApprovals(async (target) => {
-    if (!window || window.isDestroyed() || computerState.stopped || !computerUseEnabled)
-      return false;
+    const signal =
+      "signal" in target && target.signal instanceof AbortSignal ? target.signal : undefined;
+    const promptSignal = signal
+      ? AbortSignal.any([signal, computerPromptAbort.signal])
+      : computerPromptAbort.signal;
+    if (promptSignal.aborted || !computerPromptActive()) throw computerPromptCancelled();
     const approvalWindow = window;
+    if (!approvalWindow || approvalWindow.isDestroyed()) throw computerPromptCancelled();
     const meta = computerThreadMeta.get(target.threadId);
     if (!approvalWindow.isFocused() && meta)
       publishComputerOverlay({
@@ -1307,58 +1409,63 @@ async function start() {
         state: "waiting-confirmation",
         step: "open-cox-to-approve",
       });
-    if (!(await waitForComputerApprovalFocus(approvalWindow))) return false;
-    if (approvalWindow !== window || computerState.stopped || !computerUseEnabled) return false;
-    const answer = await dialog.showMessageBox(approvalWindow, {
-      type: "question",
-      message: target.resumeWorkflow
-        ? text("Continue the interrupted computer workflow?")
-        : text("Allow computer control for this app?"),
-      detail: [
-        `${target.app.slice(0, 120)} · ${target.title.slice(0, 160)}`,
-        `${target.threadTitle.slice(0, 160)} · ${target.agent.slice(0, 80)}`,
-        ...(target.resumeWorkflow
-          ? [
-              text(
-                "Already verified steps will not be repeated. Uncertain steps are checked before continuing.",
-              ),
-            ]
-          : [
-              text(
-                "Only this conversation and app instance. Foreground control still needs separate confirmation.",
-              ),
-              text("This app permission does not approve destructive actions or file uploads."),
-            ]),
-      ].join("\n"),
-      buttons: [
-        text("Don't Allow"),
-        text(target.resumeWorkflow ? "Resume" : "Allow for This Conversation"),
-      ],
-      cancelId: 0,
-      defaultId: 0,
-    });
-    return answer.response === 1;
+    await waitForComputerApprovalFocus(approvalWindow, promptSignal);
+    if (
+      promptSignal.aborted ||
+      !computerPromptActive() ||
+      approvalWindow !== window ||
+      approvalWindow.isDestroyed()
+    )
+      throw computerPromptCancelled();
+    const response = await computerPromptResponse(
+      () =>
+        dialog.showMessageBox(approvalWindow, {
+          type: "question",
+          message: target.resumeWorkflow
+            ? text("Continue the interrupted computer workflow?")
+            : text("Allow computer control for this app?"),
+          detail: [
+            `${target.app.slice(0, 120)} · ${target.title.slice(0, 160)}`,
+            `${target.threadTitle.slice(0, 160)} · ${target.agent.slice(0, 80)}`,
+            ...(target.resumeWorkflow
+              ? [
+                  text(
+                    "Already verified steps will not be repeated. Uncertain steps are checked before continuing.",
+                  ),
+                ]
+              : [
+                  text(
+                    "Only this conversation and app instance. Foreground control still needs separate confirmation.",
+                  ),
+                  text("This app permission does not approve destructive actions or file uploads."),
+                ]),
+          ].join("\n"),
+          buttons: [
+            text("Don't Allow"),
+            text(target.resumeWorkflow ? "Resume" : "Allow for This Conversation"),
+          ],
+          cancelId: 0,
+          defaultId: 0,
+        }),
+      promptSignal,
+    );
+    if (
+      promptSignal.aborted ||
+      !computerPromptActive() ||
+      approvalWindow !== window ||
+      approvalWindow.isDestroyed()
+    )
+      throw computerPromptCancelled();
+    return response === 1;
   });
-  const waitForComputerApprovalFocus = (target: BrowserWindow) => {
-    if (target.isDestroyed()) return Promise.resolve(false);
-    if (target.isFocused()) return Promise.resolve(true);
-    return new Promise<boolean>((resolve) => {
-      const finish = (ready: boolean) => {
-        clearTimeout(timer);
-        target.removeListener("focus", focused);
-        target.removeListener("closed", closed);
-        resolve(ready);
-      };
-      const focused = () => finish(true);
-      const closed = () => finish(false);
-      const timer = setTimeout(closed, 25_000);
-      target.once("focus", focused);
-      target.once("closed", closed);
-    });
-  };
-  app.on("will-quit", () => {
+  revokeComputerAccess = () => {
     computerAppApprovals.revoke();
     browserLink.revoke();
+    computerPromptAbort.abort();
+    computerPromptAbort = new AbortController();
+  };
+  app.on("will-quit", () => {
+    revokeComputerAccess();
   });
   const computerThreadMeta = new Map<
     string,
@@ -1420,7 +1527,7 @@ async function start() {
       zoom: true,
       workflow: true,
       workflowResume: true,
-      browserLink: computerSupported,
+      browserLink: browserLinkAvailable(),
       missing,
     });
     if (window && !window.isDestroyed() && connectionMode === "local")
@@ -1504,8 +1611,7 @@ async function start() {
     writeFileSync(staged, JSON.stringify(enabled) + "\n", { mode: 0o600, flag: "wx" });
     renameSync(staged, computerUsePreference);
     if (!enabled) {
-      computerAppApprovals.revoke();
-      browserLink.revoke();
+      revokeComputerAccess();
       await computerEngineStart;
       const engine = computerEngine;
       computerEngine = undefined;
@@ -1601,8 +1707,7 @@ async function start() {
           params.suspended === true
         ) {
           computerExecutor?.latchFromEngine();
-          computerAppApprovals.revoke();
-          browserLink.revoke();
+          revokeComputerAccess();
           computerState = { ...computerState, stopped: true, ready: false };
           if (computerOverlayState)
             publishComputerOverlay({ ...computerOverlayState, state: "stopped" });
@@ -1612,24 +1717,52 @@ async function start() {
       computerExecutor = new ComputerExecutor(engine.client, engine.resumeToken, {
         state: () => computerState,
         authorizeTarget: computerAppApprovals.authorize,
-        confirmForeground: async ({ agent, threadTitle, windowId, reason }) => {
+        confirmForeground: async (input) => {
+          const { agent, threadTitle, windowId, reason } = input;
+          const app = "app" in input && typeof input.app === "string" ? input.app : "";
+          const title = "title" in input && typeof input.title === "string" ? input.title : "";
+          const signal =
+            "signal" in input && input.signal instanceof AbortSignal ? input.signal : undefined;
+          const promptSignal = signal
+            ? AbortSignal.any([signal, computerPromptAbort.signal])
+            : computerPromptAbort.signal;
+          if (promptSignal.aborted || !computerPromptActive()) throw computerPromptCancelled();
           const approvalWindow = window;
-          if (!approvalWindow || !(await waitForComputerApprovalFocus(approvalWindow)))
-            return false;
-          if (approvalWindow !== window || computerState.stopped || !computerUseEnabled)
-            return false;
-          return (
-            (
-              await dialog.showMessageBox(approvalWindow, {
+          if (!approvalWindow || approvalWindow.isDestroyed()) throw computerPromptCancelled();
+          await waitForComputerApprovalFocus(approvalWindow, promptSignal);
+          if (
+            promptSignal.aborted ||
+            !computerPromptActive() ||
+            approvalWindow !== window ||
+            approvalWindow.isDestroyed()
+          )
+            throw computerPromptCancelled();
+          const response = await computerPromptResponse(
+            () =>
+              dialog.showMessageBox(approvalWindow, {
                 type: "question",
                 message: text("Allow foreground computer control?"),
-                detail: `${agent} · ${threadTitle} · ${windowId}\n${reason}`,
+                detail: [
+                  [app, title].filter(Boolean).join(" · "),
+                  `${agent} · ${threadTitle} · ${windowId}`,
+                  reason,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
                 buttons: [text("Cancel"), text("Allow")],
                 cancelId: 0,
                 defaultId: 0,
-              })
-            ).response === 1
+              }),
+            promptSignal,
           );
+          if (
+            promptSignal.aborted ||
+            !computerPromptActive() ||
+            approvalWindow !== window ||
+            approvalWindow.isDestroyed()
+          )
+            throw computerPromptCancelled();
+          return response === 1;
         },
         showOperation: (input) => {
           const meta = computerThreadMeta.get(input.threadId) ?? computerOverlayState;
@@ -1699,7 +1832,9 @@ async function start() {
       window.isDestroyed() ||
       !computerUseEnabled ||
       !computerState.stopped ||
-      connectionMode !== "local"
+      connectionMode !== "local" ||
+      quitPending ||
+      approvedQuit
     )
       return computerState;
     const prior = computerOverlayState;
@@ -1718,6 +1853,8 @@ async function start() {
       !computerUseEnabled ||
       !computerState.stopped ||
       connectionMode !== "local" ||
+      quitPending ||
+      approvedQuit ||
       prior !== computerOverlayState
     )
       return computerState;
@@ -1781,8 +1918,7 @@ async function start() {
     )
       throw new Error("Untrusted computer overlay request.");
     if (action === "stop" || action === "revoke") {
-      computerAppApprovals.revoke();
-      browserLink.revoke();
+      revokeComputerAccess();
       computerState = { ...computerState, stopped: true, ready: false };
       if (computerOverlayState)
         publishComputerOverlay({ ...computerOverlayState, state: "stopped" });
@@ -2586,8 +2722,7 @@ async function start() {
         void openSettings("/settings/tools#computer-control", true, owner).catch(() => {});
     },
     stopComputerControl: () => {
-      computerAppApprovals.revoke();
-      browserLink.revoke();
+      revokeComputerAccess();
       void computerExecutor?.stop().catch((error: unknown) => {
         log.write(`Computer control stop failed: ${String(error)}\n`);
       });
@@ -2770,19 +2905,43 @@ async function start() {
         zoom: true,
         workflow: true,
         workflowResume: true,
-        browserLink: computerSupported,
+        browserLink: browserLinkAvailable(),
         missing: Object.entries(computerState.permissions)
           .filter(([, status]) => status !== "granted")
           .map(([permission]) => permission),
       }),
-      onComputerRequest: async (request) => {
+      onComputerRequest: async (request, signal) => {
+        const cancelled = () => ({
+          type: "cox:computer-reply" as const,
+          id: request.id,
+          ok: false as const,
+          error: { code: "cancelled" as const, message: "The computer request was cancelled." },
+        });
+        if (signal.aborted) return cancelled();
         if (request.action.kind === "browserLink") {
           try {
-            if (!computerUseEnabled || computerState.stopped || connectionMode !== "local")
-              throw new Error("Computer control is stopped, disabled, or not local.");
-            const result = await browserLink.execute(request.threadId, request.action.operation);
+            if (!browserLinkAvailable())
+              throw {
+                code: computerUseEnabled ? "unavailable" : "disabled",
+                message: computerUseEnabled
+                  ? "Computer control is stopped, disabled, or not local."
+                  : "Computer control is turned off on this Cox Desktop.",
+              };
+            const result = await browserLink.execute(
+              request.threadId,
+              request.action.operation,
+              signal,
+            );
+            if (signal.aborted) return cancelled();
             return { type: "cox:computer-reply", id: request.id, ok: true, result };
           } catch (error) {
+            if (signal.aborted)
+              return {
+                type: "cox:computer-reply",
+                id: request.id,
+                ok: false,
+                error: { code: "cancelled", message: "The computer request was cancelled." },
+              };
             return {
               type: "cox:computer-reply",
               id: request.id,
@@ -2794,14 +2953,29 @@ async function start() {
             };
           }
         }
-        if (request.action.kind === "workflowStatus" && !computerExecutor)
+        const readOnlyStatus = request.action.kind === "workflowStatus";
+        if (readOnlyStatus && !computerExecutor)
           return { type: "cox:computer-reply", id: request.id, ok: true, result: null };
         computerThreadMeta.set(request.threadId, {
           environmentId: request.environmentId,
           threadTitle: request.threadTitle,
           agent: request.agent,
         });
-        if (!computerExecutor) await startComputerEngine();
+        if (!readOnlyStatus) {
+          const inactive = computerRequestInactive();
+          if (inactive)
+            return { type: "cox:computer-reply", id: request.id, ok: false, error: inactive };
+        }
+        if (!computerExecutor) {
+          if (signal.aborted) return cancelled();
+          await startComputerEngine();
+        }
+        if (signal.aborted) return cancelled();
+        if (!readOnlyStatus) {
+          const inactive = computerRequestInactive();
+          if (inactive)
+            return { type: "cox:computer-reply", id: request.id, ok: false, error: inactive };
+        }
         if (!computerExecutor)
           return {
             type: "cox:computer-reply",
@@ -2825,10 +2999,9 @@ async function start() {
                 },
           };
         try {
-          const reply = prepareComputerActionReply(
-            request.action.kind,
-            await computerExecutor.execute(request),
-          );
+          const executed = await computerExecutor.execute(request, signal);
+          if (signal.aborted) return cancelled();
+          const reply = prepareComputerActionReply(request.action.kind, executed);
           const prior = computerOverlayState;
           const image = reply.image;
           if (prior?.state !== "stopped" || reply.state === "stopped")
@@ -2849,6 +3022,7 @@ async function start() {
             ...(reply.image ? { image: reply.image } : {}),
           };
         } catch (error) {
+          if (signal.aborted) return cancelled();
           const detail: Partial<DesktopComputerError> =
             typeof error === "object" && error !== null
               ? (error as Partial<DesktopComputerError>)
@@ -2895,8 +3069,6 @@ async function start() {
           });
         if (event.state === "completed" || event.state === "failed")
           publishComputerOverlay({ ...prior, state: event.state });
-        if (event.state === "stopped" || event.state === "cancelled")
-          publishComputerOverlay({ ...prior, state: "stopped" });
       },
       onLog: (message) => log.write(message),
       onMigrationProgress: (progress) => {
@@ -2912,8 +3084,7 @@ async function start() {
         }
       },
       onUnexpectedExit: (message) => {
-        computerAppApprovals.revoke();
-        browserLink.revoke();
+        revokeComputerAccess();
         if (startingBackend) return;
         if (macUpdateLaunch && !macUpdateLaunch.acknowledged) {
           void macUpdateLaunch.fail().then(() => finishQuit());
@@ -3064,8 +3235,7 @@ async function start() {
     if (!connectionStore || !window || window.isDestroyed() || approvedQuit || quitPending) return;
     connectionGeneration++;
     connectionMode = "manager";
-    computerAppApprovals.revoke();
-    browserLink.revoke();
+    revokeComputerAccess();
     origin = undefined;
     startingBackend = false;
     desktopReady = false;
@@ -3357,8 +3527,7 @@ async function start() {
       if (window && windowInstances.get(window) === LOCAL_INSTANCE_ID) detachInstanceWindow(window);
       ensureMainWindow(partition);
       connectionMode = "remote";
-      computerAppApprovals.revoke();
-      browserLink.revoke();
+      revokeComputerAccess();
       showWindow();
       origin = profile.origin;
       startingBackend = false;

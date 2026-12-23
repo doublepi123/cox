@@ -44,6 +44,14 @@ import { resolveDraftHeroState } from "./ChatView.logic";
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { useDesktopComputerUse } from "../hooks/useDesktopComputerUse";
+import {
+  desktopComputerAgentSupport,
+  desktopComputerPermissionLabel,
+  desktopComputerUnavailableReason,
+  missingDesktopComputerPermissions,
+  type DesktopComputerUnavailableReason,
+} from "../lib/desktopComputerUse";
 import type { PreviewStreamDownload } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { downloadPreviewCapture } from "../browser/previewCaptureDownload";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -801,6 +809,7 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
   });
+  const computer = useDesktopComputerUse();
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
@@ -1597,6 +1606,15 @@ export default function ChatView(props: ChatViewProps) {
       (session) => session.providerInstanceId === conversationProviderStatus?.instanceId,
     ) ??
     null;
+  const computerControlAgentSupport = desktopComputerAgentSupport({
+    mcpTools: activeProviderSession?.capabilities.tools.supportsMcpTools,
+    imageInput: activeProviderStatus?.models.find((model) => model.slug === activeUsageModel)
+      ?.capabilities?.supportsImages,
+  });
+  const computerControlStartSupport =
+    computerControlAgentSupport.imageInput === "unknown"
+      ? { ...computerControlAgentSupport, imageInput: "supported" as const }
+      : computerControlAgentSupport;
   const childSubagentConsoleTarget =
     activeThread?.lineage.relationshipToParent === "subagent" &&
     activeThread.lineage.parentThreadId !== null &&
@@ -3405,9 +3423,76 @@ export default function ChatView(props: ChatViewProps) {
                 : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   const computerTaskAvailable = serverConfig?.environment.capabilities.isolatedSideChats === true;
-  const sendSideChatStable = useStableCallback((prompt: string, isolated?: boolean) =>
-    sideChat.open(prompt, isolated),
-  );
+  const computerControlBridgeAvailable = window.coxDesktop?.getComputerUse !== undefined;
+  const computerControlUnavailableDescription = (
+    reason: DesktopComputerUnavailableReason,
+  ): string => {
+    const platform = window.coxDesktop?.platform;
+    const missingNames = computer.state
+      ? missingDesktopComputerPermissions(computer.state)
+          .map((permission) => t(desktopComputerPermissionLabel(permission, platform)))
+          .join(", ")
+      : "";
+    switch (reason) {
+      case "disconnected":
+        return computerControlBridgeAvailable
+          ? t("Computer control is not ready yet.")
+          : t("Computer control is only available in the Cox desktop app.");
+      case "unsupported":
+        return t("Computer control is not supported on this platform.");
+      case "disabled":
+        return t("Computer control is turned off. Turn it on in Tools settings.");
+      case "stopped":
+        return t("Computer control was stopped. Resume it in Tools settings.");
+      case "restart-required":
+        return t("Restart Cox to finish setting up computer control.");
+      case "engine-missing":
+        return t("Computer control engine is missing.");
+      case "engine-downloading":
+        return t("Downloading the computer control engine…");
+      case "engine-error":
+        return computer.state?.engineMessage
+          ? `${t("Computer control engine error")}: ${computer.state.engineMessage}`
+          : t("Computer control engine error");
+      case "permissions":
+        return t("Missing permissions: {permissions}", { permissions: missingNames });
+      case "not-ready":
+        return t("Computer control is not ready yet.");
+      case "mcp-unsupported":
+        return t("This agent cannot use computer control. Choose an agent with MCP tool support.");
+      case "image-unsupported":
+        return t("This model cannot read images. Choose a model with image input.");
+      case "mcp-unknown":
+        return t(
+          "Computer control support for this agent is unknown. Wait for the session to connect.",
+        );
+      case "image-unknown":
+        return t("Image input support for this model is unknown. Choose a model with image input.");
+    }
+  };
+  const sendSideChatStable = useStableCallback((prompt: string, isolated?: boolean) => {
+    if (isolated === true && computerControlBridgeAvailable) {
+      const reason = desktopComputerUnavailableReason(computer.state, computerControlStartSupport);
+      if (reason !== null) {
+        toastManager.add({
+          type: "warning",
+          title: t("Computer task not started"),
+          description: computerControlUnavailableDescription(reason),
+        });
+        return Promise.resolve(false);
+      }
+      if (computerControlAgentSupport.imageInput === "unknown") {
+        toastManager.add({
+          type: "warning",
+          title: t("Computer control support unknown"),
+          description: t(
+            "Image input support for this model is unknown. Choose a model with image input.",
+          ),
+        });
+      }
+    }
+    return sideChat.open(prompt, isolated);
+  });
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
@@ -4078,9 +4163,7 @@ export default function ChatView(props: ChatViewProps) {
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
-              computerControlAgentSupported={
-                activeProviderSession?.capabilities.tools.supportsMcpTools === true
-              }
+              computerControlAgentSupported={computerControlAgentSupport}
               browserAvailable={activeThreadRef !== null && activeEnvironmentServerBrowser}
               canOperatePreview={canOperatePreview}
               browserOpen={previewPanelOpen}

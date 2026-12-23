@@ -27,6 +27,7 @@ try {
   const setup = await broker.start({ threadId: "fixture" });
   context = await chromium.launchPersistentContext(profile, {
     headless: false,
+    locale: "en-US",
     ignoreDefaultArgs: ["--disable-extensions"],
     args: [
       "--disable-background-networking",
@@ -69,6 +70,15 @@ try {
   await popup.locator("#code").fill(setup.pairingCode);
   await popup.getByRole("button", { name: "Pair with Cox" }).click();
   await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+  assert.equal(await popup.locator("#acceptClick").isVisible(), false);
+  assert.equal(await popup.locator("#upload").isVisible(), false);
+  assert.equal(await popup.locator("#decline").isVisible(), false);
+  assert.equal(await popup.locator("#target").isVisible(), false);
+  const bilingual = await context.newPage();
+  await bilingual.goto(popupUrl + "?lang=zh");
+  await bilingual.getByText("已配对；未共享标签页", { exact: true }).waitFor();
+  assert.equal(await bilingual.getByRole("button", { name: "共享此标签页" }).isVisible(), true);
+  await bilingual.close();
 
   await destination.bringToFront();
   const selected = () =>
@@ -136,6 +146,9 @@ try {
 
   let operation = call({ operation: "upload", ref: await ref("file", "Guide image") });
   await popup.getByRole("button", { name: "Review Chrome request" }).waitFor();
+  assert.equal(await popup.locator("#acceptClick").isVisible(), false);
+  assert.equal(await popup.locator("#upload").isVisible(), false);
+  assert.equal(await popup.locator("#decline").isVisible(), false);
   assert.equal(await destination.locator("#image").evaluate((input) => input.files.length), 0);
   const opened = context.waitForEvent("page");
   await popup.getByRole("button", { name: "Review Chrome request" }).click();
@@ -143,11 +156,22 @@ try {
   await approval
     .getByText(/Send a file to .* Guide image|Send a file to .*“Guide image”/)
     .waitFor();
+  assert.equal(await approval.locator("#pair").isVisible(), false);
+  assert.equal(await approval.locator("#sharing").isVisible(), false);
+  assert.equal(await approval.locator("#acceptClick").isVisible(), false);
+  assert.equal(await approval.locator("#upload").isVisible(), true);
+  assert.equal(await approval.locator("#decline").isVisible(), true);
   await approval.getByLabel("Choose one file (4 MB max)").setInputFiles({
     name: "fixture.png",
     mimeType: "image/png",
     buffer: png,
   });
+  await setTimeout(900);
+  assert.match(await approval.locator("#target").innerText(), /Guide image/);
+  assert.equal(
+    await approval.getByLabel("Choose one file (4 MB max)").evaluate((input) => input.files.length),
+    1,
+  );
   await approval.getByRole("button", { name: "Send selected file" }).click();
   assert.deepEqual(await operation, { selected: true, verified: false });
   console.log("Gateway screenshot selected.");
@@ -220,6 +244,127 @@ try {
   });
   assert.equal(verification.verified, true);
   assert.equal(verification.matches, 1);
+
+  await worker.evaluate(() => {
+    const original = globalThis.fetch;
+    globalThis.__coxOriginalFetch = original;
+    globalThis.__coxBlockFetch = true;
+    globalThis.fetch = (...args) =>
+      globalThis.__coxBlockFetch
+        ? Promise.reject(new TypeError("Temporary network failure for the linked browser test."))
+        : original.apply(globalThis, args);
+  });
+  try {
+    await popup.getByText("Cannot reach Cox right now. Retrying…").waitFor();
+    assert.equal(await popup.locator("#status").innerText(), "Shared: " + site);
+    assert.equal(broker.status("fixture").origin, site);
+    await setTimeout(1_300);
+    assert.equal(await popup.locator("#status").innerText(), "Shared: " + site);
+    assert.equal(broker.status("fixture").origin, site);
+  } finally {
+    await worker.evaluate(() => {
+      globalThis.__coxBlockFetch = false;
+      globalThis.fetch = globalThis.__coxOriginalFetch;
+      delete globalThis.__coxOriginalFetch;
+      delete globalThis.__coxBlockFetch;
+    });
+  }
+  await popup.getByText("Cannot reach Cox right now. Retrying…").waitFor({ state: "hidden" });
+  await popup.getByText("Shared: " + site, { exact: true }).waitFor();
+  console.log("Temporary poll failure keeps sharing; revoked still clears it.");
+
+  await destination.evaluate((siteOrigin) => {
+    const link = document.createElement("a");
+    link.href = `${siteOrigin}/gateway?view=exact&token=link-secret-token#secret-link-fragment`;
+    link.textContent = "Gateway link with secret";
+    const form = document.createElement("form");
+    form.action = `${siteOrigin}/binding?mode=exact&access_token=form-secret-token`;
+    form.method = "get";
+    const button = document.createElement("button");
+    button.type = "submit";
+    button.textContent = "Gateway form with secret";
+    form.append(button);
+    document.querySelector("main")?.append(link, form);
+  }, site);
+  await destination.evaluate(() => {
+    const hiddenButton = document.createElement("button");
+    hiddenButton.type = "button";
+    hiddenButton.textContent = "Hidden action";
+    hiddenButton.hidden = true;
+    hiddenButton.addEventListener("click", () => {
+      window.__hiddenAction = true;
+    });
+    const hiddenLink = document.createElement("a");
+    hiddenLink.href = "/gateway";
+    hiddenLink.textContent = "Hidden link";
+    hiddenLink.style.display = "none";
+    hiddenLink.addEventListener("click", () => {
+      window.__hiddenLink = true;
+    });
+    document.querySelector("main")?.append(hiddenButton, hiddenLink);
+  });
+  const hiddenInspection = await call({ operation: "inspect" });
+  assert.equal(
+    hiddenInspection.elements.some((element) => element.name === "Hidden action"),
+    false,
+  );
+  assert.equal(
+    hiddenInspection.elements.some((element) => element.name === "Hidden link"),
+    false,
+  );
+  const linkPending = call({
+    operation: "click",
+    ref: await ref("link", "Gateway link with secret"),
+  });
+  await approval.getByText(/Gateway link with secret/).waitFor();
+  const linkPrompt = await approval.locator("#target").innerText();
+  assert.ok(linkPrompt.includes("It would open "), linkPrompt);
+  assert.ok(linkPrompt.includes(site + "/gateway?view=exact&token=[hidden]#[hidden]"), linkPrompt);
+  assert.ok(!linkPrompt.includes("link-secret-token"));
+  assert.ok(!linkPrompt.includes("secret-link-fragment"));
+  await approval.locator("#language").click();
+  const zhLinkPrompt = await approval.locator("#target").innerText();
+  assert.ok(zhLinkPrompt.includes("将打开 "), zhLinkPrompt);
+  assert.ok(
+    zhLinkPrompt.includes(site + "/gateway?view=exact&token=[hidden]#[hidden]"),
+    zhLinkPrompt,
+  );
+  await approval.locator("#language").click();
+  assert.equal(await approval.locator("#pair").isVisible(), false);
+  assert.equal(await approval.locator("#sharing").isVisible(), false);
+  assert.equal(await approval.locator("#reset").isVisible(), false);
+  await approval.locator("#reset").evaluate((element) => element.click());
+  await setTimeout(150);
+  assert.equal(broker.status("fixture").origin, site);
+  assert.equal(await destination.evaluate(() => window.__hiddenAction), undefined);
+  await approval.getByRole("button", { name: "Decline" }).click();
+  await assert.rejects(linkPending, /declined/);
+
+  const formPending = call({
+    operation: "click",
+    ref: await ref("button", "Gateway form with secret"),
+  });
+  await approval.getByText(/Gateway form with secret/).waitFor();
+  await setTimeout(900);
+  const formPrompt = await approval.locator("#target").innerText();
+  assert.ok(formPrompt.includes("It would submit the form to "), formPrompt);
+  assert.ok(formPrompt.includes(site + "/binding?mode=exact&access_token=[hidden]"), formPrompt);
+  assert.ok(!formPrompt.includes("form-secret-token"));
+  await approval.getByRole("button", { name: "Decline" }).click();
+  await assert.rejects(formPending, /declined/);
+  console.log("Exact sanitized form and link destinations shown and declined.");
+
+  await destination.evaluate(() => history.pushState(null, "", "/document?stale=1"));
+  await assert.rejects(
+    call({ operation: "inspect" }),
+    /unshared or navigated|shared page changed|No Chrome tab/,
+  );
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+  assert.equal(broker.status("fixture").origin, null);
+  await destination.evaluate(() => history.back());
+  await destination.waitForURL(site + "/document");
+  await shareGuide();
+  console.log("A changed document URL cleared the stale shared document.");
 
   const pending = call({ operation: "click", ref: await ref("button", "Insert image") });
   const rejected = assert.rejects(pending, /unshared or navigated/);

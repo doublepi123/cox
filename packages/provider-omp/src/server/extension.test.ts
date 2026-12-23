@@ -13,6 +13,7 @@ import {
   ompApprovalMode,
 } from "./extension.ts";
 import { PI_T3_MCP_EXTENSION_SOURCE } from "@t3tools/provider-pi/server";
+import { resolveOmpLaunchArgs } from "./configuration.ts";
 
 describe("omp runtime mode mapping", () => {
   it("maps Cox runtime modes onto native approval modes", () => {
@@ -194,7 +195,7 @@ describe("buildOmpLaunch", () => {
   it("appends the Cox config overlay after every other argument and omits it when unset", () => {
     const overlayPath = "/instances/omp/config-overlays/0123456789abcdef.yml";
     const withOverlay = buildOmpLaunch({
-      launchArgs: ["--config", "/user/config.yml", "--no-skills"],
+      launchArgs: ["--config", "/user/config.yml", "--config=/user/extra.yml", "--no-skills"],
       environment: {},
       mcpSession: undefined,
       extensionPath: "/cache/cox-omp-extension.ts",
@@ -205,6 +206,7 @@ describe("buildOmpLaunch", () => {
       "rpc-ui",
       "--config",
       "/user/config.yml",
+      "--config=/user/extra.yml",
       "--no-skills",
       "--extension",
       "/cache/cox-omp-extension.ts",
@@ -220,6 +222,27 @@ describe("buildOmpLaunch", () => {
       extensionPath: "/cache/cox-omp-extension.ts",
     });
     expect(withoutOverlay.args).not.toContain("--config");
+  });
+
+  it("keeps resolved user config arguments ahead of the enforced Cox overlay", () => {
+    const resolved = resolveOmpLaunchArgs(
+      "--config /user/config.yml --config=/user/extra.yml --no-skills",
+    );
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) return;
+    const overlayPath = "/instances/omp/config-overlays/0123456789abcdef.yml";
+    const args = buildOmpLaunch({
+      launchArgs: resolved.args,
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: "/cache/cox-omp-extension.ts",
+      configOverlayPath: overlayPath,
+    }).args;
+    expect(args.slice(-2)).toEqual(["--config", overlayPath]);
+    expect(args).toContain("/user/config.yml");
+    expect(args).toContain("--config=/user/extra.yml");
+    expect(args.indexOf("/user/config.yml")).toBeLessThan(args.length - 2);
+    expect(args.indexOf("--config=/user/extra.yml")).toBeLessThan(args.length - 2);
   });
 });
 

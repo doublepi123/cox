@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { DesktopComputerAction } from "@t3tools/contracts";
+import { normalizeComputerTitle } from "./workflow.ts";
 
 type Action = Extract<DesktopComputerAction, { kind: "workflow" }>;
 type StepKind = Action["steps"][number]["kind"];
@@ -89,7 +90,7 @@ export function makeWorkflowCheckpoints(now: () => number = () => performance.no
           canonical([
             threadId,
             action.windowId,
-            action.identity,
+            { ...action.identity, title: normalizeComputerTitle(action.identity.title) },
             action.delivery ?? "background",
             action.steps,
           ]),

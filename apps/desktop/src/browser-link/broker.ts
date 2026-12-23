@@ -13,12 +13,25 @@ const grantDuration = 30 * 60_000;
 const heartbeatDuration = 16_000;
 const requestLimit = 64 * 1024;
 
+type LinkErrorCode = "unavailable" | "timeout" | "cancelled";
+
+class LinkError extends Error {
+  readonly code: LinkErrorCode;
+
+  constructor(code: LinkErrorCode, message: string) {
+    super(message);
+    this.code = code;
+    this.name = "LinkError";
+  }
+}
+
 type Pending = {
   readonly id: string;
   readonly operation: DesktopBrowserLinkOperation;
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: Error) => void;
   readonly timer: ReturnType<typeof setTimeout>;
+  readonly cleanup: () => void;
   delivered: boolean;
 };
 
@@ -78,10 +91,10 @@ async function body(request: IncomingMessage): Promise<Record<string, unknown>> 
 }
 
 export class BrowserLink {
-  private current: Link | null = null;
+  private readonly links = new Map<string, Link>();
 
   async start({ threadId }: { readonly threadId: string }): Promise<DesktopBrowserLinkSetup> {
-    this.revoke();
+    this.revoke(threadId);
     const server = createServer((request, response) => {
       void this.handle(link, request, response).catch(() => {
         if (!response.headersSent) send(response, 400, { error: "Invalid browser link request." });
@@ -100,7 +113,7 @@ export class BrowserLink {
       heartbeat: 0,
       pending: null,
     };
-    this.current = link;
+    this.links.set(threadId, link);
     try {
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
@@ -110,63 +123,103 @@ export class BrowserLink {
         });
       });
       const address = server.address();
-      if (this.current !== link || !address || typeof address === "string")
+      if (this.links.get(threadId) !== link || !address || typeof address === "string")
         throw new Error("Browser link setup was cancelled.");
       return { endpoint: `http://127.0.0.1:${address.port}${prefix}`, pairingCode: link.code };
     } catch (error) {
-      if (this.current === link) this.revoke();
-      else server.close();
+      if (this.links.get(threadId) === link) this.revoke(threadId);
+      else {
+        server.close();
+        server.closeAllConnections();
+      }
       throw error;
     }
   }
 
   status(threadId: string): DesktopBrowserLinkStatus {
-    const link = this.current;
-    if (!link || link.threadId !== threadId) return { paired: false, origin: null };
+    const link = this.links.get(threadId);
+    if (!link) return { paired: false, origin: null };
     this.refresh(link);
+    if (this.links.get(threadId) !== link) return { paired: false, origin: null };
     return { paired: link.token !== null, origin: link.grant?.origin ?? null };
   }
 
   revoke(threadId?: string) {
-    const link = this.current;
-    if (!link || (threadId !== undefined && link.threadId !== threadId)) return;
-    this.current = null;
+    if (threadId !== undefined) {
+      const link = this.links.get(threadId);
+      if (!link) return;
+      this.links.delete(threadId);
+      this.dispose(link);
+      return;
+    }
+    const links = [...this.links.values()];
+    this.links.clear();
+    for (const link of links) this.dispose(link);
+  }
+
+  async execute(
+    threadId: string,
+    operation: DesktopBrowserLinkOperation,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    if (signal?.aborted) throw new LinkError("cancelled", "Browser operation was cancelled.");
+    const status = this.status(threadId);
+    if (operation.operation === "status") return status;
+    const link = this.links.get(threadId);
+    if (!link || !status.origin)
+      throw new Error("No Chrome tab shared with this thread. Open Linked Chrome in the thread.");
+    if (link.pending) throw new Error("Another linked browser operation is still running.");
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+    const id = randomBytes(18).toString("base64url");
+    let pending: Pending | null = null;
+    const abort = () => {
+      if (!pending || link.pending !== pending) return;
+      this.settle(link, pending, new LinkError("cancelled", "Browser operation was cancelled."));
+    };
+    const timer = setTimeout(
+      () => {
+        if (!pending || link.pending !== pending) return;
+        this.clearGrant(link, "Browser operation timed out. Share the tab again.", "timeout");
+      },
+      ["upload", "click"].includes(operation.operation) ? 110_000 : 10_000,
+    );
+    timer.unref();
+    pending = {
+      id,
+      operation,
+      resolve,
+      reject,
+      timer,
+      cleanup: () => signal?.removeEventListener("abort", abort),
+      delivered: false,
+    };
+    link.pending = pending;
+    if (signal) {
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+    }
+    return promise;
+  }
+
+  private dispose(link: Link) {
     this.clearGrant(link, "Browser link revoked.");
     link.server.close();
     link.server.closeAllConnections();
   }
 
-  async execute(threadId: string, operation: DesktopBrowserLinkOperation): Promise<unknown> {
-    const status = this.status(threadId);
-    if (operation.operation === "status") return status;
-    const link = this.current;
-    if (!link || !status.origin)
-      throw new Error("No Chrome tab shared with this thread. Open Linked Chrome in the thread.");
-    if (link.pending) throw new Error("Another linked browser operation is still running.");
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => this.clearGrant(link, "Browser operation timed out. Share the tab again."),
-        ["upload", "click"].includes(operation.operation) ? 110_000 : 10_000,
-      );
-      timer.unref();
-      link.pending = {
-        id: randomBytes(18).toString("base64url"),
-        operation,
-        resolve,
-        reject,
-        timer,
-        delivered: false,
-      };
-    });
+  private settle(link: Link, pending: Pending, error?: Error, result?: unknown) {
+    if (link.pending !== pending) return;
+    link.pending = null;
+    clearTimeout(pending.timer);
+    pending.cleanup();
+    if (error) pending.reject(error);
+    else pending.resolve(result);
   }
 
-  private clearGrant(link: Link, reason: string) {
+  private clearGrant(link: Link, reason: string, code: LinkErrorCode = "unavailable") {
     link.grant = null;
-    if (link.pending) {
-      clearTimeout(link.pending.timer);
-      link.pending.reject(new Error(reason));
-      link.pending = null;
-    }
+    const pending = link.pending;
+    if (pending) this.settle(link, pending, new LinkError(code, reason));
   }
 
   private refresh(link: Link) {
@@ -175,13 +228,14 @@ export class BrowserLink {
       (link.grant.expiry <= performance.now() || link.heartbeat <= performance.now())
     )
       this.clearGrant(link, "The shared Chrome tab expired or disconnected.");
-    if (!link.token && link.expiry <= performance.now() && this.current === link) this.revoke();
+    if (!link.token && link.expiry <= performance.now() && this.links.get(link.threadId) === link)
+      this.revoke(link.threadId);
   }
 
   private async handle(link: Link, request: IncomingMessage, response: ServerResponse) {
     const port = link.server.address();
     if (
-      this.current !== link ||
+      this.links.get(link.threadId) !== link ||
       request.socket.remoteAddress !== "127.0.0.1" ||
       !port ||
       typeof port === "string" ||
@@ -206,7 +260,8 @@ export class BrowserLink {
     }
     const input = await body(request);
     this.refresh(link);
-    if (this.current !== link) return send(response, 403, { error: "Browser link expired." });
+    if (this.links.get(link.threadId) !== link)
+      return send(response, 403, { error: "Browser link expired." });
     if (request.url === `${prefix}/pair`) {
       if (link.token || !sameSecret(link.code, input.code))
         return send(response, 403, { error: "Pairing code is invalid, used or expired." });
@@ -246,12 +301,13 @@ export class BrowserLink {
         const command = link.pending;
         if (!command || !command.delivered || command.id !== input.id)
           return send(response, 409, { error: "Stale Chrome operation." });
-        link.pending = null;
-        clearTimeout(command.timer);
-        if (input.ok === true) command.resolve(input.result);
+        if (input.ok === true) this.settle(link, command, undefined, input.result);
         else
-          command.reject(
-            new Error(
+          this.settle(
+            link,
+            command,
+            new LinkError(
+              "unavailable",
               typeof input.error === "string"
                 ? input.error.slice(0, 300)
                 : "The Chrome operation did not complete.",

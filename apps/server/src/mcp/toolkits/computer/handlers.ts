@@ -69,18 +69,43 @@ export const replyFailure = (
   });
 };
 
-const linkFailure = (error: DesktopComputerLink.DesktopComputerLinkError) =>
-  new DesktopComputerToolFailure({
+const READ_ONLY_ACTIONS: Readonly<Partial<Record<DesktopComputerAction["kind"], true>>> = {
+  status: true,
+  workflowStatus: true,
+  windows: true,
+  screenshot: true,
+  zoom: true,
+  uiTree: true,
+};
+
+const linkFailure = (
+  action: DesktopComputerAction,
+  error: DesktopComputerLink.DesktopComputerLinkError,
+): DesktopComputerToolFailure => {
+  if (error.reason === "timeout") {
+    const write = READ_ONLY_ACTIONS[action.kind] !== true;
+    return new DesktopComputerToolFailure({
+      code: "timeout",
+      message: write
+        ? "Cox Desktop did not answer the computer control request in time. The action may have taken effect; check the current state."
+        : "Cox Desktop did not answer the computer control request in time. The read did not complete.",
+      recovery: write
+        ? "Inspect the current window state before acting again; do not repeat the action blindly."
+        : "Check that Cox Desktop is connected, then retry the read.",
+    });
+  }
+  if (error.reason === "disconnected")
+    return new DesktopComputerToolFailure({
+      code: "unavailable",
+      message: "Cox Desktop is not connected, so the computer control request was not sent.",
+      recovery: COMPUTER_RECOVERY,
+    });
+  return new DesktopComputerToolFailure({
     code: "unavailable",
-    message:
-      error.reason === "unavailable"
-        ? `Computer control is off or unavailable on this Cox Desktop. Ask the user to turn it on in ${COMPUTER_RECOVERY}.`
-        : error.reason === "timeout"
-          ? "Cox Desktop did not answer the computer control request in time."
-          : "Cox Desktop is not connected, so computer control is unavailable.",
+    message: `Computer control is off or unavailable on this Cox Desktop, so the request was not sent. Ask the user to turn it on in ${COMPUTER_RECOVERY}.`,
     recovery: COMPUTER_RECOVERY,
   });
-
+};
 export const run = Effect.fn("ComputerToolkit.run")(function* (action: DesktopComputerAction) {
   const invocation = yield* McpInvocationContext.McpInvocationContext;
   const { thread } = yield* McpInvocationContext.requireThreadScope(invocation, "Computer control");
@@ -103,7 +128,7 @@ export const run = Effect.fn("ComputerToolkit.run")(function* (action: DesktopCo
       agent: thread.providerInstanceId,
       action,
     })
-    .pipe(Effect.mapError(linkFailure));
+    .pipe(Effect.mapError((error) => linkFailure(action, error)));
   if (!reply.ok) return yield* replyFailure(reply);
   return reply;
 });

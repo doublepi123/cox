@@ -334,6 +334,13 @@ export const DesktopComputerRequest = Schema.Struct({
 });
 export type DesktopComputerRequest = typeof DesktopComputerRequest.Type;
 
+export const DesktopComputerCancel = Schema.Struct({
+  type: Schema.Literal("cox:computer-cancel"),
+  id: Schema.String,
+  threadId: Schema.String,
+});
+export type DesktopComputerCancel = typeof DesktopComputerCancel.Type;
+
 export const DesktopComputerReply = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("cox:computer-reply"),

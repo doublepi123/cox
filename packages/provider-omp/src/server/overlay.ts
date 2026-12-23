@@ -220,6 +220,8 @@ export function buildOmpConfigOverlay(settings: OmpSettings): Record<string, unk
   if (settings.mcpNamespaceThreshold !== undefined) {
     overlay.mcp = { namespaceThreshold: settings.mcpNamespaceThreshold };
   }
+  overlay.computer = { enabled: false, takeover: "refuse" };
+  overlay.browser = { relay: false };
   return overlay;
 }
 
@@ -365,7 +367,7 @@ export const materializeOmpConfigOverlay = Effect.fn("materializeOmpConfigOverla
 const SNAPSHOT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SNAPSHOT_SCAN_BYTES = 1024 * 1024;
 const SNAPSHOT_HEADER =
-  /^(?:modelRoles|retry|task|advisor|modelPresets?|compaction|memory|edit|lsp|eval|mcp):/;
+  /^(?:modelRoles|retry|task|advisor|modelPresets?|compaction|memory|edit|lsp|eval|mcp|computer|browser):/;
 const activeSnapshots = new Map<string, number>();
 const withSnapshotLock = Semaphore.makeUnsafe(1).withPermits(1);
 

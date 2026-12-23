@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import * as DesktopComputerLink from "../../../computer/DesktopComputerLink.ts";
@@ -52,6 +53,14 @@ const client = McpSchema.McpServerClient.of({
 
 const listeners = new Set<(message: unknown) => void>();
 const sent: Array<unknown> = [];
+const deliver = (message: unknown) => {
+  for (const listener of listeners) listener(message);
+};
+const isRequest = (message: unknown): message is DesktopComputerRequest =>
+  typeof message === "object" &&
+  message !== null &&
+  "type" in message &&
+  message.type === "cox:computer-request";
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
 const image = {
   mimeType: "image/png",
@@ -65,52 +74,62 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
     sent.push(message);
     const request = message as DesktopComputerRequest;
     if (request.type !== "cox:computer-request") return true;
+    const windowId = "windowId" in request.action ? request.action.windowId : undefined;
+    if (windowId === "offline") return false;
+    if (
+      windowId === "silent" ||
+      (request.action.kind === "browserLink" &&
+        ((request.action.operation.operation === "verify" &&
+          request.action.operation.text === "silent") ||
+          (request.action.operation.operation === "click" &&
+            request.action.operation.ref === "silent")))
+    )
+      return true;
     queueMicrotask(() => {
-      for (const listener of listeners)
-        listener(
-          "windowId" in request.action && request.action.windowId === "gone"
+      deliver(
+        "windowId" in request.action && request.action.windowId === "gone"
+          ? {
+              type: "cox:computer-reply",
+              id: request.id,
+              ok: false,
+              error: {
+                code: "not-found",
+                message: "window 'gone' was not found; it may be closed",
+                recovery: "Call computer_windows for current window ids.",
+              },
+            }
+          : request.action.kind === "screenshot" || request.action.kind === "zoom"
             ? {
                 type: "cox:computer-reply",
                 id: request.id,
-                ok: false,
-                error: {
-                  code: "not-found",
-                  message: "window 'gone' was not found; it may be closed",
-                  recovery: "Call computer_windows for current window ids.",
-                },
+                ok: true,
+                result: { frameId: "f1", width: 2, height: 1 },
+                image: request.action.kind === "zoom" ? { ...image, frameId: null } : image,
               }
-            : request.action.kind === "screenshot" || request.action.kind === "zoom"
+            : request.action.kind === "fillForm"
               ? {
                   type: "cox:computer-reply",
                   id: request.id,
                   ok: true,
-                  result: { frameId: "f1", width: 2, height: 1 },
-                  image: request.action.kind === "zoom" ? { ...image, frameId: null } : image,
+                  result:
+                    request.action.windowId === "blocked"
+                      ? {
+                          window: { id: "blocked" },
+                          completed: 0,
+                          remaining: request.action.fields.length,
+                          status: "blocked",
+                          failure: { code: "not-found", message: "The AX field was not found." },
+                        }
+                      : {
+                          window: { id: request.action.windowId },
+                          completed: request.action.fields.length,
+                          remaining: 0,
+                          status: "completed",
+                        },
+                  ...(request.action.screenshot ? { image } : {}),
                 }
-              : request.action.kind === "fillForm"
-                ? {
-                    type: "cox:computer-reply",
-                    id: request.id,
-                    ok: true,
-                    result:
-                      request.action.windowId === "blocked"
-                        ? {
-                            window: { id: "blocked" },
-                            completed: 0,
-                            remaining: request.action.fields.length,
-                            status: "blocked",
-                            failure: { code: "not-found", message: "The AX field was not found." },
-                          }
-                        : {
-                            window: { id: request.action.windowId },
-                            completed: request.action.fields.length,
-                            remaining: 0,
-                            status: "completed",
-                          },
-                    ...(request.action.screenshot ? { image } : {}),
-                  }
-                : { type: "cox:computer-reply", id: request.id, ok: true, result: "typed" },
-        );
+              : { type: "cox:computer-reply", id: request.id, ok: true, result: "typed" },
+      );
     });
     return true;
   },
@@ -755,4 +774,173 @@ it.effect("marks computer failures as tool errors with their structured failure"
     });
     expect(shot.structuredContent).toMatchObject({ error: { code: "not-found" } });
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("times out silent computer writes with cancel IPC and ignores a stale late reply", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    const before = sent.length;
+    const pending = yield* Effect.forkChild(
+      call("computer_type", { window_id: "silent", text: "slow write" }),
+    );
+    yield* Effect.yieldNow;
+    yield* Effect.yieldNow;
+    const request = sent.slice(before).find(isRequest);
+    expect(request).toBeDefined();
+    yield* TestClock.adjust("1001 millis");
+    const result = yield* Fiber.join(pending);
+    expect(result.isError).toBe(true);
+    const part = result.content.find((entry) => entry.type === "text");
+    const failure = JSON.parse(part?.type === "text" ? part.text : "{}");
+    expect(failure).toMatchObject({ _tag: "DesktopComputerToolFailure", code: "timeout" });
+    expect(failure.message).toContain("may have taken effect");
+    expect(failure.recovery).toContain("do not repeat");
+    const cancels = sent
+      .slice(before)
+      .filter(
+        (message) =>
+          typeof message === "object" &&
+          message !== null &&
+          "type" in message &&
+          message.type === "cox:computer-cancel" &&
+          "id" in message &&
+          message.id === request!.id,
+      );
+    expect(cancels).toEqual([{ type: "cox:computer-cancel", id: request!.id, threadId }]);
+    deliver({ type: "cox:computer-reply", id: request!.id, ok: true, result: "late" });
+    const after = yield* call("computer_type", { window_id: "42", text: "after timeout" });
+    expect(after.isError).not.toBe(true);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends cancel IPC when an in-flight request is interrupted", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    const before = sent.length;
+    const pending = yield* Effect.forkChild(
+      call("computer_type", { window_id: "silent", text: "interrupted write" }),
+    );
+    yield* Effect.yieldNow;
+    yield* Effect.yieldNow;
+    const request = sent.slice(before).find(isRequest);
+    expect(request).toBeDefined();
+    yield* Fiber.interrupt(pending);
+    expect(
+      sent
+        .slice(before)
+        .filter(
+          (message) =>
+            typeof message === "object" &&
+            message !== null &&
+            "type" in message &&
+            message.type === "cox:computer-cancel",
+        ),
+    ).toEqual([{ type: "cox:computer-cancel", id: request!.id, threadId }]);
+    deliver({ type: "cox:computer-reply", id: request!.id, ok: true, result: "late" });
+    const next = yield* call("computer_type", { window_id: "42", text: "after interrupt" });
+    expect(next.isError).not.toBe(true);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("times out linked Chrome writes distinctly and cancels them", () =>
+  Effect.gen(function* () {
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        browserLink: true,
+      });
+    expect(yield* enabled("computer_linked_browser")).toBe(true);
+    const before = sent.length;
+    const pending = yield* Effect.forkChild(
+      call("computer_linked_browser", { action: { operation: "click", ref: "silent" } }),
+    );
+    yield* Effect.yieldNow;
+    yield* Effect.yieldNow;
+    const request = sent.slice(before).find(isRequest);
+    expect(request).toBeDefined();
+    yield* TestClock.adjust("1001 millis");
+    const result = yield* Fiber.join(pending);
+    expect(result.isError).toBe(true);
+    const part = result.content.find((entry) => entry.type === "text");
+    const failure = JSON.parse(part?.type === "text" ? part.text : "{}");
+    expect(failure).toMatchObject({ _tag: "DesktopComputerToolFailure", code: "timeout" });
+    expect(failure.message).toContain("page may have changed");
+    expect(failure.recovery).toContain("do not repeat");
+    expect(sent.slice(before)).toContainEqual({
+      type: "cox:computer-cancel",
+      id: request!.id,
+      threadId,
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("requires enabled computer control for linked Chrome visibility and invocation", () =>
+  Effect.gen(function* () {
+    const input = { action: { operation: "verify", text: "Ready" } };
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: false,
+        ready: false,
+        missing: [],
+        browserLink: true,
+      });
+    expect(yield* enabled("computer_linked_browser")).toBe(false);
+    const before = sent.length;
+    expect(yield* call("computer_linked_browser", input).pipe(Effect.flip)).toMatchObject({
+      _tag: "InvalidParams",
+    });
+    expect(sent).toHaveLength(before);
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        browserLink: false,
+      });
+    expect(yield* enabled("computer_linked_browser")).toBe(false);
+    expect(yield* call("computer_linked_browser", input).pipe(Effect.flip)).toMatchObject({
+      _tag: "InvalidParams",
+    });
+    expect(sent).toHaveLength(before);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "classifies unsent requests without cancel IPC and leaves successful dispatches uncancelled",
+  () =>
+    Effect.gen(function* () {
+      enableComputer();
+      const before = sent.length;
+      const offline = yield* call("computer_type", { window_id: "offline", text: "not sent" });
+      expect(offline.isError).toBe(true);
+      const part = offline.content.find((entry) => entry.type === "text");
+      const failure = JSON.parse(part?.type === "text" ? part.text : "{}");
+      expect(failure).toMatchObject({ _tag: "DesktopComputerToolFailure", code: "unavailable" });
+      expect(failure.message).toContain("not sent");
+      expect(
+        sent
+          .slice(before)
+          .filter(
+            (message) =>
+              typeof message === "object" &&
+              message !== null &&
+              "type" in message &&
+              message.type === "cox:computer-cancel",
+          ),
+      ).toEqual([]);
+      const delivered = yield* call("computer_type", { window_id: "42", text: "sent" });
+      expect(delivered.isError).not.toBe(true);
+      const request = sent.slice(before).filter(isRequest).at(-1);
+      expect(request).toBeDefined();
+      expect(sent.slice(before)).not.toContainEqual({
+        type: "cox:computer-cancel",
+        id: request!.id,
+        threadId,
+      });
+    }).pipe(Effect.provide(layerTest)),
 );

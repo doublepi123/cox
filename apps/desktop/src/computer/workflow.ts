@@ -55,6 +55,38 @@ export function readComputerTarget(windows: unknown, windowId: string) {
   return { app: window.app, title: window.title, pid: window.pid, processStart };
 }
 
+const titleStatus = String.raw`(?:saving(?:\s+changes)?(?:\s*(?:\.\.\.|…))?|saved(?:\s+changes)?|unsaved(?:\s+changes)?|modified|edited|dirty|not\s+saved|changes\s+not\s+saved|all\s+changes\s+saved|(?:正在)?保存中(?:\s*(?:\.\.\.|…))?|正在保存(?:\s*(?:\.\.\.|…))?|已保存|保存完成|未保存(?:的?(?:更改|修改))?|已修改|已编辑|修改未保存|有未保存的更改)`;
+const titleDecorations: ReadonlyArray<RegExp> = [
+  /^\s*[＊*•●✱◆]\s*(?<rest>.+)$/u,
+  /^(?<rest>.+?)\s*[＊*•●✱◆]\s*$/u,
+  /^(?<rest>.+?)\s*[＊*•●✱◆]\s+[-—–|]\s+.+$/u,
+  new RegExp(String.raw`^(?<rest>.+?)\s*[(\[（【]\s*${titleStatus}\s*[)\]）】]\s*$`, "iu"),
+  new RegExp(String.raw`^\s*[(\[（【]\s*${titleStatus}\s*[)\]）】]\s*(?<rest>.+)$`, "iu"),
+  new RegExp(String.raw`^(?<rest>.+?)\s+[-—–|]\s+${titleStatus}\s*$`, "iu"),
+  new RegExp(String.raw`^${titleStatus}\s+[-—–|]\s+(?<rest>.+)$`, "iu"),
+];
+
+function stripComputerTitleDecoration(title: string): string | undefined {
+  for (const pattern of titleDecorations) {
+    const match = pattern.exec(title);
+    if (!match) continue;
+    const { rest } = match.groups ?? {};
+    if (rest === undefined) continue;
+    if (rest.trim().length > 0 && rest !== title) return rest;
+  }
+  return undefined;
+}
+
+export function normalizeComputerTitle(title: string): string {
+  let current = title;
+  for (let pass = 0; pass < 8; pass += 1) {
+    const next = stripComputerTitleDecoration(current);
+    if (next === undefined) break;
+    current = next;
+  }
+  return current;
+}
+
 export function sameComputerTarget(
   current: DesktopComputerWorkflowIdentity | undefined,
   expected: DesktopComputerWorkflowIdentity,
@@ -62,7 +94,7 @@ export function sameComputerTarget(
   return (
     current !== undefined &&
     current.app === expected.app &&
-    current.title === expected.title &&
+    normalizeComputerTitle(current.title) === normalizeComputerTitle(expected.title) &&
     current.pid === expected.pid &&
     current.processStart === expected.processStart
   );
@@ -80,11 +112,15 @@ const normalizedRole = (role: unknown) =>
   typeof role === "string" ? role.toLowerCase().replace(/^ax/, "").replace(/[ _-]/g, "") : "";
 const roleMatches = (node: Record<string, unknown>, roles: ReadonlySet<string>) =>
   [node.role, node.nativeRole].some((role) => roles.has(normalizedRole(role)));
-const isProtected = (node: Record<string, unknown>) =>
-  node.secure === true ||
-  [node.role, node.nativeRole].some(
-    (part) => typeof part === "string" && /secure|password/i.test(part),
+export function isProtectedComputerNode(node: Record<string, unknown>): boolean {
+  return (
+    node.secure === true ||
+    node.password === true ||
+    [node.role, node.nativeRole].some(
+      (part) => typeof part === "string" && /secure|password/i.test(part),
+    )
   );
+}
 const readable = (node: Node): boolean => asComputerRecord(node.evidence)?.value !== "unknown";
 const enabled = (node: Record<string, unknown>): boolean =>
   node.enabled === true && asComputerRecord(node.evidence)?.enabled !== "unknown";
@@ -98,7 +134,7 @@ export async function readStableComputerNativeId(
   node: Record<string, unknown>,
   read: (ref: string) => Promise<unknown>,
 ): Promise<string | undefined> {
-  if (isProtected(node)) return undefined;
+  if (isProtectedComputerNode(node)) return undefined;
   const direct = nativeId(node);
   if (direct !== undefined) return direct;
   if (typeof node.ref !== "string" || !node.ref || !asComputerRecord(node.evidence))
@@ -316,7 +352,8 @@ export async function executeComputerWorkflow(
       node = candidate;
     }
     if (!node) return undefined;
-    if (isProtected(node)) return stop("protected", "The selected element is protected.");
+    if (isProtectedComputerNode(node))
+      return stop("protected", "The selected element is protected.");
     if (typeof node.ref !== "string" || !node.ref)
       return stop("stale-ref", "The selected element has no fresh reference.");
     return { ...node, ref: node.ref };
@@ -375,7 +412,7 @@ export async function executeComputerWorkflow(
       !latest ||
       latest.ref !== node.ref ||
       !enabled(latest) ||
-      isProtected(latest) ||
+      isProtectedComputerNode(latest) ||
       label(latest) !== label(node) ||
       latest.role !== node.role ||
       latest.nativeRole !== node.nativeRole ||

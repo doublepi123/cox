@@ -96,8 +96,22 @@ describe("Oh My Pi config overlay", () => {
       lsp: { enabled: false },
       eval: { py: false, js: false },
       mcp: { namespaceThreshold: 0 },
+      computer: { enabled: false, takeover: "refuse" },
+      browser: { relay: false },
     });
-    expect(buildOmpConfigOverlay(decodeSettings({}))).toEqual({});
+    expect(buildOmpConfigOverlay(decodeSettings({}))).toEqual({
+      computer: { enabled: false, takeover: "refuse" },
+      browser: { relay: false },
+    });
+  });
+
+  it("enforces the controller boundary over configured overlay fields and keeps them intact", () => {
+    const overlay = buildOmpConfigOverlay(settings({ roleModels: { default: "cox/main" } }));
+    expect(overlay).toEqual({
+      modelRoles: { default: "cox/main" },
+      computer: { enabled: false, takeover: "refuse" },
+      browser: { relay: false },
+    });
   });
 
   it("recognises only OMP thinking levels and prefers exact catalog slugs", () => {
@@ -251,6 +265,8 @@ effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
         modelRoles: { default: "cox/main" },
         retry: { fallbackChains: { default: [] } },
         task: { isolation: { enabled: false } },
+        computer: { enabled: false, takeover: "refuse" },
+        browser: { relay: false },
       });
       expect((yield* fs.stat(overlayDirectory)).mode & 0o777).toBe(0o700);
       expect((yield* fs.stat(overlayPath)).mode & 0o777).toBe(0o600);
@@ -319,6 +335,8 @@ effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
       for (const n of [1, 2, 3, 4]) {
         yield* materializeOmpConfigOverlay(snapshot(n), instance, path);
       }
+      yield* materializeOmpConfigOverlay(settings(), instance, path);
+      const defaultTarget = expectedOverlayPath(settings(), instance, path);
       yield* fs.writeFileString(target(3), "task:\n  maxConcurrency: 99\n");
       const other = path.join(directory, "mine.yml");
       const userConfig = "name: not a Cox overlay\n";
@@ -331,12 +349,22 @@ effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
       yield* fs.symlink(outside, target(5));
       yield* fs.makeDirectory(target(6));
       yield* fs.link(target(4), path.join(baseDir, "linked.yml"));
-      for (const entry of [target(1), target(3), target(4), target(6), outside, hashed, other]) {
+      for (const entry of [
+        target(1),
+        target(3),
+        target(4),
+        target(6),
+        defaultTarget,
+        outside,
+        hashed,
+        other,
+      ]) {
         yield* fs.utimes(entry, stale, stale);
       }
       yield* fs.utimes(target(2), recent, recent);
       yield* prepareOmpConfiguration(snapshot(7), {}, baseDir, "cleanup");
       expect(yield* fs.exists(target(1))).toBe(false);
+      expect(yield* fs.exists(defaultTarget)).toBe(false);
       for (const entry of [target(2), target(3), target(4), target(7), hashed, other, outside]) {
         expect(yield* fs.exists(entry)).toBe(true);
       }
@@ -345,7 +373,7 @@ effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
     }),
   );
 
-  it.effect("does not follow a symlinked overlay directory when settings are reset", () =>
+  it.effect("rejects a symlinked overlay directory when default settings are prepared", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -360,8 +388,13 @@ effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
       yield* TestClock.setTime(Date.UTC(2025, 0, 10));
       yield* fs.makeDirectory(linked);
       yield* fs.symlink(path.dirname(target), path.join(linked, OMP_CONFIG_OVERLAY_DIRECTORY));
-      const reset = yield* prepareOmpConfiguration(settings(), {}, baseDir, "linked");
-      expect(reset.configOverlayPath).toBeUndefined();
+      const reset = yield* Effect.exit(prepareOmpConfiguration(settings(), {}, baseDir, "linked"));
+      expect(Exit.isFailure(reset)).toBe(true);
+      const defaultTarget = path.join(
+        path.dirname(target),
+        path.basename(expectedOverlayPath(settings(), real, path)),
+      );
+      expect(yield* fs.exists(defaultTarget)).toBe(false);
       expect(yield* fs.exists(target)).toBe(true);
     }),
   );
@@ -443,27 +476,35 @@ effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
     }),
   );
 
-  it.effect("omits the overlay when no native settings are configured", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped().pipe(
-        Effect.scoped,
-        Effect.map((dir) => dir.replace(/\\/g, "/")),
-      );
-      const prepared = yield* prepareOmpConfiguration(
-        settings(),
-        { PATH: "/bin" },
-        baseDir,
-        "instance-1",
-      );
-      expect(prepared.configOverlayPath).toBeUndefined();
-      const overlayDirectory = path.join(
-        ompInstanceDirectory(baseDir, "instance-1", path),
-        OMP_CONFIG_OVERLAY_DIRECTORY,
-      );
-      expect(yield* fs.exists(overlayDirectory)).toBe(false);
-    }),
+  it.effect(
+    "writes the enforced controller boundary overlay with no native settings configured",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped().pipe(
+          Effect.scoped,
+          Effect.map((dir) => dir.replace(/\\/g, "/")),
+        );
+        const prepared = yield* prepareOmpConfiguration(
+          settings(),
+          { PATH: "/bin" },
+          baseDir,
+          "instance-1",
+        );
+        expect(prepared.configOverlayPath).toBeDefined();
+        if (prepared.configOverlayPath === undefined) return;
+        const overlayDirectory = path.join(
+          ompInstanceDirectory(baseDir, "instance-1", path),
+          OMP_CONFIG_OVERLAY_DIRECTORY,
+        );
+        expect(path.dirname(prepared.configOverlayPath)).toBe(overlayDirectory);
+        expect(yield* fs.exists(overlayDirectory)).toBe(true);
+        expect(parseYaml(yield* fs.readFileString(prepared.configOverlayPath))).toEqual({
+          computer: { enabled: false, takeover: "refuse" },
+          browser: { relay: false },
+        });
+      }),
   );
 
   it.effect("fails closed when a bound Cox model is missing", () =>

@@ -32,6 +32,77 @@ it("permits a corrected workflow after a failed observation that never dispatche
   expect(() => ledger.begin("thread", action, undefined)).not.toThrow();
 });
 
+it.each([
+  "Private field *",
+  "*Private field",
+  "Private field ●",
+  "Private field — Edited",
+  "Private field - Saving...",
+  "Private field（正在保存…）",
+  "Private field [已保存]",
+  "Private field - 未保存",
+])("resumes through title decoration %s without repeating writes", async (decorated) => {
+  const ledger = makeWorkflowCheckpoints();
+  const base = {
+    kind: "workflow",
+    windowId: "window",
+    identity: { app: "App", title: "Private field", pid: 1, processStart: 123 },
+    steps: [{ kind: "set_text", title: "Field", from: "before", value: "after" }],
+  } as const;
+  let title = "Private field";
+  let value = "before";
+  const writes = vi.fn();
+  const options: Parameters<typeof executeComputerWorkflow>[1] = {
+    guard: () => {},
+    authorize: async () => {},
+    failure: (error) => error as ReturnType<typeof options.failure>,
+    progress: () => {},
+    wait: async () => {},
+    rpc: async (method, params) => {
+      if (method === "windows")
+        return [{ id: base.windowId, ...base.identity, title, identity: base.identity }];
+      const node = { ref: "field", title: "Field", role: "AXTextField", enabled: true, value };
+      if (method === "ax.query") return [node];
+      if (method === "ax.node") return node;
+      if (method === "ax.setValue") {
+        if (typeof params !== "object" || params === null || !("value" in params))
+          throw new Error("Unexpected setValue payload");
+        if (typeof params.value !== "string") throw new Error("Unexpected setValue value");
+        writes();
+        value = params.value;
+        title = decorated;
+        throw { code: "cancelled", message: "Lost action acknowledgement" };
+      }
+      throw new Error("Unexpected engine method");
+    },
+  };
+  const initial = ledger.begin("thread", base, undefined);
+  const interrupted = await executeComputerWorkflow(base, {
+    ...options,
+    checkpoint: initial.checkpoint,
+  });
+  expect(interrupted).toMatchObject({ status: "blocked", mayHaveChanged: true });
+  const token = initial.finish(interrupted)?.resume_token;
+  expect(token).toBeDefined();
+  const resumedAction = { ...base, identity: { ...base.identity, title: decorated } };
+  expect(() => ledger.begin("thread", resumedAction, undefined)).toThrow();
+  expect(() =>
+    ledger.begin(
+      "thread",
+      { ...resumedAction, identity: { ...base.identity, title: "Other" } },
+      token,
+    ),
+  ).toThrow();
+  const resumed = ledger.begin("thread", resumedAction, token);
+  const result = await executeComputerWorkflow(resumedAction, {
+    ...options,
+    checkpoint: resumed.checkpoint,
+  });
+  expect(result).toMatchObject({ status: "completed", completed: 1 });
+  expect(resumed.finish(result)?.steps[0]?.state).toBe("recovered");
+  expect(writes).toHaveBeenCalledOnce();
+});
+
 it.each([true, false])("never dispatches a checkbox toggle twice (applied=%s)", async (applied) => {
   const ledger = makeWorkflowCheckpoints();
   const checkbox = {

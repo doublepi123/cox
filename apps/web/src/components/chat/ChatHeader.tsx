@@ -54,9 +54,17 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useDesktopComputerUse } from "../../hooks/useDesktopComputerUse";
 import {
+  DESKTOP_COMPUTER_PERMISSIONS,
+  desktopComputerAgentBlockReason,
+  desktopComputerAgentSupport,
+  desktopComputerChromeStateFromStatus,
   desktopComputerControlIndicatorState,
+  desktopComputerDesktopBlockReason,
   desktopComputerPermissionLabel,
   missingDesktopComputerPermissions,
+  type DesktopComputerAgentSupport,
+  type DesktopComputerCapabilitySupport,
+  type DesktopComputerChromeState,
   type DesktopComputerControlIndicatorState,
 } from "../../lib/desktopComputerUse";
 import { MobileBranchOverflowTrigger } from "../BranchToolbar";
@@ -81,7 +89,9 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
-  computerControlAgentSupported?: boolean | undefined;
+  computerControlAgentSupported?: boolean | DesktopComputerAgentSupport | undefined;
+  computerControlMcpToolsSupported?: boolean | undefined;
+  computerControlModelImageSupported?: boolean | undefined;
   browserAvailable?: boolean | undefined;
   canOperatePreview?: boolean | undefined;
   browserOpen?: boolean | undefined;
@@ -109,8 +119,17 @@ function resolveRenameCommit(input: { readonly title: string; readonly originalT
 const COMPUTER_CONTROL_INDICATOR_LABELS: Record<DesktopComputerControlIndicatorState, string> = {
   ready: "Computer control ready",
   waiting: "Computer control waiting for permission",
+  "restart-required": "Computer control needs a restart",
+  error: "Computer control engine error",
   unsupported: "Agent does not support computer control",
+  unknown: "Computer control support unknown",
   stopped: "Computer control stopped",
+};
+
+const CAPABILITY_SUPPORT_LABELS: Record<DesktopComputerCapabilitySupport, string> = {
+  supported: "Supported",
+  unsupported: "Not supported",
+  unknown: "Unknown",
 };
 
 // Delay the input-swallowing native menu through the double-click rename interval.
@@ -127,7 +146,9 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
-  computerControlAgentSupported = false,
+  computerControlAgentSupported,
+  computerControlMcpToolsSupported,
+  computerControlModelImageSupported,
   browserAvailable = false,
   canOperatePreview = false,
   browserOpen = false,
@@ -140,7 +161,37 @@ export const ChatHeader = memo(function ChatHeader({
   const navigate = useNavigate();
   const computer = useDesktopComputerUse();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const [computerControlChrome, setComputerControlChrome] =
+    useState<DesktopComputerChromeState>("unknown");
   const compact = useIsCompactPhoneViewport();
+  useEffect(() => {
+    const bridge = window.coxDesktop;
+    if (!bridge?.browserLinkStatus) {
+      setComputerControlChrome(bridge?.startBrowserLink ? "unknown" : "unavailable");
+      return;
+    }
+    if (activeThreadEnvironmentId !== primaryEnvironmentId) {
+      setComputerControlChrome("unavailable");
+      return;
+    }
+    let disposed = false;
+    const refresh = () => {
+      void bridge.browserLinkStatus?.(activeThreadId).then(
+        (status) => {
+          if (!disposed) setComputerControlChrome(desktopComputerChromeStateFromStatus(status));
+        },
+        () => {
+          if (!disposed) setComputerControlChrome("unknown");
+        },
+      );
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [activeThreadEnvironmentId, activeThreadId, primaryEnvironmentId]);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
   const activeProjectName = activeProject
@@ -338,40 +389,121 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
+  const computerControlSupport: DesktopComputerAgentSupport =
+    typeof computerControlAgentSupported === "object"
+      ? computerControlAgentSupported
+      : computerControlAgentSupported === true
+        ? desktopComputerAgentSupport({ mcpTools: true, imageInput: true })
+        : computerControlAgentSupported === false
+          ? desktopComputerAgentSupport({ mcpTools: false, imageInput: false })
+          : desktopComputerAgentSupport({
+              mcpTools: computerControlMcpToolsSupported,
+              imageInput: computerControlModelImageSupported,
+            });
+  const computerControlPlatform = window.coxDesktop?.platform;
   const computerControlState = desktopComputerControlIndicatorState(
     computer.state,
-    computerControlAgentSupported,
+    computerControlSupport,
   );
+  const computerControlDesktopBlock = desktopComputerDesktopBlockReason(computer.state);
+  const computerControlAgentBlock = desktopComputerAgentBlockReason(computerControlSupport);
+  const computerControlMissing = computer.state
+    ? missingDesktopComputerPermissions(computer.state)
+    : [];
+  const computerControlMissingNames = computerControlMissing
+    .map((permission) => t(desktopComputerPermissionLabel(permission, computerControlPlatform)))
+    .join(", ");
   const computerControlLabel = computerControlState
-    ? computerControlState === "waiting" && window.coxDesktop?.platform === "win32"
-      ? t("Computer control waiting for setup")
+    ? computerControlState === "waiting"
+      ? computerControlDesktopBlock === "permissions"
+        ? computerControlPlatform === "win32"
+          ? t("Computer control waiting for setup")
+          : t("Computer control waiting for permission")
+        : t("Computer control waiting for setup")
       : t(COMPUTER_CONTROL_INDICATOR_LABELS[computerControlState])
     : null;
-  const computerControlPlatform = window.coxDesktop?.platform;
-  const computerControlMissingNames =
-    computerControlState === "waiting" && computer.state
-      ? missingDesktopComputerPermissions(computer.state)
-          .map((permission) =>
-            t(desktopComputerPermissionLabel(permission, computerControlPlatform)),
-          )
-          .join(", ")
-      : null;
-  const computerControlTooltip =
-    computerControlState === "waiting" && computerControlMissingNames !== null
-      ? `${computerControlLabel}\n${
-          computerControlPlatform === "win32"
-            ? t("Not ready: {items}", { items: computerControlMissingNames })
-            : t("Missing permissions: {permissions}", {
-                permissions: computerControlMissingNames,
-              })
-        }`
-      : computerControlState === "ready"
-        ? t("Computer control is ready for this agent.")
-        : computerControlState === "unsupported"
-          ? t("This agent cannot use computer control. Choose an agent with MCP tool support.")
-          : computerControlState === "stopped"
-            ? t("Computer control was stopped. Resume it in Tools settings.")
-            : computerControlLabel;
+  const computerControlLines: string[] = [];
+  if (computerControlLabel !== null) computerControlLines.push(computerControlLabel);
+  if (computerControlState === "waiting") {
+    if (computerControlDesktopBlock === "engine-missing") {
+      computerControlLines.push(t("Computer control engine is missing."));
+    } else if (computerControlDesktopBlock === "engine-downloading") {
+      computerControlLines.push(t("Downloading the computer control engine…"));
+    } else if (computerControlMissing.length > 0) {
+      computerControlLines.push(
+        computerControlPlatform === "win32"
+          ? t("Not ready: {items}", { items: computerControlMissingNames })
+          : t("Missing permissions: {permissions}", {
+              permissions: computerControlMissingNames,
+            }),
+      );
+    } else {
+      computerControlLines.push(t("Computer control is not ready yet."));
+    }
+  } else if (computerControlState === "restart-required") {
+    computerControlLines.push(
+      computer.state?.engine === "error"
+        ? t("Quit and reopen Cox to start the computer control engine.")
+        : t("Restart Cox to finish setting up computer control."),
+    );
+  } else if (computerControlState === "error") {
+    computerControlLines.push(computer.state?.engineMessage ?? t("Computer control engine error"));
+  } else if (computerControlState === "ready") {
+    computerControlLines.push(t("Computer control is ready for this agent."));
+  } else if (computerControlState === "unsupported") {
+    computerControlLines.push(
+      computerControlAgentBlock === "image-unsupported"
+        ? t("This model cannot read images. Choose a model with image input.")
+        : t("This agent cannot use computer control. Choose an agent with MCP tool support."),
+    );
+  } else if (computerControlState === "unknown") {
+    computerControlLines.push(
+      computerControlAgentBlock === "image-unknown"
+        ? t("Image input support for this model is unknown. Choose a model with image input.")
+        : t("Computer control support for this agent is unknown. Wait for the session to connect."),
+    );
+  } else if (computerControlState === "stopped") {
+    computerControlLines.push(t("Computer control was stopped. Resume it in Tools settings."));
+  }
+  if (computer.state) {
+    const engineStatus =
+      computer.state.engine === "ready"
+        ? t("Ready")
+        : computer.state.engine === "downloading"
+          ? t("Downloading…")
+          : computer.state.engine === "error"
+            ? t("Error")
+            : t("Missing");
+    computerControlLines.push(`${t("Engine")}: ${engineStatus}`);
+    if (computer.state.restartRequired) {
+      computerControlLines.push(t("Restart Cox to finish setting up computer control."));
+    }
+    computerControlLines.push(
+      `${t("System grants")}: ${DESKTOP_COMPUTER_PERMISSIONS.map((permission) => {
+        const status = computer.state?.permissions[permission] ?? "unknown";
+        return `${t(desktopComputerPermissionLabel(permission, computerControlPlatform))}: ${
+          status === "granted" ? t("Granted") : status === "denied" ? t("Missing") : t("Unknown")
+        }`;
+      }).join(", ")}`,
+    );
+  } else {
+    computerControlLines.push(`${t("Desktop connection")}: ${t("Not connected")}`);
+  }
+  computerControlLines.push(
+    `${t("Agent MCP tools")}: ${t(CAPABILITY_SUPPORT_LABELS[computerControlSupport.mcpTools])}`,
+    `${t("Model image input")}: ${t(CAPABILITY_SUPPORT_LABELS[computerControlSupport.imageInput])}`,
+    `${t("Application path")}: ${computer.state?.appPath ?? t("Unknown")}`,
+    `${t("Linked Chrome")}: ${
+      computerControlChrome === "connected"
+        ? t("Connected")
+        : computerControlChrome === "disconnected"
+          ? t("Not connected")
+          : computerControlChrome === "unavailable"
+            ? t("Unavailable")
+            : t("Unknown")
+    }`,
+  );
+  const computerControlTooltip = computerControlLines.join("\n");
   return (
     <div
       ref={breadcrumbContainerRef}
@@ -594,7 +726,9 @@ export const ChatHeader = memo(function ChatHeader({
                   ? "success"
                   : computerControlState === "waiting"
                     ? "warning"
-                    : computerControlState === "stopped"
+                    : computerControlState === "stopped" ||
+                        computerControlState === "restart-required" ||
+                        computerControlState === "error"
                       ? "error"
                       : "secondary"
               }

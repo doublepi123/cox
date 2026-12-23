@@ -4,6 +4,7 @@ import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+import { parse as parseYaml } from "yaml";
 import {
   configuredOmpLaunchArgs,
   ompApiKeyVariable,
@@ -49,6 +50,25 @@ describe("Oh My Pi launch arguments", () => {
     if (!resolution.ok) expect(resolution.message).toContain(flag);
   });
 
+  it("preserves user --config arguments in both forms before the Cox overlay", () => {
+    expect(
+      resolveOmpLaunchArgs("--config /user/config.yml --config=/user/extra.yml --no-skills"),
+    ).toEqual({
+      ok: true,
+      args: ["--config", "/user/config.yml", "--config=/user/extra.yml", "--no-skills"],
+    });
+    expect(
+      configuredOmpLaunchArgs(
+        settings({
+          launchArgs: "--config /user/config.yml --config=/user/extra.yml --no-skills",
+        }),
+      ),
+    ).toEqual({
+      ok: true,
+      args: ["--config", "/user/config.yml", "--config=/user/extra.yml", "--no-skills"],
+    });
+  });
+
   it.each([
     "--approve",
     "--no-approve",
@@ -68,6 +88,10 @@ describe("Oh My Pi launch arguments", () => {
     expect(resolveOmpLaunchArgs("just start")).toEqual({
       ok: false,
       message: "Oh My Pi launch arguments cannot include positional prompt 'just'.",
+    });
+    expect(resolveOmpLaunchArgs("-- --config /user/config.yml")).toEqual({
+      ok: false,
+      message: "Oh My Pi launch arguments cannot include positional prompts.",
     });
     expect(resolveOmpLaunchArgs("-x")).toEqual({
       ok: false,
@@ -162,6 +186,12 @@ effectIt.layer(NodeServices.layer)("prepareOmpConfiguration", (it) => {
         `${baseDir}/providers/omp/instance-1/agent`,
       );
       expect(yield* fs.exists(prepared.settings.agentDir!)).toBe(true);
+      expect(prepared.configOverlayPath).toBeDefined();
+      if (prepared.configOverlayPath === undefined) return;
+      expect(parseYaml(yield* fs.readFileString(prepared.configOverlayPath))).toEqual({
+        computer: { enabled: false, takeover: "refuse" },
+        browser: { relay: false },
+      });
     }),
   );
 

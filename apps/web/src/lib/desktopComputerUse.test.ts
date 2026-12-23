@@ -1,8 +1,13 @@
 import type { DesktopComputerUseState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  desktopComputerAgentSupport,
+  desktopComputerChromeStateFromStatus,
   desktopComputerControlIndicatorState,
+  desktopComputerDiagnostics,
+  desktopComputerNativeReady,
   desktopComputerPermissionLabel,
+  desktopComputerUnavailableReason,
   hasMacOs15InputMonitoringPane,
   missingDesktopComputerPermissions,
 } from "./desktopComputerUse";
@@ -88,5 +93,123 @@ describe("computer control header indicator", () => {
     expect(
       desktopComputerControlIndicatorState(computerState({ stopped: true, ready: false }), true),
     ).toBe("stopped");
+  });
+
+  it("does not report ready while the engine is unavailable, restart is needed, or a grant is missing", () => {
+    expect(desktopComputerNativeReady(computerState())).toBe(true);
+    expect(desktopComputerNativeReady(computerState({ restartRequired: true }))).toBe(false);
+    expect(desktopComputerNativeReady(computerState({ engine: "error", ready: false }))).toBe(
+      false,
+    );
+    expect(
+      desktopComputerNativeReady(
+        computerState({
+          permissions: { screenRecording: "granted", accessibility: "denied", input: "granted" },
+          ready: true,
+        }),
+      ),
+    ).toBe(false);
+    expect(desktopComputerNativeReady(computerState({ ready: false }))).toBe(false);
+    expect(
+      desktopComputerControlIndicatorState(computerState({ restartRequired: true }), true),
+    ).toBe("restart-required");
+    expect(
+      desktopComputerControlIndicatorState(
+        computerState({ engine: "error", engineMessage: "failed", ready: false }),
+        true,
+      ),
+    ).toBe("error");
+    expect(
+      desktopComputerControlIndicatorState(
+        computerState({ engine: "missing", ready: false }),
+        true,
+      ),
+    ).toBe("waiting");
+  });
+
+  it("keeps MCP and model image support separate, including unknown and false", () => {
+    expect(
+      desktopComputerControlIndicatorState(
+        computerState(),
+        desktopComputerAgentSupport({ mcpTools: true, imageInput: undefined }),
+      ),
+    ).toBe("unknown");
+    expect(
+      desktopComputerControlIndicatorState(
+        computerState(),
+        desktopComputerAgentSupport({ mcpTools: true, imageInput: false }),
+      ),
+    ).toBe("unsupported");
+    expect(
+      desktopComputerControlIndicatorState(
+        computerState(),
+        desktopComputerAgentSupport({ mcpTools: false, imageInput: true }),
+      ),
+    ).toBe("unsupported");
+    expect(
+      desktopComputerControlIndicatorState(
+        computerState(),
+        desktopComputerAgentSupport({ mcpTools: undefined, imageInput: undefined }),
+      ),
+    ).toBe("unknown");
+    expect(
+      desktopComputerControlIndicatorState(
+        computerState(),
+        desktopComputerAgentSupport({ mcpTools: true, imageInput: true }),
+      ),
+    ).toBe("ready");
+  });
+
+  it("returns the first blocking reason for gating", () => {
+    const supported = desktopComputerAgentSupport({ mcpTools: true, imageInput: true });
+    expect(desktopComputerUnavailableReason(computerState(), supported)).toBeNull();
+    expect(desktopComputerUnavailableReason(null, supported)).toBe("disconnected");
+    expect(
+      desktopComputerUnavailableReason(computerState({ restartRequired: true }), supported),
+    ).toBe("restart-required");
+    expect(
+      desktopComputerUnavailableReason(
+        computerState(),
+        desktopComputerAgentSupport({
+          mcpTools: true,
+          imageInput: undefined,
+        }),
+      ),
+    ).toBe("image-unknown");
+    expect(
+      desktopComputerUnavailableReason(
+        computerState(),
+        desktopComputerAgentSupport({ mcpTools: false, imageInput: true }),
+      ),
+    ).toBe("mcp-unsupported");
+  });
+
+  it("reports engine, grants, agent, model, app path and Chrome diagnostics independently", () => {
+    const checks = desktopComputerDiagnostics({
+      state: computerState({
+        engine: "error",
+        restartRequired: true,
+        permissions: {
+          screenRecording: "denied",
+          accessibility: "unknown",
+          input: "denied",
+        },
+      }),
+      agentSupport: desktopComputerAgentSupport({ mcpTools: true, imageInput: false }),
+      chrome: "disconnected",
+    });
+    const statuses = Object.fromEntries(checks.map((check) => [check.id, check.status]));
+    expect(statuses).toEqual({
+      desktop: "ok",
+      engine: "error",
+      restart: "error",
+      permissions: "warning",
+      mcpTools: "ok",
+      imageInput: "error",
+      appPath: "ok",
+      chrome: "warning",
+    });
+    expect(desktopComputerChromeStateFromStatus({ paired: true })).toBe("connected");
+    expect(desktopComputerChromeStateFromStatus({ paired: false })).toBe("disconnected");
   });
 });

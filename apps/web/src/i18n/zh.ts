@@ -7660,6 +7660,28 @@ export const zh = {
   "Computer control was stopped. Resume it in Tools settings.":
     "电脑操控已停止。请在工具设置中继续。",
   "Open computer control settings": "打开电脑操控设置",
+  "Desktop connection": "桌面连接",
+  Engine: "引擎",
+  "Restart needed": "需要重启",
+  "System grants": "系统授权",
+  "Agent MCP tools": "Agent MCP 工具",
+  "Model image input": "模型图像输入",
+  "Application path": "应用程序路径",
+  "Computer control diagnostics": "电脑操控诊断",
+  "Restart Cox to finish setting up computer control.": "重新启动 Cox 以完成电脑操控设置。",
+  "Computer control needs a restart": "电脑操控需要重新启动",
+  "Computer control support unknown": "电脑操控支持未知",
+  "Computer control is not ready yet.": "电脑操控尚未就绪。",
+  "This model cannot read images. Choose a model with image input.":
+    "此模型无法读取图像。请选择支持图像输入的模型。",
+  "Computer control support for this agent is unknown. Wait for the session to connect.":
+    "当前 Agent 的电脑操控支持未知。请等待会话连接。",
+  "Image input support for this model is unknown. Choose a model with image input.":
+    "此模型的图像输入支持未知。请选择支持图像输入的模型。",
+  "Computer control is only available in the Cox desktop app.": "电脑操控仅在 Cox 桌面应用中可用。",
+  "Computer control is not supported on this platform.": "此平台不支持电脑操控。",
+  "Computer control is turned off. Turn it on in Tools settings.":
+    "电脑操控已关闭。请在工具设置中开启。",
   "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each suggestion makes an extra model request. Requires a compatible provider version.":
     "Claude 或 Codex 回合结束后，在空白输入框中显示预测的下一条消息。按 Tab 使用。每条建议都会发起一次额外的模型请求。需要兼容的提供商版本。",
   "Suggest next prompt": "建议下一条提示词",

@@ -2,6 +2,7 @@ import {
   DesktopComputerAvailability,
   DesktopComputerReply,
   type DesktopComputerAction,
+  type DesktopComputerCancel,
   type DesktopComputerPermission,
   type DesktopComputerThreadEvent,
 } from "@t3tools/contracts";
@@ -79,7 +80,28 @@ export const makeLink = (
   timeoutMs = 120_000,
 ): Effect.Effect<DesktopComputerLinkShape, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const pending = new Map<string, (reply: Option.Option<DesktopComputerReply>) => void>();
+    interface PendingRequest {
+      readonly id: string;
+      readonly threadId: string;
+      resolve: (reply: Option.Option<DesktopComputerReply>) => void;
+      sent: boolean;
+      settled: boolean;
+      cancelled: boolean;
+    }
+    const pending = new Map<string, PendingRequest>();
+    const cancelPending = (entry: PendingRequest) => {
+      if (!entry.sent || entry.cancelled) return;
+      entry.cancelled = true;
+      channel?.send({
+        type: "cox:computer-cancel",
+        id: entry.id,
+        threadId: entry.threadId,
+      } satisfies DesktopComputerCancel);
+    };
+    const settlePending = (entry: PendingRequest) => {
+      entry.settled = true;
+      if (pending.get(entry.id) === entry) pending.delete(entry.id);
+    };
     if (channel !== undefined) {
       const unsubscribe = channel.subscribe((message) => {
         const availability = decodeAvailability(message);
@@ -98,16 +120,21 @@ export const makeLink = (
         }
         const reply = decodeReply(message);
         if (reply._tag === "None") return;
-        const resolve = pending.get(reply.value.id);
-        if (resolve === undefined) return;
-        pending.delete(reply.value.id);
-        resolve(reply);
+        const entry = pending.get(reply.value.id);
+        if (entry === undefined) return;
+        settlePending(entry);
+        entry.resolve(Option.some(reply.value));
       });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           unsubscribe();
           currentAvailability = unavailableState;
-          for (const resolve of pending.values()) resolve(Option.none());
+          for (const entry of pending.values()) {
+            if (entry.settled) continue;
+            settlePending(entry);
+            cancelPending(entry);
+            entry.resolve(Option.none());
+          }
           pending.clear();
         }),
       );
@@ -116,9 +143,8 @@ export const makeLink = (
       function* (call) {
         if (
           channel === undefined ||
-          (call.action.kind === "browserLink"
-            ? currentAvailability.browserLink !== true
-            : !currentAvailability.enabled) ||
+          !currentAvailability.enabled ||
+          (call.action.kind === "browserLink" && currentAvailability.browserLink !== true) ||
           (call.action.kind === "fillForm" && currentAvailability.formFill !== true) ||
           (call.action.kind === "zoom" && currentAvailability.zoom !== true) ||
           ((call.action.kind === "workflow" || call.action.kind === "workflowStatus") &&
@@ -139,8 +165,22 @@ export const makeLink = (
         requestSequence += 1;
         const id = `${process.pid}:${requestSequence}`;
         activeThreads.add(call.threadId);
+        const entry: PendingRequest = {
+          id,
+          threadId: call.threadId,
+          resolve: () => {},
+          sent: false,
+          settled: false,
+          cancelled: false,
+        };
+        const abandon = () => {
+          if (entry.settled) return;
+          settlePending(entry);
+          cancelPending(entry);
+        };
         const reply = yield* Effect.callback<Option.Option<DesktopComputerReply>>((resume) => {
-          pending.set(id, (value) => resume(Effect.succeed(value)));
+          entry.resolve = (value) => resume(Effect.succeed(value));
+          pending.set(id, entry);
           if (
             !channel.send({
               type: "cox:computer-request",
@@ -152,16 +192,19 @@ export const makeLink = (
               action: call.action,
             })
           ) {
-            pending.delete(id);
-            resume(Effect.succeedNone);
+            settlePending(entry);
+            entry.resolve(Option.none());
+            return;
           }
-          return Effect.sync(() => {
-            pending.delete(id);
-          });
+          entry.sent = true;
+          return Effect.sync(abandon);
         }).pipe(
           Effect.timeoutOrElse({
             duration: timeoutMs,
-            orElse: () => Effect.fail(new DesktopComputerLinkError({ reason: "timeout" })),
+            orElse: () => {
+              abandon();
+              return Effect.fail(new DesktopComputerLinkError({ reason: "timeout" }));
+            },
           }),
         );
         if (Option.isNone(reply))

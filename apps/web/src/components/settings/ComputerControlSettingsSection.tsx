@@ -1,12 +1,21 @@
 import type { DesktopComputerPermission, DesktopComputerUseState } from "@t3tools/contracts";
 import { CheckCircle2Icon, CircleAlertIcon, CircleHelpIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDesktopComputerUse } from "../../hooks/useDesktopComputerUse";
 import { useTranslation } from "../../i18n";
 import {
+  DESKTOP_COMPUTER_AGENT_SUPPORT_UNKNOWN,
+  DESKTOP_COMPUTER_PERMISSIONS,
+  desktopComputerChromeStateFromStatus,
+  desktopComputerDesktopBlockReason,
+  desktopComputerDiagnostics,
   desktopComputerPermissionLabel,
   hasMacOs15InputMonitoringPane,
   missingDesktopComputerPermissions,
+  type DesktopComputerAgentSupport,
+  type DesktopComputerChromeState,
+  type DesktopComputerDiagnostic,
+  type DesktopComputerDiagnosticId,
 } from "../../lib/desktopComputerUse";
 import { Button } from "../ui/button";
 import {
@@ -22,6 +31,109 @@ import {
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+
+const DIAGNOSTIC_LABEL_KEYS: Record<DesktopComputerDiagnosticId, string> = {
+  desktop: "Desktop connection",
+  engine: "Engine",
+  restart: "Restart needed",
+  permissions: "System grants",
+  mcpTools: "Agent MCP tools",
+  imageInput: "Model image input",
+  appPath: "Application path",
+  chrome: "Linked Chrome",
+};
+
+function diagnosticValue(
+  check: DesktopComputerDiagnostic,
+  state: DesktopComputerUseState,
+  agentSupport: DesktopComputerAgentSupport,
+  chromeState: DesktopComputerChromeState,
+  platform: string | undefined,
+  translate: (key: string) => string,
+): string {
+  if (check.id === "desktop") {
+    return check.status === "ok" ? translate("Connected") : translate("Not supported");
+  }
+  if (check.id === "engine") {
+    if (state.engine === "ready") return translate("Ready");
+    if (state.engine === "downloading") return translate("Downloading…");
+    if (state.engine === "error") return translate("Error");
+    return translate("Missing");
+  }
+  if (check.id === "permissions") {
+    return DESKTOP_COMPUTER_PERMISSIONS.map((permission) => {
+      const status = state.permissions[permission];
+      return `${translate(desktopComputerPermissionLabel(permission, platform))}: ${
+        status === "granted"
+          ? translate("Granted")
+          : status === "denied"
+            ? translate("Missing")
+            : translate("Unknown")
+      }`;
+    }).join(", ");
+  }
+  if (check.id === "mcpTools") {
+    return agentSupport.mcpTools === "supported"
+      ? translate("Supported")
+      : agentSupport.mcpTools === "unsupported"
+        ? translate("Not supported")
+        : translate("Unknown");
+  }
+  if (check.id === "imageInput") {
+    return agentSupport.imageInput === "supported"
+      ? translate("Supported")
+      : agentSupport.imageInput === "unsupported"
+        ? translate("Not supported")
+        : translate("Unknown");
+  }
+  if (check.id === "appPath") return state.appPath ?? translate("Unknown");
+  if (check.id === "chrome") {
+    return chromeState === "connected"
+      ? translate("Connected")
+      : chromeState === "disconnected"
+        ? translate("Not connected")
+        : chromeState === "unavailable"
+          ? translate("Unavailable")
+          : translate("Unknown");
+  }
+  return check.status === "ok" ? translate("Ready") : translate("Unknown");
+}
+
+function ComputerDiagnostics({
+  state,
+  agentSupport,
+  chromeState,
+  platform,
+}: {
+  readonly state: DesktopComputerUseState;
+  readonly agentSupport: DesktopComputerAgentSupport;
+  readonly chromeState: DesktopComputerChromeState;
+  readonly platform: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const checks = desktopComputerDiagnostics({ state, agentSupport, chrome: chromeState });
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <p className="font-medium text-foreground/80">{t("Computer control diagnostics")}</p>
+      <ul className="space-y-0.5">
+        {checks
+          .filter((check) => check.id !== "restart")
+          .map((check) => (
+            <li key={check.id}>
+              {`${t(DIAGNOSTIC_LABEL_KEYS[check.id])}: ${diagnosticValue(
+                check,
+                state,
+                agentSupport,
+                chromeState,
+                platform,
+                t,
+              )}`}
+            </li>
+          ))}
+      </ul>
+    </div>
+  );
+}
 
 function permissionNames(
   permissions: readonly DesktopComputerPermission[],
@@ -147,16 +259,86 @@ function PermissionGuideRow({
   );
 }
 
-export function ComputerControlSettingsSection() {
+export interface ComputerControlSettingsSectionProps {
+  readonly agentSupport?: DesktopComputerAgentSupport | undefined;
+  readonly threadId?: string | undefined;
+}
+
+export function ComputerControlSettingsSection({
+  agentSupport,
+  threadId,
+}: ComputerControlSettingsSectionProps = {}) {
   const { t } = useTranslation();
   const computer = useDesktopComputerUse();
   const [guideOpen, setGuideOpen] = useState(false);
+  const [chromeStatus, setChromeStatus] = useState<{
+    readonly threadId: string;
+    readonly state: DesktopComputerChromeState;
+  } | null>(null);
+  useEffect(() => {
+    const bridge = window.coxDesktop;
+    if (!bridge?.browserLinkStatus || threadId === undefined) return;
+    let disposed = false;
+    const refresh = () => {
+      void bridge.browserLinkStatus?.(threadId).then(
+        (status) => {
+          if (disposed) return;
+          const next = desktopComputerChromeStateFromStatus(status);
+          setChromeStatus((current) =>
+            current?.threadId === threadId && current.state === next
+              ? current
+              : { threadId, state: next },
+          );
+        },
+        () => {
+          if (disposed) return;
+          setChromeStatus((current) =>
+            current?.threadId === threadId && current.state === "unknown"
+              ? current
+              : { threadId, state: "unknown" },
+          );
+        },
+      );
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [threadId]);
   const state = computer.state;
   if (!state?.supported || !window.coxDesktop?.getComputerUse) return null;
+  const diagnosticsAgentSupport = agentSupport ?? DESKTOP_COMPUTER_AGENT_SUPPORT_UNKNOWN;
+  const chromeState: DesktopComputerChromeState =
+    !window.coxDesktop.browserLinkStatus || threadId === undefined
+      ? window.coxDesktop.startBrowserLink
+        ? "unknown"
+        : "unavailable"
+      : chromeStatus?.threadId === threadId
+        ? chromeStatus.state
+        : "unknown";
   const platform = window.coxDesktop.platform;
   const isWindows = platform === "win32";
   const missing = missingDesktopComputerPermissions(state);
   const missingNames = permissionNames(missing, t, platform);
+  const desktopBlockReason = desktopComputerDesktopBlockReason(state);
+  const desktopReady = desktopBlockReason === null;
+  const agentWarning =
+    agentSupport === undefined
+      ? null
+      : agentSupport.mcpTools === "unsupported"
+        ? t("This agent cannot use computer control. Choose an agent with MCP tool support.")
+        : agentSupport.mcpTools === "unknown"
+          ? t(
+              "Computer control support for this agent is unknown. Wait for the session to connect.",
+            )
+          : agentSupport.imageInput === "unsupported"
+            ? t("This model cannot read images. Choose a model with image input.")
+            : agentSupport.imageInput === "unknown"
+              ? t("Image input support for this model is unknown. Choose a model with image input.")
+              : null;
+  const restartNeeded = !isWindows && state.restartRequired;
   const engineMessage =
     state.engine === "missing"
       ? t("Computer control engine is missing.")
@@ -177,8 +359,10 @@ export function ComputerControlSettingsSection() {
       }}
     />
   );
-  const hasSecondaryAction = state.stopped || (state.enabled && !state.ready);
+  const hasSecondaryAction = state.stopped || (state.enabled && !desktopReady);
   const launchRefused = !isWindows && state.engine === "error" && state.restartRequired;
+  const restartActionAvailable =
+    restartNeeded && (launchRefused || (state.engine === "ready" && missing.length === 0));
   return (
     <>
       <SettingsSection title={t("Computer control")}>
@@ -195,8 +379,14 @@ export function ComputerControlSettingsSection() {
           status={
             state.stopped ? (
               <p className="text-warning-foreground">{t("Computer control was stopped")}</p>
-            ) : state.ready ? (
-              <p className="text-success-foreground">{t("Ready to use computer control")}</p>
+            ) : desktopReady ? (
+              agentWarning ? (
+                <p className="text-warning-foreground" role="status">
+                  {agentWarning}
+                </p>
+              ) : (
+                <p className="text-success-foreground">{t("Ready to use computer control")}</p>
+              )
             ) : state.enabled && engineMessage ? (
               <div className="space-y-0.5">
                 <p
@@ -215,12 +405,25 @@ export function ComputerControlSettingsSection() {
                   </p>
                 ) : null}
               </div>
+            ) : state.enabled && restartNeeded && !isWindows ? (
+              <div className="space-y-0.5">
+                <p className="text-warning-foreground">
+                  {launchRefused
+                    ? t("Quit and reopen Cox to start the computer control engine.")
+                    : t("Restart Cox to finish setting up computer control.")}
+                </p>
+                {missing.length > 0 ? (
+                  <p>{t("Missing: {permissions}", { permissions: missingNames })}</p>
+                ) : null}
+              </div>
             ) : state.enabled ? (
               <div className="space-y-0.5">
                 <p className="text-warning-foreground">
-                  {isWindows
-                    ? t("Enabled, waiting for setup")
-                    : t("Enabled, waiting for permission")}
+                  {desktopBlockReason === "not-ready" && missing.length === 0
+                    ? t("Computer control is not ready yet.")
+                    : isWindows
+                      ? t("Enabled, waiting for setup")
+                      : t("Enabled, waiting for permission")}
                 </p>
                 {missing.length > 0 ? (
                   <p>{t("Missing: {permissions}", { permissions: missingNames })}</p>
@@ -235,7 +438,7 @@ export function ComputerControlSettingsSection() {
                   <Button size="sm" variant="outline" onClick={() => void computer.resume()}>
                     {t("Resume")}
                   </Button>
-                ) : launchRefused && window.coxDesktop.restartForComputerUse ? (
+                ) : restartActionAvailable && window.coxDesktop.restartForComputerUse ? (
                   <Button size="sm" variant="outline" onClick={() => void computer.restart()}>
                     {t("Restart Cox")}
                   </Button>
@@ -256,6 +459,14 @@ export function ComputerControlSettingsSection() {
               {computer.error}
             </p>
           ) : null}
+          <div className="pt-3">
+            <ComputerDiagnostics
+              state={state}
+              agentSupport={diagnosticsAgentSupport}
+              chromeState={chromeState}
+              platform={platform}
+            />
+          </div>
         </SettingsRow>
       </SettingsSection>
       <Dialog open={guideOpen} onOpenChange={setGuideOpen}>
@@ -292,6 +503,11 @@ export function ComputerControlSettingsSection() {
                 ) : null}
               </div>
             ) : null}
+            {computer.error ? (
+              <p className="text-xs text-destructive" role="alert">
+                {computer.error}
+              </p>
+            ) : null}
             {engineMessage ? (
               <div className="space-y-1 text-xs" role="status">
                 <p
@@ -306,6 +522,14 @@ export function ComputerControlSettingsSection() {
                 ) : null}
               </div>
             ) : null}
+            <div className="border-b border-border/60 pb-3">
+              <ComputerDiagnostics
+                state={state}
+                agentSupport={diagnosticsAgentSupport}
+                chromeState={chromeState}
+                platform={platform}
+              />
+            </div>
             <ul className="divide-y divide-border/60">
               {(["screenRecording", "accessibility", "input"] as const).map((permission) => (
                 <PermissionGuideRow

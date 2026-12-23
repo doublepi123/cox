@@ -140,7 +140,11 @@ describe("computer control settings", () => {
     await expect
       .element(page.getByRole("button", { name: "Restart Cox", exact: true }))
       .not.toBeInTheDocument();
-    await expect.element(page.getByText(appPath, { exact: true })).not.toBeInTheDocument();
+    const guide = page.getByRole("dialog", { name: "Set up computer control" });
+    await expect
+      .element(guide.getByText(`Application path: ${appPath}`, { exact: true }))
+      .toBeVisible();
+    await expect.element(guide.getByText(appPath, { exact: true })).not.toBeInTheDocument();
     await page.getByRole("button", { name: "Set up later", exact: true }).click();
     await expect
       .element(screen.getByText("Enabled, waiting for setup", { exact: true }))
@@ -175,6 +179,14 @@ describe("computer control settings", () => {
         screen.getByText("Missing: Screen Recording, Accessibility, Input Monitoring", {
           exact: true,
         }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "System grants: Screen Recording: Missing, Accessibility: Unknown, Input Monitoring: Missing",
+          { exact: true },
+        ),
       )
       .toBeVisible();
     await expect
@@ -226,11 +238,45 @@ describe("computer control settings", () => {
       .toBeVisible();
   });
 
+  it("warns instead of claiming readiness when model image support is unknown", async () => {
+    using _language = englishLanguage();
+    const { bridge } = computerBridge(
+      computerState({
+        enabled: true,
+        permissions: { screenRecording: "granted", accessibility: "granted", input: "granted" },
+        ready: true,
+      }),
+    );
+    using _bridge = stubGlobal("coxDesktop", bridge);
+    await using screen = await render(
+      <ComputerControlSettingsSection
+        agentSupport={{ mcpTools: "supported", imageInput: "unknown" }}
+      />,
+    );
+    await expect
+      .element(
+        screen.getByText(
+          "Image input support for this model is unknown. Choose a model with image input.",
+          { exact: true },
+        ),
+      )
+      .toBeVisible();
+    expect(screen.container.textContent).not.toContain("Ready to use computer control");
+    await expect
+      .element(screen.getByText("Model image input: Unknown", { exact: true }))
+      .toBeVisible();
+  });
+
   it("offers restart when macOS requires it", async () => {
     using _language = englishLanguage();
     const { bridge } = computerBridge(computerState({ enabled: true, restartRequired: true }));
     using _bridge = stubGlobal("coxDesktop", bridge);
     await using screen = await render(<ComputerControlSettingsSection />);
+    await expect
+      .element(
+        screen.getByText("Restart Cox to finish setting up computer control.", { exact: true }),
+      )
+      .toBeVisible();
     await screen.getByRole("button", { name: "Set up permissions", exact: true }).click();
     await expect
       .element(
@@ -240,6 +286,45 @@ describe("computer control settings", () => {
       )
       .toBeVisible();
     await page.getByRole("button", { name: "Restart Cox", exact: true }).click();
+    expect(bridge.restartForComputerUse).toHaveBeenCalledOnce();
+  });
+
+  it("shows restart and diagnostic status for the desktop and capabilities", async () => {
+    using _language = englishLanguage();
+    const { bridge } = computerBridge(
+      computerState({
+        enabled: true,
+        restartRequired: true,
+        permissions: { screenRecording: "granted", accessibility: "granted", input: "granted" },
+      }),
+    );
+    using _bridge = stubGlobal("coxDesktop", bridge);
+    await using screen = await render(
+      <ComputerControlSettingsSection
+        agentSupport={{ mcpTools: "supported", imageInput: "unsupported" }}
+      />,
+    );
+    await expect
+      .element(
+        screen.getByText("Restart Cox to finish setting up computer control.", { exact: true }),
+      )
+      .toBeVisible();
+    expect(screen.container.textContent).not.toContain("Enabled, waiting for permission");
+    await expect
+      .element(screen.getByText("Computer control diagnostics", { exact: true }))
+      .toBeVisible();
+    for (const line of [
+      "Desktop connection: Connected",
+      "Engine: Ready",
+      "System grants: Screen Recording: Granted, Accessibility: Granted, Input Monitoring: Granted",
+      "Agent MCP tools: Supported",
+      "Model image input: Not supported",
+      "Application path: /Applications/Cox.app",
+      "Linked Chrome: Unavailable",
+    ] as const) {
+      await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
+    }
+    await screen.getByRole("button", { name: "Restart Cox", exact: true }).click();
     expect(bridge.restartForComputerUse).toHaveBeenCalledOnce();
   });
 
@@ -291,24 +376,30 @@ describe("computer control settings", () => {
   });
 
   it.each([
-    ["missing", "Computer control engine is missing."],
-    ["downloading", "Downloading the computer control engine…"],
-    ["error", "Computer control engine error"],
-  ] as const)("shows the %s engine state and its message", async (engine, label) => {
-    using _language = englishLanguage();
-    const { bridge } = computerBridge(
-      computerState({ enabled: true, engine, engineMessage: "Engine detail" }),
-    );
-    using _bridge = stubGlobal("coxDesktop", bridge);
-    await using screen = await render(<ComputerControlSettingsSection />);
-    await expect.element(screen.getByText(label, { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("Engine detail", { exact: true })).toBeVisible();
-    expect(screen.container.textContent).not.toContain("Enabled, waiting for permission");
-    await screen.getByRole("button", { name: "Set up permissions", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await expect.element(dialog.getByText(label, { exact: true })).toBeVisible();
-    await expect.element(dialog.getByText("Engine detail", { exact: true })).toBeVisible();
-  });
+    ["missing", "Computer control engine is missing.", "Missing"],
+    ["downloading", "Downloading the computer control engine…", "Downloading…"],
+    ["error", "Computer control engine error", "Error"],
+  ] as const)(
+    "shows the %s engine state and its message",
+    async (engine, label, engineDiagnostic) => {
+      using _language = englishLanguage();
+      const { bridge } = computerBridge(
+        computerState({ enabled: true, engine, engineMessage: "Engine detail" }),
+      );
+      using _bridge = stubGlobal("coxDesktop", bridge);
+      await using screen = await render(<ComputerControlSettingsSection />);
+      await expect.element(screen.getByText(label, { exact: true })).toBeVisible();
+      await expect
+        .element(screen.getByText(`Engine: ${engineDiagnostic}`, { exact: true }))
+        .toBeVisible();
+      await expect.element(screen.getByText("Engine detail", { exact: true })).toBeVisible();
+      expect(screen.container.textContent).not.toContain("Enabled, waiting for permission");
+      await screen.getByRole("button", { name: "Set up permissions", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await expect.element(dialog.getByText(label, { exact: true })).toBeVisible();
+      await expect.element(dialog.getByText("Engine detail", { exact: true })).toBeVisible();
+    },
+  );
 
   it("renders nothing without the computer-use bridge", async () => {
     using _language = englishLanguage();

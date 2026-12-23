@@ -200,7 +200,9 @@ function normalizeOmpEqualsArguments(args: ReadonlyArray<string>): ReadonlyArray
     const equalsIndex = arg.indexOf("=");
     if (equalsIndex <= 0) return [arg];
     const option = arg.slice(0, equalsIndex);
-    return OMP_ARGUMENTS_WITH_VALUES.has(option) ? [option, arg.slice(equalsIndex + 1)] : [arg];
+    return option !== "--config" && OMP_ARGUMENTS_WITH_VALUES.has(option)
+      ? [option, arg.slice(equalsIndex + 1)]
+      : [arg];
   });
 }
 

@@ -66,7 +66,10 @@ export interface BackendOptions {
   readonly onUnexpectedExit: (message: string) => void;
   readonly startupTimeoutMs?: number;
   readonly stopTimeoutMs?: number;
-  readonly onComputerRequest?: (request: DesktopComputerRequest) => Promise<DesktopComputerReply>;
+  readonly onComputerRequest?: (
+    request: DesktopComputerRequest,
+    signal: AbortSignal,
+  ) => Promise<DesktopComputerReply>;
   readonly onComputerThread?: (event: DesktopComputerThreadEvent) => void;
   readonly computerAvailability?: () => {
     readonly enabled: boolean;
@@ -86,6 +89,10 @@ export class BackendProcess {
   private stopping: Promise<void> | undefined;
   private ready = false;
   private starting = false;
+  private readonly computerRequests = new Map<
+    string,
+    { readonly threadId: string; readonly controller: AbortController }
+  >();
 
   private readonly options: BackendOptions;
 
@@ -152,6 +159,9 @@ export class BackendProcess {
         stdio: ["ignore", "pipe", "pipe", "ipc", watchdog ? "pipe" : "ignore"],
       },
     );
+    child.once("disconnect", () => this.abortComputerRequests());
+    child.once("exit", () => this.abortComputerRequests());
+    child.once("error", () => this.abortComputerRequests());
     child.on("message", (message: unknown) => {
       if (message === "cox:backend-ready-to-start" && child.connected && !this.stopping) {
         child.send("cox:backend-start", () => {});
@@ -171,17 +181,27 @@ export class BackendProcess {
       try {
         if (message.type === "cox:computer-request") {
           const request = validateComputerRequest(message);
-          void (
-            this.options.onComputerRequest?.(request) ??
-            Promise.resolve({
-              type: "cox:computer-reply",
-              id: request.id,
-              ok: false,
-              error: { code: "unavailable", message: "Computer control is unavailable." },
-            } as const)
-          )
+          this.computerRequests.get(request.id)?.controller.abort();
+          const controller = new AbortController();
+          const pending = { threadId: request.threadId, controller };
+          this.computerRequests.set(request.id, pending);
+          const finish = (reply: DesktopComputerReply) => {
+            if (this.computerRequests.get(request.id) !== pending) return;
+            this.computerRequests.delete(request.id);
+            if (controller.signal.aborted) return;
+            if (child.connected) child.send(validateComputerReply(reply), () => {});
+          };
+          const unavailable: DesktopComputerReply = {
+            type: "cox:computer-reply",
+            id: request.id,
+            ok: false,
+            error: { code: "unavailable", message: "Computer control is unavailable." },
+          };
+          void Promise.resolve()
+            .then(() => this.options.onComputerRequest?.(request, controller.signal) ?? unavailable)
             .then(validateComputerReply)
             .catch((error: unknown) => {
+              if (controller.signal.aborted) return undefined;
               this.options.onLog(
                 `Computer control request ${request.id} failed: ${String(error)}\n`,
               );
@@ -196,8 +216,20 @@ export class BackendProcess {
               } as const;
             })
             .then((reply) => {
-              if (child.connected) child.send(reply, () => {});
+              if (reply) finish(reply);
             });
+        } else if (message.type === "cox:computer-cancel") {
+          if (
+            !("id" in message) ||
+            typeof message.id !== "string" ||
+            !("threadId" in message) ||
+            typeof message.threadId !== "string"
+          )
+            return;
+          const pending = this.computerRequests.get(message.id);
+          if (!pending || pending.threadId !== message.threadId) return;
+          this.computerRequests.delete(message.id);
+          pending.controller.abort();
         } else if (message.type === "cox:computer-thread") {
           this.options.onComputerThread?.(validateComputerThreadEvent(message));
         }
@@ -347,7 +379,14 @@ export class BackendProcess {
     return this.stopping;
   }
 
+  private abortComputerRequests(): void {
+    const pending = [...this.computerRequests.values()];
+    this.computerRequests.clear();
+    for (const request of pending) request.controller.abort();
+  }
+
   private async stopChild(): Promise<void> {
+    this.abortComputerRequests();
     const child = this.child;
     const pid = child?.pid;
     if (!pid || child.exitCode !== null || child.signalCode !== null) return;

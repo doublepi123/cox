@@ -6,18 +6,25 @@
   <link rel="stylesheet" href="popup.css" />
   <body>
     <main>
-      <h1>Cox Linked Browser</h1>
+      <header>
+        <h1 id="heading">Cox Linked Browser</h1>
+        <button id="language" type="button" aria-label="Switch language">中文</button>
+      </header>
       <p id="status" role="status">Not paired</p>
+      <p id="warning" aria-live="polite" hidden></p>
       <form id="pair">
         <label
-          >Cox endpoint
+          ><span id="endpointLabel">Cox endpoint</span>
           <input id="endpoint" type="url" required autocomplete="off" spellcheck="false"
         /></label>
-        <label>One-time code <input id="code" type="password" required autocomplete="off" /></label>
-        <button>Pair with Cox</button>
+        <label
+          ><span id="codeLabel">One-time code</span>
+          <input id="code" type="password" required autocomplete="off"
+        /></label>
+        <button id="pairButton">Pair with Cox</button>
       </form>
       <section id="sharing" hidden>
-        <p>
+        <p id="sharingText">
           Share only the selected Chrome tab with the Cox thread. Navigation or closing this tab
           ends sharing.
         </p>
@@ -28,8 +35,11 @@
       <button id="openApproval" hidden>Review Chrome request</button>
       <p id="target" hidden></p>
       <form id="upload" hidden>
-        <label>Choose one file (4 MB max) <input id="file" type="file" required /></label>
-        <button>Send selected file</button>
+        <label
+          ><span id="fileLabel">Choose one file (4 MB max)</span>
+          <input id="file" type="file" required
+        /></label>
+        <button id="sendFile">Send selected file</button>
       </form>
       <button id="acceptClick" hidden>Allow click</button>
       <button id="decline" hidden>Decline</button>
