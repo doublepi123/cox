@@ -3,13 +3,18 @@ import * as NodeCrypto from "node:crypto";
 import * as Fs from "node:fs/promises";
 import * as Path from "node:path";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   KnowledgeChange,
   KnowledgeEntry,
   KnowledgeSnapshot,
   KnowledgeSource,
+  MemoryMaintenanceSettings,
+  MemorySuggestion,
+  isUnsafeKnowledgeMemory,
   type ProjectId,
+  type MemoryMaintenanceState,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -29,6 +34,35 @@ export type KnowledgeScope = {
   readonly workspaceRoot: string;
 };
 
+const StoredSettings = Schema.Struct({
+  schedule: Schema.optionalKey(MemoryMaintenanceSettings.fields.schedule),
+  autoApply: Schema.optionalKey(MemoryMaintenanceSettings.fields.autoApply),
+  model: Schema.optionalKey(MemoryMaintenanceSettings.fields.model),
+});
+const MaintenanceBeforeEntry = Schema.Struct({
+  index: Schema.Int,
+  entry: KnowledgeEntry,
+});
+const MaintenanceBefore = Schema.Struct({
+  entries: Schema.Array(MaintenanceBeforeEntry),
+  createdIds: Schema.Array(Schema.String),
+  binding: Schema.String,
+  order: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+const StoredMaintenance = Schema.Struct({
+  version: Schema.optionalKey(Schema.Literal(1)),
+  settings: Schema.optionalKey(StoredSettings),
+  suggestions: Schema.optionalKey(Schema.Array(MemorySuggestion)),
+  lastRunAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  binding: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  resultIds: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+  before: Schema.optionalKey(Schema.NullOr(MaintenanceBefore)),
+});
+type StoredMaintenance = typeof StoredMaintenance.Type;
+type MaintenanceBefore = typeof MaintenanceBefore.Type;
+type MaintenanceBeforeEntry = typeof MaintenanceBeforeEntry.Type;
+
 const Local = Schema.Struct({
   snapshot: KnowledgeSnapshot,
   links: Schema.Array(
@@ -39,6 +73,7 @@ const Local = Schema.Struct({
     }),
   ),
   baseline: Schema.Record(Schema.String, Schema.String),
+  maintenance: Schema.optionalKey(StoredMaintenance),
 });
 type Local = typeof Local.Type;
 const decodeLocal = Schema.decodeUnknownSync(Schema.fromJsonString(Local));
@@ -46,6 +81,8 @@ const decodePersonal = Schema.decodeUnknownSync(
   Schema.fromJsonString(KnowledgeSnapshot.fields.entries),
 );
 const decodeChange = Schema.decodeUnknownSync(KnowledgeChange);
+const decodeSettings = Schema.decodeUnknownSync(MemoryMaintenanceSettings);
+const decodeSuggestions = Schema.decodeUnknownSync(Schema.Array(MemorySuggestion));
 const stringify = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const validSnapshot = Schema.is(KnowledgeSnapshot);
 const empty: Local = {
@@ -60,6 +97,96 @@ const empty: Local = {
   links: [],
   baseline: {},
 };
+
+export type MaintenanceMutation =
+  | { readonly type: "settings"; readonly settings: MemoryMaintenanceSettings }
+  | {
+      readonly type: "result";
+      readonly suggestions: readonly MemorySuggestion[];
+      readonly at: string;
+    }
+  | { readonly type: "failure"; readonly error: string; readonly at: string }
+  | { readonly type: "reserve"; readonly at: string }
+  | { readonly type: "apply"; readonly indexes: readonly number[] }
+  | { readonly type: "undo" }
+  | { readonly type: "dismiss" };
+
+const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
+
+function timestampMs(value: string) {
+  const parsed = DateTime.make(value);
+  return Option.isSome(parsed) ? DateTime.toEpochMillis(parsed.value) : null;
+}
+
+const defaultSettings: MemoryMaintenanceSettings = {
+  schedule: "off",
+  autoApply: false,
+  model: null,
+};
+
+function normalizeMaintenance(raw: StoredMaintenance | undefined) {
+  return {
+    version: 1 as const,
+    settings: {
+      schedule: raw?.settings?.schedule ?? defaultSettings.schedule,
+      autoApply: raw?.settings?.autoApply ?? defaultSettings.autoApply,
+      model: raw?.settings?.model ?? defaultSettings.model,
+    },
+    suggestions: raw?.suggestions ?? [],
+    lastRunAt: raw?.lastRunAt ?? null,
+    error: raw?.error ?? null,
+    binding: raw?.binding ?? null,
+    resultIds: raw?.resultIds ?? null,
+    before: raw?.before ?? null,
+  };
+}
+
+type NormalizedMaintenance = ReturnType<typeof normalizeMaintenance>;
+
+const localFileLimit = maxKnowledgeBytes + 1024 * 1024;
+
+function localBytes(value: unknown) {
+  return Buffer.byteLength(stringify(value));
+}
+
+function maintenanceRecord(maintenance: NormalizedMaintenance): StoredMaintenance {
+  return {
+    version: 1,
+    settings: {
+      schedule: maintenance.settings.schedule,
+      autoApply: maintenance.settings.autoApply,
+      model: maintenance.settings.model
+        ? {
+            serviceId: maintenance.settings.model.serviceId,
+            modelId: maintenance.settings.model.modelId,
+          }
+        : null,
+    },
+    suggestions: maintenance.suggestions,
+    lastRunAt: maintenance.lastRunAt,
+    error: maintenance.error,
+    binding: maintenance.binding,
+    resultIds: maintenance.resultIds,
+    before: maintenance.before,
+  };
+}
+
+function fitStoredLocal(stored: Local, trimMaintenance: boolean): Local {
+  if (localBytes(stored) <= localFileLimit) return stored;
+  if (!trimMaintenance || !stored.maintenance)
+    throw new KnowledgeFailure("Project knowledge exceeds the local storage limit.");
+  const maintenance = normalizeMaintenance(stored.maintenance);
+  const candidates: NormalizedMaintenance[] = [
+    { ...maintenance, before: null },
+    { ...maintenance, before: null, suggestions: [], binding: null },
+    { ...maintenance, before: null, suggestions: [], binding: null, resultIds: null },
+  ];
+  for (const candidate of candidates) {
+    const next: Local = { ...stored, maintenance: maintenanceRecord(candidate) };
+    if (localBytes(next) <= localFileLimit) return next;
+  }
+  throw new KnowledgeFailure("Project knowledge exceeds the local storage limit.");
+}
 
 class KnowledgeFailure extends Error {}
 
@@ -434,6 +561,463 @@ export function readKnowledge(scope: KnowledgeScope): Promise<KnowledgeSnapshot>
   return serialize(async () => (await load(scope)).snapshot);
 }
 
+function revisionOf(scope: KnowledgeScope, local: Local) {
+  return digest({
+    scope: [scope.projectId, scope.workspaceRoot],
+    snapshot: local.snapshot,
+    links: local.links,
+    baseline: local.baseline,
+    maintenance: normalizeMaintenance(local.maintenance),
+  });
+}
+
+function eligibleMemories(
+  entries: readonly KnowledgeEntry[],
+  pins: Local["snapshot"]["pins"],
+  memoryEnabled: boolean,
+) {
+  if (!memoryEnabled) return [];
+  const pinned = new Set(pins.map((pin) => pin.entryId));
+  return entries.filter(
+    (entry) =>
+      entry.kind === "memory" &&
+      !entry.personal &&
+      !entry.shared &&
+      !pinned.has(entry.id) &&
+      entry.source === null &&
+      entry.threadId === null &&
+      entry.comments.length === 0 &&
+      !isUnsafeKnowledgeMemory(entry),
+  );
+}
+
+function unsafeOutput(title: string, body: string) {
+  const probe = newEntry(
+    "memory",
+    title || "x",
+    "agent",
+    "00000000-0000-4000-8000-000000000000",
+    "1970-01-01T00:00:00.000Z",
+  );
+  return isUnsafeKnowledgeMemory({ ...probe, body });
+}
+
+function checkCardinality(suggestion: MemorySuggestion) {
+  if (suggestion.kind === "distill" || suggestion.kind === "archive") {
+    if (suggestion.ids.length !== 1)
+      throw new KnowledgeFailure(`${suggestion.kind} suggestions require exactly one memory ID.`);
+    return;
+  }
+  if (suggestion.ids.length < 2)
+    throw new KnowledgeFailure(`${suggestion.kind} suggestions require at least two memory IDs.`);
+}
+
+function validateSuggestionList(
+  raw: readonly MemorySuggestion[],
+  eligible: readonly KnowledgeEntry[],
+): MemorySuggestion[] {
+  if (!Array.isArray(raw)) throw new KnowledgeFailure("Invalid memory maintenance suggestions.");
+  const used = new Set<string>();
+  for (const item of raw) {
+    if (!item || !Array.isArray(item.ids) || item.ids.length === 0)
+      throw new KnowledgeFailure("Invalid memory maintenance suggestions.");
+    const seen = new Set<string>();
+    for (const id of item.ids) {
+      if (typeof id !== "string" || !id)
+        throw new KnowledgeFailure("Invalid memory maintenance suggestions.");
+      if (seen.has(id)) throw new KnowledgeFailure("Suggestion memory IDs must be unique.");
+      if (used.has(id)) throw new KnowledgeFailure("Suggestion memory IDs must be disjoint.");
+      seen.add(id);
+    }
+    for (const id of item.ids) used.add(id);
+  }
+  let decoded: readonly MemorySuggestion[];
+  try {
+    decoded = decodeSuggestions(raw);
+  } catch {
+    throw new KnowledgeFailure("Invalid memory maintenance suggestions.");
+  }
+  const eligibleIds = new Set(eligible.map((entry) => entry.id));
+  for (const suggestion of decoded) {
+    checkCardinality(suggestion);
+    for (const id of suggestion.ids) {
+      if (!eligibleIds.has(id))
+        throw new KnowledgeFailure("Suggestions must reference eligible project memories.");
+    }
+    if (unsafeOutput(suggestion.title, suggestion.body) || unsafeOutput(suggestion.reason, ""))
+      throw new KnowledgeFailure("Suggestion output is unsafe.");
+  }
+  return [...decoded];
+}
+
+function decodeSettingsSafe(settings: MemoryMaintenanceSettings): MemoryMaintenanceSettings {
+  try {
+    return decodeSettings(settings);
+  } catch {
+    throw new KnowledgeFailure("Invalid memory maintenance settings.");
+  }
+}
+
+function checkAt(at: string) {
+  if (typeof at !== "string" || !at.trim()) throw new KnowledgeFailure("Invalid maintenance time.");
+  return at;
+}
+
+type AppliedSelection = {
+  entries: KnowledgeEntry[];
+  before: MaintenanceBefore;
+  remaining: MemorySuggestion[];
+};
+
+function applySelected(
+  local: Local,
+  eligible: readonly KnowledgeEntry[],
+  suggestions: readonly MemorySuggestion[],
+  indexes: readonly number[],
+  now: string,
+): AppliedSelection {
+  if (!indexes.length) throw new KnowledgeFailure("Select at least one maintenance suggestion.");
+  const selected = new Set<number>();
+  for (const index of indexes) {
+    if (!Number.isInteger(index) || index < 0 || index >= suggestions.length)
+      throw new KnowledgeFailure("Unknown maintenance suggestion.");
+    if (selected.has(index))
+      throw new KnowledgeFailure("Duplicate maintenance suggestion selection.");
+    selected.add(index);
+  }
+  const eligibleById = indexEntries(eligible);
+  const entries = local.snapshot.entries;
+  const touched = new Set<string>();
+  const removed = new Set<string>();
+  const updates = new Map<string, KnowledgeEntry>();
+  for (const index of selected) {
+    const suggestion = suggestions[index];
+    if (!suggestion) throw new KnowledgeFailure("Unknown maintenance suggestion.");
+    checkCardinality(suggestion);
+    for (const id of suggestion.ids) {
+      if (touched.has(id)) throw new KnowledgeFailure("Overlapping maintenance suggestions.");
+      if (!eligibleById.has(id))
+        throw new KnowledgeFailure(
+          "Memory changed since maintenance suggestions were created. Refresh before applying.",
+        );
+      touched.add(id);
+    }
+    if (suggestion.kind === "archive") {
+      for (const id of suggestion.ids) removed.add(id);
+      continue;
+    }
+    const targetId = suggestion.ids[0];
+    const target = targetId ? eligibleById.get(targetId) : undefined;
+    if (!target || !targetId) throw new KnowledgeFailure("Unknown maintenance suggestion.");
+    const title = suggestion.title.trim();
+    if (!title) throw new KnowledgeFailure("Suggestion title cannot be blank.");
+    updates.set(targetId, { ...target, title, body: suggestion.body, updatedAt: now });
+    for (const id of suggestion.ids.slice(1)) removed.add(id);
+  }
+  const beforeEntries: MaintenanceBeforeEntry[] = [];
+  for (const id of touched) {
+    const index = entries.findIndex((entry) => entry.id === id);
+    if (index < 0)
+      throw new KnowledgeFailure(
+        "Memory changed since maintenance suggestions were created. Refresh before applying.",
+      );
+    beforeEntries.push({ index, entry: entries[index]! });
+  }
+  beforeEntries.sort((left, right) => left.index - right.index);
+  const nextEntries: KnowledgeEntry[] = [];
+  for (const entry of entries) {
+    if (removed.has(entry.id)) continue;
+    nextEntries.push(updates.get(entry.id) ?? entry);
+  }
+  const remaining = suggestions.filter((_, index) => !selected.has(index));
+  const binding = digest(
+    eligibleMemories(nextEntries, local.snapshot.pins, local.snapshot.memoryEnabled),
+  );
+  return {
+    entries: nextEntries,
+    before: {
+      entries: beforeEntries,
+      createdIds: [],
+      binding,
+      order: entries.map((entry) => entry.id),
+    },
+    remaining,
+  };
+}
+
+function restoreBefore(local: Local, before: MaintenanceBefore) {
+  const affected = new Set(before.entries.map((item) => item.entry.id));
+  const created = new Set(before.createdIds);
+  const restored = local.snapshot.entries.filter(
+    (entry) => !created.has(entry.id) && !affected.has(entry.id),
+  );
+  const ordered = [...before.entries].sort((left, right) => left.index - right.index);
+  const order = before.order;
+  for (const item of ordered) {
+    if (order) {
+      const position = order.indexOf(item.entry.id);
+      let target: number | null = null;
+      for (let index = position - 1; index >= 0; index--) {
+        const anchor = order[index];
+        const found = anchor ? restored.findIndex((entry) => entry.id === anchor) : -1;
+        if (found >= 0) {
+          target = found + 1;
+          break;
+        }
+      }
+      if (target === null) {
+        for (let index = position + 1; index < order.length; index++) {
+          const anchor = order[index];
+          const found = anchor ? restored.findIndex((entry) => entry.id === anchor) : -1;
+          if (found >= 0) {
+            target = found;
+            break;
+          }
+        }
+      }
+      if (target !== null) {
+        restored.splice(Math.max(0, Math.min(target, restored.length)), 0, item.entry);
+        continue;
+      }
+    }
+    const index = Math.max(0, Math.min(item.index, restored.length));
+    restored.splice(index, 0, item.entry);
+  }
+  return restored;
+}
+
+function storeMaintenance(
+  local: Local,
+  maintenance: NormalizedMaintenance,
+  entries: readonly KnowledgeEntry[],
+): Local {
+  return {
+    ...local,
+    snapshot: { ...local.snapshot, entries, revision: NodeCrypto.randomUUID() },
+    maintenance: maintenanceRecord(maintenance),
+  };
+}
+
+function autoApplicable(
+  suggestion: MemorySuggestion,
+  eligibleById: ReadonlyMap<string, KnowledgeEntry>,
+  atMs: number | null,
+) {
+  if (suggestion.kind === "archive") {
+    if (suggestion.ids.length !== 1) return false;
+    const targetId = suggestion.ids[0];
+    const target = targetId ? eligibleById.get(targetId) : undefined;
+    if (!target || target.priority !== "low") return false;
+    const updatedAt = timestampMs(target.updatedAt);
+    return atMs !== null && updatedAt !== null && atMs - updatedAt > ninetyDaysMs;
+  }
+  if (suggestion.kind !== "merge") return false;
+  if (suggestion.ids.length < 2) return false;
+  const entries = suggestion.ids.map((id) => eligibleById.get(id));
+  const first = entries[0];
+  if (!first || entries.some((entry) => !entry)) return false;
+  if (suggestion.title !== first.title || suggestion.body !== first.body) return false;
+  return entries.every(
+    (entry) =>
+      entry !== undefined &&
+      entry.title === first.title &&
+      entry.body === first.body &&
+      entry.category === first.category &&
+      entry.priority === first.priority &&
+      entry.author === first.author,
+  );
+}
+
+function maintenanceState(scope: KnowledgeScope, local: Local) {
+  const maintenance = normalizeMaintenance(local.maintenance);
+  const enabled = local.snapshot.memoryEnabled;
+  const entries = eligibleMemories(
+    local.snapshot.entries,
+    local.snapshot.pins,
+    local.snapshot.memoryEnabled,
+  );
+  const binding = digest(entries);
+  const stale = maintenance.suggestions.length > 0 && maintenance.binding !== binding;
+  const suggestions = enabled && !stale ? maintenance.suggestions : [];
+  const eligibleById = new Map(entries.map((entry) => [entry.id, entry] as const));
+  const seenOriginals = new Set<string>();
+  const originals: KnowledgeEntry[] = [];
+  for (const suggestion of suggestions) {
+    for (const id of suggestion.ids) {
+      if (seenOriginals.has(id)) continue;
+      seenOriginals.add(id);
+      const entry = eligibleById.get(id);
+      if (entry) originals.push(entry);
+    }
+  }
+  const baseline = maintenance.resultIds ? new Set(maintenance.resultIds) : null;
+  const added = baseline
+    ? entries.filter((entry) => !baseline.has(entry.id)).length
+    : entries.length;
+  const state: MemoryMaintenanceState = {
+    revision: revisionOf(scope, local),
+    settings: enabled ? maintenance.settings : { ...maintenance.settings, schedule: "off" },
+    suggestions,
+    originals,
+    lastRunAt: maintenance.lastRunAt,
+    error: maintenance.error,
+    canUndo: enabled && maintenance.before !== null && maintenance.before.binding === binding,
+    added,
+    running: false,
+  };
+  return { state, entries };
+}
+
+export function readMaintenance(
+  scope: KnowledgeScope,
+): Promise<{ state: MemoryMaintenanceState; entries: readonly KnowledgeEntry[] }> {
+  return serialize(async () => {
+    const local = await loadLocal(locations(scope).local);
+    return maintenanceState(scope, local);
+  });
+}
+
+export function writeMaintenance(
+  scope: KnowledgeScope,
+  revision: string,
+  change: MaintenanceMutation,
+): Promise<MemoryMaintenanceState> {
+  return serialize(async () => {
+    const paths = locations(scope);
+    const local = await loadLocal(paths.local);
+    if (revision !== revisionOf(scope, local))
+      throw new KnowledgeFailure("Memory maintenance changed. Refresh before saving.");
+    const current = normalizeMaintenance(local.maintenance);
+    const enabled = local.snapshot.memoryEnabled;
+    const eligible = eligibleMemories(
+      local.snapshot.entries,
+      local.snapshot.pins,
+      local.snapshot.memoryEnabled,
+    );
+    let next: NormalizedMaintenance = current;
+    let nextEntries: readonly KnowledgeEntry[] = local.snapshot.entries;
+    let shouldValidate = false;
+    if (change.type === "settings") {
+      next = { ...current, settings: decodeSettingsSafe(change.settings) };
+    } else if (change.type === "result") {
+      if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
+      const at = checkAt(change.at);
+      const suggestions = validateSuggestionList(change.suggestions, eligible);
+      const baselineIds = eligible.map((entry) => entry.id);
+      const currentBinding = digest(eligible);
+      let remaining: MemorySuggestion[] = suggestions;
+      let before =
+        current.before !== null && current.before.binding === currentBinding
+          ? current.before
+          : null;
+      let entries: readonly KnowledgeEntry[] = local.snapshot.entries;
+      if (current.settings.autoApply) {
+        const eligibleById = new Map(eligible.map((entry) => [entry.id, entry] as const));
+        const atMs = timestampMs(at);
+        const autoIndexes = suggestions.flatMap((suggestion, index) =>
+          autoApplicable(suggestion, eligibleById, atMs) ? [index] : [],
+        );
+        if (autoIndexes.length) {
+          const applied = applySelected(
+            local,
+            eligible,
+            suggestions,
+            autoIndexes,
+            DateTime.formatIso(DateTime.nowUnsafe()),
+          );
+          entries = applied.entries;
+          before = applied.before;
+          remaining = applied.remaining;
+          shouldValidate = true;
+        }
+      }
+      const binding = digest(
+        eligibleMemories(entries, local.snapshot.pins, local.snapshot.memoryEnabled),
+      );
+      next = {
+        ...current,
+        suggestions: remaining,
+        lastRunAt: at,
+        error: null,
+        binding,
+        resultIds: baselineIds,
+        before,
+      };
+      nextEntries = entries;
+    } else if (change.type === "failure") {
+      if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
+      const at = checkAt(change.at);
+      next = { ...current, lastRunAt: at, error: change.error };
+    } else if (change.type === "reserve") {
+      if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
+      const at = checkAt(change.at);
+      next = {
+        ...current,
+        lastRunAt: at,
+        error: "Memory analysis interrupted. Try again.",
+      };
+    } else if (change.type === "apply") {
+      if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
+      const binding = digest(eligible);
+      if (current.suggestions.length > 0 && current.binding !== binding)
+        throw new KnowledgeFailure(
+          "Memory changed since maintenance suggestions were created. Refresh before applying.",
+        );
+      const applied = applySelected(
+        local,
+        eligible,
+        current.suggestions,
+        change.indexes,
+        DateTime.formatIso(DateTime.nowUnsafe()),
+      );
+      nextEntries = applied.entries;
+      shouldValidate = true;
+      next = {
+        ...current,
+        suggestions: applied.remaining,
+        binding: digest(
+          eligibleMemories(applied.entries, local.snapshot.pins, local.snapshot.memoryEnabled),
+        ),
+        before: applied.before,
+      };
+    } else if (change.type === "undo") {
+      if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
+      if (!current.before) throw new KnowledgeFailure("Nothing to undo.");
+      if (current.before.binding !== digest(eligible))
+        throw new KnowledgeFailure(
+          "Memory changed since the maintenance change. Refresh before undoing.",
+        );
+      const restored = restoreBefore(local, current.before);
+      nextEntries = restored;
+      shouldValidate = true;
+      next = {
+        ...current,
+        before: null,
+        binding: digest(
+          eligibleMemories(restored, local.snapshot.pins, local.snapshot.memoryEnabled),
+        ),
+      };
+    } else if (change.type === "dismiss") {
+      next = { ...current, suggestions: [], binding: null };
+    } else {
+      throw new KnowledgeFailure("Unknown memory maintenance change.");
+    }
+    if (shouldValidate) {
+      const { snapshot } = await load(scope);
+      validate({
+        ...snapshot,
+        entries: [
+          ...snapshot.entries.filter((entry) => entry.kind !== "memory" || entry.personal),
+          ...nextEntries.filter((entry) => entry.kind === "memory" && !entry.personal),
+        ],
+      });
+    }
+    const stored = fitStoredLocal(storeMaintenance(local, next, nextEntries), false);
+    await saveFile(paths.local, stored);
+    return maintenanceState(scope, await loadLocal(paths.local)).state;
+  });
+}
+
 export function readKnowledgeForTurn(
   scope: KnowledgeScope,
   threadId: ThreadId,
@@ -520,35 +1104,32 @@ export function writeKnowledge(
     for (const entry of next.entries) {
       if (entry.kind !== "plan") continue;
       const old = before.get(entry.id);
-      if (old?.shared !== entry.shared || old.body !== entry.body) {
-        if (
-          old?.shared !== entry.shared &&
-          (await readKnowledgePlan(planDir(entry), entry.id)) !== null
-        ) {
-          throw new KnowledgeFailure("A plan already exists at the destination.");
-        }
-        await writeKnowledgePlan(planDir(entry), entry.id, entry.body);
+      if (
+        old?.shared !== entry.shared &&
+        (await readKnowledgePlan(planDir(entry), entry.id)) !== null
+      ) {
+        throw new KnowledgeFailure("A plan already exists at the destination.");
       }
     }
     const synced = next.repositoryEnabled ? next.entries.filter(portable) : [];
     const previous = snapshot.repositoryEnabled ? snapshot.entries.filter(portable) : [];
-    if (
+    const repositoryChanged =
       next.repositoryEnabled &&
       (enabling ||
         previous.length !== synced.length ||
-        synced.some((entry, i) => previous[i] !== entry))
+        synced.some((entry, i) => previous[i] !== entry));
+    if (
+      repositoryChanged &&
+      digest(remote) !== digest(await readKnowledgeRepository(scope.workspaceRoot))
     ) {
-      if (digest(remote) !== digest(await readKnowledgeRepository(scope.workspaceRoot))) {
-        throw new KnowledgeFailure("Repository knowledge changed. Refresh before saving.");
-      }
-      await writeKnowledgeRepository(scope.workspaceRoot, synced.map(withoutLinks));
+      throw new KnowledgeFailure("Repository knowledge changed. Refresh before saving.");
     }
     const privateEntries = next.entries
       .filter((entry) => !entry.personal && !(next.repositoryEnabled && portable(entry)))
       .map((entry) => (entry.kind === "plan" ? { ...entry, body: "" } : entry));
     privateEntries.push(...hidden);
     const { memoryEnabled, pins, ...settings } = next;
-    const stored: Local = {
+    const baseStored: Local = {
       snapshot: {
         memoryEnabled,
         pins,
@@ -566,12 +1147,23 @@ export function writeKnowledge(
         : snapshot.repositoryEnabled
           ? Object.fromEntries(repository.map((entry) => [entry.id, digest(withoutLinks(entry))]))
           : local.baseline,
+      ...(local.maintenance !== undefined ? { maintenance: local.maintenance } : {}),
     };
+    const stored = fitStoredLocal(baseStored, true);
     const personal = next.entries.filter((entry) => entry.personal);
     const previousPersonal = snapshot.entries.filter((entry) => entry.personal);
     const personalChanged =
       previousPersonal.length !== personal.length ||
       personal.some((entry, i) => previousPersonal[i] !== entry);
+    for (const entry of next.entries) {
+      if (entry.kind !== "plan") continue;
+      const old = before.get(entry.id);
+      if (old?.shared !== entry.shared || old.body !== entry.body) {
+        await writeKnowledgePlan(planDir(entry), entry.id, entry.body);
+      }
+    }
+    if (repositoryChanged)
+      await writeKnowledgeRepository(scope.workspaceRoot, synced.map(withoutLinks));
     if (personalChanged && personal.length >= previousPersonal.length)
       await saveFile(paths.personal, personal);
     await saveFile(paths.local, stored);

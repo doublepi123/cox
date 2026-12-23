@@ -8631,4 +8631,69 @@ export const zh = {
   "Could not mark thread unread": "无法将会话标为未读",
   "Cox couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Cox server.":
     "Cox 在检查登录方式时无法验证 MCP 服务器的 TLS 证书。如果你使用私有证书颁发机构，请将 NODE_EXTRA_CA_CERTS 设为该机构的 PEM 文件路径，然后重启 Cox 服务器。",
+  "No memory body": "无正文",
+  Conflict: "冲突",
+  Distill: "提炼",
+  "{count} source memories": "{count} 条原记忆",
+  "Select suggestion: {title}": "选择建议：{title}",
+  "Review before and after": "查看更改前后",
+  Before: "更改前",
+  After: "更改后",
+  "The original memory will be removed from active project memories. Undo latest batch can restore it.":
+    "原记忆将从活跃的项目记忆中移除。你可以通过“撤销最近一批更改”将其恢复。",
+  "Original memories are unavailable. Run maintenance again before applying this suggestion.":
+    "找不到原记忆。请重新运行维护，再应用此建议。",
+  "Project memories only": "仅限项目记忆",
+  "Review and tidy this project's memories. Personal memories are never included.":
+    "检查并整理此项目的记忆，绝不包含个人记忆。",
+  "Could not load memory maintenance": "无法加载记忆维护",
+  "Loading maintenance settings…": "正在加载维护设置…",
+  "Maintenance in progress": "正在维护记忆",
+  "Cox is reviewing project memories. You can close this panel and come back later.":
+    "Cox 正在检查项目记忆。你可以关闭此面板，稍后回来查看。",
+  "Review project memories": "检查项目记忆",
+  "Find duplicates, conflicts, and memories to distill or archive.":
+    "查找重复、冲突，以及可提炼或归档的记忆。",
+  "{count} new since the last review": "自上次检查以来新增 {count} 条",
+  "Not run yet": "尚未运行",
+  "Running…": "正在运行…",
+  "Automatic maintenance": "自动维护",
+  "Choose when Cox prepares suggestions. Automatic apply is a separate opt-in.":
+    "选择 Cox 生成建议的时间。自动应用需要单独启用。",
+  "Maintenance schedule": "维护频率",
+  "Manual only": "仅手动",
+  Weekly: "每周",
+  "After 20 new memories": "新增 20 条记忆后",
+  "Maintenance model": "维护模型",
+  "Local exact duplicates only": "仅本地精确查重",
+  "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.":
+    "维护运行时，{model} 会收到此项目的记忆标题和正文。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
+  "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.":
+    "Cox 在本地比较项目记忆，仅建议处理完全重复的内容。不会向模型发送任何记忆文本。",
+  "Automatically apply suggestions": "自动应用建议",
+  "Only exact duplicates and eligible low-priority memories older than 90 days can be applied automatically. Semantic merges, distillation, and conflicts always require your approval.":
+    "只有完全重复的合并，以及符合归档条件、超过 90 天的低优先级记忆，才可自动应用。语义合并、提炼和冲突始终需要你批准。",
+  "Preview each change and choose what to apply.": "预览每项更改，并选择要应用的建议。",
+  "Clear selection": "清除选择",
+  "Dismiss suggestions": "忽略全部建议",
+  "No changes suggested": "没有建议的更改",
+  "Run maintenance to review new project memories. Suggestions stay here until you apply or dismiss them.":
+    "运行维护以检查新的项目记忆。建议会保留在这里，直到你应用或忽略。",
+  "Undo latest batch": "撤销最近一批更改",
+  "Apply selected ({count})": "应用所选（{count}）",
+  "Apply suggestions automatically?": "要自动应用建议吗？",
+  "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.":
+    "Cox 将自动合并完全重复的记忆，并自动归档符合条件、超过 90 天的低优先级记忆。语义合并、提炼和冲突始终需要手动检查。你可以随时关闭。",
+  "Turn on automatic apply": "启用自动应用",
+  "Tidy up in a new chat": "在新对话中整理",
+  "Maintain project memories without starting a chat": "维护项目记忆，不新建对话",
+  "Apply or dismiss all pending suggestions before running maintenance again.":
+    "请先应用或忽略所有待处理建议，再重新运行维护。",
+  "Memory analysis failed. Check the selected model and try again.":
+    "记忆分析失败。请检查所选模型，然后重试。",
+  "Memory analysis interrupted. Try again.": "记忆分析已中断。请重试。",
+  "Allow scheduled model reviews?": "允许模型按计划检查记忆吗？",
+  "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.":
+    "自动维护开始前，{model} 将在每次计划运行时收到此项目的记忆标题和正文。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
+  "Allow model and enable schedule": "允许使用模型并启用计划",
 } as const;

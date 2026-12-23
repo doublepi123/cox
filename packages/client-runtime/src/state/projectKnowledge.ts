@@ -58,7 +58,12 @@ export function createProjectKnowledgeAtoms<R, E>(
     label: "environment-data:projects:knowledge-write",
     tag: WS_METHODS.projectsKnowledgeWrite,
   });
+  const maintenance = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:projects:memory-maintenance",
+    tag: WS_METHODS.projectsMemoryMaintenance,
+  });
   return {
+    maintenance,
     query,
     mutation,
     writePermission: write.permissionAtom,

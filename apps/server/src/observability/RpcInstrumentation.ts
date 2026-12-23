@@ -181,6 +181,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsWriteFile]: "workspace",
   [WS_METHODS.projectsKnowledgeRead]: "workspace",
   [WS_METHODS.projectsKnowledgeWrite]: "workspace",
+  [WS_METHODS.projectsMemoryMaintenance]: "workspace",
   [WS_METHODS.projectsEnsureScratch]: "orchestration",
   [WS_METHODS.projectsCreateNew]: "orchestration",
   [WS_METHODS.projectsCreateFromThread]: "orchestration",

@@ -444,6 +444,8 @@ import {
   KnowledgeReadInput,
   KnowledgeSnapshot,
   KnowledgeWriteInput,
+  MemoryMaintenanceInput,
+  MemoryMaintenanceState,
 } from "./projectKnowledge.ts";
 
 export const WS_METHODS = {
@@ -455,6 +457,7 @@ export const WS_METHODS = {
   projectsWriteFile: "projects.writeFile",
   projectsKnowledgeRead: "projects.knowledgeRead",
   projectsKnowledgeWrite: "projects.knowledgeWrite",
+  projectsMemoryMaintenance: "projects.memoryMaintenance",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -1398,6 +1401,12 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
 });
 
 const KnowledgeRpcError = Schema.Union([KnowledgeError, EnvironmentAuthorizationError]);
+
+const WsProjectsMemoryMaintenanceRpc = Rpc.make(WS_METHODS.projectsMemoryMaintenance, {
+  payload: MemoryMaintenanceInput,
+  success: MemoryMaintenanceState,
+  error: KnowledgeRpcError,
+});
 
 const WsProjectsKnowledgeReadRpc = Rpc.make(WS_METHODS.projectsKnowledgeRead, {
   payload: KnowledgeReadInput,
@@ -2432,6 +2441,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsWriteFileRpc,
   WsProjectsKnowledgeReadRpc,
   WsProjectsKnowledgeWriteRpc,
+  WsProjectsMemoryMaintenanceRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,

@@ -276,6 +276,8 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import { resolveKnowledgeScope, validateKnowledgeChange } from "./project/KnowledgeAccess.ts";
 import { readKnowledge, writeKnowledge } from "./project/ProjectKnowledge.ts";
+import { maintainProject } from "./project/MemoryMaintenance.ts";
+import { currentTimeMillis as maintenanceTime } from "effect/Clock";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
@@ -3822,6 +3824,19 @@ export const layerWsRpc = (
                 Effect.ignoreCause({ log: true }),
               ),
           }),
+        [WS_METHODS.projectsMemoryMaintenance]: (input) =>
+          Effect.gen(function* () {
+            const scope = yield* resolveKnowledgeScope(input.projectId);
+            const settings = yield* serverSettings.getSettings.pipe(
+              Effect.mapError(knowledgeStoreError),
+            );
+            return yield* maintainProject(
+              scope,
+              input,
+              settings.modelServices,
+              yield* maintenanceTime,
+            );
+          }).pipe(Effect.provide(knowledgeContext)),
         [WS_METHODS.projectsKnowledgeRead]: ({ projectId }) =>
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);

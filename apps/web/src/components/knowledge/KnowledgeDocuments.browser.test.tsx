@@ -181,6 +181,43 @@ it("keeps personal memories separate and warns again after a previously read ent
   expect(screen.getByText("Not sent to agents").element()).toBeVisible();
 });
 
+it("gates maintenance separately from tidy-up and hides it for personal or disabled memory", async () => {
+  const props = section("memory-maintenance-gate", "memory");
+  await using screen = await render(
+    <KnowledgeDocumentsView {...props} selectedId={null} canMaintainMemory />,
+  );
+  const maintenance = screen.getByRole("button", { name: "Memory maintenance" });
+  expect(maintenance.element()).toHaveAttribute(
+    "title",
+    "Maintain project memories without starting a chat",
+  );
+  expect(screen.getByRole("button", { name: "Tidy up" }).element()).toHaveAttribute(
+    "title",
+    "Tidy up in a new chat",
+  );
+  await screen.getByRole("button", { name: /About you/ }).click();
+  expect(maintenance.query()).toBeNull();
+  await screen.getByRole("button", { name: /Project/ }).click();
+  expect(maintenance.element()).toBeVisible();
+  await screen.rerender(
+    <KnowledgeDocumentsView {...props} selectedId={null} canMaintainMemory={false} />,
+  );
+  expect(maintenance.query()).toBeNull();
+  await screen.rerender(
+    <KnowledgeDocumentsView {...props} selectedId={null} canMaintainMemory canWrite={false} />,
+  );
+  expect(maintenance.query()).toBeNull();
+  await screen.rerender(
+    <KnowledgeDocumentsView
+      {...props}
+      selectedId={null}
+      canMaintainMemory
+      data={{ ...props.data, memoryEnabled: false }}
+    />,
+  );
+  expect(maintenance.query()).toBeNull();
+});
+
 it("anchors a plan review to a one-based source line and excludes unrelated checklist items", async () => {
   const props = section("plan-review", "plan");
   const mutate = vi.fn<KnowledgeSectionProps["mutate"]>().mockResolvedValue(props.data);

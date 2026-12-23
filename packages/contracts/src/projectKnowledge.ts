@@ -141,6 +141,62 @@ export const KnowledgeWriteInput = knowledgeStruct({
 });
 export type KnowledgeWriteInput = typeof KnowledgeWriteInput.Type;
 
+export const MemoryMaintenanceSettings = knowledgeStruct({
+  schedule: Schema.Literals(["off", "daily", "weekly", "threshold"]),
+  autoApply: Schema.Boolean,
+  model: Schema.NullOr(
+    knowledgeStruct({
+      serviceId: Revision,
+      modelId: Schema.String.check(isNonBlank, Schema.isMaxLength(1024)),
+    }),
+  ),
+});
+export type MemoryMaintenanceSettings = typeof MemoryMaintenanceSettings.Type;
+
+export const MemorySuggestion = knowledgeStruct({
+  kind: Schema.Literals(["merge", "conflict", "distill", "archive"]),
+  ids: EntryIds.check(Schema.isMinLength(1)),
+  title: KnowledgeEntry.fields.title,
+  body: KnowledgeEntry.fields.body,
+  reason: Schema.String.check(isNonBlank, Schema.isMaxLength(2000)),
+});
+export type MemorySuggestion = typeof MemorySuggestion.Type;
+
+export const MemoryMaintenanceState = knowledgeStruct({
+  revision: Revision,
+  settings: MemoryMaintenanceSettings,
+  suggestions: Schema.Array(MemorySuggestion).check(Schema.isMaxLength(maxEntries)),
+  originals: Schema.Array(KnowledgeEntry).check(Schema.isMaxLength(maxEntries)),
+  lastRunAt: Schema.NullOr(Timestamp),
+  error: Schema.NullOr(Schema.String),
+  canUndo: Schema.Boolean,
+  added: Schema.Int,
+  running: Schema.Boolean,
+});
+export type MemoryMaintenanceState = typeof MemoryMaintenanceState.Type;
+
+export const MemoryMaintenanceAction = Schema.Union([
+  knowledgeStruct({ type: Schema.Literal("settings"), settings: MemoryMaintenanceSettings }),
+  knowledgeStruct({
+    type: Schema.Literal("apply"),
+    indexes: Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(maxEntries),
+    ),
+  }),
+  knowledgeStruct({ type: Schema.Literal("read") }),
+  knowledgeStruct({ type: Schema.Literal("run") }),
+  knowledgeStruct({ type: Schema.Literal("undo") }),
+  knowledgeStruct({ type: Schema.Literal("dismiss") }),
+]);
+export type MemoryMaintenanceAction = typeof MemoryMaintenanceAction.Type;
+export const MemoryMaintenanceInput = knowledgeStruct({
+  projectId: KnowledgeProjectId,
+  revision: Schema.NullOr(Revision),
+  action: MemoryMaintenanceAction,
+});
+export type MemoryMaintenanceInput = typeof MemoryMaintenanceInput.Type;
+
 export class KnowledgeError extends Schema.TaggedError<KnowledgeError>()("KnowledgeError", {
   message: Schema.String,
 }) {}

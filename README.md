@@ -203,6 +203,16 @@ a proposed plan with a link back to the conversation.
   agents with tool access can look up the full text of other memories. When project knowledge
   tools are also on, agents are asked to save a memory on their own when you correct how they
   work, state a lasting preference or confirm an approach worked. Don't store secrets.
+- **Memory maintenance.** Open Project knowledge → Memories → Project → Memory maintenance.
+  Check for duplicates locally or choose a model service for semantic merges, conflict review,
+  distillation and archiving. The model receives eligible project memory text and may charge
+  for requests; personal memories are excluded. Remote model endpoints must use HTTPS.
+  A model pass accepts at most 100 memories and a 160 KiB prompt. Larger inputs are rejected
+  rather than silently truncated. Schedules are off by default. While running,
+  the server checks every five minutes for daily, weekly or 20-new-memory schedules.
+  Automatic changes are opt-in and limited to exact duplicates and archiving low-priority
+  memories older than 90 days. Other suggestions always require confirmation.
+  Undo restores the latest applied batch if the relevant memory state has not changed.
 - **Agent access.** The **Project knowledge tools** switch is on by default, independently of
   pins and memory. These tools require a private thread in a registered project, not a scratch
   thread. `cox_project_knowledge_read` can search even unpinned entries. `cox_project_knowledge_write`

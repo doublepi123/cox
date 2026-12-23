@@ -27,6 +27,8 @@ import { toastManager } from "../ui/toast";
 import { knowledgeExecutionChange } from "./knowledgeActions.logic";
 
 const knowledge = createProjectKnowledgeAtoms(connectionAtomRuntime);
+export const maintenance = knowledge.maintenance;
+export const projectKnowledgeQuery = knowledge.query;
 
 export async function linkKnowledgeExecution(execution: KnowledgeExecution) {
   const { environmentId, projectId, threadId, entries } = execution;

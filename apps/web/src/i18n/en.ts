@@ -8966,4 +8966,70 @@ export const en = {
   "Could not mark thread unread": "Could not mark thread unread",
   "Cox couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Cox server.":
     "Cox couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Cox server.",
+  "No memory body": "No memory body",
+  Conflict: "Conflict",
+  Distill: "Distill",
+  "{count} source memories": "{count} source memories",
+  "Select suggestion: {title}": "Select suggestion: {title}",
+  "Review before and after": "Review before and after",
+  Before: "Before",
+  After: "After",
+  "The original memory will be removed from active project memories. Undo latest batch can restore it.":
+    "The original memory will be removed from active project memories. Undo latest batch can restore it.",
+  "Original memories are unavailable. Run maintenance again before applying this suggestion.":
+    "Original memories are unavailable. Run maintenance again before applying this suggestion.",
+  "Project memories only": "Project memories only",
+  "Review and tidy this project's memories. Personal memories are never included.":
+    "Review and tidy this project's memories. Personal memories are never included.",
+  "Could not load memory maintenance": "Could not load memory maintenance",
+  "Loading maintenance settings…": "Loading maintenance settings…",
+  "Maintenance in progress": "Maintenance in progress",
+  "Cox is reviewing project memories. You can close this panel and come back later.":
+    "Cox is reviewing project memories. You can close this panel and come back later.",
+  "Review project memories": "Review project memories",
+  "Find duplicates, conflicts, and memories to distill or archive.":
+    "Find duplicates, conflicts, and memories to distill or archive.",
+  "{count} new since the last review": "{count} new since the last review",
+  "Not run yet": "Not run yet",
+  "Running…": "Running…",
+  "Automatic maintenance": "Automatic maintenance",
+  "Choose when Cox prepares suggestions. Automatic apply is a separate opt-in.":
+    "Choose when Cox prepares suggestions. Automatic apply is a separate opt-in.",
+  "Maintenance schedule": "Maintenance schedule",
+  "Manual only": "Manual only",
+  Weekly: "Weekly",
+  "After 20 new memories": "After 20 new memories",
+  "Maintenance model": "Maintenance model",
+  "Local exact duplicates only": "Local exact duplicates only",
+  "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.":
+    "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+  "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.":
+    "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.",
+  "Automatically apply suggestions": "Automatically apply suggestions",
+  "Only exact duplicates and eligible low-priority memories older than 90 days can be applied automatically. Semantic merges, distillation, and conflicts always require your approval.":
+    "Only exact duplicates and eligible low-priority memories older than 90 days can be applied automatically. Semantic merges, distillation, and conflicts always require your approval.",
+  "Preview each change and choose what to apply.": "Preview each change and choose what to apply.",
+  "Clear selection": "Clear selection",
+  "Dismiss suggestions": "Dismiss suggestions",
+  "No changes suggested": "No changes suggested",
+  "Run maintenance to review new project memories. Suggestions stay here until you apply or dismiss them.":
+    "Run maintenance to review new project memories. Suggestions stay here until you apply or dismiss them.",
+  "Undo latest batch": "Undo latest batch",
+  "Apply selected ({count})": "Apply selected ({count})",
+  "Apply suggestions automatically?": "Apply suggestions automatically?",
+  "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.":
+    "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.",
+  "Turn on automatic apply": "Turn on automatic apply",
+  "Tidy up in a new chat": "Tidy up in a new chat",
+  "Maintain project memories without starting a chat":
+    "Maintain project memories without starting a chat",
+  "Apply or dismiss all pending suggestions before running maintenance again.":
+    "Apply or dismiss all pending suggestions before running maintenance again.",
+  "Memory analysis failed. Check the selected model and try again.":
+    "Memory analysis failed. Check the selected model and try again.",
+  "Memory analysis interrupted. Try again.": "Memory analysis interrupted. Try again.",
+  "Allow scheduled model reviews?": "Allow scheduled model reviews?",
+  "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.":
+    "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+  "Allow model and enable schedule": "Allow model and enable schedule",
 } as const;

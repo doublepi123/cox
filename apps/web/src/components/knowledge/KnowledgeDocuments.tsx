@@ -1,4 +1,5 @@
 import {
+  AuthProvidersManageScope,
   isUnsafeKnowledgeMemory,
   type KnowledgeEntry,
   type KnowledgeFields,
@@ -14,12 +15,14 @@ import {
   SparklesIcon,
   TriangleAlertIcon,
   UploadIcon,
+  WandSparklesIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
+import { useEnvironmentScope } from "~/state/session";
 import { createMarkdownRenderer } from "../chat/markdownRenderer";
 import { RelativeTime } from "../RelativeTime";
 import { Badge } from "../ui/badge";
@@ -27,6 +30,7 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { KnowledgeEditor, PlanProgress, DocumentMenu } from "./KnowledgeEditor";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
+import { MemoryMaintenance } from "./MemoryMaintenance";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
 
 const Seen = Schema.Record(Schema.String, Schema.String);
@@ -282,11 +286,17 @@ function DocumentRow({
 
 export function KnowledgeDocuments(section: KnowledgeSectionProps) {
   const actions = useKnowledgeActions(section);
-  return <KnowledgeDocumentsView {...section} actions={actions} />;
+  const canMaintainMemory = useEnvironmentScope(
+    section.kind === "memory" && section.canWrite ? section.environmentId : null,
+    AuthProvidersManageScope,
+  );
+  return (
+    <KnowledgeDocumentsView {...section} actions={actions} canMaintainMemory={canMaintainMemory} />
+  );
 }
 
 export function KnowledgeDocumentsView(
-  section: KnowledgeSectionProps & { actions: KnowledgeActions },
+  section: KnowledgeSectionProps & { actions: KnowledgeActions; canMaintainMemory?: boolean },
 ) {
   const { t } = useTranslation();
   const {
@@ -300,10 +310,12 @@ export function KnowledgeDocumentsView(
     query,
     canWrite,
     threadId,
+    canMaintainMemory = false,
   } = section;
   const scope = `cox:knowledge:${JSON.stringify([environmentId, projectId, kind])}`;
   const [seen, setSeen] = useLocalStorage(`${scope}:seen`, {}, Seen);
   const [showPersonal, setShowPersonal] = useState(false);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tidying, setTidying] = useState(false);
   const documents = data.entries.filter((entry) => entry.kind === kind);
@@ -362,6 +374,7 @@ export function KnowledgeDocumentsView(
                 size="compact"
                 onClick={() => {
                   setShowPersonal(isPersonal);
+                  setMaintenanceOpen(false);
                   select(null);
                 }}
               >
@@ -376,6 +389,7 @@ export function KnowledgeDocumentsView(
                 <Button
                   variant="ghost"
                   size="compact"
+                  title={t("Tidy up in a new chat")}
                   disabled={tidying || section.saving || !data.toolsEnabled}
                   onClick={() => void tidy(tidyTarget)}
                 >
@@ -383,6 +397,18 @@ export function KnowledgeDocumentsView(
                   {t("Tidy up")}
                 </Button>
               </div>
+            )}
+            {!personal && canMaintainMemory && canWrite && data.memoryEnabled && (
+              <Button
+                variant="ghost"
+                size="compact"
+                aria-haspopup="dialog"
+                title={t("Maintain project memories without starting a chat")}
+                onClick={() => setMaintenanceOpen(true)}
+              >
+                <WandSparklesIcon />
+                {t("Memory maintenance")}
+              </Button>
             )}
           </div>
         )}
@@ -438,6 +464,18 @@ export function KnowledgeDocumentsView(
           storageKey={`${scope}:edit:${selected.id}`}
         />
       )}
+      {maintenanceOpen &&
+        kind === "memory" &&
+        !personal &&
+        canMaintainMemory &&
+        canWrite &&
+        data.memoryEnabled && (
+          <MemoryMaintenance
+            environmentId={environmentId}
+            projectId={projectId}
+            onClose={() => setMaintenanceOpen(false)}
+          />
+        )}
     </div>
   );
 }

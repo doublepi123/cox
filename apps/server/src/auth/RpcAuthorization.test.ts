@@ -187,6 +187,32 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
   }).pipe(Effect.scoped),
 );
 
+it.effect("requires provider access before project memory can be sent for maintenance", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.projectsMemoryMaintenance;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (key): key is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => key !== method,
+      ),
+    );
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(method, () => Effect.die("unauthorized handler reached")),
+          RpcAuthorization.layer([AuthFilesystemReadScope, AuthFilesystemWriteScope]),
+        ),
+      ),
+    );
+    expect(
+      yield* client[method]({
+        projectId: ProjectId.make("project"),
+        revision: "initial",
+        action: { type: "run" },
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+  }).pipe(Effect.scoped),
+);
+
 describe("settings mutation authorization", () => {
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(
