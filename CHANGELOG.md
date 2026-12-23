@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.2.109 — 2026-12-23
+
+- Project knowledge: schedule project memory maintenance daily, weekly or after 20 new memories. Preview suggestions, review changes and undo the latest batch. Local exact deduplication needs no model. Scheduling and automatic application are off by default.
 - The dependency panel now opens on all task groups in multi-pool Oh My Pi and OMO Native conversations. See total progress, filter by status or turn, and open individual graphs without losing the overview. Only explicit task links connect different pools.
 - The local service updater now allows up to 30 minutes for a database migration while checking the service process. Ordinary restarts and rollbacks retain the two-minute health check. A stable SQLite snapshot avoids restarting backups when new data arrives.
 - Desktop 0.2.55 and Mobile 0.1.18 improve Cloudflare Access sign-in for interactive verification. Clients recognize challenge responses, keep verification separate from the workspace and report loading failures without logging login URLs or credentials.
