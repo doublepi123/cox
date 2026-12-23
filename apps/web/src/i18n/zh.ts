@@ -8165,6 +8165,24 @@ export const zh = {
   "Start computer task": "启动电脑任务",
   "Starting computer task…": "正在启动电脑任务…",
   "Computer handoffs take images and files only": "电脑任务交接仅支持图片和文件",
+  "Copy Cox endpoint": "复制 Cox 端点",
+  "Copy one-time code": "复制一次性代码",
+  "Setup steps": "设置步骤",
+  "Not paired.": "尚未配对。",
+  "Waiting for Chrome to pair with this one-time code.": "正在等待 Chrome 使用此一次性代码配对。",
+  "Pairing was cancelled.": "配对已取消。",
+  "Chrome link reset.": "Chrome 链接已重置。",
+  "Could not check Linked Chrome status.": "无法检查已连接 Chrome 的状态。",
+  "The extension folder could not be opened.": "无法打开扩展文件夹。",
+  "Linked Chrome action failed.": "已连接 Chrome 操作失败。",
+  "Only the selected tab and its shared site origin are available to Cox. Other origins and pages remain private.":
+    "Cox 只能使用所选标签页及其共享的网站来源。其他来源和页面仍保持私密。",
+  "Same-origin continuation is off by default. When you turn it on in the Cox Linked Browser popup, Cox can keep working in this tab after navigating within the same origin. Sign-in state and cookies are not shared with other origins or pages.":
+    "同源续行默认关闭。在 Cox 关联浏览器弹窗中开启后，Cox 可以在同源页面内跳转后继续使用此标签页。登录状态和 Cookie 不会共享给其他来源或页面。",
+  "Select the tab to share and choose Share this tab.":
+    "选择要共享的标签页，然后选择「共享此标签页」。",
+  "Approve each click and file in Chrome. Sharing ends when you navigate to another origin or close the tab.":
+    "在 Chrome 中逐次批准点击和文件。跳转到其他来源或关闭标签页后会结束共享。",
   "Linked Chrome": "连接 Chrome",
   "Share a single existing Chrome tab with this thread. Navigation ends sharing. Approve each click and file in Chrome.":
     "将一个已打开的 Chrome 标签页共享给当前会话。页面跳转后会停止共享。每次点击和文件选择都需要在 Chrome 中确认。",

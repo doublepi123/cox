@@ -2,18 +2,115 @@ const requestDeadline = 4_000;
 const pickerDeadline = 90_000;
 const retryDelay = 1_200;
 const maximumBytes = 4 * 1024 * 1024;
+const maximumArtifactBytes = 4 * 1024 * 1024;
+const maximumScreenshotSide = 16_384;
+const backgroundDeadline = 20_000;
 const extensions = new Set(["pdf", "png", "jpg", "jpeg", "webp", "gif", "txt", "csv"]);
-let active = null;
-let pairing = null;
+const approvalOperations = new Set([
+  "click",
+  "upload",
+  "screenshot",
+  "key",
+  "drag",
+  "download",
+  "upload_artifact",
+]);
+let pairings = [];
+let selectedPair = null;
+let links = new Map();
+let pendingRequests = [];
 let pickup = null;
-let pollTimer = null;
-let polling = null;
-let temporaryFailure = false;
-let sessionCheck = null;
-const pairingReady = chrome.storage.session.get("pairing").then((state) => {
-  pairing = state.pairing ?? null;
-  return chrome.action.setBadgeText({ text: "" });
-});
+const sessionChecks = new Map();
+const pairFailures = new Map();
+
+importScripts("operate.js");
+
+function textOf(value, maximum = 300) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, maximum);
+}
+
+function endpointUrl(value) {
+  if (typeof value !== "string" || value.length > 512) return null;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== "http:" ||
+    url.hostname !== "127.0.0.1" ||
+    !url.port ||
+    url.pathname !== "/cox-browser-link" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    return null;
+  return url;
+}
+
+function endpointLabel(endpoint) {
+  try {
+    return "Cox " + new URL(endpoint).host;
+  } catch {
+    return "Cox";
+  }
+}
+
+function validPair(value) {
+  if (!value || typeof value !== "object") return null;
+  if (
+    typeof value.tokenId !== "string" ||
+    !value.tokenId ||
+    value.tokenId.length > 80 ||
+    typeof value.endpoint !== "string" ||
+    !endpointUrl(value.endpoint) ||
+    typeof value.token !== "string" ||
+    !value.token ||
+    value.token.length > 512
+  )
+    return null;
+  const label = textOf(value.label, 80);
+  if (label === value.token) return null;
+  return {
+    tokenId: value.tokenId,
+    endpoint: value.endpoint,
+    token: value.token,
+    label: label || endpointLabel(value.endpoint),
+  };
+}
+
+const pairingReady = chrome.storage.session
+  .get(["pairings", "selectedPair", "pairing"])
+  .then(async (state) => {
+    const stored = [];
+    if (Array.isArray(state.pairings)) {
+      for (const item of state.pairings) {
+        const pair = validPair(item);
+        if (pair && !stored.some((entry) => entry.tokenId === pair.tokenId)) stored.push(pair);
+      }
+    }
+    if (!stored.length && state.pairing && typeof state.pairing === "object") {
+      const migrated = validPair({
+        tokenId: crypto.randomUUID(),
+        endpoint: state.pairing.endpoint,
+        token: state.pairing.token,
+        label: endpointLabel(state.pairing.endpoint),
+      });
+      if (migrated) stored.push(migrated);
+    }
+    pairings = stored;
+    selectedPair =
+      typeof state.selectedPair === "string" &&
+      stored.some((pair) => pair.tokenId === state.selectedPair)
+        ? state.selectedPair
+        : (stored[0]?.tokenId ?? null);
+    if (state.pairing && !Array.isArray(state.pairings)) await savePairings().catch(() => {});
+    return chrome.action.setBadgeText({ text: "" }).catch(() => {});
+  });
 
 function responseError(message, status) {
   const error = new Error(message);
@@ -50,10 +147,28 @@ function messageOf(error) {
   return String(error?.message ?? error).slice(0, 240);
 }
 
-async function savePairing(pair) {
-  pairing = pair;
-  if (pair) await chrome.storage.session.set({ pairing: pair });
-  else await chrome.storage.session.remove("pairing");
+async function savePairings() {
+  await chrome.storage.session.set({ pairings, selectedPair });
+  await chrome.storage.session.remove("pairing").catch(() => {});
+}
+
+function selectedPairing() {
+  if (selectedPair) {
+    const found = pairings.find((pair) => pair.tokenId === selectedPair);
+    if (found) return found;
+  }
+  if (!pairings.length) return null;
+  selectedPair = pairings[0].tokenId;
+  return pairings[0];
+}
+
+async function removePairing(tokenId, tell = false) {
+  const link = links.get(tokenId);
+  if (link) await stop(link, tell);
+  pairings = pairings.filter((pair) => pair.tokenId !== tokenId);
+  pairFailures.delete(tokenId);
+  if (selectedPair === tokenId) selectedPair = pairings[0]?.tokenId ?? null;
+  await savePairings();
 }
 
 async function post(link, path, data = {}) {
@@ -122,388 +237,86 @@ function probe() {
   return { origin: location.origin, href: location.href };
 }
 
-async function handleRevocation(link, error) {
-  const kind = revocationOf(error);
-  if (!kind) return false;
-  if (active === link) await stop(link, false);
-  if (kind === "pairing" && pairing?.token === link.token) await savePairing(null);
-  temporaryFailure = false;
-  return true;
+function publicCommand(command) {
+  const copy = { ...command };
+  delete copy.pngBase64;
+  return copy;
 }
 
-async function run(link, command, approval) {
-  if (active !== link) throw new Error("This tab is no longer shared.");
-  const tab = await chrome.tabs.get(link.tabId).catch(() => null);
-  if (
-    active !== link ||
-    !tab ||
-    tab.url !== link.href ||
-    tab.pendingUrl ||
-    tab.status !== "complete"
-  ) {
-    if (active === link) await stop(link, true);
-    const error = new Error("The shared page changed. Share it again.");
-    error.code = "page-changed";
-    throw error;
-  }
+function activeRecord(link) {
+  return link.tabs.find((record) => record.shareId === link.active) ?? null;
+}
+
+function activeOrigin(link) {
+  const record = link ? activeRecord(link) : null;
+  return record?.origin ?? link?.origin ?? null;
+}
+
+async function readDocument(tabId, documentId) {
   let returned;
   try {
     returned = await chrome.scripting.executeScript({
-      target: { tabId: link.tabId, documentIds: [link.documentId] },
+      target: documentId ? { tabId, documentIds: [documentId] } : { tabId, frameIds: [0] },
       world: "ISOLATED",
-      func: operate,
-      args: [link.origin, link.href, link.grant, command, approval ?? null],
+      func: probe,
     });
   } catch {
-    if (active === link) await stop(link, true);
-    const error = new Error("The shared page changed. Share it again.");
-    error.code = "page-changed";
-    throw error;
+    return null;
   }
-  if (active !== link || returned.length !== 1 || returned[0].documentId !== link.documentId) {
-    if (active === link) await stop(link, true);
-    const error = new Error("The shared page changed. Share it again.");
-    error.code = "page-changed";
-    throw error;
-  }
-  const result = returned[0].result;
-  if (!result?.ok) {
-    if (result?.code === "page-changed" && active === link) await stop(link, true);
-    const error = new Error(result?.error ?? "The Chrome operation failed.");
-    if (result?.code) error.code = result.code;
-    throw error;
-  }
-  return result.value;
+  if (!Array.isArray(returned) || returned.length !== 1 || !returned[0]) return null;
+  const entry = returned[0];
+  if (documentId && entry.documentId !== documentId) return null;
+  if (
+    !entry.documentId ||
+    typeof entry.result?.origin !== "string" ||
+    typeof entry.result?.href !== "string"
+  )
+    return null;
+  return { documentId: entry.documentId, origin: entry.result.origin, href: entry.result.href };
 }
 
-function operate(origin, href, grant, command, approval) {
-  const fail = (error, code) => (code ? { ok: false, error, code } : { ok: false, error });
-  const done = (value) => ({ ok: true, value });
-  if (location.origin !== origin || location.href !== href || window !== window.top) {
-    delete globalThis.coxLinkedBrowserDocument;
-    return fail("The shared page changed. Share it again.", "page-changed");
-  }
+function dropSharedTab(link, record, tell) {
+  if (links.get(link.tokenId) !== link) return Promise.resolve();
+  const index = link.tabs.indexOf(record);
+  if (index < 0) return Promise.resolve();
+  link.tabs.splice(index, 1);
+  if (link.active === record.shareId) link.active = link.tabs[0]?.shareId ?? null;
+  if (!link.tabs.length) return stop(link, tell);
+  updateBadge();
+  return Promise.resolve();
+}
 
-  const cache = (globalThis.coxLinkedBrowserDocument ??= { grant, refs: new Map() });
-  if (cache.grant !== grant) {
-    cache.grant = grant;
-    cache.refs.clear();
-  }
-  const fieldRoles = new Set([
-    "button",
-    "link",
-    "textbox",
-    "searchbox",
-    "checkbox",
-    "radio",
-    "status",
-    "alert",
-    "heading",
-    "listitem",
-    "img",
-  ]);
-  const verificationRoles = new Set(["status", "alert", "heading", "listitem", "img"]);
-  const textInputs = new Set(["text", "search", "email", "tel", "url", "number"]);
-  const normalize = (value) => value.replace(/\s+/g, " ").trim();
-  const clean = (value) =>
-    normalize(value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ")).slice(0, 160);
-  const sensitiveKey =
-    /token|secret|password|passwd|pwd|pass|code|key|auth|session|sig|signature|credential|jwt|cookie|bearer|csrf|xsrf/i;
-  const displayDestination = (url) => {
-    let display = url.origin + url.pathname;
-    if (url.search) {
-      const parts = url.search
-        .slice(1)
-        .split("&")
-        .map((part) => {
-          const separator = part.indexOf("=");
-          const rawKey = separator < 0 ? part : part.slice(0, separator);
-          let key = rawKey;
-          try {
-            key = decodeURIComponent(rawKey.replace(/\+/g, " "));
-          } catch {}
-          return separator >= 0 && sensitiveKey.test(key) ? rawKey + "=[hidden]" : part;
-        });
-      display += "?" + parts.join("&");
-    }
-    if (url.hash) {
-      const value = url.hash.slice(1);
-      let decoded = value;
-      try {
-        decoded = decodeURIComponent(value);
-      } catch {}
-      display +=
-        sensitiveKey.test(decoded) || decoded.includes("=") || decoded.length > 24
-          ? "#[hidden]"
-          : "#" + value;
-    }
-    display = display.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "");
-    return display.length > 300 ? display.slice(0, 297) + "..." : display;
-  };
-  const visible = (element) => {
-    if (
-      !element.isConnected ||
-      !element.getClientRects().length ||
-      element.closest("[hidden],[inert],[aria-hidden=true]") ||
-      (typeof element.checkVisibility === "function" &&
-        !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
-    )
-      return false;
-    const style = getComputedStyle(element);
-    return style.visibility === "visible" && style.display !== "none" && style.opacity !== "0";
-  };
-  const roleOf = (element) => {
-    if (element instanceof HTMLInputElement) {
-      if (element.type === "file") return "file";
-      if (
-        element.type === "password" ||
-        element.type === "hidden" ||
-        /password|one-time-code|cc-|webauthn/i.test(element.autocomplete)
-      )
-        return null;
-      if (textInputs.has(element.type)) return "textbox";
-      if (["checkbox", "radio"].includes(element.type)) return element.type;
-      if (["button", "submit"].includes(element.type)) return "button";
-      return null;
-    }
-    if (element instanceof HTMLTextAreaElement) return "textbox";
-    if (element instanceof HTMLButtonElement) return "button";
-    if (element instanceof HTMLAnchorElement && element.hasAttribute("href")) return "link";
-    if (/^H[1-6]$/.test(element.tagName)) return "heading";
-    if (element.tagName === "OUTPUT") return "status";
-    if (element instanceof HTMLLIElement) return "listitem";
-    if (element instanceof HTMLImageElement) return "img";
-    const role = element.getAttribute("role");
-    return fieldRoles.has(role) ? role : null;
-  };
-  const nameOf = (element) => {
-    if (element instanceof HTMLImageElement) return clean(element.alt);
-    const labelledBy = (element.getAttribute("aria-labelledby") ?? "")
-      .split(/\s+/)
-      .slice(0, 6)
-      .map((id) => document.getElementById(id)?.innerText ?? "")
-      .join(" ");
-    const labels = element.labels
-      ? Array.from(element.labels)
-          .map((label) => label.innerText)
-          .join(" ")
-      : "";
-    const direct =
-      element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
-        ? ""
-        : element.innerText;
-    return clean(
-      element.getAttribute("aria-label") ||
-        labelledBy ||
-        labels ||
-        direct ||
-        element.getAttribute("placeholder") ||
-        "",
-    );
-  };
-  const verifiedName = (element) =>
-    element instanceof HTMLImageElement ? element.alt : (element.innerText ?? "");
-  const candidates = () =>
-    Array.from(
-      document.querySelectorAll(
-        "button,a[href],input,textarea,[role],output,h1,h2,h3,h4,h5,h6,li,img[alt]",
-      ),
-    ).slice(0, 2500);
-  if (command.operation === "inspect") {
-    cache.refs.clear();
-    const elements = [];
-    for (const element of candidates()) {
-      const role = roleOf(element);
-      if (!role || !visible(element)) continue;
-      const ref = crypto.randomUUID();
-      const name = nameOf(element);
-      cache.refs.set(ref, { element, role, name });
-      elements.push({
-        ref,
-        role,
-        name,
-        disabled: element.matches(":disabled,[aria-disabled=true]"),
-      });
-      if (elements.length >= 150) break;
-    }
-    return done({ origin, elements, contentIsUntrusted: true });
-  }
-  if (command.operation === "verify") {
-    const expected = clean(command.text);
-    const pinned = command.ref ? cache.refs.get(command.ref) : null;
-    const matches = (command.ref ? (pinned ? [pinned.element] : []) : candidates()).filter(
-      (entry) => {
-        const role = roleOf(entry);
-        return (
-          role &&
-          verificationRoles.has(role) &&
-          (!command.role || command.role === role) &&
-          visible(entry) &&
-          expected.length > 0 &&
-          normalize(
-            verifiedName(entry).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " "),
-          ) === expected
-        );
-      },
-    );
-    return done({
-      origin,
-      verified: matches.length === 1,
-      matches: matches.length,
-      basis: "visible semantic text or image alternative text",
-      contentIsUntrusted: true,
-    });
-  }
-  const entry = cache.refs.get(command.ref);
-  if (!entry) return fail("Inspect the shared page again for current element references.");
-  const { element, role, name } = entry;
-  if (
-    !visible(element) ||
-    element.matches(":disabled,[aria-disabled=true]") ||
-    role !== roleOf(element) ||
-    name !== nameOf(element)
-  )
-    return fail("The referenced element changed. Inspect the shared page again.");
-  if (command.operation === "click") {
-    if (
-      !["button", "link", "checkbox", "radio"].includes(role) ||
-      !(element instanceof HTMLElement)
-    )
-      return fail("This element does not support linked browser click.");
-    let destination = "";
-    let destinationKind = "";
-    if (element instanceof HTMLAnchorElement) {
-      const target = new URL(element.href, location.href);
-      if (
-        target.origin !== origin ||
-        target.username ||
-        target.password ||
-        (element.target && element.target !== "_self") ||
-        element.hasAttribute("download")
-      )
-        return fail("This link leaves the approved document scope.");
-      destination = target.href;
-      destinationKind = "link";
-    } else if (
-      element.form &&
-      ((element instanceof HTMLButtonElement && element.type === "submit") ||
-        (element instanceof HTMLInputElement && element.type === "submit"))
-    ) {
-      const target = new URL(
-        element.getAttribute("formaction") ?? element.form.action,
-        location.href,
-      );
-      const targetFrame = element.getAttribute("formtarget") ?? element.form.target;
-      if (
-        target.origin !== origin ||
-        target.username ||
-        target.password ||
-        (targetFrame && targetFrame !== "_self")
-      )
-        return fail("This form leaves the approved document scope.");
-      destination = target.href;
-      destinationKind = "form";
-    }
-    if (!name) return fail("Unlabelled controls cannot be approved for linked-browser click.");
-    if (!approval)
-      return done({
-        name,
-        role,
-        destination,
-        destinationLabel: destination ? displayDestination(new URL(destination)) : "",
-        destinationKind,
-      });
-    cache.refs.clear();
-    if (
-      approval.kind !== "click" ||
-      approval.name !== name ||
-      approval.role !== role ||
-      approval.destination !== destination ||
-      approval.destinationKind !== destinationKind
-    )
-      return fail("The click target changed after approval was requested.");
-    element.click();
-    return done({ dispatched: true });
-  }
-  if (command.operation === "fill") {
-    if (
-      role !== "textbox" ||
-      !(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) ||
-      element.readOnly ||
-      /password|one-time-code|cc-|webauthn/i.test(element.autocomplete)
-    )
-      return fail("Only visible, ordinary text fields may be filled.");
-    const prototype =
-      element instanceof HTMLInputElement
-        ? HTMLInputElement.prototype
-        : HTMLTextAreaElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype, "value").set.call(element, command.value);
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    element.dispatchEvent(new Event("change", { bubbles: true }));
-    return done({ matched: element.value === command.value });
-  }
-  if (command.operation === "upload") {
-    if (role !== "file" || !(element instanceof HTMLInputElement) || element.webkitdirectory)
-      return fail("The selected element is not an ordinary file input.");
-    if (!name) return fail("Unlabelled file inputs cannot receive files.");
-    const originalAccept = element.accept.slice(0, 240);
-    if (!approval) return done({ name, accept: originalAccept });
-    cache.refs.clear();
-    if (approval.kind !== "upload" || approval.name !== name || approval.accept !== originalAccept)
-      return fail("The file target changed since you opened the chooser.");
-    const upload = approval.file;
-    const accept = element.accept
-      .toLowerCase()
-      .split(",")
-      .map((type) => type.trim())
-      .filter(Boolean);
-    const fileName = upload.name.toLowerCase();
-    const mime = upload.type.toLowerCase();
-    if (
-      accept.length &&
-      !accept.some((type) =>
-        type.startsWith(".")
-          ? fileName.endsWith(type)
-          : type.endsWith("/*")
-            ? mime.startsWith(type.slice(0, -1))
-            : mime === type,
-      )
-    )
-      return fail("The file type does not match this input.");
-    const data = Uint8Array.from(atob(upload.data), (character) => character.charCodeAt(0));
-    const file = new File([data], upload.name, { type: upload.type });
-    const transfer = new DataTransfer();
-    transfer.items.add(file);
-    element.files = transfer.files;
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    element.dispatchEvent(new Event("change", { bubbles: true }));
-    return done({ selected: true, verified: false });
-  }
-  return fail("Unsupported browser link operation.");
+function findSharedTab(tabId) {
+  const matches = [];
+  for (const link of links.values())
+    for (const record of link.tabs) if (record.tabId === tabId) matches.push({ link, record });
+  return matches;
 }
 
 async function stop(link, tell) {
-  if (!link || active !== link) return;
-  active = null;
-  clearTimeout(pollTimer);
-  pollTimer = null;
-  temporaryFailure = false;
-  if (pickup?.link === link) {
-    clearTimeout(pickup.timer);
-    pickup = null;
-  }
-  await chrome.action.setBadgeText({ text: "" });
+  if (!link || links.get(link.tokenId) !== link) return;
+  links.delete(link.tokenId);
+  clearTimeout(link.pollTimer);
+  link.pollTimer = null;
+  link.polling = false;
+  link.temporaryFailure = false;
+  const removed = pendingRequests.filter((request) => request.link === link);
+  pendingRequests = pendingRequests.filter((request) => request.link !== link);
+  for (const request of removed) clearTimeout(request.timer);
+  if (pickup && pickup.link === link) pickup = null;
+  activateNextRequest();
+  void updateBadge();
   if (tell) await post(link, "revoke").catch(() => {});
 }
 
 function next(link, delay) {
-  clearTimeout(pollTimer);
-  pollTimer = setTimeout(() => void poll(link), delay);
+  clearTimeout(link.pollTimer);
+  link.pollTimer = setTimeout(() => void poll(link), delay);
 }
 
 async function reply(link, command, result) {
   for (let attempt = 0; ; attempt += 1) {
-    if (active !== link) return false;
+    if (links.get(link.tokenId) !== link) return false;
     try {
       await post(link, "result", { id: command.id, ...result });
       return true;
@@ -516,80 +329,343 @@ async function reply(link, command, result) {
   }
 }
 
+async function handleRevocation(link, error) {
+  const kind = revocationOf(error);
+  if (!kind) return false;
+  if (kind === "pairing") {
+    const current = pairings.find((pair) => pair.tokenId === link.tokenId);
+    if (current && current.token === link.token) {
+      await stop(link, false);
+      pairings = pairings.filter((pair) => pair.tokenId !== link.tokenId);
+      pairFailures.delete(link.tokenId);
+      if (selectedPair === link.tokenId) selectedPair = pairings[0]?.tokenId ?? null;
+      await savePairings();
+      return true;
+    }
+  }
+  await stop(link, false);
+  return true;
+}
+
 async function poll(link) {
-  if (active !== link || polling === link) return;
-  polling = link;
+  if (links.get(link.tokenId) !== link || link.polling) return;
+  link.polling = true;
   try {
     let command;
     try {
       ({ command } = await post(link, "next"));
     } catch (error) {
-      if (active !== link) return;
+      if (links.get(link.tokenId) !== link) return;
       if (await handleRevocation(link, error)) return;
-      temporaryFailure = true;
+      link.temporaryFailure = true;
       next(link, retryDelay);
       return;
     }
-    if (active !== link) return;
-    temporaryFailure = false;
-    if (command) await handleCommand(link, command);
-    if (active === link) next(link, 450);
+    if (links.get(link.tokenId) !== link) return;
+    link.temporaryFailure = false;
+    if (command) {
+      try {
+        await handleCommand(link, command);
+      } catch (error) {
+        if (links.get(link.tokenId) === link)
+          await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+      }
+    }
+    if (links.get(link.tokenId) === link) next(link, 450);
   } finally {
-    if (polling === link) polling = null;
+    link.polling = false;
   }
 }
 
-async function handleCommand(link, command) {
-  try {
-    await postWithRetry(link, "permit", { id: command.id });
-  } catch (error) {
-    if (active !== link || (await handleRevocation(link, error))) return;
-    await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
-    return;
-  }
-  let result;
-  try {
-    result = await run(link, command);
-  } catch (error) {
-    if (error?.code === "page-changed") {
-      if (active === link) await stop(link, true);
-      return;
+async function settleSameOrigin(link, record) {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    if (links.get(link.tokenId) !== link || !link.tabs.includes(record)) return false;
+    const tab = await chrome.tabs.get(record.tabId).catch(() => null);
+    if (!tab || tab.incognito) return false;
+    if (!tab.pendingUrl && tab.status === "complete" && tab.url) {
+      if (!sameOriginUrl(tab.url, record.origin)) return false;
+      const document = await readDocument(tab.id);
+      if (document && document.origin === record.origin && document.href === tab.url) {
+        record.href = document.href;
+        record.documentId = document.documentId;
+        record.windowId = tab.windowId;
+        record.title = tab.title ?? record.title ?? "";
+        record.navigating = false;
+        return true;
+      }
     }
-    if (active !== link) return;
-    await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
-    return;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  if (active !== link) return;
-  if (["upload", "click"].includes(command.operation)) {
-    await chrome.action.setBadgeText({
-      text: command.operation === "upload" ? "FILE" : "ASK",
+}
+
+async function run(link, command, approval) {
+  if (links.get(link.tokenId) !== link) throw new Error("This tab is no longer shared.");
+  const record = activeRecord(link);
+  if (!record) {
+    await stop(link, true);
+    const error = new Error("This tab is no longer shared.");
+    error.code = "page-changed";
+    throw error;
+  }
+  let tab = await chrome.tabs.get(record.tabId).catch(() => null);
+  if (
+    record.sameOrigin &&
+    tab &&
+    !tab.incognito &&
+    (record.navigating ||
+      tab.pendingUrl ||
+      tab.status !== "complete" ||
+      (tab.url && tab.url !== record.href && sameOriginUrl(tab.url, record.origin)))
+  ) {
+    if (!(await settleSameOrigin(link, record))) {
+      if (links.get(link.tokenId) === link) await dropSharedTab(link, record, true);
+      const error = new Error("The shared page changed. Share it again.");
+      error.code = "page-changed";
+      throw error;
+    }
+    tab = await chrome.tabs.get(record.tabId).catch(() => null);
+  }
+  if (
+    links.get(link.tokenId) !== link ||
+    link.active !== record.shareId ||
+    !tab ||
+    tab.url !== record.href ||
+    tab.pendingUrl ||
+    tab.status !== "complete" ||
+    tab.incognito
+  ) {
+    if (links.get(link.tokenId) === link) await dropSharedTab(link, record, true);
+    const error = new Error("The shared page changed. Share it again.");
+    error.code = "page-changed";
+    throw error;
+  }
+  let returned;
+  try {
+    returned = await chrome.scripting.executeScript({
+      target: { tabId: record.tabId, documentIds: [record.documentId] },
+      world: "ISOLATED",
+      func: operate,
+      args: [record.origin, record.href, link.grant, publicCommand(command), approval ?? null],
     });
-    if (active !== link) return;
-    const request = {
-      link,
-      command,
-      ...result,
-      busy: false,
-      deadline: Date.now() + pickerDeadline,
-      timer: null,
+  } catch {
+    if (links.get(link.tokenId) === link) await dropSharedTab(link, record, true);
+    const error = new Error("The shared page changed. Share it again.");
+    error.code = "page-changed";
+    throw error;
+  }
+  if (
+    links.get(link.tokenId) !== link ||
+    link.active !== record.shareId ||
+    !Array.isArray(returned) ||
+    returned.length !== 1 ||
+    returned[0].documentId !== record.documentId
+  ) {
+    if (links.get(link.tokenId) === link) await dropSharedTab(link, record, true);
+    const error = new Error("The shared page changed. Share it again.");
+    error.code = "page-changed";
+    throw error;
+  }
+  let result = returned[0].result;
+  if (result && typeof result.then === "function") result = await result;
+  if (!result?.ok) {
+    if (result?.code === "page-changed" && links.get(link.tokenId) === link)
+      await dropSharedTab(link, record, true);
+    const error = new Error(result?.error ?? "The Chrome operation failed.");
+    if (result?.code) error.code = result.code;
+    throw error;
+  }
+  return result.value;
+}
+
+function decodePng(data, message) {
+  if (
+    typeof data !== "string" ||
+    !data.length ||
+    data.length > Math.ceil(maximumArtifactBytes / 3) * 4 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+  )
+    throw new Error(message);
+  let bytes;
+  try {
+    bytes = atob(data);
+  } catch {
+    throw new Error(message);
+  }
+  if (bytes.length < 24 || bytes.length > maximumArtifactBytes) throw new Error(message);
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  for (let index = 0; index < signature.length; index += 1)
+    if (bytes.charCodeAt(index) !== signature[index]) throw new Error(message);
+  if (bytes.slice(12, 16) !== "IHDR") throw new Error(message);
+  const width =
+    ((bytes.charCodeAt(16) << 24) |
+      (bytes.charCodeAt(17) << 16) |
+      (bytes.charCodeAt(18) << 8) |
+      bytes.charCodeAt(19)) >>>
+    0;
+  const height =
+    ((bytes.charCodeAt(20) << 24) |
+      (bytes.charCodeAt(21) << 16) |
+      (bytes.charCodeAt(22) << 8) |
+      bytes.charCodeAt(23)) >>>
+    0;
+  if (!width || !height || width > maximumScreenshotSide || height > maximumScreenshotSide)
+    throw new Error(message);
+  return { pngBase64: data, width, height };
+}
+
+function artifactFileName(document) {
+  let name = typeof document === "string" ? document.replace(/\\/g, "/").split("/").pop() : "";
+  name = textOf(name, 200)
+    .trim()
+    .replace(/\.{2,}/g, ".");
+  if (!name) name = "artifact";
+  if (!/\.png$/i.test(name)) name = name.replace(/\.[^.]*$/, "") + ".png";
+  if (name.length < 5 || !name.toLowerCase().endsWith(".png")) name = "artifact.png";
+  return name.slice(0, 240);
+}
+
+function approvalFields(request) {
+  const details = request.details ?? {};
+  const name = textOf(details.name ?? "", 160);
+  const target = textOf(details.target ?? details.name ?? "", 160);
+  return {
+    target,
+    name,
+    role: textOf(details.role ?? "", 80),
+    destination: textOf(details.destination ?? "", 300),
+    destinationKind: textOf(details.destinationKind ?? "", 40),
+    accept: textOf(details.accept ?? request.command.accept ?? "", 240),
+    key: textOf(details.key ?? request.command.key ?? "", 40),
+    to: textOf(details.to ?? request.command.to ?? "", 160),
+    document: textOf(details.document ?? request.command.document ?? "", 200),
+    artifactId: textOf(details.artifactId ?? request.command.artifactId ?? "", 120),
+  };
+}
+
+function buildApproval(request) {
+  const fields = approvalFields(request);
+  const operation = request.command.operation;
+  const base = {
+    kind: operation,
+    target: fields.target,
+    name: fields.name,
+    role: fields.role,
+  };
+  if (operation === "click" || operation === "download")
+    return {
+      ...base,
+      destination: fields.destination,
+      destinationKind: fields.destinationKind,
     };
-    request.timer = setTimeout(() => {
-      if (pickup !== request || request.busy || active !== link) return;
-      expirePickup(request);
-    }, pickerDeadline);
-    pickup = request;
+  if (operation === "key") return { ...base, key: fields.key };
+  if (operation === "drag")
+    return {
+      ...base,
+      to: fields.to,
+      destination: fields.destination,
+      destinationKind: fields.destinationKind,
+    };
+  if (operation === "upload_artifact") {
+    const artifact = decodePng(request.artifact, "The approved artifact is not a PNG image.");
+    return {
+      ...base,
+      document: fields.document,
+      artifactId: fields.artifactId,
+      file: {
+        name: artifactFileName(fields.document),
+        type: "image/png",
+        data: artifact.pngBase64,
+      },
+    };
+  }
+  return base;
+}
+
+function buildUploadApproval(request, file) {
+  const fields = approvalFields(request);
+  return {
+    kind: "upload",
+    target: fields.target,
+    name: fields.name,
+    role: fields.role,
+    accept: fields.accept,
+    file,
+  };
+}
+
+function requestSnapshot(request) {
+  if (!request) return null;
+  const fields = approvalFields(request);
+  return {
+    id: request.command.id,
+    operation: request.command.operation,
+    name: fields.name,
+    target: fields.target,
+    role: fields.role,
+    destination: textOf(request.details?.destinationLabel ?? fields.destination, 300),
+    destinationKind: fields.destinationKind,
+    accept: fields.accept,
+    key: textOf(request.details?.key ?? request.command.key ?? "", 40),
+    to: fields.to,
+    document: fields.document,
+    artifactId: fields.artifactId,
+    text: textOf(request.details?.text ?? request.command.text ?? "", 300),
+  };
+}
+
+async function updateBadge() {
+  const text = pickup
+    ? pickup.command.operation === "upload"
+      ? "FILE"
+      : "ASK"
+    : links.size
+      ? "ON"
+      : "";
+  await chrome.action.setBadgeText({ text }).catch(() => {});
+}
+
+function activateNextRequest() {
+  if (pickup) return;
+  while (
+    pendingRequests.length &&
+    links.get(pendingRequests[0].link.tokenId) !== pendingRequests[0].link
+  ) {
+    const removed = pendingRequests.shift();
+    clearTimeout(removed.timer);
+  }
+  const request = pendingRequests[0];
+  if (!request) {
+    void updateBadge();
     return;
   }
-  await reply(link, command, { ok: true, result }).catch(() => {});
+  pickup = request;
+  request.busy = false;
+  request.deadline = Date.now() + pickerDeadline;
+  clearTimeout(request.timer);
+  request.timer = setTimeout(() => {
+    if (pickup !== request || request.busy) return;
+    expirePickup(request);
+  }, pickerDeadline);
+  void updateBadge();
+}
+
+function enqueueRequest(request) {
+  pendingRequests.push(request);
+  if (!pickup) activateNextRequest();
+  else void updateBadge();
 }
 
 function releasePickup(request) {
-  if (pickup !== request) return;
+  if (pickup === request) pickup = null;
   clearTimeout(request.timer);
   request.timer = null;
   request.busy = false;
-  pickup = null;
-  if (active === request.link) void chrome.action.setBadgeText({ text: "ON" });
+  const index = pendingRequests.indexOf(request);
+  if (index >= 0) pendingRequests.splice(index, 1);
+  activateNextRequest();
+  void updateBadge();
 }
 
 function expirePickup(request) {
@@ -600,7 +676,7 @@ function expirePickup(request) {
 }
 
 function rescheduleExpiry(request) {
-  if (pickup !== request || active !== request.link) return;
+  if (pickup !== request || links.get(request.link.tokenId) !== request.link) return;
   clearTimeout(request.timer);
   request.timer = setTimeout(
     () => {
@@ -637,14 +713,18 @@ function validateUploadFile(file) {
 
 async function decide(request, message) {
   const { link, command } = request;
-  if (request.busy) throw new Error("The request is no longer active.");
+  if (request.busy || pickup !== request) throw new Error("The request is no longer active.");
+  if (links.get(link.tokenId) !== link) throw new Error("This tab is no longer shared.");
+  const operation = command.operation;
   if (message.kind === "selection") {
-    if (command.operation !== "upload")
+    if (operation !== "upload")
       throw new Error("The approval does not match this Chrome operation.");
     validateUploadFile(message.file);
   } else if (message.kind === "acceptClick") {
-    if (command.operation !== "click")
+    if (!approvalOperations.has(operation) || operation === "upload")
       throw new Error("The approval does not match this Chrome operation.");
+  } else if (message.kind !== "decline") {
+    throw new Error("The approval does not match this Chrome operation.");
   }
   request.busy = true;
   clearTimeout(request.timer);
@@ -656,7 +736,7 @@ async function decide(request, message) {
         error: "The user declined this Chrome operation.",
       });
     } catch (error) {
-      if (isTemporaryFailure(error) && pickup === request && active === link) {
+      if (isTemporaryFailure(error) && pickup === request && links.get(link.tokenId) === link) {
         request.busy = false;
         rescheduleExpiry(request);
       } else releasePickup(request);
@@ -668,44 +748,45 @@ async function decide(request, message) {
   try {
     await postWithRetry(link, "permit", { id: command.id });
   } catch (error) {
-    if (isTemporaryFailure(error) && pickup === request && active === link) {
+    if (isTemporaryFailure(error) && pickup === request && links.get(link.tokenId) === link) {
       request.busy = false;
       rescheduleExpiry(request);
     } else {
       const revoked = await handleRevocation(link, error);
-      if (!revoked && active === link && pickup === request) {
+      if (!revoked && links.get(link.tokenId) === link && pickup === request) {
         releasePickup(request);
         await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
       }
     }
     throw error;
   }
-  if (active !== link) throw new Error("This tab is no longer shared.");
-  releasePickup(request);
+  if (links.get(link.tokenId) !== link) {
+    releasePickup(request);
+    throw new Error("This tab is no longer shared.");
+  }
   const approval =
-    message.kind === "acceptClick"
-      ? {
-          kind: "click",
-          name: request.name,
-          role: request.role,
-          destination: request.destination,
-          destinationKind: request.destinationKind,
-        }
-      : { kind: "upload", name: request.name, accept: request.accept, file: message.file };
+    message.kind === "selection"
+      ? buildUploadApproval(request, message.file)
+      : buildApproval(request);
+  releasePickup(request);
   let result;
   try {
-    result = await run(link, command, approval);
+    if (operation === "screenshot") result = await captureScreenshot(link);
+    else result = await run(link, command, approval);
   } catch (error) {
     if (error?.code === "page-changed") {
-      if (active === link) await stop(link, true);
+      if (links.get(link.tokenId) === link) {
+        if (await handleRevocation(link, error)) throw error;
+        await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+      }
       throw error;
     }
-    if (active !== link) throw error;
+    if (links.get(link.tokenId) !== link) throw error;
     if (await handleRevocation(link, error)) throw error;
     await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
     throw error;
   }
-  if (active !== link) throw new Error("This tab is no longer shared.");
+  if (links.get(link.tokenId) !== link) throw new Error("This tab is no longer shared.");
   try {
     await reply(link, command, { ok: true, result });
   } catch (error) {
@@ -714,85 +795,489 @@ async function decide(request, message) {
   }
 }
 
-async function share() {
-  if (!pairing) throw new Error("First pair this browser with Cox.");
-  const pair = pairing;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id || !tab.url || tab.pendingUrl || tab.status !== "complete" || tab.incognito)
-    throw new Error("Select a loaded ordinary Chrome tab to share.");
-  const origin = originOf(tab.url);
-  if (active) await stop(active, true);
-  const [document] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id, frameIds: [0] },
-    world: "ISOLATED",
-    func: probe,
-  });
+async function verifyActiveShared(link, record) {
   if (
-    !document?.documentId ||
-    document.result?.origin !== origin ||
-    document.result.href !== tab.url
-  )
-    throw new Error("The tab navigated during sharing. Try again.");
-  const link = {
-    ...pair,
+    links.get(link.tokenId) !== link ||
+    link.active !== record.shareId ||
+    !link.tabs.includes(record)
+  ) {
+    const error = new Error("The shared page changed. Share it again.");
+    error.code = "page-changed";
+    throw error;
+  }
+  const tab = await chrome.tabs.get(record.tabId).catch(() => null);
+  if (
+    !tab ||
+    tab.url !== record.href ||
+    tab.pendingUrl ||
+    tab.status !== "complete" ||
+    tab.incognito
+  ) {
+    if (links.get(link.tokenId) === link) await dropSharedTab(link, record, true);
+    const error = new Error("The shared page changed. Share it again.");
+    error.code = "page-changed";
+    throw error;
+  }
+  if (!tab.active) throw new Error("The shared tab must be the active Chrome tab.");
+  const [foreground] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+  if (!foreground || foreground.id !== record.tabId)
+    throw new Error("The shared tab must be the active Chrome tab.");
+  const document = await readDocument(record.tabId, record.documentId);
+  if (!document || document.origin !== record.origin || document.href !== record.href) {
+    if (links.get(link.tokenId) === link) await dropSharedTab(link, record, true);
+    const error = new Error("The shared page changed. Share it again.");
+    error.code = "page-changed";
+    throw error;
+  }
+  return tab;
+}
+
+async function captureScreenshot(link) {
+  if (links.get(link.tokenId) !== link) throw new Error("This tab is no longer shared.");
+  const record = activeRecord(link);
+  if (!record) throw new Error("This tab is no longer shared.");
+  const before = await verifyActiveShared(link, record);
+  let dataUrl;
+  try {
+    dataUrl = await chrome.tabs.captureVisibleTab(before.windowId, { format: "png" });
+  } catch {
+    throw new Error("Chrome could not capture the shared tab.");
+  }
+  const after = await verifyActiveShared(link, record);
+  if (after.id !== before.id || after.windowId !== before.windowId) {
+    const error = new Error("The shared tab changed during the screenshot.");
+    error.code = "page-changed";
+    throw error;
+  }
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/png;base64,"))
+    throw new Error("Chrome did not return a PNG screenshot.");
+  return decodePng(
+    dataUrl.slice("data:image/png;base64,".length),
+    "Chrome did not return a PNG screenshot.",
+  );
+}
+
+async function listTabs(link) {
+  if (links.get(link.tokenId) !== link) throw new Error("This tab is no longer shared.");
+  const tabs = [];
+  for (const record of link.tabs) {
+    const tab = await chrome.tabs.get(record.tabId).catch(() => null);
+    if (!tab || tab.url !== record.href || tab.pendingUrl) continue;
+    tabs.push({
+      tab: record.shareId,
+      id: record.shareId,
+      title: textOf(tab.title ?? record.title ?? "", 160),
+      url: record.href,
+      active: record.shareId === link.active,
+    });
+  }
+  return {
+    origin: link.origin,
+    active: link.active,
+    tabs,
+    contentIsUntrusted: true,
+  };
+}
+
+async function switchTab(link, value) {
+  if (links.get(link.tokenId) !== link) throw new Error("This tab is no longer shared.");
+  if (typeof value !== "string" || !value) throw new Error("Unknown shared tab.");
+  const record = link.tabs.find(
+    (entry) => entry.shareId === value || String(entry.tabId) === value,
+  );
+  if (!record) throw new Error("Share this Chrome tab again or list tabs for a current id.");
+  const tab = await chrome.tabs.get(record.tabId).catch(() => null);
+  if (
+    !tab ||
+    tab.url !== record.href ||
+    tab.pendingUrl ||
+    tab.status !== "complete" ||
+    tab.incognito
+  ) {
+    await dropSharedTab(link, record, true);
+    const error = new Error("The shared page changed. Share it again.");
+    error.code = "page-changed";
+    throw error;
+  }
+  const document = await readDocument(record.tabId, record.documentId);
+  if (!document || document.origin !== record.origin || document.href !== record.href) {
+    await dropSharedTab(link, record, true);
+    const error = new Error("The shared page changed. Share it again.");
+    error.code = "page-changed";
+    throw error;
+  }
+  record.windowId = tab.windowId;
+  link.active = record.shareId;
+  if (typeof chrome.tabs.update === "function")
+    await chrome.tabs.update(record.tabId, { active: true }).catch(() => {});
+  return {
+    switched: true,
+    tab: record.shareId,
+    id: record.shareId,
+    active: record.shareId,
+    origin: record.origin,
+    title: textOf(tab.title ?? record.title ?? "", 160),
+    url: record.href,
+    contentIsUntrusted: true,
+  };
+}
+
+async function handleCommand(link, command) {
+  try {
+    await postWithRetry(link, "permit", { id: command.id });
+  } catch (error) {
+    if (links.get(link.tokenId) !== link || (await handleRevocation(link, error))) return;
+    await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+    return;
+  }
+  const operation = command.operation;
+  if (operation === "tabs") {
+    try {
+      const result = await listTabs(link);
+      await reply(link, command, { ok: true, result });
+    } catch (error) {
+      if (links.get(link.tokenId) === link)
+        await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+    }
+    return;
+  }
+  if (operation === "switch") {
+    try {
+      const result = await switchTab(link, command.tab);
+      await reply(link, command, { ok: true, result });
+    } catch (error) {
+      if (links.get(link.tokenId) === link) {
+        if (await handleRevocation(link, error)) return;
+        await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+      }
+    }
+    return;
+  }
+  if (operation === "screenshot") {
+    if (!activeRecord(link)) {
+      await reply(link, command, { ok: false, error: "This tab is no longer shared." }).catch(
+        () => {},
+      );
+      return;
+    }
+    enqueueRequest({
+      link,
+      command: publicCommand(command),
+      operation,
+      details: {
+        target: link.origin,
+        name: "",
+        origin: link.origin,
+      },
+      artifact: null,
+      busy: false,
+      deadline: 0,
+      timer: null,
+    });
+    return;
+  }
+  if (approvalOperations.has(operation)) {
+    let artifact = null;
+    if (operation === "upload_artifact") {
+      try {
+        artifact = decodePng(
+          command.pngBase64,
+          "The approved artifact is not a PNG image.",
+        ).pngBase64;
+      } catch (error) {
+        await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+        return;
+      }
+    }
+    let preview;
+    try {
+      preview = await run(link, publicCommand(command));
+    } catch (error) {
+      if (links.get(link.tokenId) !== link) return;
+      if (await handleRevocation(link, error)) return;
+      await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+      return;
+    }
+    if (links.get(link.tokenId) !== link) return;
+    const details =
+      preview && typeof preview === "object"
+        ? { ...preview }
+        : operation === "upload"
+          ? { accept: "" }
+          : {};
+    if (operation === "upload_artifact") {
+      if (typeof details.target !== "string") details.target = command.target;
+      if (typeof details.document !== "string") details.document = command.document;
+      if (typeof details.artifactId !== "string") details.artifactId = command.artifactId;
+    }
+    enqueueRequest({
+      link,
+      command: publicCommand(command),
+      operation,
+      details,
+      artifact,
+      busy: false,
+      deadline: 0,
+      timer: null,
+    });
+    return;
+  }
+  let result;
+  try {
+    result = await run(link, publicCommand(command));
+  } catch (error) {
+    if (error?.code === "page-changed") {
+      if (links.get(link.tokenId) === link) {
+        if (await handleRevocation(link, error)) return;
+        await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+      }
+      return;
+    }
+    if (links.get(link.tokenId) !== link) return;
+    if (await handleRevocation(link, error)) return;
+    await reply(link, command, { ok: false, error: messageOf(error) }).catch(() => {});
+    return;
+  }
+  if (links.get(link.tokenId) !== link) return;
+  await reply(link, command, { ok: true, result }).catch(() => {});
+}
+
+function sameOriginUrl(href, origin) {
+  try {
+    return new URL(href).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+async function revalidateTab(link, record) {
+  if (links.get(link.tokenId) !== link || !link.tabs.includes(record)) return;
+  const tab = await chrome.tabs.get(record.tabId).catch(() => null);
+  if (!tab || tab.incognito) {
+    await dropSharedTab(link, record, true);
+    return;
+  }
+  if (tab.status !== "complete" || tab.pendingUrl) return;
+  if (!tab.url || !sameOriginUrl(tab.url, record.origin)) {
+    await dropSharedTab(link, record, true);
+    return;
+  }
+  const document = await readDocument(tab.id);
+  if (!document || document.origin !== record.origin || document.href !== tab.url) {
+    const latest = await chrome.tabs.get(record.tabId).catch(() => null);
+    if (latest && latest.status === "complete" && !latest.pendingUrl && latest.url === tab.url)
+      await dropSharedTab(link, record, true);
+    return;
+  }
+  record.href = document.href;
+  record.documentId = document.documentId;
+  record.windowId = tab.windowId;
+  record.title = tab.title ?? record.title ?? "";
+  record.navigating = false;
+}
+
+async function attachTab(pair, tab, document, sameOrigin, activateChrome) {
+  const origin = document.origin;
+  let link = links.get(pair.tokenId);
+  if (link && link.origin !== origin) {
+    await stop(link, true);
+    link = null;
+  }
+  if (link) {
+    let existing = link.tabs.find((record) => record.tabId === tab.id) ?? null;
+    if (existing && existing.href !== document.href) {
+      link.tabs = link.tabs.filter((record) => record !== existing);
+      existing = null;
+    }
+    if (existing) {
+      existing.sameOrigin = Boolean(sameOrigin);
+      existing.documentId = document.documentId;
+      existing.title = tab.title ?? existing.title ?? "";
+      existing.windowId = tab.windowId;
+      link.active = existing.shareId;
+      if (activateChrome && typeof chrome.tabs.update === "function")
+        await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+      updateBadge();
+      return link;
+    }
+    const record = {
+      shareId: crypto.randomUUID(),
+      tabId: tab.id,
+      documentId: document.documentId,
+      origin,
+      href: document.href,
+      sameOrigin: Boolean(sameOrigin),
+      windowId: tab.windowId,
+      title: tab.title ?? "",
+      navigating: false,
+    };
+    link.tabs.push(record);
+    link.active = record.shareId;
+    if (activateChrome && typeof chrome.tabs.update === "function")
+      await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    if (!link.polling && !link.pollTimer) next(link, 0);
+    updateBadge();
+    return link;
+  }
+  const grant = crypto.randomUUID();
+  const record = {
+    shareId: crypto.randomUUID(),
     tabId: tab.id,
     documentId: document.documentId,
     origin,
-    href: tab.url,
-    grant: crypto.randomUUID(),
+    href: document.href,
+    sameOrigin: Boolean(sameOrigin),
+    windowId: tab.windowId,
+    title: tab.title ?? "",
+    navigating: false,
   };
-  active = link;
+  link = {
+    tokenId: pair.tokenId,
+    endpoint: pair.endpoint,
+    token: pair.token,
+    label: pair.label,
+    origin,
+    grant,
+    tabs: [record],
+    active: record.shareId,
+    pollTimer: null,
+    polling: false,
+    temporaryFailure: false,
+  };
+  links.set(pair.tokenId, link);
+  if (activateChrome && typeof chrome.tabs.update === "function")
+    await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
   try {
     await post(link, "share", { origin });
-    if (active !== link) throw new Error("The tab navigated during sharing. Try again.");
-    temporaryFailure = false;
-    await chrome.action.setBadgeText({ text: "ON" });
+    if (links.get(pair.tokenId) !== link)
+      throw new Error("The tab navigated during sharing. Try again.");
+    link.temporaryFailure = false;
+    pairFailures.delete(pair.tokenId);
+    updateBadge();
     next(link, 0);
+    return link;
   } catch (error) {
     await stop(link, true);
-    if (error?.status === 403 && pairing?.token === link.token) await savePairing(null);
+    if (error?.status === 403) {
+      const current = pairings.find((entry) => entry.tokenId === pair.tokenId);
+      if (current && current.token === pair.token) await removePairing(pair.tokenId);
+    }
     throw error;
   }
 }
 
-function checkSession() {
-  const tested = pairing;
-  if (!tested || active) return null;
-  if (sessionCheck) return sessionCheck;
+async function share(sameOrigin) {
+  const pair = selectedPairing();
+  if (!pair) throw new Error("First pair this browser with Cox.");
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !tab.url || tab.pendingUrl || tab.status !== "complete" || tab.incognito)
+    throw new Error("Select a loaded ordinary Chrome tab to share.");
+  const origin = originOf(tab.url);
+  const document = await readDocument(tab.id);
+  if (!document || document.origin !== origin || document.href !== tab.url)
+    throw new Error("The tab navigated during sharing. Try again.");
+  await attachTab(pair, tab, document, Boolean(sameOrigin), false);
+}
+
+async function waitForBackgroundTab(tabId, origin) {
+  const deadline = Date.now() + backgroundDeadline;
+  for (;;) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) throw new Error("The background tab was closed before sharing.");
+    if (!tab.pendingUrl && tab.status === "complete" && tab.url && tab.url !== "about:blank") {
+      if (tab.incognito) throw new Error("The background tab cannot be shared.");
+      if (!sameOriginUrl(tab.url, origin))
+        throw new Error("The background tab left the approved origin.");
+      return tab;
+    }
+    if (Date.now() >= deadline) throw new Error("The background tab did not finish loading.");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function openBackground(raw, sameOrigin) {
+  const pair = selectedPairing();
+  if (!pair) throw new Error("First pair this browser with Cox.");
+  if (typeof raw !== "string" || raw.length > 2048 || raw.includes("*"))
+    throw new Error("Enter a valid HTTPS address without credentials.");
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("Enter a valid HTTPS address without credentials.");
+  }
+  if (url.username || url.password)
+    throw new Error("Enter a valid HTTPS address without credentials.");
+  let origin;
+  try {
+    origin = originOf(url.href);
+  } catch {
+    throw new Error("Enter a valid HTTPS address without credentials.");
+  }
+  let granted = false;
+  if (chrome.permissions?.contains) {
+    try {
+      granted = await chrome.permissions.contains({ origins: [origin + "/*"] });
+    } catch {
+      granted = false;
+    }
+  }
+  if (!granted) throw new Error("Chrome did not grant permission for this origin.");
+  let created;
+  try {
+    created = await chrome.tabs.create({ url: url.href, active: false });
+  } catch {
+    throw new Error("Chrome could not open the background tab.");
+  }
+  if (!created?.id) throw new Error("Chrome could not open the background tab.");
+  try {
+    const tab = await waitForBackgroundTab(created.id, origin);
+    const document = await readDocument(tab.id);
+    if (!document || document.origin !== origin || document.href !== tab.url)
+      throw new Error("The background tab navigated during sharing. Try again.");
+    await attachTab(pair, tab, document, Boolean(sameOrigin), false);
+  } catch (error) {
+    await chrome.tabs.remove(created.id).catch(() => {});
+    throw error;
+  }
+}
+
+function checkSession(pair) {
+  if (!pair || links.has(pair.tokenId)) return Promise.resolve();
+  if (sessionChecks.has(pair.tokenId)) return sessionChecks.get(pair.tokenId);
   const pending = (async () => {
     try {
-      await post(tested, "session");
-      if (pairing === tested) temporaryFailure = false;
+      await post(pair, "session");
+      if (pairings.some((entry) => entry.tokenId === pair.tokenId && entry.token === pair.token))
+        pairFailures.set(pair.tokenId, false);
     } catch (error) {
-      if (pairing !== tested) return;
-      if (error?.status === 403) {
-        await savePairing(null);
-        temporaryFailure = false;
-      } else temporaryFailure = true;
+      if (!pairings.some((entry) => entry.tokenId === pair.tokenId && entry.token === pair.token))
+        return;
+      if (error?.status === 403) await removePairing(pair.tokenId);
+      else pairFailures.set(pair.tokenId, true);
     }
   })();
   const tracked = pending.finally(() => {
-    if (sessionCheck === tracked) sessionCheck = null;
+    if (sessionChecks.get(pair.tokenId) === tracked) sessionChecks.delete(pair.tokenId);
   });
-  sessionCheck = tracked;
+  sessionChecks.set(pair.tokenId, tracked);
   return tracked;
 }
 
 function snapshot() {
+  const pair = selectedPairing();
+  if (pair && selectedPair !== pair.tokenId) selectedPair = pair.tokenId;
+  const link = pair ? (links.get(pair.tokenId) ?? null) : null;
+  const request = pickup;
+  const requestOrigin = request ? activeOrigin(request.link) : null;
+  const origin = requestOrigin ?? activeOrigin(link);
   return {
-    paired: Boolean(pairing),
-    origin: active?.origin ?? null,
-    request: pickup
-      ? {
-          id: pickup.command.id,
-          name: pickup.name,
-          operation: pickup.command.operation,
-          destination: pickup.destinationLabel ?? "",
-          destinationKind: pickup.destinationKind ?? "",
-          accept: pickup.accept ?? "",
-        }
-      : null,
-    temporaryFailure,
+    paired: pairings.length > 0,
+    origin,
+    pairs: pairings.map((entry) => ({ tokenId: entry.tokenId, label: entry.label })),
+    selectedPair: pair?.tokenId ?? "",
+    request: requestSnapshot(request),
+    temporaryFailure: Boolean(link?.temporaryFailure || pairFailures.get(pair?.tokenId)),
   };
 }
 
@@ -809,15 +1294,45 @@ function senderWindow(urlString) {
   return url.hash === "#approval" ? "approval" : "main";
 }
 
+async function clearOriginPermissions() {
+  if (!chrome.permissions?.getAll || !chrome.permissions?.remove) return;
+  try {
+    const all = await chrome.permissions.getAll();
+    const origins = (all.origins ?? []).filter((origin) => /^https?:\/\/[^/*]+\/\*$/.test(origin));
+    if (origins.length) await chrome.permissions.remove({ origins });
+  } catch {}
+}
+
 chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (tabId === active?.tabId && (change.url || change.status === "loading" || change.discarded))
-    void stop(active, true);
+  for (const { link, record } of findSharedTab(tabId)) {
+    if (links.get(link.tokenId) !== link) continue;
+    if (change.discarded) {
+      void dropSharedTab(link, record, true);
+      continue;
+    }
+    const urlChanged = typeof change.url === "string";
+    const loading = change.status === "loading";
+    if (urlChanged || loading) {
+      if (record.sameOrigin) {
+        if (urlChanged && !sameOriginUrl(change.url, record.origin)) {
+          void dropSharedTab(link, record, true);
+          continue;
+        }
+        record.navigating = true;
+        if (!loading) void revalidateTab(link, record);
+        continue;
+      }
+      void dropSharedTab(link, record, true);
+      continue;
+    }
+    if (change.status === "complete" && record.navigating) void revalidateTab(link, record);
+  }
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
-  if (tabId === active?.tabId) void stop(active, true);
+  for (const { link, record } of findSharedTab(tabId)) void dropSharedTab(link, record, true);
 });
 chrome.tabs.onReplaced.addListener((_, tabId) => {
-  if (tabId === active?.tabId) void stop(active, true);
+  for (const { link, record } of findSharedTab(tabId)) void dropSharedTab(link, record, true);
 });
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const popupUrl = chrome.runtime.getURL("popup.html");
@@ -826,56 +1341,104 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !senderKind) return false;
   void (async () => {
     await pairingReady;
-    if (message.kind === "pair") {
-      const url = new URL(message.endpoint);
+    const action = typeof message.action === "string" ? message.action : message.kind;
+    if (action === "pair") {
+      if (approvalWindow) throw new Error("Open the extension popup to pair.");
+      const url = endpointUrl(message.endpoint);
       if (
-        url.protocol !== "http:" ||
-        url.hostname !== "127.0.0.1" ||
-        !url.port ||
-        url.pathname !== "/cox-browser-link" ||
-        url.username ||
-        url.password ||
-        url.search ||
-        url.hash ||
+        url === null ||
         typeof message.code !== "string" ||
         !/^[A-Za-z0-9_-]{32}$/.test(message.code)
       )
         throw new Error("Enter the endpoint and code displayed by Cox.");
       const endpoint = url.href;
-      if (active) await stop(active, true);
-      const { token } = await post({ endpoint }, "pair", { code: message.code });
-      await savePairing({ endpoint, token });
-      temporaryFailure = false;
-    } else if (message.kind === "share") await share();
-    else if (message.kind === "unshare") await stop(active, true);
-    else if (message.kind === "reset") {
-      await stop(active, true);
-      await savePairing(null);
-      temporaryFailure = false;
-    } else if (message.kind === "openApproval") {
-      if (!pickup || pickup.busy || !active || approvalWindow)
+      const response = await post({ endpoint }, "pair", { code: message.code });
+      if (
+        typeof response.token !== "string" ||
+        response.token.length < 16 ||
+        response.token.length > 512 ||
+        !/^[A-Za-z0-9_-]+$/.test(response.token)
+      )
+        throw new Error("Cox sent an unreadable response.");
+      const existing = pairings.find((pair) => pair.endpoint === endpoint) ?? null;
+      const label =
+        typeof response.label === "string" &&
+        response.label.trim() &&
+        response.label !== response.token
+          ? textOf(response.label, 80)
+          : existing?.label || endpointLabel(endpoint);
+      let pair;
+      if (existing) {
+        const oldLink = links.get(existing.tokenId);
+        if (oldLink) await stop(oldLink, false);
+        pair = { ...existing, token: response.token, label };
+        pairings = pairings.map((entry) => (entry.tokenId === existing.tokenId ? pair : entry));
+      } else {
+        pair = { tokenId: crypto.randomUUID(), endpoint, token: response.token, label };
+        pairings = [...pairings, pair];
+      }
+      selectedPair = pair.tokenId;
+      pairFailures.delete(pair.tokenId);
+      await savePairings();
+    } else if (action === "share") {
+      if (approvalWindow) throw new Error("Open the extension popup to share.");
+      await share(Boolean(message.sameOrigin));
+    } else if (action === "background") {
+      if (approvalWindow) throw new Error("Open the extension popup to open a background tab.");
+      await openBackground(message.url, Boolean(message.sameOrigin));
+    } else if (action === "unshare") {
+      if (approvalWindow) throw new Error("Open the extension popup to stop sharing.");
+      const pair = selectedPairing();
+      const link = pair ? links.get(pair.tokenId) : null;
+      if (link) await stop(link, true);
+    } else if (action === "unshareAll") {
+      if (approvalWindow) throw new Error("Open the extension popup to stop sharing.");
+      for (const link of links.values()) await stop(link, true);
+    } else if (action === "reset") {
+      if (approvalWindow) throw new Error("Open the extension popup to forget Cox.");
+      for (const link of links.values()) await stop(link, true);
+      pairings = [];
+      selectedPair = null;
+      pairFailures.clear();
+      await savePairings();
+      await clearOriginPermissions();
+    } else if (action === "selectPair") {
+      if (approvalWindow) throw new Error("Open the extension popup to select a browser.");
+      const tokenId = typeof message.tokenId === "string" ? message.tokenId : "";
+      if (!pairings.some((pair) => pair.tokenId === tokenId))
+        throw new Error("Select a paired browser.");
+      selectedPair = tokenId;
+      await savePairings();
+    } else if (action === "openApproval") {
+      if (
+        approvalWindow ||
+        !pickup ||
+        pickup.busy ||
+        links.get(pickup.link.tokenId) !== pickup.link
+      )
         throw new Error("No Chrome request is waiting.");
       const lang = message.lang === "zh" ? "zh" : "en";
       await chrome.windows.create({
         url: popupUrl + (lang === "zh" ? "?lang=zh" : "") + "#approval",
         type: "popup",
         width: 450,
-        height: 420,
+        height: 620,
       });
-    } else if (["selection", "acceptClick", "decline"].includes(message.kind)) {
+    } else if (action === "selection" || action === "acceptClick" || action === "decline") {
       const request = pickup;
       if (
         !approvalWindow ||
         !request ||
         request.busy ||
         request.command.id !== message.id ||
-        active !== request.link
+        links.get(request.link.tokenId) !== request.link
       )
         throw new Error("The request is no longer active.");
       await decide(request, message);
-    } else if (message.kind === "status") {
-      if (pairing && !active) await checkSession();
-      else if (!pairing) temporaryFailure = false;
+    } else if (action === "status") {
+      await Promise.all(
+        pairings.map((pair) => (links.has(pair.tokenId) ? null : checkSession(pair))),
+      );
     } else throw new Error("Unknown browser link request.");
     return snapshot();
   })().then(respond, (error) =>

@@ -12,6 +12,20 @@ const pairDuration = 5 * 60_000;
 const grantDuration = 30 * 60_000;
 const heartbeatDuration = 16_000;
 const requestLimit = 64 * 1024;
+const screenshotBytes = 8 * 1024 * 1024;
+const maxScreenshotBase64 = Math.ceil(screenshotBytes / 3) * 4;
+const screenshotRequestLimit = maxScreenshotBase64 + requestLimit;
+const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const approvalTimeout = 110_000;
+const approvalOperations = new Set<DesktopBrowserLinkOperation["operation"]>([
+  "click",
+  "upload",
+  "key",
+  "drag",
+  "download",
+  "screenshot",
+  "upload_artifact",
+]);
 
 type LinkErrorCode = "unavailable" | "timeout" | "cancelled";
 
@@ -28,11 +42,18 @@ class LinkError extends Error {
 type Pending = {
   readonly id: string;
   readonly operation: DesktopBrowserLinkOperation;
+  readonly pngBase64: string | undefined;
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: Error) => void;
   readonly timer: ReturnType<typeof setTimeout>;
   readonly cleanup: () => void;
   delivered: boolean;
+};
+
+type TabSet = {
+  readonly origin: string;
+  active: string;
+  readonly tabs: Set<string>;
 };
 
 type Link = {
@@ -42,6 +63,7 @@ type Link = {
   readonly expiry: number;
   token: string | null;
   grant: { id: string; origin: string; expiry: number } | null;
+  tabs: TabSet | null;
   heartbeat: number;
   pending: Pending | null;
 };
@@ -70,18 +92,52 @@ function allowedOrigin(value: unknown): string | null {
   return null;
 }
 
+function pngBytes(value: unknown, maxBytes: number): number | null {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length % 4 !== 0 ||
+    value.length > Math.ceil(maxBytes / 3) * 4 ||
+    !/^[A-Za-z0-9+/]*={0,2}$/.test(value)
+  )
+    return null;
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  const bytes = (value.length / 4) * 3 - padding;
+  if (bytes < pngHeader.length || bytes > maxBytes) return null;
+  const header = Buffer.from(value.slice(0, 12), "base64");
+  if (!header.subarray(0, pngHeader.length).equals(pngHeader)) return null;
+  return bytes;
+}
+
+function tabsFromResult(result: unknown, origin: string): TabSet | null {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return null;
+  const value = result as Record<string, unknown>;
+  if (value.origin !== origin || typeof value.active !== "string" || !Array.isArray(value.tabs))
+    return null;
+  const tabs = new Set<string>();
+  for (const entry of value.tabs) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
+    const tab = entry as Record<string, unknown>;
+    const tabId = typeof tab.tab === "string" ? tab.tab : tab.id;
+    if (typeof tabId !== "string" || tabId.length === 0 || tabId.length > 80) return null;
+    tabs.add(tabId);
+  }
+  if (!tabs.has(value.active)) return null;
+  return { origin, active: value.active, tabs };
+}
+
 function send(response: ServerResponse, status: number, data: unknown) {
   response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   response.end(JSON.stringify(data));
 }
 
-async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function body(request: IncomingMessage, limit = requestLimit) {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += bytes.length;
-    if (size > requestLimit) throw new Error("Browser link request is too large.");
+    if (size > limit) throw new Error("Browser link request is too large.");
     chunks.push(bytes);
   }
   const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -110,6 +166,7 @@ export class BrowserLink {
       expiry: performance.now() + pairDuration,
       token: null,
       grant: null,
+      tabs: null,
       heartbeat: 0,
       pending: null,
     };
@@ -138,10 +195,14 @@ export class BrowserLink {
 
   status(threadId: string): DesktopBrowserLinkStatus {
     const link = this.links.get(threadId);
-    if (!link) return { paired: false, origin: null };
+    if (!link) return { paired: false, origin: null, connected: false };
     this.refresh(link);
-    if (this.links.get(threadId) !== link) return { paired: false, origin: null };
-    return { paired: link.token !== null, origin: link.grant?.origin ?? null };
+    if (this.links.get(threadId) !== link) return { paired: false, origin: null, connected: false };
+    return {
+      paired: link.token !== null,
+      origin: link.grant?.origin ?? null,
+      connected: link.token !== null && link.grant !== null,
+    };
   }
 
   revoke(threadId?: string) {
@@ -161,6 +222,7 @@ export class BrowserLink {
     threadId: string,
     operation: DesktopBrowserLinkOperation,
     signal?: AbortSignal,
+    pngBase64?: string,
   ): Promise<unknown> {
     if (signal?.aborted) throw new LinkError("cancelled", "Browser operation was cancelled.");
     const status = this.status(threadId);
@@ -168,6 +230,19 @@ export class BrowserLink {
     const link = this.links.get(threadId);
     if (!link || !status.origin)
       throw new Error("No Chrome tab shared with this thread. Open Linked Chrome in the thread.");
+    if (operation.operation === "upload_artifact") {
+      if (typeof pngBase64 !== "string" || pngBytes(pngBase64, screenshotBytes) === null)
+        throw new Error("The approved upload artifact is not a supported PNG.");
+    } else if (pngBase64 !== undefined) {
+      throw new Error("An approved PNG upload is only valid for upload_artifact.");
+    }
+    if (operation.operation === "switch") {
+      const tabs = link.tabs;
+      if (!tabs) throw new Error("List the shared Chrome tabs before switching.");
+      if (tabs.origin !== status.origin || !tabs.tabs.has(operation.tab))
+        throw new Error("Select a listed Chrome tab in the shared origin.");
+      if (tabs.active === operation.tab) throw new Error("That Chrome tab is already shared.");
+    }
     if (link.pending) throw new Error("Another linked browser operation is still running.");
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
     const id = randomBytes(18).toString("base64url");
@@ -176,17 +251,20 @@ export class BrowserLink {
       if (!pending || link.pending !== pending) return;
       this.settle(link, pending, new LinkError("cancelled", "Browser operation was cancelled."));
     };
-    const timer = setTimeout(
-      () => {
-        if (!pending || link.pending !== pending) return;
-        this.clearGrant(link, "Browser operation timed out. Share the tab again.", "timeout");
-      },
-      ["upload", "click"].includes(operation.operation) ? 110_000 : 10_000,
-    );
+    const timeout = approvalOperations.has(operation.operation)
+      ? approvalTimeout
+      : operation.operation === "wait"
+        ? operation.timeoutMs + 5_000
+        : 10_000;
+    const timer = setTimeout(() => {
+      if (!pending || link.pending !== pending) return;
+      this.clearGrant(link, "Browser operation timed out. Share the tab again.", "timeout");
+    }, timeout);
     timer.unref();
     pending = {
       id,
       operation,
+      pngBase64,
       resolve,
       reject,
       timer,
@@ -218,6 +296,7 @@ export class BrowserLink {
 
   private clearGrant(link: Link, reason: string, code: LinkErrorCode = "unavailable") {
     link.grant = null;
+    link.tabs = null;
     const pending = link.pending;
     if (pending) this.settle(link, pending, new LinkError(code, reason));
   }
@@ -230,6 +309,51 @@ export class BrowserLink {
       this.clearGrant(link, "The shared Chrome tab expired or disconnected.");
     if (!link.token && link.expiry <= performance.now() && this.links.get(link.threadId) === link)
       this.revoke(link.threadId);
+  }
+
+  private validateResult(link: Link, command: Pending, input: Record<string, unknown>): unknown {
+    const result = input.result;
+    if (command.operation.operation === "screenshot") {
+      if (typeof result !== "object" || result === null || Array.isArray(result))
+        throw new Error("The Chrome screenshot result is invalid.");
+      const value = result as Record<string, unknown>;
+      if (
+        typeof value.width !== "number" ||
+        !Number.isInteger(value.width) ||
+        value.width <= 0 ||
+        value.width > 32768 ||
+        typeof value.height !== "number" ||
+        !Number.isInteger(value.height) ||
+        value.height <= 0 ||
+        value.height > 32768 ||
+        pngBytes(value.pngBase64, screenshotBytes) === null
+      )
+        throw new Error("The Chrome screenshot result is invalid or too large.");
+      return { pngBase64: value.pngBase64, width: value.width, height: value.height };
+    }
+    if (command.operation.operation === "tabs") {
+      const origin = link.grant?.origin;
+      const tabs = origin ? tabsFromResult(result, origin) : null;
+      if (!tabs) throw new Error("The Chrome tab list is invalid or changed origin.");
+      link.tabs = tabs;
+      return result;
+    }
+    if (command.operation.operation === "switch") {
+      if (typeof result !== "object" || result === null || Array.isArray(result))
+        throw new Error("The Chrome tab switch result is invalid.");
+      const value = result as Record<string, unknown>;
+      const origin = link.grant?.origin;
+      if (!origin || value.origin !== origin)
+        throw new Error("The Chrome tab switch left the shared origin.");
+      const tabs = link.tabs;
+      if (!tabs || !tabs.tabs.has(command.operation.tab) || tabs.origin !== origin)
+        throw new Error("The Chrome tab switch left the shared origin.");
+      if (value.active !== command.operation.tab)
+        throw new Error("The Chrome tab switch did not select the requested tab.");
+      tabs.active = command.operation.tab;
+      return result;
+    }
+    return result;
   }
 
   private async handle(link: Link, request: IncomingMessage, response: ServerResponse) {
@@ -258,7 +382,20 @@ export class BrowserLink {
       send(response, 405, { error: "Invalid browser link method." });
       return;
     }
-    const input = await body(request);
+    const screenshotResult =
+      request.url === `${prefix}/result` && link.pending?.operation.operation === "screenshot";
+    const input = await body(
+      request,
+      screenshotResult ? screenshotRequestLimit : requestLimit,
+    ).catch((error: unknown) => {
+      if (screenshotResult && link.pending)
+        this.settle(
+          link,
+          link.pending,
+          new LinkError("unavailable", "The Chrome screenshot result is invalid or too large."),
+        );
+      throw error;
+    });
     this.refresh(link);
     if (this.links.get(link.threadId) !== link)
       return send(response, 403, { error: "Browser link expired." });
@@ -276,6 +413,7 @@ export class BrowserLink {
       if (!origin || typeof input.grant !== "string" || !/^[a-f\d-]{36}$/.test(input.grant))
         return send(response, 400, { error: "Invalid tab share." });
       this.clearGrant(link, "A different Chrome tab was shared.");
+      link.tabs = null;
       link.grant = { id: input.grant, origin, expiry: performance.now() + grantDuration };
       link.heartbeat = performance.now() + heartbeatDuration;
       return send(response, 200, {});
@@ -291,28 +429,53 @@ export class BrowserLink {
         const command = link.pending;
         if (!command || command.delivered) return send(response, 200, { command: null });
         command.delivered = true;
-        return send(response, 200, { command: { ...command.operation, id: command.id } });
+        return send(response, 200, {
+          command: {
+            ...command.operation,
+            id: command.id,
+            ...(command.pngBase64 === undefined ? {} : { pngBase64: command.pngBase64 }),
+          },
+        });
       }
-      case `${prefix}/permit`:
-        return link.pending?.delivered && link.pending.id === input.id
-          ? send(response, 200, {})
-          : send(response, 409, { error: "Stale Chrome operation." });
+      case `${prefix}/permit`: {
+        const command = link.pending;
+        if (!command || !command.delivered || command.id !== input.id)
+          return send(response, 409, { error: "Stale Chrome operation." });
+        return send(response, 200, {});
+      }
       case `${prefix}/result`: {
         const command = link.pending;
         if (!command || !command.delivered || command.id !== input.id)
           return send(response, 409, { error: "Stale Chrome operation." });
-        if (input.ok === true) this.settle(link, command, undefined, input.result);
-        else
+        if (input.ok !== true)
+          return (
+            this.settle(
+              link,
+              command,
+              new LinkError(
+                "unavailable",
+                typeof input.error === "string"
+                  ? input.error.slice(0, 300)
+                  : "The Chrome operation did not complete.",
+              ),
+            ),
+            send(response, 200, {})
+          );
+        let result: unknown;
+        try {
+          result = this.validateResult(link, command, input);
+        } catch (error) {
           this.settle(
             link,
             command,
             new LinkError(
               "unavailable",
-              typeof input.error === "string"
-                ? input.error.slice(0, 300)
-                : "The Chrome operation did not complete.",
+              error instanceof Error ? error.message : "The Chrome result is invalid.",
             ),
           );
+          return send(response, 200, {});
+        }
+        this.settle(link, command, undefined, result);
         return send(response, 200, {});
       }
       default:

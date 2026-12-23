@@ -523,6 +523,12 @@ export const ChatHeader = memo(function ChatHeader({
       void navigate({ to: "/settings/tools", hash: "computer-control" });
     }
   };
+  const browserControlAvailable =
+    !compact && !embedded && browserAvailable && canOperatePreview && onToggleBrowser !== undefined;
+  const linkedChromeAvailable =
+    activeThreadEnvironmentId === primaryEnvironmentId &&
+    canOperateThread &&
+    typeof window.coxDesktop?.startBrowserLink === "function";
   return (
     <>
       <div
@@ -687,11 +693,18 @@ export const ChatHeader = memo(function ChatHeader({
             <MobileBranchOverflowTrigger />
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
-        {!compact &&
-        !embedded &&
-        browserAvailable &&
-        canOperatePreview &&
-        onToggleBrowser !== undefined ? (
+        {browserControlAvailable && linkedChromeAvailable ? (
+          <LinkedChromeButton
+            key={activeThreadId}
+            threadId={activeThreadId}
+            browserToggle={{
+              open: browserOpen,
+              opening: browserOpening,
+              shortcutLabel: browserShortcutLabel,
+              onToggle: () => onToggleBrowser?.(),
+            }}
+          />
+        ) : browserControlAvailable ? (
           <SharedTooltipTrigger
             side="bottom"
             label={
@@ -710,7 +723,7 @@ export const ChatHeader = memo(function ChatHeader({
                 aria-pressed={browserOpen}
                 aria-busy={browserOpening || undefined}
                 disabled={browserOpening}
-                onClick={() => onToggleBrowser()}
+                onClick={() => onToggleBrowser?.()}
                 data-browser-toggle
               />
             }
@@ -731,7 +744,7 @@ export const ChatHeader = memo(function ChatHeader({
             threadId={isServerThread ? activeThreadId : null}
           />
         ) : null}
-        {activeThreadEnvironmentId === primaryEnvironmentId && canOperateThread ? (
+        {!browserControlAvailable && linkedChromeAvailable ? (
           <LinkedChromeButton key={activeThreadId} threadId={activeThreadId} />
         ) : null}
         {computerControlState &&

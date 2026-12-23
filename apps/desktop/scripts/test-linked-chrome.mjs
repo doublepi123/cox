@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -16,14 +17,48 @@ if (process.platform !== "linux" || !process.env.DISPLAY)
   throw new Error("Run this test inside a Linux xvfb-run display.");
 
 const extension = fileURLToPath(new URL("../browser-link-extension", import.meta.url));
+const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const profile = await mkdtemp(join(tmpdir(), "cox-linked-chrome-"));
 const broker = new BrowserLink();
 const fixture = createComputerWorkflowFixture();
 let context;
+let secureServer;
 
 try {
   await new Promise((resolve) => fixture.listen(0, "127.0.0.1", resolve));
   const site = `http://127.0.0.1:${fixture.address().port}`;
+  const tlsKey = join(profile, "fixture-key.pem");
+  const tlsCert = join(profile, "fixture-cert.pem");
+  await run(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      tlsKey,
+      "-out",
+      tlsCert,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+    ],
+    { timeout: 15_000 },
+  );
+  secureServer = createHttpsServer(
+    { key: await readFile(tlsKey), cert: await readFile(tlsCert) },
+    (_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Secure background fixture</title><main><h1>Secure background fixture</h1><button type="button">Secure action</button></main></html>',
+      );
+    },
+  );
+  await new Promise((resolve) => secureServer.listen(0, "127.0.0.1", resolve));
+  const secureSite = `https://127.0.0.1:${secureServer.address().port}`;
   const setup = await broker.start({ threadId: "fixture" });
   context = await chromium.launchPersistentContext(profile, {
     headless: false,
@@ -34,6 +69,7 @@ try {
       "--disable-sync",
       "--no-first-run",
       "--no-default-browser-check",
+      "--ignore-certificate-errors",
       `--disable-extensions-except=${extension}`,
       `--load-extension=${extension}`,
     ],
@@ -70,6 +106,7 @@ try {
   await popup.locator("#code").fill(setup.pairingCode);
   await popup.getByRole("button", { name: "Pair with Cox" }).click();
   await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+  assert.equal(await popup.locator("#sameOrigin").isChecked(), false);
   assert.equal(await popup.locator("#acceptClick").isVisible(), false);
   assert.equal(await popup.locator("#upload").isVisible(), false);
   assert.equal(await popup.locator("#decline").isVisible(), false);
@@ -94,7 +131,8 @@ try {
     { timeout: 8_000 },
   );
   const window = search.stdout.trim().split("\n")[0];
-  const shareGuide = async () => {
+  const shareGuide = async (sameOrigin = false) => {
+    await popup.locator("#sameOrigin").setChecked(sameOrigin);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       await destination.bringToFront();
       await run("xdotool", ["windowfocus", "--sync", window], { timeout: 5_000 });
@@ -137,22 +175,63 @@ try {
   await shareGuide();
   await assert.rejects(broker.execute("wrong-thread", { operation: "inspect" }), /No Chrome tab/);
   const call = (action) => broker.execute("fixture", action);
+  const track = (promise) =>
+    promise.then(
+      (value) => ({ ok: true, value }),
+      (error) => ({ ok: false, error }),
+    );
+  const resolveTracked = async (tracked) => {
+    const outcome = await tracked;
+    if (!outcome.ok) throw outcome.error;
+    return outcome.value;
+  };
   const ref = async (role, name) => {
     const { elements } = await call({ operation: "inspect" });
     const match = elements.find((element) => element.role === role && element.name === name);
     assert(match, `No visible ${role} named ${name}`);
     return match.ref;
   };
+  const refsNamed = async (...names) => {
+    const { elements } = await call({ operation: "inspect" });
+    return names.map((name) => {
+      const match = elements.find((element) => element.name === name);
+      assert(match, `No visible control named ${name}`);
+      return match.ref;
+    });
+  };
+  const refNamed = async (name) => (await refsNamed(name))[0];
+  const review = async (label) => {
+    if (!approval || approval.isClosed()) {
+      const opened = track(context.waitForEvent("page"));
+      await popup.getByRole("button", { name: "Review Chrome request" }).click();
+      approval = await resolveTracked(opened);
+    }
+    const button = approval.getByRole("button", { name: label });
+    await button.waitFor({ timeout: 10_000 });
+    return button;
+  };
+  const verifyFigure = async (marker, checksum) => {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const item = destination.locator(`li[data-marker="${marker}"]`);
+      if (
+        (await item.count()) === 1 &&
+        (await item.innerText().catch(() => "")) === `${marker} ${checksum}`
+      )
+        return item;
+      await setTimeout(100);
+    }
+    throw new Error(`The figure ${marker} was not stored with checksum ${checksum}.`);
+  };
 
-  let operation = call({ operation: "upload", ref: await ref("file", "Guide image") });
+  let operation = track(call({ operation: "upload", ref: await ref("file", "Guide image") }));
   await popup.getByRole("button", { name: "Review Chrome request" }).waitFor();
   assert.equal(await popup.locator("#acceptClick").isVisible(), false);
   assert.equal(await popup.locator("#upload").isVisible(), false);
   assert.equal(await popup.locator("#decline").isVisible(), false);
   assert.equal(await destination.locator("#image").evaluate((input) => input.files.length), 0);
-  const opened = context.waitForEvent("page");
+  const opened = track(context.waitForEvent("page"));
   await popup.getByRole("button", { name: "Review Chrome request" }).click();
-  let approval = await opened;
+  let approval = await resolveTracked(opened);
   await approval
     .getByText(/Send a file to .* Guide image|Send a file to .*“Guide image”/)
     .waitFor();
@@ -173,19 +252,21 @@ try {
     1,
   );
   await approval.getByRole("button", { name: "Send selected file" }).click();
-  assert.deepEqual(await operation, { selected: true, verified: false });
+  assert.deepEqual(await resolveTracked(operation), { selected: true, verified: false });
   console.log("Gateway screenshot selected.");
 
-  operation = call({
-    operation: "click",
-    ref: await ref("checkbox", "Simulate interruption after insert"),
-  });
+  operation = track(
+    call({
+      operation: "click",
+      ref: await ref("checkbox", "Simulate interruption after insert"),
+    }),
+  );
   await approval.getByRole("button", { name: "Allow click" }).click();
-  assert.deepEqual(await operation, { dispatched: true });
-  operation = call({ operation: "click", ref: await ref("button", "Insert image") });
+  assert.deepEqual(await resolveTracked(operation), { dispatched: true });
+  operation = track(call({ operation: "click", ref: await ref("button", "Insert image") }));
   await approval.getByText(/Insert image.*the webpage/).waitFor();
   await approval.getByRole("button", { name: "Allow click" }).click();
-  assert.deepEqual(await operation, { dispatched: true });
+  assert.deepEqual(await resolveTracked(operation), { dispatched: true });
   await destination.getByText(/Outcome unknown/).waitFor();
   console.log("Gateway insert acknowledgement lost; reopening guide.");
   await approval.close();
@@ -213,10 +294,10 @@ try {
   }
 
   await destination.locator("#marker").selectOption("binding-figure");
-  operation = call({ operation: "upload", ref: await ref("file", "Guide image") });
-  const bindingApproval = context.waitForEvent("page");
+  operation = track(call({ operation: "upload", ref: await ref("file", "Guide image") }));
+  const bindingApproval = track(context.waitForEvent("page"));
   await popup.getByRole("button", { name: "Review Chrome request" }).click();
-  approval = await bindingApproval;
+  approval = await resolveTracked(bindingApproval);
   const bindingPicker = approval.getByLabel("Choose one file (4 MB max)");
   await bindingPicker.waitFor();
   await bindingPicker.setInputFiles({
@@ -225,11 +306,11 @@ try {
     buffer: bindingPng,
   });
   await approval.getByRole("button", { name: "Send selected file" }).click();
-  assert.deepEqual(await operation, { selected: true, verified: false });
+  assert.deepEqual(await resolveTracked(operation), { selected: true, verified: false });
   console.log("Binding screenshot selected after approval appeared.");
-  operation = call({ operation: "click", ref: await ref("button", "Insert image") });
+  operation = track(call({ operation: "click", ref: await ref("button", "Insert image") }));
   await approval.getByRole("button", { name: "Allow click" }).click();
-  assert.deepEqual(await operation, { dispatched: true });
+  assert.deepEqual(await resolveTracked(operation), { dispatched: true });
   await destination.getByText("Inserted and acknowledged", { exact: true }).waitFor();
   const bindingChecksum = createHash("sha256").update(bindingPng).digest("hex");
   const binding = destination.locator('li[data-marker="binding-figure"]');
@@ -316,6 +397,7 @@ try {
     operation: "click",
     ref: await ref("link", "Gateway link with secret"),
   });
+  const linkRejected = assert.rejects(linkPending, /declined/);
   await approval.getByText(/Gateway link with secret/).waitFor();
   const linkPrompt = await approval.locator("#target").innerText();
   assert.ok(linkPrompt.includes("It would open "), linkPrompt);
@@ -338,12 +420,13 @@ try {
   assert.equal(broker.status("fixture").origin, site);
   assert.equal(await destination.evaluate(() => window.__hiddenAction), undefined);
   await approval.getByRole("button", { name: "Decline" }).click();
-  await assert.rejects(linkPending, /declined/);
+  await linkRejected;
 
   const formPending = call({
     operation: "click",
     ref: await ref("button", "Gateway form with secret"),
   });
+  const formRejected = assert.rejects(formPending, /declined/);
   await approval.getByText(/Gateway form with secret/).waitFor();
   await setTimeout(900);
   const formPrompt = await approval.locator("#target").innerText();
@@ -351,7 +434,7 @@ try {
   assert.ok(formPrompt.includes(site + "/binding?mode=exact&access_token=[hidden]"), formPrompt);
   assert.ok(!formPrompt.includes("form-secret-token"));
   await approval.getByRole("button", { name: "Decline" }).click();
-  await assert.rejects(formPending, /declined/);
+  await formRejected;
   console.log("Exact sanitized form and link destinations shown and declined.");
 
   await destination.evaluate(() => history.pushState(null, "", "/document?stale=1"));
@@ -375,9 +458,374 @@ try {
   console.log(
     "Chrome activeTab, both configuration screenshots, no duplicate after uncertain read-back and revocation passed.",
   );
+
+  console.log(
+    "Validating select, scrolling, key, hover, drag, iframe, shadow, download and artifacts.",
+  );
+  await destination.goto(site + "/document");
+  await destination.waitForURL(site + "/document");
+  await shareGuide();
+  const frame = destination.frameLocator('iframe[title="Same-origin frame"]');
+  await frame.locator("#frame-action").waitFor();
+  await destination.locator("#shadow-action").waitFor();
+
+  assert.deepEqual(
+    await call({
+      operation: "select",
+      ref: await refNamed("Image marker"),
+      value: "screenshot-one",
+    }),
+    { selected: true, value: "screenshot-one" },
+  );
+  assert.equal(await destination.locator("#marker").inputValue(), "screenshot-one");
+  assert.equal(await destination.locator("#marker-output").innerText(), "screenshot-one");
+
+  assert.deepEqual(await call({ operation: "scroll", x: 0, y: 320 }), {
+    scrolled: true,
+    x: 0,
+    y: 320,
+  });
+  await destination.waitForFunction(() => window.scrollY > 0);
+  const scrolledPosition = await destination.evaluate(() => window.scrollY);
+  assert.ok(scrolledPosition > 0);
+  await destination.evaluate(() => window.scrollTo(0, 0));
+
+  const keyPending = track(
+    call({
+      operation: "key",
+      ref: await refNamed("Key field"),
+      key: "Enter",
+    }),
+  );
+  await (await review("Allow key press")).click();
+  assert.deepEqual(await resolveTracked(keyPending), { dispatched: true, key: "Enter" });
+  assert.equal(await destination.locator("#key-output").innerText(), "Key Enter");
+
+  assert.deepEqual(await call({ operation: "hover", ref: await refNamed("Hover target") }), {
+    hovered: true,
+    target: "Hover target",
+    name: "Hover target",
+    role: "button",
+  });
+  assert.equal(await destination.locator("#hover-output").innerText(), "Hovered target");
+
+  const [dragRef, dropRef] = await refsNamed("Drag card", "Drop zone");
+  const dragPending = track(
+    call({
+      operation: "drag",
+      ref: dragRef,
+      to: dropRef,
+    }),
+  );
+  await review("Allow drag");
+  assert.match(await approval.locator("#target").innerText(), /Drag card.*Drop zone/);
+  await approval.locator("#acceptClick").click();
+  assert.deepEqual(await resolveTracked(dragPending), {
+    dragged: true,
+    target: "Drag card",
+    to: "Drop zone",
+  });
+  assert.equal(await destination.locator("#drag-output").innerText(), "Dropped card");
+
+  const deniedDownload = call({ operation: "download", ref: await refNamed("Download guide") });
+  const deniedRejected = assert.rejects(deniedDownload, /declined/);
+  await review("Allow download");
+  assert.match(await approval.locator("#target").innerText(), /Download guide/);
+  await approval.getByRole("button", { name: "Decline" }).click();
+  await deniedRejected;
+  await approval.locator("#acceptClick").waitFor({ state: "hidden" });
+  await approval.locator("#decline").waitFor({ state: "hidden" });
+  await approval.locator("#target").waitFor({ state: "hidden" });
+  assert.equal(broker.status("fixture").origin, site);
+  assert.deepEqual(
+    await destination.evaluate(() => fetch("/api/downloads").then((response) => response.json())),
+    [],
+  );
+
+  const expiredDownload = call({ operation: "download", ref: await refNamed("Download guide") });
+  const expiredRejected = assert.rejects(expiredDownload, /expired/);
+  await review("Allow download");
+  await worker.evaluate(() => {
+    if (pickup) expirePickup(pickup);
+  });
+  await expiredRejected;
+  await approval.locator("#acceptClick").waitFor({ state: "hidden" });
+  await approval.locator("#decline").waitFor({ state: "hidden" });
+  await approval.locator("#target").waitFor({ state: "hidden" });
+  assert.equal(broker.status("fixture").origin, site);
+  assert.deepEqual(
+    await destination.evaluate(() => fetch("/api/downloads").then((response) => response.json())),
+    [],
+  );
+
+  const downloadEvent = track(destination.waitForEvent("download", { timeout: 10_000 }));
+  const approvedDownload = track(
+    call({ operation: "download", ref: await refNamed("Download guide") }),
+  );
+  await (await review("Allow download")).click();
+  assert.deepEqual(await resolveTracked(approvedDownload), {
+    downloaded: true,
+    target: "Download guide",
+    destination: site + "/download/guide.txt",
+  });
+  const downloaded = await resolveTracked(downloadEvent);
+  assert.equal(downloaded.suggestedFilename(), "cox-guide.txt");
+  const downloadedPath = await downloaded.path();
+  assert.ok(downloadedPath);
+  assert.match(await readFile(downloadedPath, "utf8"), /signed-in session/);
+  assert.deepEqual(
+    await destination.evaluate(() => fetch("/api/downloads").then((response) => response.json())),
+    [{ path: "/download/guide.txt", signedIn: true }],
+  );
+  assert.equal(broker.status("fixture").origin, site);
+
+  const frameInspection = await call({ operation: "inspect", query: "Frame button" });
+  assert.ok(
+    frameInspection.elements.some(
+      (element) => element.role === "button" && element.name === "Frame button",
+    ),
+  );
+  const shadowInspection = await call({ operation: "inspect", query: "Shadow button" });
+  assert.ok(
+    shadowInspection.elements.some(
+      (element) => element.role === "button" && element.name === "Shadow button",
+    ),
+  );
+
+  const capture = async () => {
+    const shotPending = track(call({ operation: "screenshot" }));
+    const button = await review("Allow screenshot");
+    assert.match(await approval.locator("#target").innerText(), /screenshot/i);
+    await button.click();
+    const result = await resolveTracked(shotPending);
+    assert.equal(typeof result.pngBase64, "string");
+    const bytes = Buffer.from(result.pngBase64, "base64");
+    assert.ok(bytes.subarray(0, 8).equals(pngHeader));
+    assert.equal(bytes.toString("ascii", 12, 16), "IHDR");
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    const ratio = await destination.evaluate(() => window.devicePixelRatio);
+    assert.ok(result.width === width || Math.round(result.width * ratio) === width);
+    assert.ok(result.height === height || Math.round(result.height * ratio) === height);
+    await approval.locator("#acceptClick").waitFor({ state: "hidden" });
+    return bytes;
+  };
+  const firstScreenshot = await capture();
+  await call({ operation: "scroll", x: 0, y: 320 });
+  await destination.waitForFunction(() => window.scrollY > 0);
+  const secondScreenshot = await capture();
+  assert.notEqual(
+    createHash("sha256").update(firstScreenshot).digest("hex"),
+    createHash("sha256").update(secondScreenshot).digest("hex"),
+  );
+  await destination.evaluate(() => window.scrollTo(0, 0));
+  console.log("Screenshots captured.");
+
+  const artifactDocument = "guide-" + "a".repeat(80);
+  const artifactTarget = (marker) => "target-" + marker + "-" + "0".repeat(80);
+  const insertArtifact = async (marker, bytes, artifactId) => {
+    const target = artifactTarget(marker);
+    await call({
+      operation: "select",
+      ref: await refNamed("Image marker"),
+      value: marker,
+    });
+    const checksum = createHash("sha256").update(bytes).digest("hex");
+    const artifactPending = track(
+      broker.execute(
+        "fixture",
+        {
+          operation: "upload_artifact",
+          ref: await refNamed("Guide image"),
+          artifactId,
+          document: artifactDocument,
+          target,
+        },
+        undefined,
+        bytes.toString("base64"),
+      ),
+    );
+    const insertButton = await review("Allow insert");
+    assert.equal(await approval.locator("#upload").isVisible(), false);
+    const prompt = await approval.locator("#target").innerText();
+    assert.match(prompt, /Guide image/);
+    assert.ok(prompt.includes(target));
+    assert.ok(prompt.includes(artifactDocument));
+    await insertButton.click();
+    const injected = await resolveTracked(artifactPending);
+    assert.deepEqual(injected, {
+      inserted: true,
+      attachment: artifactDocument + ".png",
+    });
+    const clickPending = track(
+      call({ operation: "click", ref: await ref("button", "Insert image") }),
+    );
+    await (await review("Allow click")).click();
+    assert.deepEqual(await resolveTracked(clickPending), { dispatched: true });
+    await verifyFigure(marker, checksum);
+    const verification = await call({
+      operation: "verify_artifact",
+      artifactId,
+      document: artifactDocument,
+      target,
+      text: `${marker} ${checksum}`,
+    });
+    assert.equal(verification.verified, true);
+    assert.equal(verification.matches, 1);
+    assert.equal(verification.role, "listitem");
+    assert.equal(verification.text, `${marker} ${checksum}`);
+    const wrong = await call({
+      operation: "verify_artifact",
+      artifactId,
+      document: artifactDocument,
+      target,
+      text: `${marker} unexpected`,
+    });
+    assert.equal(wrong.verified, false);
+    assert.equal(wrong.matches, 0);
+    assert.equal(wrong.role, undefined);
+    assert.equal(wrong.text, undefined);
+    assert.equal(await destination.locator(`li[data-marker="${marker}"]`).count(), 1);
+  };
+  await insertArtifact("screenshot-one", firstScreenshot, "11111111-1111-4111-8111-111111111111");
+  await insertArtifact("screenshot-two", secondScreenshot, "22222222-2222-4222-8222-222222222222");
+  const storedFigures = await destination.evaluate(() =>
+    fetch("/api/figures").then((response) => response.json()),
+  );
+  assert.equal(storedFigures.filter((figure) => figure.marker === "screenshot-one").length, 1);
+  assert.equal(storedFigures.filter((figure) => figure.marker === "screenshot-two").length, 1);
+  assert.equal(await destination.locator('li[data-marker="screenshot-one"]').count(), 1);
+  assert.equal(await destination.locator('li[data-marker="screenshot-two"]').count(), 1);
+  console.log("Artifacts inserted after approval and verified.");
+
+  await destination.evaluate(() => location.assign("/other"));
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor({ timeout: 10_000 });
+  assert.equal(broker.status("fixture").origin, null);
+  await assert.rejects(
+    call({ operation: "inspect" }),
+    /No Chrome tab|unshared|shared page changed/,
+  );
+
+  await destination.goto(site + "/document");
+  await destination.waitForURL(site + "/document");
+  await shareGuide(true);
+  await destination.evaluate(() => location.assign("/other"));
+  await destination.waitForURL(site + "/other");
+  let revalidated = false;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const href = await worker.evaluate(() => {
+      const link = [...links.values()][0];
+      const record = link?.tabs?.find((entry) => entry.shareId === link.active);
+      return record?.href ?? null;
+    });
+    if (href === site + "/other") {
+      revalidated = true;
+      break;
+    }
+    await setTimeout(100);
+  }
+  assert.ok(revalidated, "The same-origin page must remain attached after navigation.");
+  let otherInspection = null;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      const inspection = await call({ operation: "inspect" });
+      if (inspection.elements.some((element) => element.name === "Other field")) {
+        otherInspection = inspection;
+        break;
+      }
+    } catch {}
+    await setTimeout(100);
+  }
+  assert.ok(otherInspection, "The opted-in same-origin page must stay shared.");
+  assert.equal(broker.status("fixture").origin, site);
+  await popup.getByText("Shared: " + site, { exact: true }).waitFor();
+
+  const alternateOrigin = site.replace("127.0.0.1", "localhost");
+  await destination.evaluate((url) => location.assign(url), alternateOrigin + "/document");
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor({ timeout: 10_000 });
+  assert.equal(broker.status("fixture").origin, null);
+  await assert.rejects(
+    call({ operation: "inspect" }),
+    /No Chrome tab|unshared|shared page changed/,
+  );
+
+  await destination.goto(site + "/document");
+  await destination.waitForURL(site + "/document");
+  await shareGuide(true);
+  await popup.locator("#unshare").click();
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+  assert.equal(broker.status("fixture").origin, null);
+  await assert.rejects(
+    call({ operation: "inspect" }),
+    /No Chrome tab|unshared|shared page changed/,
+  );
+  console.log("Extended actions, artifacts, same-origin opt-in and revocation passed.");
+  await approval.close();
+
+  console.log("Validating pair selection and background tab sharing.");
+  const secondSetup = await broker.start({ threadId: "fixture-two" });
+  await popup.getByRole("button", { name: "Pair another thread" }).click();
+  assert.equal(await popup.locator("#pair").isVisible(), true);
+  await popup.locator("#endpoint").fill(secondSetup.endpoint);
+  await popup.locator("#code").fill(secondSetup.pairingCode);
+  await popup.getByRole("button", { name: "Pair with Cox" }).click();
+  await popup.waitForFunction(() => document.querySelector("#pairs")?.options.length === 2);
+  const firstLabel = "Cox " + new URL(setup.endpoint).host;
+  const secondLabel = "Cox " + new URL(secondSetup.endpoint).host;
+  await popup.getByText("Selected: " + secondLabel, { exact: true }).waitFor();
+  assert.equal(await popup.locator("#pair").isVisible(), false);
+  assert.equal(await popup.locator("#pairAnother").isVisible(), true);
+
+  await popup.bringToFront();
+  await popup.locator("#pairs").focus();
+  await popup.keyboard.press("ArrowUp");
+  await popup.getByText("Selected: " + firstLabel, { exact: true }).waitFor();
+  await shareGuide();
+  assert.equal(broker.status("fixture").origin, site);
+  assert.equal(broker.status("fixture-two").origin, null);
+  await popup.locator("#unshare").click();
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+
+  await popup.bringToFront();
+  await popup.locator("#pairs").focus();
+  await popup.keyboard.press("ArrowDown");
+  await popup.getByText("Selected: " + secondLabel, { exact: true }).waitFor();
+  await shareGuide();
+  assert.equal(broker.status("fixture-two").origin, site);
+  assert.equal(broker.status("fixture").origin, null);
+  const secondInspection = await broker.execute("fixture-two", { operation: "inspect" });
+  assert.ok(secondInspection.elements.some((element) => element.name === "Image marker"));
+  await popup.locator("#unshare").click();
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+  console.log("Pair selection passed; requesting background origin permission.");
+
+  const secureUrl = secureSite + "/document";
+  await popup.bringToFront();
+  await popup.locator("#backgroundUrl").fill(secureUrl);
+  assert.equal(await popup.locator("#sameOrigin").isChecked(), false);
+  await popup.locator("#background").click();
+  await setTimeout(800);
+  await run("xdotool", ["windowfocus", "--sync", window], { timeout: 5_000 });
+  await run("xdotool", ["key", "Tab"], { timeout: 5_000 });
+  await run("xdotool", ["key", "Return"], { timeout: 5_000 });
+  await popup.getByText("Shared: " + secureSite, { exact: true }).waitFor({ timeout: 15_000 });
+  assert.equal(broker.status("fixture-two").origin, secureSite);
+  assert.equal(broker.status("fixture").origin, null);
+  const secureTabs = await worker.evaluate(async (url) => {
+    const tabs = await chrome.tabs.query({});
+    return tabs.filter((tab) => tab.url === url).map((tab) => ({ active: tab.active }));
+  }, secureUrl);
+  assert.deepEqual(secureTabs, [{ active: false }]);
+  const secureInspection = await broker.execute("fixture-two", { operation: "inspect" });
+  assert.ok(secureInspection.elements.some((element) => element.name === "Secure action"));
+  await popup.locator("#unshare").click();
+  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
+  assert.equal(broker.status("fixture-two").origin, null);
+  console.log("Pair selection and background tab sharing passed.");
 } finally {
   await context?.close();
   broker.revoke();
   fixture.close();
+  if (secureServer?.listening) secureServer.close();
   await rm(profile, { recursive: true, force: true });
 }

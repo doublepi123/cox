@@ -3369,6 +3369,7 @@ async function start() {
               request.threadId,
               request.action.operation,
               AbortSignal.any([signal, gateSignal]),
+              request.action.pngBase64,
             );
             if (signal.aborted) return cancelled();
             const afterBlock = computerGate.block();

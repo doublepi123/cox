@@ -39,12 +39,28 @@ const bindingPage = page(
 
 const documentPage = page(
   "Cox guide fixture",
-  `<label for="marker">Image marker</label><select id="marker"><option>gateway-figure</option><option>binding-figure</option></select>
+  `<label for="marker">Image marker</label><select id="marker"><option>gateway-figure</option><option>binding-figure</option><option>screenshot-one</option><option>screenshot-two</option></select>
+<output id="marker-output" aria-live="polite">gateway-figure</output>
 <label for="image">Guide image</label><input id="image" type="file" accept="image/png">
 <label><input id="lose" type="checkbox"> Simulate interruption after insert</label>
 <button type="button" id="insert">Insert image</button>
 <output id="result" aria-live="polite"></output>
 <ol id="figures" aria-label="Inserted figures"></ol>
+<section aria-label="Interactive controls">
+<label for="key-field">Key field</label><input id="key-field" aria-label="Key field" autocomplete="off">
+<output id="key-output" aria-live="polite">No key yet</output>
+<button type="button" id="hover-target">Hover target</button>
+<output id="hover-output" aria-live="polite">Not hovered</output>
+<button type="button" id="drag-source" draggable="true">Drag card</button>
+<button type="button" id="drop-target">Drop zone</button>
+<output id="drag-output" aria-live="polite">Not dropped</output>
+<a id="download-guide" href="/download/guide.txt" download="cox-guide.txt">Download guide</a>
+<iframe title="Same-origin frame" src="/frame" style="width:100%;height:120px"></iframe>
+<div id="shadow-host"></div>
+</section>
+<div aria-hidden="true" style="height:1600px"></div>
+<button type="button" id="lower-action">Lower action</button>
+<output id="lower-output" aria-live="polite">Lower idle</output>
 <script>
 const element=(id)=>document.getElementById(id);
 async function refresh(){
@@ -69,12 +85,40 @@ element('insert').onclick=async()=>{
     await refresh();
   }catch{element('result').textContent='Outcome unknown. Recheck the guide before retrying.';}
 };
+element('marker').addEventListener('change',()=>{element('marker-output').textContent=element('marker').value;});
+element('key-field').addEventListener('keydown',(event)=>{element('key-output').textContent='Key '+event.key;});
+element('hover-target').addEventListener('mouseenter',()=>{element('hover-output').textContent='Hovered target';});
+element('hover-target').addEventListener('mouseover',()=>{element('hover-output').textContent='Hovered target';});
+const dragSource=element('drag-source'), dropTarget=element('drop-target');
+dragSource.addEventListener('dragstart',(event)=>{event.dataTransfer?.setData('text/plain','Drag card');});
+dropTarget.addEventListener('dragenter',(event)=>{event.preventDefault();});
+dropTarget.addEventListener('dragover',(event)=>{event.preventDefault();});
+dropTarget.addEventListener('drop',(event)=>{event.preventDefault();element('drag-output').textContent='Dropped card';});
+element('lower-action').addEventListener('click',()=>{element('lower-output').textContent='Lower clicked';});
+const shadow=element('shadow-host').attachShadow({mode:'open'});
+shadow.innerHTML='<button type="button" id="shadow-action">Shadow button</button><output id="shadow-output" aria-live="polite">Shadow idle</output>';
+shadow.querySelector('#shadow-action').addEventListener('click',()=>{shadow.querySelector('#shadow-output').textContent='Shadow clicked';});
 void refresh();
 </script>`,
 );
 
+const framePage = page(
+  "Same-origin frame",
+  `<button type="button" id="frame-action">Frame button</button>
+<output id="frame-output" aria-live="polite">Frame idle</output>
+<script>document.getElementById('frame-action').onclick=()=>{document.getElementById('frame-output').textContent='Frame clicked';};</script>`,
+);
+
+const otherPage = page(
+  "Other Cox guide",
+  `<p id="other-marker">Other same-origin guide</p>
+<label for="other-field">Other field</label><input id="other-field" aria-label="Other field">
+<output id="other-status" aria-live="polite">Other ready</output>`,
+);
+
 export function createComputerWorkflowFixture() {
   const figures = [];
+  const downloads = [];
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const send = (status, body, type = "text/plain; charset=utf-8") => {
@@ -118,6 +162,28 @@ export function createComputerWorkflowFixture() {
       send(200, documentPage, "text/html; charset=utf-8");
       return;
     }
+    if (request.method === "GET" && url.pathname === "/other") {
+      send(200, otherPage, "text/html; charset=utf-8");
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/frame") {
+      send(200, framePage, "text/html; charset=utf-8");
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/downloads") {
+      send(200, JSON.stringify(downloads), "application/json");
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/download/guide.txt") {
+      downloads.push({ path: url.pathname, signedIn: true });
+      response.writeHead(200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="cox-guide.txt"',
+        "Cache-Control": "no-store",
+      });
+      response.end("Cox fixture download through the signed-in session.\n");
+      return;
+    }
     if (request.method === "GET" && url.pathname === "/api/figures") {
       send(
         200,
@@ -140,7 +206,9 @@ export function createComputerWorkflowFixture() {
       }
       const marker = url.searchParams.get("marker");
       if (
-        !["gateway-figure", "binding-figure"].includes(marker) ||
+        !["gateway-figure", "binding-figure", "screenshot-one", "screenshot-two"].includes(
+          marker,
+        ) ||
         request.headers["content-type"] !== "image/png"
       ) {
         send(400, "Expected a known figure marker and PNG.");

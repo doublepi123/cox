@@ -4,6 +4,14 @@ const approvalWindow = location.hash === "#approval";
 const allowedFiles = ".pdf,.png,.jpeg,.jpg,.webp,.gif,.txt,.csv";
 const allowedExtensions = new Set(["pdf", "png", "jpeg", "jpg", "webp", "gif", "txt", "csv"]);
 const maximumFileBytes = 4 * 1024 * 1024;
+const approvalOperations = new Set([
+  "click",
+  "screenshot",
+  "key",
+  "drag",
+  "download",
+  "upload_artifact",
+]);
 
 const messages = {
   en: {
@@ -19,15 +27,36 @@ const messages = {
     endpoint: "Cox endpoint",
     code: "One-time code",
     pair: "Pair with Cox",
+    pairAnother: "Pair another thread",
+    pairsLabel: "Paired browser",
+    selectedPair: "Selected: {label}",
     sharing:
       "Share only the selected Chrome tab with the Cox thread. Navigation or closing this tab ends sharing.",
     share: "Share this tab",
     unshare: "Stop sharing",
+    unshareAll: "Stop sharing all tabs",
     reset: "Forget Cox",
+    sameOriginLabel: "Allow Cox to continue on the same origin in this tab",
+    sameOriginHint:
+      "Off by default. Only this origin is shared; sign-in state and cookies are never shared with other origins or pages.",
+    privacyTitle: "Privacy and permissions",
+    privacy:
+      "Cox can read and act only in tabs you explicitly share or open. Origin permission is requested only for the HTTPS origin you enter, one origin at a time. Actions need your approval, files and artifacts are inserted only after approval, and screenshots stay in Cox rather than being sent to the model. Passwords, one-time codes and raw credentials are never read or shared.",
+    backgroundLabel: "HTTPS address to open in a background tab",
+    backgroundUrl: "Address",
+    openBackground: "Request origin and open background tab",
+    backgroundPrompt:
+      "Chrome will ask to allow this one origin so Cox can open it in a new inactive tab.",
     openApproval: "Review Chrome request",
     fileLabel: "Choose one file (4 MB max)",
     sendFile: "Send selected file",
     acceptClick: "Allow click",
+    acceptScreenshot: "Allow screenshot",
+    acceptKey: "Allow key press",
+    acceptDrag: "Allow drag",
+    acceptDownload: "Allow download",
+    acceptArtifact: "Allow insert",
+    acceptGeneric: "Allow action",
     decline: "Decline",
     sendFilePrompt: "Send a file to {origin} in the field labelled “{name}” by the webpage.",
     clickPrompt:
@@ -35,8 +64,25 @@ const messages = {
     clickDestinationLink: " It would open {destination}.",
     clickDestinationForm: " It would submit the form to {destination}.",
     clickDestination: " Destination: {destination}.",
+    screenshotPrompt:
+      "Allow Cox to capture a screenshot of the shared page on {origin}? The image is saved for Cox only and is never sent to the model.",
+    keyPrompt:
+      "Allow Cox to press the {key} key in “{name}” on {origin}? This may submit or change the page.",
+    dragPrompt:
+      "Allow Cox to drag “{name}” to “{to}” on {origin}? This may change or submit the page.",
+    dragDestination: " Destination: {destination}.",
+    downloadPrompt:
+      "Allow Cox to click the download link “{name}” on {origin}? It downloads from {destination}.",
+    uploadArtifactPrompt:
+      "Allow Cox to insert the approved artifact into “{name}” on {origin}? The artifact is inserted as PNG only; no file picker is opened.",
+    uploadArtifactDetails: " Document: {document}. Destination field: {target}.",
+    verifyArtifactPrompt:
+      "Cox is verifying that the shared page on {origin} shows the expected text “{text}”.",
     invalidFile: "Choose one supported file of at most 4 MB.",
     readFileFailed: "Unable to read the selected file.",
+    invalidBackground: "Enter a valid HTTPS address without credentials.",
+    permissionDenied: "Chrome did not grant permission for this origin.",
+    permissionFailed: "Chrome could not request permission for this origin.",
     unavailable: "Chrome link is not available.",
   },
   zh: {
@@ -52,22 +98,53 @@ const messages = {
     endpoint: "Cox 端点",
     code: "一次性代码",
     pair: "与 Cox 配对",
+    pairAnother: "配对另一个线程",
+    pairsLabel: "已配对的浏览器",
+    selectedPair: "已选择：{label}",
     sharing: "仅与 Cox 线程共享所选 Chrome 标签页。导航或关闭此标签页会结束共享。",
     share: "共享此标签页",
     unshare: "停止共享",
+    unshareAll: "停止共享所有标签页",
     reset: "忘记 Cox",
+    sameOriginLabel: "允许 Cox 在此标签页的同源页面继续",
+    sameOriginHint: "默认关闭。仅共享此来源；登录状态和 Cookie 不会共享给其他来源或页面。",
+    privacyTitle: "隐私与权限",
+    privacy:
+      "Cox 只能读取和操作你明确共享或打开的标签页。来源权限仅针对你输入的那一个 HTTPS 来源单独请求。操作需要你的批准，文件与制品仅在批准后插入，截图只保存在 Cox 中而不会发送给模型。绝不会读取或共享密码、一次性代码或原始凭据。",
+    backgroundLabel: "要在后台标签页打开的 HTTPS 地址",
+    backgroundUrl: "地址",
+    openBackground: "请求来源权限并打开后台标签页",
+    backgroundPrompt: "Chrome 将询问是否允许此单个来源，以便 Cox 在新的非活动标签页中打开它。",
     openApproval: "查看 Chrome 请求",
     fileLabel: "选择一个文件（最大 4 MB）",
     sendFile: "发送所选文件",
     acceptClick: "允许点击",
+    acceptScreenshot: "允许截图",
+    acceptKey: "允许按键",
+    acceptDrag: "允许拖动",
+    acceptDownload: "允许下载",
+    acceptArtifact: "允许插入",
+    acceptGeneric: "允许操作",
     decline: "拒绝",
     sendFilePrompt: "向网页中标签为“{name}”的字段发送文件到 {origin}。",
     clickPrompt: "允许 Cox 点击 {origin} 上网页中标为“{name}”的控件？这可能会提交表单或做出更改。",
     clickDestinationLink: "将打开 {destination}。",
     clickDestinationForm: "将提交表单到 {destination}。",
     clickDestination: "目标地址：{destination}。",
+    screenshotPrompt: "允许 Cox 对 {origin} 上共享的页面截图？图片仅保存给 Cox，绝不会发送给模型。",
+    keyPrompt: "允许 Cox 在 {origin} 的“{name}”中按下 {key} 键？这可能会提交或更改页面。",
+    dragPrompt: "允许 Cox 在 {origin} 上将“{name}”拖动到“{to}”？这可能会更改或提交页面。",
+    dragDestination: "目标地址：{destination}。",
+    downloadPrompt: "允许 Cox 点击 {origin} 上的下载链接“{name}”？它将从 {destination} 下载。",
+    uploadArtifactPrompt:
+      "允许 Cox 将已批准的制品插入到 {origin} 上的“{name}”？制品仅以 PNG 插入，不会打开文件选择器。",
+    uploadArtifactDetails: "文档：{document}。目标字段：{target}。",
+    verifyArtifactPrompt: "Cox 正在验证 {origin} 上的共享页面是否显示预期文本“{text}”。",
     invalidFile: "请选择一个不超过 4 MB 的受支持文件。",
     readFileFailed: "无法读取所选文件。",
+    invalidBackground: "请输入不含凭据的有效 HTTPS 地址。",
+    permissionDenied: "Chrome 未授予此来源的权限。",
+    permissionFailed: "Chrome 无法为此来源请求权限。",
     unavailable: "Chrome 链接不可用。",
   },
 };
@@ -146,6 +223,43 @@ const zhErrors = new Map([
   ["Browser link request is too large.", "浏览器链接请求过大。"],
   ["Invalid tab share.", "无效的标签页共享。"],
   ["Unknown browser link route.", "未知的浏览器链接路由。"],
+  ["Enter a valid HTTPS address without credentials.", "请输入不含凭据的有效 HTTPS 地址。"],
+  ["Chrome did not grant permission for this origin.", "Chrome 未授予此来源的权限。"],
+  ["Chrome could not request permission for this origin.", "Chrome 无法为此来源请求权限。"],
+  ["Origin permission is only requested for HTTPS addresses.", "仅会为 HTTPS 地址请求来源权限。"],
+  ["Open the extension popup to pair.", "请打开扩展弹窗进行配对。"],
+  ["Open the extension popup to share.", "请打开扩展弹窗进行共享。"],
+  ["Open the extension popup to open a background tab.", "请打开扩展弹窗打开后台标签页。"],
+  ["Open the extension popup to stop sharing.", "请打开扩展弹窗停止共享。"],
+  ["Open the extension popup to forget Cox.", "请打开扩展弹窗忘记 Cox。"],
+  ["Open the extension popup to select a browser.", "请打开扩展弹窗选择浏览器。"],
+  ["Select a paired browser.", "请选择一个已配对的浏览器。"],
+  ["The background tab was closed before sharing.", "共享前后台标签页已关闭。"],
+  ["The background tab cannot be shared.", "无法共享此后台标签页。"],
+  ["The background tab left the approved origin.", "后台标签页离开了已批准的来源。"],
+  ["The background tab did not finish loading.", "后台标签页未完成加载。"],
+  [
+    "The background tab navigated during sharing. Try again.",
+    "共享期间后台标签页发生导航，请重试。",
+  ],
+  ["Chrome could not open the background tab.", "Chrome 无法打开后台标签页。"],
+  ["Chrome could not capture the shared tab.", "Chrome 无法截取共享标签页。"],
+  ["The shared tab changed during the screenshot.", "截图期间共享标签页已更改。"],
+  ["Chrome did not return a PNG screenshot.", "Chrome 未返回 PNG 截图。"],
+  ["The artifact data is invalid.", "制品数据无效。"],
+  ["The artifact data is not a PNG image.", "制品数据不是 PNG 图像。"],
+  ["The artifact destination is invalid.", "制品目标无效。"],
+  ["The artifact document is invalid.", "制品文档无效。"],
+  ["The artifact filename is not valid.", "制品文件名无效。"],
+  ["The artifact identifier is invalid.", "制品标识符无效。"],
+  ["The artifact target changed after approval was requested.", "请求批准后制品目标已更改。"],
+  ["The approved artifact is invalid.", "已批准的制品无效。"],
+  ["The approved artifact is not a PNG image.", "已批准的制品不是 PNG 图像。"],
+  ["The PNG artifact is too large.", "PNG 制品过大。"],
+  ["Only PNG artifacts can be inserted.", "只能插入 PNG 制品。"],
+  ["This file input does not accept PNG artifacts.", "此文件输入框不接受 PNG 制品。"],
+  ["Unlabelled file inputs cannot receive artifacts.", "未标记的文件输入框无法接收制品。"],
+  ["The browser did not accept the PNG artifact.", "浏览器未接受 PNG 制品。"],
 ]);
 
 function preferredLanguage() {
@@ -160,7 +274,15 @@ function preferredLanguage() {
 
 let language = preferredLanguage();
 let request = null;
-let lastResult = { paired: false, origin: null, request: null, temporaryFailure: false };
+let pairingOpen = false;
+let lastResult = {
+  paired: false,
+  origin: null,
+  request: null,
+  temporaryFailure: false,
+  pairs: [],
+  selectedPair: "",
+};
 let errorMessage = "";
 let warningKey = "";
 const actionQueue = [];
@@ -205,33 +327,144 @@ function isAvailable(id) {
   return Boolean(element && !element.closest("[hidden]"));
 }
 
+function approvalLabel(operation) {
+  switch (operation) {
+    case "click":
+      return "acceptClick";
+    case "screenshot":
+      return "acceptScreenshot";
+    case "key":
+      return "acceptKey";
+    case "drag":
+      return "acceptDrag";
+    case "download":
+      return "acceptDownload";
+    case "upload_artifact":
+      return "acceptArtifact";
+    default:
+      return "acceptGeneric";
+  }
+}
+
 function renderStatus() {
-  const { paired, origin } = lastResult;
+  const { paired, origin, selectedPair, pairs } = lastResult;
   get("status").textContent = origin
     ? t("shared", { origin })
     : paired
       ? t("pairedNoTab")
       : t("notPaired");
+  const selected = pairs.find((pair) => pair.tokenId === selectedPair);
+  get("selectedPair").hidden = !selected;
+  get("selectedPair").textContent = selected ? t("selectedPair", { label: selected.label }) : "";
+}
+
+function destinationSuffix(current, linkKey, formKey, genericKey) {
+  if (!current.destination) return "";
+  const key =
+    current.destinationKind === "link"
+      ? linkKey
+      : current.destinationKind === "form"
+        ? formKey
+        : genericKey;
+  return t(key, { destination: current.destination });
 }
 
 function promptFor(current, origin) {
-  const name = "“" + current.name + "”";
-  if (current.operation === "upload") return t("sendFilePrompt", { origin: origin ?? "", name });
-  const base = t("clickPrompt", { origin: origin ?? "", name });
-  if (!current.destination) return base;
-  const key =
-    current.destinationKind === "link"
-      ? "clickDestinationLink"
-      : current.destinationKind === "form"
-        ? "clickDestinationForm"
-        : "clickDestination";
-  return base + t(key, { destination: current.destination });
+  const name = "“" + (current.name || "") + "”";
+  const text = (value) => (typeof value === "string" ? value : "");
+  switch (current.operation) {
+    case "upload":
+      return t("sendFilePrompt", { origin: origin ?? "", name });
+    case "screenshot":
+      return t("screenshotPrompt", { origin: origin ?? "" });
+    case "key":
+      return t("keyPrompt", {
+        origin: origin ?? "",
+        name,
+        key: text(current.key || current.accept || "Enter"),
+      });
+    case "drag":
+      return (
+        t("dragPrompt", { origin: origin ?? "", name, to: text(current.to || current.target) }) +
+        destinationSuffix(
+          current,
+          "clickDestinationLink",
+          "clickDestinationForm",
+          "dragDestination",
+        )
+      );
+    case "download":
+      return t("downloadPrompt", {
+        origin: origin ?? "",
+        name,
+        destination: text(current.destination || current.target || origin || ""),
+      });
+    case "upload_artifact":
+      return (
+        t("uploadArtifactPrompt", { origin: origin ?? "", name }) +
+        t("uploadArtifactDetails", {
+          document: text(current.document),
+          target: text(current.target),
+        })
+      );
+    case "verify_artifact":
+      return t("verifyArtifactPrompt", {
+        origin: origin ?? "",
+        text: text(current.text),
+      });
+    default:
+      return (
+        t("clickPrompt", { origin: origin ?? "", name }) +
+        destinationSuffix(
+          current,
+          "clickDestinationLink",
+          "clickDestinationForm",
+          "clickDestination",
+        )
+      );
+  }
 }
 
 function renderPrompt() {
   const show = approvalWindow && Boolean(request);
   get("target").hidden = !show;
   get("target").textContent = show ? promptFor(request, lastResult.origin) : "";
+}
+
+function readPairs(result) {
+  if (!Array.isArray(result.pairs)) return [];
+  const seen = new Set();
+  const pairs = [];
+  for (const pair of result.pairs) {
+    if (
+      !pair ||
+      typeof pair.tokenId !== "string" ||
+      !pair.tokenId ||
+      typeof pair.label !== "string" ||
+      seen.has(pair.tokenId)
+    )
+      continue;
+    seen.add(pair.tokenId);
+    pairs.push({ tokenId: pair.tokenId, label: pair.label.slice(0, 120) });
+  }
+  return pairs;
+}
+
+function renderPairs() {
+  const select = get("pairs");
+  const pairs = lastResult.pairs;
+  const selected = lastResult.selectedPair;
+  select.replaceChildren();
+  for (const pair of pairs) {
+    const option = document.createElement("option");
+    option.value = pair.tokenId;
+    option.textContent = pair.label;
+    select.append(option);
+  }
+  if (selected && pairs.some((pair) => pair.tokenId === selected)) select.value = selected;
+  const show = lastResult.paired && pairs.length > 0 && !approvalWindow;
+  get("pairsSection").hidden = !show;
+  select.disabled = !show;
 }
 
 function render(result) {
@@ -243,14 +476,22 @@ function render(result) {
     origin,
     request: nextRequest,
     temporaryFailure: Boolean(result.temporaryFailure),
+    pairs: readPairs(result),
+    selectedPair: typeof result.selectedPair === "string" ? result.selectedPair : "",
   };
   renderStatus();
-  get("pair").hidden = approvalWindow || paired;
+  renderPairs();
+  get("pair").hidden = approvalWindow || (paired && !pairingOpen);
+  get("pairAnother").hidden = approvalWindow || !paired || pairingOpen;
   get("sharing").hidden = approvalWindow || !paired;
   get("unshare").hidden = !origin;
+  get("unshareAll").hidden = !origin;
+  get("backgroundForm").hidden = approvalWindow || !paired;
   get("openApproval").hidden = approvalWindow || !nextRequest;
   get("upload").hidden = !approvalWindow || nextRequest?.operation !== "upload";
-  get("acceptClick").hidden = !approvalWindow || nextRequest?.operation !== "click";
+  const operation = nextRequest?.operation ?? "";
+  get("acceptClick").hidden = !approvalWindow || !nextRequest || !approvalOperations.has(operation);
+  get("acceptClick").textContent = t(approvalLabel(operation));
   get("decline").hidden = !approvalWindow || !nextRequest;
   if (request && request.id !== nextRequest?.id) get("file").value = "";
   request = nextRequest;
@@ -267,14 +508,24 @@ function applyLanguage() {
   get("endpointLabel").textContent = t("endpoint");
   get("codeLabel").textContent = t("code");
   get("pairButton").textContent = t("pair");
+  get("pairAnother").textContent = t("pairAnother");
+  get("pairsLabel").textContent = t("pairsLabel");
   get("sharingText").textContent = t("sharing");
+  get("sameOriginLabel").textContent = t("sameOriginLabel");
+  get("sameOriginHint").textContent = t("sameOriginHint");
   get("share").textContent = t("share");
   get("unshare").textContent = t("unshare");
+  get("unshareAll").textContent = t("unshareAll");
   get("reset").textContent = t("reset");
+  get("privacyTitle").textContent = t("privacyTitle");
+  get("privacy").textContent = t("privacy");
+  get("backgroundLabel").textContent = t("backgroundLabel");
+  get("background").textContent = t("openBackground");
+  get("backgroundPrompt").textContent = t("backgroundPrompt");
   get("openApproval").textContent = t("openApproval");
   get("fileLabel").textContent = t("fileLabel");
   get("sendFile").textContent = t("sendFile");
-  get("acceptClick").textContent = t("acceptClick");
+  get("acceptClick").textContent = t(approvalLabel(request?.operation ?? ""));
   get("decline").textContent = t("decline");
   renderStatus();
   renderPrompt();
@@ -343,7 +594,8 @@ async function drainActions() {
 async function runAction(kind, data = {}) {
   showError("");
   try {
-    const result = await sendMessage({ kind, ...data });
+    const result = await sendMessage({ kind, action: kind, ...data });
+    if (kind === "pair") pairingOpen = false;
     render(result);
     return true;
   } catch (error) {
@@ -364,7 +616,7 @@ async function pollStatus() {
   statusInFlight = true;
   const epoch = actionEpoch;
   try {
-    const result = await sendMessage({ kind: "status" });
+    const result = await sendMessage({ kind: "status", action: "status" });
     if (epoch !== actionEpoch || actionRunning || actionQueue.length) return;
     render(result);
   } catch (error) {
@@ -392,6 +644,26 @@ function readSelectedFile(file) {
   });
 }
 
+function backgroundUrl() {
+  const raw = get("backgroundUrl").value.trim();
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== "https:" ||
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    raw.includes("*") ||
+    url.origin === "null"
+  )
+    return null;
+  return url;
+}
+
 get("language").addEventListener("click", (event) => {
   if (!event.isTrusted) return;
   language = language === "zh" ? "en" : "zh";
@@ -407,13 +679,68 @@ get("pair").addEventListener("submit", (event) => {
   queueAction("pair", { endpoint, code });
 });
 
-for (const id of ["share", "unshare", "reset", "openApproval"]) {
+get("pairAnother").addEventListener("click", (event) => {
+  if (!event.isTrusted || !isAvailable("pairAnother")) return;
+  pairingOpen = true;
+  render(lastResult);
+  get("endpoint").focus();
+});
+
+get("share").addEventListener("click", (event) => {
+  if (!event.isTrusted || !isAvailable("share")) return;
+  const sameOrigin = Boolean(get("sameOrigin").checked);
+  queueAction("share", { sameOrigin });
+});
+
+for (const id of ["unshare", "unshareAll", "reset", "openApproval"]) {
   get(id).addEventListener("click", (event) => {
     if (!event.isTrusted || !isAvailable(id)) return;
     if (id === "openApproval") queueAction(id, { lang: language });
     else queueAction(id);
   });
 }
+
+get("pairs").addEventListener("change", (event) => {
+  if (!event.isTrusted || !isAvailable("pairsSection")) return;
+  const tokenId = get("pairs").value;
+  if (!tokenId || tokenId === lastResult.selectedPair) return;
+  enqueueAction("selectPair", async () => {
+    if (!lastResult.paired) return;
+    await runAction("selectPair", { tokenId });
+  });
+});
+
+get("backgroundForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!event.isTrusted || !isAvailable("background")) return;
+  const url = backgroundUrl();
+  if (!url) {
+    showError("Enter a valid HTTPS address without credentials.");
+    return;
+  }
+  const pattern = url.origin + "/*";
+  if (!chrome.permissions?.request) {
+    showError("Origin permission is only requested for HTTPS addresses.");
+    return;
+  }
+  showError("");
+  let granted;
+  try {
+    granted = await chrome.permissions.request({ origins: [pattern] });
+  } catch {
+    showError("Chrome could not request permission for this origin.");
+    return;
+  }
+  if (!granted) {
+    showError("Chrome did not grant permission for this origin.");
+    return;
+  }
+  const sameOrigin = Boolean(get("sameOrigin").checked);
+  enqueueAction("background", async () => {
+    if (!isAvailable("background")) return;
+    await runAction("background", { url: url.href, sameOrigin });
+  });
+});
 
 for (const id of ["acceptClick", "decline"]) {
   get(id).addEventListener("click", (event) => {
@@ -446,6 +773,7 @@ get("upload").addEventListener("submit", (event) => {
       if (!request || request.id !== requestId) return;
       const result = await sendMessage({
         kind: "selection",
+        action: "selection",
         id: requestId,
         file: { name: selected.name, type: selected.type, data },
       });

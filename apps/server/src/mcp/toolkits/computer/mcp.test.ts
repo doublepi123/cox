@@ -56,6 +56,7 @@ const client = McpSchema.McpServerClient.of({
 
 const listeners = new Set<(message: unknown) => void>();
 const sent: Array<unknown> = [];
+const sentWaiters = new Set<() => void>();
 const deliver = (message: unknown) => {
   for (const listener of listeners) listener(message);
 };
@@ -84,6 +85,7 @@ const wideImage = {
 const channel: DesktopComputerLink.DesktopComputerChannel = {
   send: (message) => {
     sent.push(message);
+    for (const waiter of sentWaiters) waiter();
     const request = message as DesktopComputerRequest;
     if (request.type !== "cox:computer-request") return true;
     const windowId = "windowId" in request.action ? request.action.windowId : undefined;
@@ -94,6 +96,8 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
         ((request.action.operation.operation === "verify" &&
           request.action.operation.text === "silent") ||
           (request.action.operation.operation === "click" &&
+            request.action.operation.ref === "silent") ||
+          (request.action.operation.operation === "upload_artifact" &&
             request.action.operation.ref === "silent")))
     )
       return true;
@@ -164,7 +168,85 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
                       },
                     ],
                   }
-                : { type: "cox:computer-reply", id: request.id, ok: true, result: "typed" },
+                : request.action.kind === "browserLink"
+                  ? (() => {
+                      const operation = request.action.operation;
+                      if (operation.operation === "screenshot")
+                        return {
+                          type: "cox:computer-reply" as const,
+                          id: request.id,
+                          ok: true as const,
+                          result: {
+                            pngBase64: png.toString("base64"),
+                            width: 2,
+                            height: 1,
+                          },
+                        };
+                      if (operation.operation === "upload_artifact")
+                        return operation.ref === "fail"
+                          ? {
+                              type: "cox:computer-reply" as const,
+                              id: request.id,
+                              ok: false as const,
+                              error: {
+                                code: "declined" as const,
+                                message: "The user declined the artifact upload.",
+                              },
+                            }
+                          : {
+                              type: "cox:computer-reply" as const,
+                              id: request.id,
+                              ok: true as const,
+                              result: { inserted: true, attachment: "attachment-1" },
+                            };
+                      if (operation.operation === "verify_artifact") {
+                        const verification = {
+                          basis: "independent DOM read",
+                          contentIsUntrusted: true,
+                        };
+                        if (operation.text === "Arbitrary")
+                          return {
+                            type: "cox:computer-reply" as const,
+                            id: request.id,
+                            ok: true as const,
+                            result: { verified: true },
+                          };
+                        if (operation.text === "Mismatch")
+                          return {
+                            type: "cox:computer-reply" as const,
+                            id: request.id,
+                            ok: true as const,
+                            result: {
+                              ...verification,
+                              text: "unrelated marker",
+                              verified: true,
+                              matches: 1,
+                            },
+                          };
+                        return {
+                          type: "cox:computer-reply" as const,
+                          id: request.id,
+                          ok: true as const,
+                          result:
+                            operation.text === "Ready"
+                              ? {
+                                  ...verification,
+                                  verified: true,
+                                  matches: 1,
+                                  role: "status",
+                                  text: "Ready",
+                                }
+                              : { ...verification, verified: false, matches: 0 },
+                        };
+                      }
+                      return {
+                        type: "cox:computer-reply" as const,
+                        id: request.id,
+                        ok: true as const,
+                        result: "typed",
+                      };
+                    })()
+                  : { type: "cox:computer-reply", id: request.id, ok: true, result: "typed" },
       );
     });
     return true;
@@ -198,6 +280,21 @@ const call = (
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
+  });
+
+const waitForRequest = (from: number) =>
+  Effect.callback<DesktopComputerRequest>((resume) => {
+    const check = () => {
+      const request = sent.slice(from).find(isRequest);
+      if (request === undefined) return;
+      sentWaiters.delete(check);
+      resume(Effect.succeed(request));
+    };
+    sentWaiters.add(check);
+    check();
+    return Effect.sync(() => {
+      sentWaiters.delete(check);
+    });
   });
 
 const enabled = (name: string) =>
@@ -810,6 +907,321 @@ it.effect("routes linked Chrome only to the internal caller's desktop thread", (
         yield* call("computer_linked_browser", { action: invalid }).pipe(Effect.flip),
       ).toMatchObject({ _tag: "InvalidParams" });
     expect(sent).toHaveLength(after);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("saves linked Chrome screenshots privately without exposing bytes to the model", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        browserLink: true,
+      });
+    const before = sent.length;
+    const output = yield* call("computer_linked_browser", {
+      action: { operation: "screenshot" },
+    });
+    expect(output.isError).not.toBe(true);
+    const metadata = output.structuredContent;
+    if (
+      typeof metadata !== "object" ||
+      metadata === null ||
+      !("artifactId" in metadata) ||
+      typeof metadata.artifactId !== "string"
+    )
+      return yield* Effect.die("Expected saved browser screenshot metadata");
+    expect(JSON.stringify(output.structuredContent)).not.toContain(png.toString("base64"));
+    expect(sent.slice(before)).toContainEqual(
+      expect.objectContaining({
+        action: { kind: "browserLink", operation: { operation: "screenshot" } },
+      }),
+    );
+    const preview = yield* call("computer_screenshot_artifact", {
+      action: "get",
+      artifact_id: metadata.artifactId,
+      include_image: true,
+    });
+    expect(preview.isError).not.toBe(true);
+    expect(preview.content.map((part) => part.type)).toContain("image");
+    const otherThread = {
+      ...invocation,
+      thread: { ...invocation.thread!, threadId: ThreadId.make("other-browser-thread") },
+    };
+    const denied = yield* call(
+      "computer_screenshot_artifact",
+      { action: "get", artifact_id: metadata.artifactId },
+      otherThread,
+    );
+    expect(denied.isError).toBe(true);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("records artifact uploads once and verifies them with an independent DOM read", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        browserLink: true,
+      });
+    const capture = yield* call("computer_screenshot", { window_id: "42", save: true });
+    const metadata = capture.structuredContent;
+    if (
+      typeof metadata !== "object" ||
+      metadata === null ||
+      !("artifactId" in metadata) ||
+      typeof metadata.artifactId !== "string"
+    )
+      return yield* Effect.die("Expected saved artifact");
+    const artifactId = metadata.artifactId;
+    const destination = { document: "guide-doc", target: "figure-1" };
+    const operation = {
+      operation: "upload_artifact",
+      ref: "f1",
+      artifactId,
+      ...destination,
+    } as const;
+    const before = sent.length;
+    const uploaded = yield* call("computer_linked_browser", { action: operation });
+    expect(uploaded.isError).not.toBe(true);
+    expect(uploaded.structuredContent).toMatchObject({
+      result: { inserted: true, attachment: "attachment-1" },
+    });
+    const requests = sent.slice(before).filter(isRequest);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      action: {
+        kind: "browserLink",
+        operation,
+        pngBase64: png.toString("base64"),
+      },
+    });
+    const action = requests[0]?.action;
+    if (action?.kind === "browserLink") expect(action.operation).not.toHaveProperty("pngBase64");
+    expect(
+      (yield* call("computer_screenshot_artifact", {
+        action: "get",
+        artifact_id: artifactId,
+      })).structuredContent,
+    ).toMatchObject({
+      artifact: {
+        checkpoint: {
+          state: "inserted",
+          attachment: "attachment-1",
+          ...destination,
+        },
+      },
+    });
+
+    const afterUpload = sent.length;
+    const duplicate = yield* call("computer_linked_browser", { action: operation });
+    expect(duplicate.isError).not.toBe(true);
+    expect(duplicate.structuredContent).toMatchObject({
+      result: { inserted: true, attachment: "attachment-1", alreadyRecorded: true },
+    });
+    expect(sent).toHaveLength(afterUpload);
+    const conflict = yield* call("computer_linked_browser", {
+      action: { ...operation, target: "figure-2" },
+    });
+    expect(conflict.isError).toBe(true);
+    expect(sent).toHaveLength(afterUpload);
+
+    const wrong = yield* call("computer_linked_browser", {
+      action: {
+        operation: "verify_artifact",
+        artifactId,
+        ...destination,
+        text: "Wrong",
+      },
+    });
+    expect(wrong.isError).not.toBe(true);
+    expect(wrong.structuredContent).toMatchObject({ result: { verified: false } });
+    expect(
+      (yield* call("computer_screenshot_artifact", {
+        action: "get",
+        artifact_id: artifactId,
+      })).structuredContent,
+    ).toMatchObject({ artifact: { checkpoint: { state: "inserted" } } });
+
+    for (const text of ["Arbitrary", "Mismatch"]) {
+      const unconfirmed = yield* call("computer_linked_browser", {
+        action: {
+          operation: "verify_artifact",
+          artifactId,
+          ...destination,
+          text,
+          ref: "f1",
+        },
+      });
+      expect(unconfirmed.isError).toBe(true);
+    }
+    expect(
+      (yield* call("computer_screenshot_artifact", {
+        action: "get",
+        artifact_id: artifactId,
+      })).structuredContent,
+    ).toMatchObject({ artifact: { checkpoint: { state: "inserted" } } });
+
+    const verified = yield* call("computer_linked_browser", {
+      action: {
+        operation: "verify_artifact",
+        artifactId,
+        ...destination,
+        text: "Ready",
+        ref: "f1",
+      },
+    });
+    expect(verified.isError).not.toBe(true);
+    expect(verified.structuredContent).toMatchObject({
+      result: { verified: true, role: "status" },
+    });
+    const recorded = yield* call("computer_screenshot_artifact", {
+      action: "get",
+      artifact_id: artifactId,
+    });
+    expect(recorded.structuredContent).toMatchObject({
+      artifact: {
+        checkpoint: {
+          state: "verified",
+          attachment: "attachment-1",
+          verification: expect.stringContaining("role:status"),
+        },
+      },
+    });
+
+    const deniedBefore = sent.length;
+    const denied = yield* call(
+      "computer_linked_browser",
+      {
+        action: {
+          operation: "verify_artifact",
+          artifactId,
+          ...destination,
+          text: "Ready",
+        },
+      },
+      {
+        ...invocation,
+        thread: { ...invocation.thread!, threadId: ThreadId.make("other-browser-verify") },
+      },
+    );
+    expect(denied.isError).toBe(true);
+    expect(sent).toHaveLength(deniedBefore);
+
+    const secondCapture = yield* call("computer_screenshot", {
+      window_id: "42",
+      save: true,
+    });
+    const secondMetadata = secondCapture.structuredContent;
+    if (
+      typeof secondMetadata !== "object" ||
+      secondMetadata === null ||
+      !("artifactId" in secondMetadata) ||
+      typeof secondMetadata.artifactId !== "string"
+    )
+      return yield* Effect.die("Expected second saved artifact");
+    const uncertainBefore = sent.length;
+    const failed = yield* call("computer_linked_browser", {
+      action: {
+        operation: "upload_artifact",
+        ref: "fail",
+        artifactId: secondMetadata.artifactId,
+        document: "guide-doc",
+        target: "figure-3",
+      },
+    });
+    expect(failed.isError).toBe(true);
+    const retry = yield* call("computer_linked_browser", {
+      action: {
+        operation: "upload_artifact",
+        ref: "fail",
+        artifactId: secondMetadata.artifactId,
+        document: "guide-doc",
+        target: "figure-3",
+      },
+    });
+    expect(retry.isError).toBe(true);
+    expect(sent.slice(uncertainBefore).filter(isRequest)).toHaveLength(1);
+    expect(
+      (yield* call("computer_screenshot_artifact", {
+        action: "get",
+        artifact_id: secondMetadata.artifactId,
+      })).structuredContent,
+    ).toMatchObject({ artifact: { checkpoint: { state: "inserting" } } });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("classifies linked Chrome timeouts for artifact uploads as uncertain writes", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        browserLink: true,
+      });
+    const capture = yield* call("computer_screenshot", { window_id: "42", save: true });
+    const metadata = capture.structuredContent;
+    if (
+      typeof metadata !== "object" ||
+      metadata === null ||
+      !("artifactId" in metadata) ||
+      typeof metadata.artifactId !== "string"
+    )
+      return yield* Effect.die("Expected saved artifact");
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        browserLink: true,
+      });
+    const silentBefore = sent.length;
+    const waiting = yield* Effect.forkChild(waitForRequest(silentBefore));
+    yield* Effect.yieldNow;
+    const pending = yield* Effect.forkChild(
+      call("computer_linked_browser", {
+        action: {
+          operation: "upload_artifact",
+          ref: "silent",
+          artifactId: metadata.artifactId,
+          document: "guide-doc",
+          target: "figure-4",
+        },
+      }),
+    );
+    const request = yield* Fiber.join(waiting);
+    yield* Effect.yieldNow;
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("1001 millis");
+    const result = yield* Fiber.join(pending);
+    expect(result.isError).toBe(true);
+    const part = result.content.find((entry) => entry.type === "text");
+    const failure = JSON.parse(part?.type === "text" ? part.text : "{}");
+    expect(failure).toMatchObject({ _tag: "DesktopComputerToolFailure", code: "timeout" });
+    expect(failure.message).toContain("page may have changed");
+    expect(failure.recovery).toContain("do not reinsert");
+    expect(sent.slice(silentBefore)).toContainEqual({
+      type: "cox:computer-cancel",
+      id: request.id,
+      threadId,
+    });
+    expect(
+      (yield* call("computer_screenshot_artifact", {
+        action: "get",
+        artifact_id: metadata.artifactId,
+      })).structuredContent,
+    ).toMatchObject({ artifact: { checkpoint: { state: "inserting" } } });
   }).pipe(Effect.provide(layerTest)),
 );
 

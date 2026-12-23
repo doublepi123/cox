@@ -12,12 +12,20 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
-const persisted = vi.hoisted(() => ({ title: "", openMenu: vi.fn() }));
+const persisted = vi.hoisted(() => ({
+  title: "",
+  openMenu: vi.fn(),
+  primaryEnvironmentId: null as string | null,
+}));
 const openMenu = persisted.openMenu;
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
+}));
+vi.mock(import("~/state/environments"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  usePrimaryEnvironmentId: () => persisted.primaryEnvironmentId as never,
 }));
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -129,6 +137,28 @@ interface BrowserHeaderOptions {
   readonly embedded?: boolean;
 }
 
+function primaryEnvironment(environmentId: string | null) {
+  const previous = persisted.primaryEnvironmentId;
+  persisted.primaryEnvironmentId = environmentId;
+  return {
+    [Symbol.dispose]() {
+      persisted.primaryEnvironmentId = previous;
+    },
+  };
+}
+
+function linkedChromeBridge() {
+  return {
+    platform: "linux",
+    startBrowserLink: vi.fn(async () => ({
+      endpoint: "http://127.0.0.1:5555/cox-browser-link",
+      pairingCode: "one-time-code",
+    })),
+    browserLinkStatus: vi.fn(async () => ({ paired: false, origin: null })),
+    revokeBrowserLink: vi.fn(async () => {}),
+    openBrowserLinkExtensionFolder: vi.fn(async () => {}),
+  };
+}
 function header(
   title: string,
   computerControlAgentSupported = false,
@@ -492,4 +522,108 @@ it("falls back to settings from the header status when the panel API is absent",
     .click();
   expect(openSettings).toHaveBeenCalledWith("/settings/tools#computer-control");
   expect(page.getByRole("dialog", { name: "Computer control" })).not.toBeInTheDocument();
+});
+
+it("unifies the local browser toggle and Linked Chrome into one split button", async () => {
+  using _language = englishLanguage();
+  await using _session = knowledgeSession();
+  using _primary = primaryEnvironment("environment");
+  using _bridge = stubGlobal("coxDesktop", linkedChromeBridge());
+  await page.viewport(1280, 800);
+  const onToggle = vi.fn();
+  const shortcut = formatShortcutLabel({
+    key: "j",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: true,
+    altKey: false,
+    modKey: true,
+  });
+  await using screen = await render(
+    header("Split browser", false, project, true, {
+      available: true,
+      operate: true,
+      shortcut,
+      onToggle,
+    }),
+  );
+  const browserButton = screen.getByRole("button", { name: "Browser", exact: true });
+  const linkedMenu = screen.getByRole("button", { name: "Linked Chrome", exact: true });
+  const knowledge = screen.getByRole("button", { name: "Project knowledge", exact: true });
+  await expect.element(browserButton).toBeVisible();
+  await expect.element(linkedMenu).toBeVisible();
+  await expect.element(knowledge).toBeVisible();
+  expect(linkedMenu.all()).toHaveLength(1);
+  expect(browserButton.element().parentElement?.nextElementSibling).toBe(knowledge.element());
+
+  await knowledge.hover();
+  await browserButton.hover();
+  await expect
+    .element(
+      page.getByText(
+        translateCurrent("{label} ({shortcut})", {
+          label: translateCurrent("Browser"),
+          shortcut,
+        }),
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+
+  await browserButton.click();
+  expect(onToggle).toHaveBeenCalledTimes(1);
+  expect(page.getByRole("dialog", { name: "Linked Chrome" })).not.toBeInTheDocument();
+
+  await linkedMenu.click();
+  await page.getByRole("menuitem", { name: "Linked Chrome" }).click();
+  await expect.element(page.getByRole("dialog", { name: "Linked Chrome" })).toBeVisible();
+  expect(onToggle).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a plain browser button without Linked Chrome on a remote environment", async () => {
+  using _language = englishLanguage();
+  await using _session = knowledgeSession();
+  using _primary = primaryEnvironment("another-environment");
+  using _bridge = stubGlobal("coxDesktop", linkedChromeBridge());
+  await page.viewport(1280, 800);
+  const onToggle = vi.fn();
+  await using screen = await render(
+    header("Remote browser", false, project, true, {
+      available: true,
+      operate: true,
+      onToggle,
+    }),
+  );
+  const browserButton = screen.getByRole("button", { name: "Browser", exact: true });
+  const knowledge = screen.getByRole("button", { name: "Project knowledge", exact: true });
+  await expect.element(browserButton).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Linked Chrome", exact: true }),
+  ).not.toBeInTheDocument();
+  expect(screen.container.querySelector("[data-browser-split]")).toBeNull();
+  expect(browserButton.element().nextElementSibling).toBe(knowledge.element());
+  await browserButton.click();
+  expect(onToggle).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the compact phone browser restriction while Linked Chrome stays reachable", async () => {
+  using _language = englishLanguage();
+  await using _session = knowledgeSession();
+  using _primary = primaryEnvironment("environment");
+  using _bridge = stubGlobal("coxDesktop", linkedChromeBridge());
+  await page.viewport(390, 844);
+  const onToggle = vi.fn();
+  await using screen = await render(
+    header("Compact linked", false, project, true, {
+      available: true,
+      operate: true,
+      onToggle,
+    }),
+  );
+  expect(screen.getByRole("button", { name: "Browser", exact: true })).not.toBeInTheDocument();
+  expect(screen.container.querySelector("[data-browser-split]")).toBeNull();
+  const linked = screen.getByRole("button", { name: "Linked Chrome", exact: true });
+  await expect.element(linked).toBeVisible();
+  await linked.click();
+  await expect.element(page.getByRole("dialog", { name: "Linked Chrome" })).toBeVisible();
 });

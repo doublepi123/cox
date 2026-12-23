@@ -8482,6 +8482,25 @@ export const en = {
   "Start computer task": "Start computer task",
   "Starting computer task…": "Starting computer task…",
   "Computer handoffs take images and files only": "Computer handoffs take images and files only",
+  "Copy Cox endpoint": "Copy Cox endpoint",
+  "Copy one-time code": "Copy one-time code",
+  "Setup steps": "Setup steps",
+  "Not paired.": "Not paired.",
+  "Waiting for Chrome to pair with this one-time code.":
+    "Waiting for Chrome to pair with this one-time code.",
+  "Pairing was cancelled.": "Pairing was cancelled.",
+  "Chrome link reset.": "Chrome link reset.",
+  "Could not check Linked Chrome status.": "Could not check Linked Chrome status.",
+  "The extension folder could not be opened.": "The extension folder could not be opened.",
+  "Linked Chrome action failed.": "Linked Chrome action failed.",
+  "Only the selected tab and its shared site origin are available to Cox. Other origins and pages remain private.":
+    "Only the selected tab and its shared site origin are available to Cox. Other origins and pages remain private.",
+  "Same-origin continuation is off by default. When you turn it on in the Cox Linked Browser popup, Cox can keep working in this tab after navigating within the same origin. Sign-in state and cookies are not shared with other origins or pages.":
+    "Same-origin continuation is off by default. When you turn it on in the Cox Linked Browser popup, Cox can keep working in this tab after navigating within the same origin. Sign-in state and cookies are not shared with other origins or pages.",
+  "Select the tab to share and choose Share this tab.":
+    "Select the tab to share and choose Share this tab.",
+  "Approve each click and file in Chrome. Sharing ends when you navigate to another origin or close the tab.":
+    "Approve each click and file in Chrome. Sharing ends when you navigate to another origin or close the tab.",
   "Linked Chrome": "Linked Chrome",
   "Share a single existing Chrome tab with this thread. Navigation ends sharing. Approve each click and file in Chrome.":
     "Share a single existing Chrome tab with this thread. Navigation ends sharing. Approve each click and file in Chrome.",

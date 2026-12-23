@@ -11,6 +11,7 @@
         <button id="language" type="button" aria-label="Switch language">中文</button>
       </header>
       <p id="status" role="status">Not paired</p>
+      <p id="selectedPair" hidden></p>
       <p id="warning" aria-live="polite" hidden></p>
       <form id="pair">
         <label
@@ -23,14 +24,57 @@
         /></label>
         <button id="pairButton">Pair with Cox</button>
       </form>
+      <button id="pairAnother" type="button" hidden>Pair another thread</button>
+      <section id="pairsSection" hidden>
+        <label
+          ><span id="pairsLabel">Paired browser</span>
+          <select id="pairs"></select>
+        </label>
+      </section>
       <section id="sharing" hidden>
         <p id="sharingText">
           Share only the selected Chrome tab with the Cox thread. Navigation or closing this tab
           ends sharing.
         </p>
+        <label class="check"
+          ><input id="sameOrigin" type="checkbox" />
+          <span id="sameOriginLabel">Allow Cox to continue on the same origin in this tab</span>
+        </label>
+        <p id="sameOriginHint" class="hint">
+          Off by default. Only this origin is shared; sign-in state and cookies are never shared
+          with other origins or pages.
+        </p>
         <button id="share">Share this tab</button>
         <button id="unshare" hidden>Stop sharing</button>
+        <button id="unshareAll" hidden>Stop sharing all tabs</button>
         <button id="reset">Forget Cox</button>
+      </section>
+      <form id="backgroundForm" hidden novalidate>
+        <label
+          ><span id="backgroundLabel">HTTPS address to open in a background tab</span>
+          <input
+            id="backgroundUrl"
+            type="url"
+            required
+            placeholder="https://"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <p id="backgroundPrompt" class="hint">
+          Chrome will ask to allow this one origin so Cox can open it in a new inactive tab.
+        </p>
+        <button id="background" type="submit">Request origin and open background tab</button>
+      </form>
+      <section id="privacySection">
+        <h2 id="privacyTitle">Privacy and permissions</h2>
+        <p id="privacy">
+          Cox can read and act only in tabs you explicitly share or open. Origin permission is
+          requested only for the HTTPS origin you enter, one origin at a time. Actions need your
+          approval, files and artifacts are inserted only after approval, and screenshots stay in
+          Cox rather than being sent to the model. Passwords, one-time codes and raw credentials are
+          never read or shared.
+        </p>
       </section>
       <button id="openApproval" hidden>Review Chrome request</button>
       <p id="target" hidden></p>

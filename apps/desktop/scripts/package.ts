@@ -332,7 +332,7 @@ const artifacts = await build({
       {
         from: join(directory, "browser-link-extension"),
         to: "browser-link-extension",
-        filter: ["manifest.json", "popup.css", "popup.html", "popup.js", "worker.js"],
+        filter: ["manifest.json", "operate.js", "popup.css", "popup.html", "popup.js", "worker.js"],
       },
       { from: licenses, to: "licenses" },
       { from: runtime, to: "runtime" },
