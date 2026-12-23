@@ -200,14 +200,14 @@ function runPowerShell(script, extraEnvironment = {}) {
   });
 }
 
-function runOsascript(script, extraEnvironment = {}) {
+function probeMacWindows(pid) {
   return new Promise((resolvePromise, rejectPromise) => {
     execFile(
-      "/usr/bin/osascript",
-      ["-l", "JavaScript", "-e", script],
+      "/usr/bin/swift",
+      ["-e", MAC_PROBE_SCRIPT],
       {
-        env: { ...process.env, ...extraEnvironment },
-        timeout: 20_000,
+        env: { ...process.env, COX_SMOKE_PID: String(pid) },
+        timeout: 90_000,
         maxBuffer: 512 * 1024,
         encoding: "utf8",
       },
@@ -268,35 +268,21 @@ $result = [pscustomobject]@{
 }
 [Console]::Out.WriteLine((ConvertTo-Json -InputObject $result -Compress))`;
 
-const MAC_PROBE_SCRIPT = `ObjC.import("Cocoa");
-function run() {
-  var pid = Number(ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey("COX_SMOKE_PID")));
-  var raw = $.CGWindowListCopyWindowInfo(1, 0);
-  var windows = raw ? ObjC.deepUnwrap(raw) : [];
-  if (!windows) windows = [];
-  if (!Array.isArray(windows)) windows = [windows];
-  var found = [];
-  for (var index = 0; index < windows.length; index++) {
-    var item = windows[index];
-    if (!item || Number(item.kCGWindowOwnerPID) !== pid) continue;
-    var bounds = item.kCGWindowBounds || {};
-    var width = Number(bounds.Width || 0);
-    var height = Number(bounds.Height || 0);
-    if (Number(item.kCGWindowLayer || 0) !== 0 || width <= 0 || height <= 0) continue;
-    found.push({
-      number: String(item.kCGWindowNumber || ""),
-      owner: String(item.kCGWindowOwnerName || ""),
-      name: String(item.kCGWindowName || ""),
-      bounds: {
-        x: Number(bounds.X || 0),
-        y: Number(bounds.Y || 0),
-        width: width,
-        height: height
-      }
-    });
-  }
-  return JSON.stringify(found);
-}`;
+const MAC_PROBE_SCRIPT = `import Foundation
+import CoreGraphics
+let pid = Int(ProcessInfo.processInfo.environment["COX_SMOKE_PID"]!)!
+let windows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as! [[String: Any]]
+let matches = windows.compactMap { info -> [String: Any]? in
+    guard info[kCGWindowOwnerPID as String] as? Int == pid,
+          info[kCGWindowLayer as String] as? Int == 0,
+          let number = info[kCGWindowNumber as String] as? Int,
+          let bounds = info[kCGWindowBounds as String] as? [String: Any],
+          let width = bounds["Width"] as? Double, let height = bounds["Height"] as? Double,
+          width > 0, height > 0 else { return nil }
+    return ["number": String(number), "owner": info[kCGWindowOwnerName as String] as? String ?? "",
+            "bounds": ["width": width, "height": height]]
+}
+FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: matches))`;
 
 let application;
 try {
@@ -568,9 +554,7 @@ try {
     });
     console.log("PASS: Windows window adapter verified the live fixture HWND and owner PID.");
   } else {
-    const rawProbe = await runOsascript(MAC_PROBE_SCRIPT, {
-      COX_SMOKE_PID: String(windowInfo.pid),
-    });
+    const rawProbe = await probeMacWindows(windowInfo.pid);
     const windows = JSON.parse(rawProbe);
     assert.ok(
       Array.isArray(windows),
