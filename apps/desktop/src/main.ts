@@ -36,6 +36,19 @@ import { loadMacUpdateLaunch, macUpdateInProgress } from "./mac-update-transacti
 import { setTimeout as delay } from "node:timers/promises";
 import { createStartupPage } from "./startup-page.ts";
 import { createConnectionPage } from "./connection-page.ts";
+import {
+  classifyGatewayLoadFailure,
+  gatewayCompletionCandidate,
+  gatewayFailureLogLine,
+  gatewayNavigationErrorCode,
+  gatewayPageFailure,
+  gatewayVerificationFailure,
+  isGatewayLoadFailureMessage,
+  isGatewayStorageAccess,
+  isSecureGatewayUrl,
+  isTrustedGatewayPopupNavigation,
+  isTrustedGatewayPopupUrl,
+} from "./gateway-sign-in.ts";
 import { DesktopConnectionStore, type RemoteConnectionProfile } from "./connections.ts";
 import {
   inspectRemoteServer,
@@ -214,6 +227,30 @@ let lastPromptedVersion: string | null = null;
 let nativeUpdatePrompt = false;
 let lastWindowColors = "";
 const configuredSessions = new Set<string>();
+const gatewaySignInOrigins = new WeakMap<Electron.WebContents, string>();
+
+function gatewayStorageAccessAllowed(
+  contents: Electron.WebContents,
+  permission: string,
+  details: Electron.PermissionCheckHandlerHandlerDetails | Electron.PermissionRequest,
+  requestingOrigin?: string,
+  useTopLevelEmbedding = false,
+): boolean {
+  const serverOrigin = gatewaySignInOrigins.get(contents);
+  if (!serverOrigin) return false;
+  if (!useTopLevelEmbedding)
+    return isGatewayStorageAccess(permission, details, serverOrigin, requestingOrigin);
+  if (!details.requestingUrl) return false;
+  return isGatewayStorageAccess(
+    permission,
+    {
+      isMainFrame: details.isMainFrame,
+      requestingUrl: details.requestingUrl,
+      embeddingOrigin: contents.getURL(),
+    },
+    serverOrigin,
+  );
+}
 
 function hasReadyRemoteWindow() {
   return [...remoteWindows.keys()].some(
@@ -589,6 +626,11 @@ function createDesktopWindow(
     );
     target.webContents.session.setPermissionCheckHandler(
       (contents, permission, requestingOrigin, details) => {
+        if (
+          contents &&
+          gatewayStorageAccessAllowed(contents, permission, details, requestingOrigin)
+        )
+          return true;
         const access = accessForContents(contents);
         return Boolean(
           access &&
@@ -600,6 +642,10 @@ function createDesktopWindow(
     );
     target.webContents.session.setPermissionRequestHandler(
       (contents, permission, callback, details) => {
+        if (gatewayStorageAccessAllowed(contents, permission, details, undefined, true)) {
+          callback(true);
+          return;
+        }
         const access = accessForContents(contents);
         if (
           !access ||
@@ -860,9 +906,21 @@ function remoteFetch(partition: string): typeof fetch {
   };
 }
 
-const gatewaySignIns = new Map<string, Promise<void>>();
+const gatewaySignIns = new Map<string, Promise<RemoteServerInspection>>();
 
-function signInToGateway(partition: string, serverOrigin: string): Promise<void> {
+function showGatewaySignInFailure(error: unknown) {
+  void dialog.showMessageBox({
+    type: "warning",
+    title: text("Cloudflare Access sign-in"),
+    message: desktopConnectionError(systemLocale(), error),
+  });
+}
+
+function signInToGateway(
+  partition: string,
+  serverOrigin: string,
+  writeLog: (line: string) => void,
+): Promise<RemoteServerInspection> {
   const pending = gatewaySignIns.get(partition);
   if (pending) {
     for (const target of BrowserWindow.getAllWindows())
@@ -870,7 +928,7 @@ function signInToGateway(partition: string, serverOrigin: string): Promise<void>
         target.show();
     return pending;
   }
-  const signIn = new Promise<void>((resolve, reject) => {
+  const signIn = new Promise<RemoteServerInspection>((resolve, reject) => {
     const target = new BrowserWindow({
       width: 520,
       height: 720,
@@ -886,38 +944,173 @@ function signInToGateway(partition: string, serverOrigin: string): Promise<void>
         partition,
       },
     });
+    gatewaySignInOrigins.set(target.webContents, serverOrigin);
+    const auxiliaryWindows = new Set<BrowserWindow>();
     if (!configuredSessions.has(partition)) {
-      target.webContents.session.setPermissionCheckHandler(() => false);
-      target.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
-        callback(false),
+      target.webContents.session.setPermissionCheckHandler(
+        (contents, permission, requestingOrigin, details) =>
+          Boolean(
+            contents &&
+            gatewayStorageAccessAllowed(contents, permission, details, requestingOrigin),
+          ),
+      );
+      target.webContents.session.setPermissionRequestHandler(
+        (contents, permission, callback, details) => {
+          callback(gatewayStorageAccessAllowed(contents, permission, details, undefined, true));
+        },
       );
     }
     let finished = false;
-    const finish = (error?: Error) => {
-      if (finished) return;
-      finished = true;
-      if (error) reject(error);
-      else resolve();
+    let confirming = false;
+    let navigationGeneration = 0;
+    const cleanup = () => {
+      gatewaySignInOrigins.delete(target.webContents);
+      for (const popup of auxiliaryWindows) {
+        gatewaySignInOrigins.delete(popup.webContents);
+        if (!popup.isDestroyed()) popup.destroy();
+      }
+      auxiliaryWindows.clear();
       if (!target.isDestroyed()) target.destroy();
     };
-    const guard = (event: Event, url: string) => {
-      if (!url.startsWith("https://")) event.preventDefault();
+    const fail = (error: Error) => {
+      if (finished) return;
+      finished = true;
+      try {
+        cleanup();
+      } finally {
+        reject(error);
+      }
     };
-    target.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    const succeed = (inspection: RemoteServerInspection) => {
+      if (finished) return;
+      finished = true;
+      try {
+        cleanup();
+      } finally {
+        resolve(inspection);
+      }
+    };
+    const guard = (
+      event: Event & { readonly url?: string; readonly isMainFrame?: boolean },
+      url?: string,
+      _isInPlace?: boolean,
+      isMainFrame?: boolean,
+    ) => {
+      const destination = event.url ?? url ?? "";
+      if (
+        (event.isMainFrame ?? isMainFrame) === false &&
+        (destination === "about:blank" || destination === "about:srcdoc")
+      )
+        return;
+      if (!isSecureGatewayUrl(destination)) event.preventDefault();
+    };
+    const popupGuard = (
+      event: Event & { readonly url?: string; readonly isMainFrame?: boolean },
+      url?: string,
+      _isInPlace?: boolean,
+      isMainFrame?: boolean,
+    ) => {
+      const destination = event.url ?? url ?? "";
+      if ((event.isMainFrame ?? isMainFrame) === false) {
+        if (
+          destination !== "about:blank" &&
+          destination !== "about:srcdoc" &&
+          !isSecureGatewayUrl(destination)
+        )
+          event.preventDefault();
+        return;
+      }
+      if (!isTrustedGatewayPopupNavigation(destination, serverOrigin)) event.preventDefault();
+    };
+    const hardenAuxiliaryWindow = (popup: BrowserWindow) => {
+      if (popup.isDestroyed()) return;
+      auxiliaryWindows.add(popup);
+      gatewaySignInOrigins.set(popup.webContents, serverOrigin);
+      popup.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      popup.webContents.on("will-navigate", popupGuard);
+      popup.webContents.on("will-redirect", popupGuard);
+      popup.webContents.on("will-attach-webview", (event) => event.preventDefault());
+      if (process.platform === "win32") popup.setMenuBarVisibility(false);
+      popup.once("closed", () => {
+        auxiliaryWindows.delete(popup);
+        gatewaySignInOrigins.delete(popup.webContents);
+      });
+    };
+    target.webContents.setWindowOpenHandler(({ url }) => {
+      if (!isTrustedGatewayPopupUrl(url)) return { action: "deny" };
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 720,
+          minWidth: 400,
+          minHeight: 360,
+          title: text("Cloudflare Access sign-in"),
+          backgroundColor: "#151518",
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            webSecurity: true,
+            partition,
+          },
+        },
+      };
+    });
+    target.webContents.on("did-create-window", (popup) => hardenAuxiliaryWindow(popup));
     target.webContents.on("will-navigate", guard);
     target.webContents.on("will-redirect", guard);
     target.webContents.on("will-attach-webview", (event) => event.preventDefault());
-    target.webContents.on("did-navigate", (_event, url) => {
-      const page = URL.parse(url);
-      if (page?.origin === serverOrigin && !page.pathname.startsWith("/cdn-cgi/")) finish();
+    target.webContents.on("did-start-navigation", (_event, _url, inPlace, isMainFrame) => {
+      if (!isMainFrame || inPlace) return;
+      navigationGeneration += 1;
+      confirming = false;
     });
-    target.once("closed", () =>
-      finish(new Error("Cloudflare Access sign-in was closed before it finished.")),
+    target.webContents.on("did-navigate", (_event, url, httpResponseCode) => {
+      if (finished || confirming) return;
+      if (!gatewayCompletionCandidate(url, httpResponseCode, serverOrigin)) return;
+      confirming = true;
+      const generation = navigationGeneration;
+      void inspectRemoteServer(serverOrigin, remoteFetch(partition))
+        .then(
+          (inspection) => {
+            if (finished || generation !== navigationGeneration || target.isDestroyed()) return;
+            succeed(inspection);
+          },
+          (error: unknown) => {
+            if (finished || generation !== navigationGeneration) return;
+            if (error instanceof RemoteGatewayRequiredError) return;
+            writeLog("Cloudflare Access sign-in confirmation failed\n");
+            fail(new Error(gatewayPageFailure));
+          },
+        )
+        .finally(() => {
+          if (generation === navigationGeneration) confirming = false;
+        })
+        .catch(() => {});
+    });
+    target.webContents.on(
+      "did-fail-load",
+      (_event, errorCode, _description, validatedURL, isMainFrame) => {
+        if (finished) return;
+        const frame = classifyGatewayLoadFailure(validatedURL, isMainFrame, errorCode);
+        if (!frame) return;
+        writeLog(gatewayFailureLogLine(frame, errorCode) + "\n");
+        fail(new Error(frame === "main" ? gatewayPageFailure : gatewayVerificationFailure));
+      },
     );
+    target.once("closed", () => {
+      gatewaySignInOrigins.delete(target.webContents);
+      fail(new Error("Cloudflare Access sign-in was closed before it finished."));
+    });
     if (process.platform === "win32") target.setMenuBarVisibility(false);
     target.loadURL(serverOrigin).catch((error: unknown) => {
-      if (!(error instanceof Error && "code" in error && error.code === "ERR_ABORTED"))
-        finish(error instanceof Error ? error : new Error(String(error)));
+      if (finished) return;
+      if (error instanceof Error && "code" in error && error.code === "ERR_ABORTED") return;
+      writeLog(
+        `Cloudflare Access sign-in page failed to load (${gatewayNavigationErrorCode(error)})\n`,
+      );
+      fail(new Error(gatewayPageFailure));
     });
   }).finally(() => gatewaySignIns.delete(partition));
   gatewaySignIns.set(partition, signIn);
@@ -2077,12 +2270,15 @@ async function start() {
       const remoteOrigin = connectionMode === "remote" ? origin : undefined;
       if (remoteOrigin && isCloudflareAccessUrl(target)) {
         const partition = mainPartition;
-        void signInToGateway(partition, remoteOrigin)
+        void signInToGateway(partition, remoteOrigin, (line) => log.write(line))
           .then(async () => {
             if (window && mainPartition === partition && origin === remoteOrigin)
               await window.loadURL(remoteOrigin);
           })
-          .catch((error: unknown) => process.stderr.write(`${String(error)}\n`));
+          .catch((error: unknown) => {
+            log.write("Cloudflare Access sign-in or workspace reload failed.\n");
+            if (isGatewayLoadFailureMessage(error)) showGatewaySignInFailure(error);
+          });
         return;
       }
       void openExternal(target);
@@ -3013,11 +3209,14 @@ async function start() {
         return;
       }
       signingIn = true;
-      void signInToGateway(remotePartition(profile.id), profile.origin)
+      void signInToGateway(remotePartition(profile.id), profile.origin, (line) => log.write(line))
         .then(async () => {
           if (!target.isDestroyed()) await target.loadURL(profile.origin);
         })
-        .catch((error: unknown) => process.stderr.write(`${String(error)}\n`))
+        .catch((error: unknown) => {
+          log.write("Cloudflare Access sign-in or workspace reload failed.\n");
+          if (isGatewayLoadFailureMessage(error)) showGatewaySignInFailure(error);
+        })
         .finally(() => (signingIn = false));
     };
     target.webContents.on("will-navigate", guard);
@@ -3104,8 +3303,7 @@ async function start() {
       } catch (error) {
         if (!(error instanceof RemoteGatewayRequiredError)) throw error;
         try {
-          await signInToGateway(partition, error.origin);
-          inspection = await inspectRemoteServer(error.origin, remoteFetch(partition));
+          inspection = await signInToGateway(partition, error.origin, (line) => log.write(line));
         } catch (signInError) {
           if (!connectionStore.profile(profileId))
             await session.fromPartition(partition).clearStorageData();

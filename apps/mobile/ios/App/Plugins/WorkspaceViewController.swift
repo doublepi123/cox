@@ -31,6 +31,7 @@ final class WorkspaceViewController: UIViewController, UIGestureRecognizerDelega
     var onLauncher: ((String) -> Void)?
     private let fallback = UIButton(type: .system)
     private let placeholder = UIContentUnavailableView(configuration: .loading())
+    private let noticeLabel = UILabel()
     private let edgeBack = UIScreenEdgePanGestureRecognizer()
     private weak var workspace: WKWebView?
     private var webTopToSafe: NSLayoutConstraint?
@@ -67,6 +68,16 @@ final class WorkspaceViewController: UIViewController, UIGestureRecognizerDelega
         view.addSubview(fallback)
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(placeholder, belowSubview: fallback)
+        noticeLabel.translatesAutoresizingMaskIntoConstraints = false
+        noticeLabel.numberOfLines = 0
+        noticeLabel.textAlignment = .center
+        noticeLabel.font = .preferredFont(forTextStyle: .footnote)
+        noticeLabel.textColor = .label
+        noticeLabel.backgroundColor = .secondarySystemBackground
+        noticeLabel.layer.cornerRadius = 8
+        noticeLabel.clipsToBounds = true
+        noticeLabel.isHidden = true
+        view.addSubview(noticeLabel)
         NSLayoutConstraint.activate([
             fallback.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             fallback.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
@@ -75,6 +86,9 @@ final class WorkspaceViewController: UIViewController, UIGestureRecognizerDelega
             placeholder.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             placeholder.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             placeholder.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            noticeLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            noticeLabel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            noticeLabel.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
         ])
         edgeBack.edges = .left
         edgeBack.delegate = self
@@ -196,12 +210,22 @@ final class WorkspaceViewController: UIViewController, UIGestureRecognizerDelega
         webTopToFallback?.isActive = showFallback
         placeholder.isHidden = ready
         workspace.isHidden = !ready
+        let notice = session.failureNotice
+        noticeLabel.isHidden = !ready || notice == nil
+        if ready, let notice {
+            noticeLabel.text = "\(notice.title(chinese: isChinese))\n\(notice.detail(chinese: isChinese))"
+        }
         if !ready {
             let failed = session.pageState == .failed
             var configuration: UIContentUnavailableConfiguration = failed ? .empty() : .loading()
-            configuration.text = failed
-                ? (isChinese ? "无法打开工作区" : "Workspace unavailable")
-                : (isChinese ? "正在连接工作区" : "Opening workspace")
+            if failed, let notice {
+                configuration.text = notice.title(chinese: isChinese)
+            } else {
+                configuration.text = failed
+                    ? (isChinese ? "无法打开工作区" : "Workspace unavailable")
+                    : (isChinese ? "正在连接工作区" : "Opening workspace")
+            }
+            configuration.secondaryText = failed ? (notice ?? .network).detail(chinese: isChinese) : nil
             placeholder.configuration = configuration
         }
         publishedSafeArea = ""

@@ -149,7 +149,7 @@ try {
     headless: true,
     args: [
       "--no-sandbox",
-      "--host-resolver-rules=MAP cox.test 127.0.0.1,MAP team.cloudflareaccess.com 127.0.0.1",
+      "--host-resolver-rules=MAP cox.test 127.0.0.1,MAP team.cloudflareaccess.com 127.0.0.1,MAP challenge.test 127.0.0.1",
     ],
   });
   report.chromium = browser.version();
@@ -202,7 +202,7 @@ try {
   });
   await native.switchToLauncher(workspaceB);
   await step(
-    "Cloudflare Access HTTPS server completes Add and connect with isolated gateway sign-in",
+    "Cloudflare Access HTTPS server completes Add and connect with a nested verification frame and isolated gateway sign-in",
     async () => {
       const waitOpened = native.prepareOpenWait();
       await launcher.getByRole("button", { name: "Add server" }).click();

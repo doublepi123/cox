@@ -93,7 +93,7 @@ function generateSelfSignedTls() {
         "-subj",
         "/CN=cox.test",
         "-addext",
-        "subjectAltName=DNS:cox.test,DNS:team.cloudflareaccess.com,IP:127.0.0.1",
+        "subjectAltName=DNS:cox.test,DNS:team.cloudflareaccess.com,DNS:challenge.test,IP:127.0.0.1",
         "-keyout",
         keyPath,
         "-out",
@@ -120,6 +120,23 @@ export function startCloudflareAccessProxy({ port, upstreamPort, token = "cf-smo
     const hostname = hostHeader.split(":")[0]?.toLowerCase() ?? "cox.test";
     const parsed = new URL(req.url ?? "/", `https://${hostHeader}`);
 
+    if (hostname === "challenge.test" && parsed.pathname === "/widget") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end(`<!doctype html><title>Local verification fixture</title>
+        <iframe title="challenge" srcdoc="<button>Confirm test image</button>"></iframe>
+        <script>
+          const frame = document.querySelector('iframe');
+          frame.addEventListener('load', () => {
+            frame.contentDocument.querySelector('button').onclick = () =>
+              parent.postMessage('test-confirmed', 'https://team.cloudflareaccess.com:${port}');
+          });
+        </script>`);
+      return;
+    }
+
     if (
       hostname === "team.cloudflareaccess.com" &&
       parsed.pathname.startsWith("/cdn-cgi/access/login")
@@ -138,7 +155,25 @@ export function startCloudflareAccessProxy({ port, upstreamPort, token = "cf-smo
         "cache-control": "no-store",
       });
       res.end(
-        `<!doctype html><title>Cloudflare Access</title><form method="POST" action="${parsed.pathname}${parsed.search}"><button type="submit">Approve Cloudflare Access</button></form>`,
+        `<!doctype html><title>Cloudflare Access</title>
+        <form method="POST">
+          <label>Email <input type="email" required></label>
+          <button type="button" id="next">Continue</button>
+          <iframe hidden title="verification" src="about:blank"></iframe>
+          <button type="submit" disabled>Approve Cloudflare Access</button>
+        </form>
+        <script>
+          const frame = document.querySelector('iframe');
+          document.querySelector('#next').onclick = () => {
+            frame.hidden = false;
+            frame.src = 'https://challenge.test:${port}/widget';
+          };
+          addEventListener('message', event => {
+            if (event.origin === 'https://challenge.test:${port}' && event.source === frame.contentWindow && event.data === 'test-confirmed') {
+              document.querySelector('button[type=submit]').disabled = false;
+            }
+          });
+        </script>`,
       );
       return;
     }

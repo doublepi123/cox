@@ -1,5 +1,6 @@
 import Capacitor
 import Foundation
+import OSLog
 import UIKit
 import WebKit
 
@@ -110,6 +111,9 @@ final class WorkspaceGatewaySignInController: UIViewController, WKNavigationDele
     private var webView: WKWebView?
     private var settled = false
     private var readyToComplete = false
+    private var challengeSeen = false
+    private let noticeLabel = UILabel()
+    private let logger = Logger(subsystem: "dev.doublepi.cox.mobile", category: "gateway")
 
     struct CancelledError: Error {}
 
@@ -137,14 +141,41 @@ final class WorkspaceGatewaySignInController: UIViewController, WKNavigationDele
         wk.allowsBackForwardNavigationGestures = true
         wk.isInspectable = false
         view.addSubview(wk)
+        noticeLabel.translatesAutoresizingMaskIntoConstraints = false
+        noticeLabel.numberOfLines = 0
+        noticeLabel.textAlignment = .center
+        noticeLabel.font = .preferredFont(forTextStyle: .footnote)
+        noticeLabel.textColor = .white; noticeLabel.backgroundColor = UIColor(white: 0.16, alpha: 0.94)
+        noticeLabel.layer.cornerRadius = 10
+        noticeLabel.clipsToBounds = true
+        noticeLabel.isHidden = true
+        view.addSubview(noticeLabel)
         NSLayoutConstraint.activate([
             wk.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             wk.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             wk.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            wk.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            wk.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            noticeLabel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            noticeLabel.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            noticeLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
         ])
         webView = wk
         wk.load(URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
+    private func showNotice(_ notice: WorkspaceNotice) {
+        let zh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        noticeLabel.text = "\(notice.title(chinese: zh))\n\(notice.detail(chinese: zh))"
+        noticeLabel.isHidden = false
+    }
+
+    private func mainFailed(_ error: Error) {
+        let code = (error as NSError).code
+        guard code != NSURLErrorCancelled, !settled else { return }
+        readyToComplete = false
+        if challengeSeen { logger.error("gateway.verification_load_failed code=\(code)") }
+        else { logger.error("gateway.main_load_failed code=\(code)") }
+        showNotice(challengeSeen ? .verification : .network)
     }
 
     @objc private func cancelTapped() {
@@ -169,36 +200,60 @@ final class WorkspaceGatewaySignInController: UIViewController, WKNavigationDele
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url, url.scheme?.lowercased() == "https",
-              url.host != nil, url.user == nil, url.password == nil else {
+        guard let url = action.request.url else { return decisionHandler(.cancel) }
+        let frame = action.targetFrame
+        if let frame, !frame.isMainFrame, WorkspaceFrames.isExactBlank(url) {
+            decisionHandler(.allow)
+            return
+        }
+        guard url.scheme?.lowercased() == "https", url.host != nil,
+              url.user == nil, url.password == nil else {
+            logger.warning("gateway.security_refusal reason=transport")
             decisionHandler(.cancel)
             return
         }
-        if action.targetFrame == nil {
+        if frame == nil {
             decisionHandler(.cancel)
-            webView.load(URLRequest(url: url))
+            readyToComplete = false
+            noticeLabel.isHidden = true
+            webView.load(action.request)
             return
         }
-        if action.targetFrame?.isMainFrame ?? true { readyToComplete = false }
+        if frame?.isMainFrame == true { readyToComplete = false }
         decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if !response.isForMainFrame, let url = response.response.url,
+           WorkspaceFrames.isExactBlank(url) {
+            decisionHandler(.allow)
+            return
+        }
         guard let url = response.response.url, url.scheme?.lowercased() == "https" else {
+            logger.warning("gateway.security_refusal reason=response_transport")
             decisionHandler(.cancel)
             return
         }
-        if response.isForMainFrame, let http = response.response as? HTTPURLResponse {
-            let cfGate = [401, 403].contains(http.statusCode) && (
-                http.allHeaderFields.keys.contains { String(describing: $0).lowercased().hasPrefix("cf-access-") } ||
-                (http.value(forHTTPHeaderField: "www-authenticate")?.localizedCaseInsensitiveContains("Cloudflare-Access") ?? false)
-            )
-            readyToComplete = !cfGate && (200..<400).contains(http.statusCode) &&
-                WorkspaceProfile.originString(url) == origin.absoluteString &&
-                !url.path.hasPrefix("/cdn-cgi/")
+        if !response.isForMainFrame, WorkspaceFrames.verificationFailed(response.response) {
+            logger.error("gateway.verification_frame_failed")
+            showNotice(.verification)
+        } else if response.isForMainFrame, let http = response.response as? HTTPURLResponse {
+            if WorkspaceProfile.isAccessChallenge(http) {
+                challengeSeen = true
+                readyToComplete = false
+                logger.warning("gateway.challenge_required")
+            } else {
+                readyToComplete = (200..<300).contains(http.statusCode) &&
+                    WorkspaceProfile.originString(url) == origin.absoluteString &&
+                    !url.path.hasPrefix("/cdn-cgi/")
+            }
         }
         decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        readyToComplete = false; noticeLabel.isHidden = true
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -206,5 +261,12 @@ final class WorkspaceGatewaySignInController: UIViewController, WKNavigationDele
               WorkspaceProfile.originString(url) == origin.absoluteString,
               !url.path.hasPrefix("/cdn-cgi/") else { return }
         complete(.success(()))
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) { mainFailed(error) }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        mainFailed(error)
     }
 }

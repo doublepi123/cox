@@ -93,6 +93,16 @@ export async function installNativeWorkspace(launcher, browser, watchPage) {
         const gatePage = await context.newPage();
         try {
           await gatePage.goto(payload.origin, { waitUntil: "domcontentloaded" });
+          await gatePage.getByLabel("Email").fill("tester@example.test");
+          await gatePage.getByRole("button", { name: "Continue" }).click();
+          assert.equal(
+            await gatePage.getByRole("button", { name: "Approve Cloudflare Access" }).isDisabled(),
+            true,
+          );
+          const widget = gatePage
+            .frameLocator('iframe[title="verification"]')
+            .frameLocator('iframe[title="challenge"]');
+          await widget.getByRole("button", { name: "Confirm test image" }).click();
           await gatePage.getByRole("button", { name: "Approve Cloudflare Access" }).click();
           await gatePage.waitForURL(
             (url) => url.origin === payload.origin && !url.pathname.startsWith("/cdn-cgi/"),

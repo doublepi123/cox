@@ -1,7 +1,11 @@
 import { EventEmitter } from "node:events";
 import { renameSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { BrowserWindowConstructorOptions, MenuItemConstructorOptions } from "electron";
+import type {
+  BrowserWindowConstructorOptions,
+  HandlerDetails,
+  MenuItemConstructorOptions,
+} from "electron";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { RemoteConnectionProfile } from "./connections.ts";
 import { loadMacUpdateLaunch } from "./mac-update-transaction.ts";
@@ -188,7 +192,10 @@ const fixture = {
   backendStop: vi.fn(async () => {}),
   shellFetch: vi.fn(async (_input?: unknown, _init?: unknown) => ({
     ok: false,
+    status: 403,
+    headers: new Headers(),
     json: async () => ({}),
+    text: async () => "{}",
   })),
   inspect: vi.fn(async (_origin: string) => inspection),
   locale: "en-US",
@@ -445,7 +452,13 @@ beforeEach(() => {
   fixture.backendExit = undefined;
   fixture.backendConstructed = 0;
   fixture.backendStop.mockReset().mockResolvedValue(undefined);
-  fixture.shellFetch.mockReset().mockResolvedValue({ ok: false, json: async () => ({}) });
+  fixture.shellFetch.mockReset().mockResolvedValue({
+    ok: false,
+    status: 403,
+    headers: new Headers(),
+    json: async () => ({}),
+    text: async () => "{}",
+  });
   fixture.backendPath = undefined;
   fixture.execFileSync.mockReset().mockReturnValue("v26.15.1");
   fixture.inspect.mockReset().mockResolvedValue(inspection);
@@ -1737,17 +1750,215 @@ describe("desktop connection manager windows", () => {
     const event = { preventDefault: vi.fn() };
     signIn.webContents.emit("will-navigate", event, "http://team.cloudflareaccess.com/");
     expect(event.preventDefault).toHaveBeenCalledOnce();
-    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/cdn-cgi/access/authorized");
+    const subframe = { preventDefault: vi.fn() };
+    signIn.webContents.emit(
+      "will-redirect",
+      subframe,
+      "http://challenges.cloudflare.com/cdn-cgi/challenge-platform/",
+      false,
+      false,
+    );
+    expect(subframe.preventDefault).toHaveBeenCalledOnce();
+    for (const url of ["about:blank", "about:srcdoc", "https://challenges.cloudflare.com/frame"]) {
+      const frameEvent = { preventDefault: vi.fn(), isMainFrame: false, url };
+      signIn.webContents.emit("will-redirect", frameEvent, url, false, false);
+      expect(frameEvent.preventDefault).not.toHaveBeenCalled();
+    }
+    signIn.webContents.emit(
+      "did-navigate",
+      {},
+      "https://team.cloudflareaccess.com/cdn-cgi/access/login/cox",
+      200,
+      "OK",
+    );
+    signIn.webContents.emit(
+      "did-navigate",
+      {},
+      inspection.origin + "/cdn-cgi/access/authorized",
+      200,
+      "OK",
+    );
+    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/", 403, "Forbidden");
+    await Promise.resolve();
+    expect(fixture.inspect).toHaveBeenCalledTimes(1);
     expect(signIn.destroyed).toBe(false);
-    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/");
+    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/", 200, "OK");
     await pending;
     expect(signIn.destroyed).toBe(true);
     expect(fixture.inspect).toHaveBeenCalledTimes(2);
+    expect(fixture.shellFetch).not.toHaveBeenCalled();
     expect(satellites()[0]?.options.webPreferences?.partition).toBe(partition);
     expect(JSON.parse(fixture.files.get(connectionsFile)!).profiles).toHaveLength(1);
   });
 
-  it("discards an unsaved profile session when Cloudflare Access sign-in is closed", async () => {
+  it("waits for a gated origin confirmation without polling before completing sign-in", async () => {
+    await start();
+    const { RemoteGatewayRequiredError } = await import("./remote.ts");
+    const gated = Promise.withResolvers<typeof inspection>();
+    fixture.inspect
+      .mockRejectedValueOnce(new RemoteGatewayRequiredError(inspection.origin))
+      .mockImplementationOnce(() => gated.promise);
+    const pending = invoke("cox:connections-connect", manager(), {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    await vi.waitFor(() => expect(gatewayWindow()).toBeDefined());
+    const signIn = gatewayWindow()!;
+    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/", 200, "OK");
+    await vi.waitFor(() => expect(fixture.inspect).toHaveBeenCalledTimes(2));
+    gated.reject(new RemoteGatewayRequiredError(inspection.origin));
+    await gated.promise.catch(() => {});
+    expect(fixture.inspect).toHaveBeenCalledTimes(2);
+    expect(signIn.destroyed).toBe(false);
+    signIn.webContents.emit(
+      "did-start-navigation",
+      {},
+      inspection.origin + "/thread",
+      false,
+      true,
+      1,
+      1,
+    );
+    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/thread", 200, "OK");
+    await pending;
+    expect(fixture.inspect).toHaveBeenCalledTimes(3);
+    expect(signIn.destroyed).toBe(true);
+    expect(fixture.shellFetch).not.toHaveBeenCalled();
+  });
+
+  it("fails sign-in when the desktop confirmation fails instead of swallowing it", async () => {
+    await start();
+    const { RemoteGatewayRequiredError } = await import("./remote.ts");
+    fixture.inspect
+      .mockRejectedValueOnce(new RemoteGatewayRequiredError(inspection.origin))
+      .mockRejectedValueOnce(new Error("https://cox.example.com/secret?token=abc"));
+    const pending = invoke("cox:connections-connect", manager(), {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    await vi.waitFor(() => expect(gatewayWindow()).toBeDefined());
+    const signIn = gatewayWindow()!;
+    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/", 200, "OK");
+    await pending;
+    expect(signIn.destroyed).toBe(true);
+    expect(decodeURIComponent(manager().webContents.getURL())).toContain(
+      "Cloudflare Access sign-in page failed to load. Check your network or firewall, then try again.",
+    );
+    const logs = fixture.logWrite.mock.calls.map(([line]) => String(line)).join("");
+    expect(logs).toContain("Cloudflare Access sign-in confirmation failed");
+    expect(logs).not.toContain("secret");
+    expect(logs).not.toContain("token=abc");
+    expect(logs).not.toContain("cox.example.com");
+  });
+
+  it("ignores stale confirmation results after another navigation", async () => {
+    await start();
+    const { RemoteGatewayRequiredError } = await import("./remote.ts");
+    const stale = Promise.withResolvers<typeof inspection>();
+    fixture.inspect
+      .mockRejectedValueOnce(new RemoteGatewayRequiredError(inspection.origin))
+      .mockImplementationOnce(() => stale.promise);
+    const pending = invoke("cox:connections-connect", manager(), {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    await vi.waitFor(() => expect(gatewayWindow()).toBeDefined());
+    const signIn = gatewayWindow()!;
+    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/", 200, "OK");
+    await vi.waitFor(() => expect(fixture.inspect).toHaveBeenCalledTimes(2));
+    signIn.webContents.emit(
+      "did-start-navigation",
+      {},
+      "https://team.cloudflareaccess.com/cdn-cgi/access/login/cox",
+      false,
+      true,
+      1,
+      1,
+    );
+    stale.resolve(inspection);
+    await stale.promise;
+    expect(signIn.destroyed).toBe(false);
+    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/thread", 200, "OK");
+    await pending;
+    expect(fixture.inspect).toHaveBeenCalledTimes(3);
+    expect(signIn.destroyed).toBe(true);
+  });
+
+  it.each([
+    {
+      frame: "verification",
+      isMainFrame: false,
+      url: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/secret?token=abc",
+      message:
+        "Cloudflare verification failed to load. Check your network or firewall, then try again.",
+      log: "Cloudflare verification frame failed to load (error -105)",
+    },
+    {
+      frame: "main",
+      isMainFrame: true,
+      url: inspection.origin + "/secret-path?token=abc",
+      message:
+        "Cloudflare Access sign-in page failed to load. Check your network or firewall, then try again.",
+      log: "Cloudflare Access sign-in page failed to load (error -105)",
+    },
+  ])(
+    "diagnoses $frame frame load failures without logging URLs",
+    async ({ isMainFrame, url, message, log }) => {
+      await start();
+      const { RemoteGatewayRequiredError } = await import("./remote.ts");
+      fixture.inspect.mockRejectedValueOnce(new RemoteGatewayRequiredError(inspection.origin));
+      const pending = invoke("cox:connections-connect", manager(), {
+        origin: inspection.origin,
+        openInNewWindow: true,
+      });
+      await vi.waitFor(() => expect(gatewayWindow()).toBeDefined());
+      const signIn = gatewayWindow()!;
+      signIn.webContents.emit(
+        "did-fail-load",
+        {},
+        -105,
+        "ERR_NAME_NOT_RESOLVED",
+        url,
+        isMainFrame,
+        1,
+        1,
+      );
+      await pending;
+      expect(signIn.destroyed).toBe(true);
+      expect(decodeURIComponent(manager().webContents.getURL())).toContain(message);
+      const logs = fixture.logWrite.mock.calls.map(([line]) => String(line)).join("");
+      expect(logs).toContain(log);
+      expect(logs).not.toContain("secret-path");
+      expect(logs).not.toContain("token=abc");
+      expect(logs).not.toContain("challenges.cloudflare.com");
+      expect(logs).not.toContain(inspection.origin);
+      expect(fixture.messageBox).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sanitizes Cloudflare sign-in navigation failures", async () => {
+    await start();
+    const { RemoteGatewayRequiredError } = await import("./remote.ts");
+    fixture.inspect.mockRejectedValueOnce(new RemoteGatewayRequiredError(inspection.origin));
+    fixture.loadURL.mockRejectedValueOnce(
+      new Error("ERR_NAME_NOT_RESOLVED https://cox.example.com/secret-path?token=abc"),
+    );
+    const pending = invoke("cox:connections-connect", manager(), {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    await pending;
+    expect(decodeURIComponent(manager().webContents.getURL())).toContain(
+      "Cloudflare Access sign-in page failed to load. Check your network or firewall, then try again.",
+    );
+    const logs = fixture.logWrite.mock.calls.map(([line]) => String(line)).join("");
+    expect(logs).toContain("Cloudflare Access sign-in page failed to load (ERR_FAILED)");
+    expect(logs).not.toContain("secret-path");
+    expect(logs).not.toContain("token=abc");
+    expect(logs).not.toContain(inspection.origin);
+  });
+
+  it("allows only challenges.cloudflare.com storage access embedded by Access or the server", async () => {
     await start();
     const { RemoteGatewayRequiredError } = await import("./remote.ts");
     fixture.inspect.mockRejectedValueOnce(new RemoteGatewayRequiredError(inspection.origin));
@@ -1757,9 +1968,294 @@ describe("desktop connection manager windows", () => {
     });
     await vi.waitFor(() => expect(gatewayWindow()).toBeDefined());
     const signIn = gatewayWindow()!;
+    const checkHandler = signIn.webContents.session.setPermissionCheckHandler.mock.calls.at(
+      -1,
+    )?.[0] as
+      | ((
+          contents: unknown,
+          permission: string,
+          requestingOrigin: string,
+          details: Record<string, unknown>,
+        ) => boolean)
+      | undefined;
+    const requestHandler = signIn.webContents.session.setPermissionRequestHandler.mock.calls.at(
+      -1,
+    )?.[0] as
+      | ((
+          contents: unknown,
+          permission: string,
+          callback: (granted: boolean) => void,
+          details: Record<string, unknown>,
+        ) => void)
+      | undefined;
+    expect(checkHandler).toBeTypeOf("function");
+    expect(requestHandler).toBeTypeOf("function");
+    const requesting = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x";
+    expect(
+      checkHandler!(signIn.webContents, "storage-access", requesting, {
+        isMainFrame: false,
+        requestingUrl: requesting,
+        embeddingOrigin: "https://team.cloudflareaccess.com",
+      }),
+    ).toBe(true);
+    expect(
+      checkHandler!(signIn.webContents, "storage-access", requesting, {
+        isMainFrame: false,
+        requestingUrl: requesting,
+        embeddingOrigin: inspection.origin,
+      }),
+    ).toBe(true);
+    expect(
+      checkHandler!(signIn.webContents, "storage-access", requesting, {
+        isMainFrame: false,
+        requestingUrl: requesting,
+      }),
+    ).toBe(false);
+    expect(
+      checkHandler!(signIn.webContents, "storage-access", requesting, {
+        isMainFrame: false,
+        requestingUrl: requesting,
+        embeddingOrigin: "https://evil.example",
+      }),
+    ).toBe(false);
+    expect(
+      checkHandler!(signIn.webContents, "storage-access", requesting, {
+        isMainFrame: true,
+        requestingUrl: requesting,
+        embeddingOrigin: "https://team.cloudflareaccess.com",
+      }),
+    ).toBe(false);
+    expect(
+      checkHandler!(
+        signIn.webContents,
+        "storage-access",
+        "https://challenges.cloudflare.com:444/x",
+        {
+          isMainFrame: false,
+          requestingUrl: "https://challenges.cloudflare.com:444/x",
+          embeddingOrigin: "https://team.cloudflareaccess.com",
+        },
+      ),
+    ).toBe(false);
+    expect(
+      checkHandler!(signIn.webContents, "storage-access", "https://other.example/x", {
+        isMainFrame: false,
+        requestingUrl: "https://other.example/x",
+        embeddingOrigin: "https://team.cloudflareaccess.com",
+      }),
+    ).toBe(false);
+    expect(
+      checkHandler!(signIn.webContents, "camera", requesting, {
+        isMainFrame: false,
+        requestingUrl: requesting,
+        embeddingOrigin: "https://team.cloudflareaccess.com",
+      }),
+    ).toBe(false);
+    const granted = vi.fn();
+    requestHandler!(signIn.webContents, "storage-access", granted, {
+      isMainFrame: false,
+      requestingUrl: requesting,
+    });
+    expect(granted).toHaveBeenCalledWith(true);
+    signIn.webContents.mainFrame.url = "https://team.cloudflareaccess.com/cdn-cgi/access/login/cox";
+    const grantedByAccess = vi.fn();
+    requestHandler!(signIn.webContents, "storage-access", grantedByAccess, {
+      isMainFrame: false,
+      requestingUrl: requesting,
+    });
+    expect(grantedByAccess).toHaveBeenCalledWith(true);
+    signIn.webContents.mainFrame.url = "https://evil.example/login";
+    const deniedTopLevel = vi.fn();
+    requestHandler!(signIn.webContents, "storage-access", deniedTopLevel, {
+      isMainFrame: false,
+      requestingUrl: requesting,
+    });
+    expect(deniedTopLevel).toHaveBeenCalledWith(false);
+    const deniedWrongHost = vi.fn();
+    requestHandler!(signIn.webContents, "storage-access", deniedWrongHost, {
+      isMainFrame: false,
+      requestingUrl: "https://other.example/x",
+    });
+    expect(deniedWrongHost).toHaveBeenCalledWith(false);
+    const denied = vi.fn();
+    requestHandler!(signIn.webContents, "camera", denied, {
+      isMainFrame: false,
+      requestingUrl: requesting,
+    });
+    expect(denied).toHaveBeenCalledWith(false);
     signIn.destroy();
     await pending;
-    expect(fixture.inspect).toHaveBeenCalledOnce();
+  });
+
+  it("keeps subframe storage access for sign-in sharing a configured remote session", async () => {
+    fixture.files.set(
+      connectionsFile,
+      JSON.stringify({
+        version: 1,
+        active: { kind: "remote", profileId: saved.id },
+        profiles: [saved],
+      }),
+    );
+    await start();
+    const remote = primary();
+    const event = { preventDefault: vi.fn() };
+    remote.webContents.emit(
+      "will-navigate",
+      event,
+      "https://team.cloudflareaccess.com/cdn-cgi/access/login/cox",
+    );
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(gatewayWindow()).toBeDefined());
+    const signIn = gatewayWindow()!;
+    expect(signIn.options.webPreferences?.partition).toBe(remote.options.webPreferences?.partition);
+    const checkHandler = remote.webContents.session.setPermissionCheckHandler.mock.calls[0]?.[0] as
+      | ((
+          contents: unknown,
+          permission: string,
+          requestingOrigin: string,
+          details: Record<string, unknown>,
+        ) => boolean)
+      | undefined;
+    expect(checkHandler).toBeTypeOf("function");
+    const requesting = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x";
+    expect(
+      checkHandler!(signIn.webContents, "storage-access", requesting, {
+        isMainFrame: false,
+        requestingUrl: requesting,
+        embeddingOrigin: "https://team.cloudflareaccess.com",
+      }),
+    ).toBe(true);
+    expect(
+      checkHandler!(remote.webContents, "storage-access", requesting, {
+        isMainFrame: false,
+        requestingUrl: requesting,
+        embeddingOrigin: "https://team.cloudflareaccess.com",
+      }),
+    ).toBe(false);
+    const requestHandler = remote.webContents.session.setPermissionRequestHandler.mock
+      .calls[0]?.[0] as
+      | ((
+          contents: unknown,
+          permission: string,
+          callback: (granted: boolean) => void,
+          details: Record<string, unknown>,
+        ) => void)
+      | undefined;
+    expect(requestHandler).toBeTypeOf("function");
+    const grantedSignIn = vi.fn();
+    requestHandler!(signIn.webContents, "storage-access", grantedSignIn, {
+      isMainFrame: false,
+      requestingUrl: requesting,
+    });
+    expect(grantedSignIn).toHaveBeenCalledWith(true);
+    const deniedRemote = vi.fn();
+    requestHandler!(remote.webContents, "storage-access", deniedRemote, {
+      isMainFrame: false,
+      requestingUrl: requesting,
+    });
+    expect(deniedRemote).toHaveBeenCalledWith(false);
+    signIn.destroy();
+  });
+
+  it("denies arbitrary popups and preserves trusted Cloudflare auxiliary windows", async () => {
+    await start();
+    const { RemoteGatewayRequiredError } = await import("./remote.ts");
+    fixture.inspect.mockRejectedValueOnce(new RemoteGatewayRequiredError(inspection.origin));
+    const pending = invoke("cox:connections-connect", manager(), {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    await vi.waitFor(() => expect(gatewayWindow()).toBeDefined());
+    const signIn = gatewayWindow()!;
+    const partition = signIn.options.webPreferences?.partition;
+    const openHandler = signIn.webContents.setWindowOpenHandler.mock.calls[0]?.[0] as
+      | ((details: HandlerDetails) => {
+          readonly action: "allow" | "deny";
+          readonly overrideBrowserWindowOptions?: BrowserWindowConstructorOptions;
+        })
+      | undefined;
+    expect(openHandler).toBeTypeOf("function");
+    const details = (url: string, postBody?: HandlerDetails["postBody"]): HandlerDetails => ({
+      url,
+      frameName: "",
+      features: "",
+      disposition: "new-window",
+      referrer: { url: "https://team.cloudflareaccess.com/", policy: "default" },
+      ...(postBody ? { postBody } : {}),
+    });
+    const postBody: HandlerDetails["postBody"] = {
+      contentType: "application/x-www-form-urlencoded",
+      data: [{ type: "rawData", bytes: Buffer.from("token=opaque") }],
+    };
+    expect(openHandler!(details("https://evil.example/popup", postBody))).toEqual({
+      action: "deny",
+    });
+    expect(
+      openHandler!(
+        details("http://challenges.cloudflare.com/cdn-cgi/challenge-platform/x", postBody),
+      ),
+    ).toEqual({ action: "deny" });
+    expect(
+      openHandler!(
+        details("https://challenges.cloudflare.com:8443/cdn-cgi/challenge-platform/x", postBody),
+      ),
+    ).toEqual({ action: "deny" });
+    expect(openHandler!(details("https://challenges.cloudflare.com/other", postBody))).toEqual({
+      action: "deny",
+    });
+    const trusted =
+      "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1";
+    const allowed = openHandler!(details(trusted, postBody));
+    expect(allowed.action).toBe("allow");
+    expect(allowed.overrideBrowserWindowOptions?.webPreferences).toMatchObject({
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      partition,
+    });
+    expect(allowed.overrideBrowserWindowOptions?.webPreferences?.preload).toBeUndefined();
+    expect(fixture.loadURL).not.toHaveBeenCalledWith(trusted);
+    const popup = new TestWindow(allowed.overrideBrowserWindowOptions!);
+    signIn.webContents.emit("did-create-window", popup, { url: trusted });
+    const popupOpenHandler = popup.webContents.setWindowOpenHandler.mock.calls[0]?.[0] as
+      | ((details: HandlerDetails) => { readonly action: "allow" | "deny" })
+      | undefined;
+    expect(popupOpenHandler!(details(trusted))).toEqual({ action: "deny" });
+    const popupEvent = { preventDefault: vi.fn() };
+    popup.webContents.emit("will-navigate", popupEvent, "https://evil.test/");
+    expect(popupEvent.preventDefault).toHaveBeenCalledOnce();
+    const wrongPath = { preventDefault: vi.fn() };
+    popup.webContents.emit("will-navigate", wrongPath, "https://team.cloudflareaccess.com/other");
+    expect(wrongPath.preventDefault).toHaveBeenCalledOnce();
+    const serverReturn = { preventDefault: vi.fn() };
+    popup.webContents.emit("will-navigate", serverReturn, inspection.origin + "/thread");
+    expect(serverReturn.preventDefault).not.toHaveBeenCalled();
+    popup.destroy();
+    signIn.destroy();
+    await pending;
+  });
+
+  it("discards an unsaved profile session when Cloudflare Access sign-in is closed", async () => {
+    await start();
+    const { RemoteGatewayRequiredError } = await import("./remote.ts");
+    const stale = Promise.withResolvers<typeof inspection>();
+    fixture.inspect
+      .mockRejectedValueOnce(new RemoteGatewayRequiredError(inspection.origin))
+      .mockImplementationOnce(() => stale.promise);
+    const pending = invoke("cox:connections-connect", manager(), {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    await vi.waitFor(() => expect(gatewayWindow()).toBeDefined());
+    const signIn = gatewayWindow()!;
+    signIn.webContents.emit("did-navigate", {}, inspection.origin + "/", 200, "OK");
+    await vi.waitFor(() => expect(fixture.inspect).toHaveBeenCalledTimes(2));
+    signIn.destroy();
+    await pending;
+    stale.resolve(inspection);
+    await stale.promise;
+    expect(fixture.inspect).toHaveBeenCalledTimes(2);
     expect(signIn.webContents.session.clearStorageData).toHaveBeenCalledOnce();
     expect(satellites()).toHaveLength(0);
     expect(decodeURIComponent(manager().webContents.getURL())).toContain(
@@ -1886,7 +2382,10 @@ describe("desktop connection manager windows", () => {
     const local = primary();
     fixture.shellFetch.mockResolvedValue({
       ok: true,
+      status: 200,
+      headers: new Headers(),
       json: async () => ({ threads: [{ status: "running", pendingBackgroundTasks: [] }] }),
+      text: async () => "",
     });
     fixture.messageBox.mockResolvedValueOnce({ response: 0 });
     local.close();

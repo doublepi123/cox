@@ -2,15 +2,18 @@ package dev.doublepi.cox.mobile
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
@@ -18,6 +21,7 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.security.SecureRandom
+import java.util.Locale
 
 internal data class WorkspaceOptions(
     val identity: WorkspaceIdentity,
@@ -49,6 +53,7 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
         private set
     private var token: String? = null
     private var destroyed = false
+    private var gatewayNoticeShown = false
 
     init {
         try {
@@ -75,6 +80,13 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
             profile.cookieManager.setAcceptThirdPartyCookies(webView, false)
             webView.webViewClient = Client()
             webView.webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message,
+                ): Boolean = false
+
                 override fun onShowFileChooser(
                     view: WebView,
                     callback: ValueCallback<Array<Uri>>,
@@ -130,6 +142,24 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
         currentBackgroundColor = parsed
         webView.setBackgroundColor(parsed)
         host.onWorkspaceChromeChanged(identity.profileName, parsed)
+    }
+
+    private fun notifyGatewayLoadFailure(challengeResource: Boolean) {
+        if (gatewayNoticeShown) return
+        gatewayNoticeShown = true
+        val isZh = Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
+        val message = when {
+            challengeResource && isZh -> "人机验证资源加载失败，请检查网络连接后重试。"
+            challengeResource -> "Verification resources failed to load. Check your connection and try again."
+            isZh -> "登录页面加载失败，请检查网络连接后重试。"
+            else -> "Sign-in page failed to load. Check your connection and try again."
+        }
+        Toast.makeText(host.activity, message, Toast.LENGTH_LONG).show()
+        Log.w(
+            "CoxMobile",
+            if (challengeResource) "Cloudflare Access verification resource failed to load"
+            else "Cloudflare Access page failed to load",
+        )
     }
 
     fun prepareBackdrop(color: Int) {
@@ -299,7 +329,7 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
-            if (!request.isForMainFrame) return !identity.permits(url)
+            if (!request.isForMainFrame) return !navigation.permitsSubframe(url)
             return when (navigation.route(url)) {
                 "load" -> { token = null; navigation.invalidate(); false }
                 "external" -> {
@@ -312,11 +342,16 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url.toString()
-            if (identity.permits(url)) return null
+            if (request.isForMainFrame) {
+                if (navigation.permitsMainFrame(url)) return null
+            } else if (navigation.permitsSubframe(url)) {
+                return null
+            }
             return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            gatewayNoticeShown = false
             host.activity.cancelFileChooser(view)
             token = null
             if (webSwitcherMounted) {
@@ -327,7 +362,7 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
             if (blank != null) {
                 view.stopLoading()
                 view.loadUrl(blank)
-            } else if (!url.startsWith("about:blank?cox-gateway=") && navigation.route(url) != "load") {
+            } else if (!navigation.permitsMainFrame(url) || (identity.permits(url) && navigation.route(url) != "load")) {
                 view.stopLoading()
             }
         }
@@ -350,9 +385,39 @@ internal class WorkspaceView(private val host: WorkspaceHost, val options: Works
         override fun onReceivedError(
             view: WebView,
             request: WebResourceRequest,
-            error: android.webkit.WebResourceError,
+            error: WebResourceError,
         ) {
-            if (request.isForMainFrame) host.onContentReady(identity.profileName)
+            val url = request.url.toString()
+            if (request.isForMainFrame) {
+                navigation.errorObserved(url)
+                host.onContentReady(identity.profileName)
+                if (navigation.isGatewayActive) notifyGatewayLoadFailure(false)
+            } else if (navigation.isGatewayActive && isCloudflareChallengeResource(url)) {
+                notifyGatewayLoadFailure(true)
+            }
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse,
+        ) {
+            val url = request.url.toString()
+            if (request.isForMainFrame) {
+                if (isCloudflareChallengeResponse(errorResponse.responseHeaders)) {
+                    navigation.challengeObserved(url)
+                    Log.w("CoxMobile", "Cloudflare Access challenge response observed for the main frame")
+                } else {
+                    if (errorResponse.statusCode >= 400) navigation.errorObserved(url)
+                    if (navigation.isGatewayActive && errorResponse.statusCode >= 500) {
+                        notifyGatewayLoadFailure(false)
+                    }
+                }
+                return
+            }
+            if (navigation.isGatewayActive && isCloudflareChallengeResource(url) && errorResponse.statusCode >= 500) {
+                notifyGatewayLoadFailure(true)
+            }
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {

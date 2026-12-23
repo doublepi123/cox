@@ -99,6 +99,11 @@ export function isCloudflareAccessUrl(target: string): boolean {
 }
 
 export function isCloudflareAccessGate(origin: string, status: number, headers: Headers): boolean {
+  if (
+    origin.startsWith("https://") &&
+    headers.get("cf-mitigated")?.trim().toLowerCase() === "challenge"
+  )
+    return true;
   if (status >= 300 && status < 400) {
     const location = headers.get("location");
     if (!location) return false;

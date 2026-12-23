@@ -118,12 +118,34 @@ export class AndroidNavigationPolicy {
     this.gateway = gatewayLogin;
   }
 
-  route(url: string): "load" | "external" | "block" {
+  route(url: string, mainFrame = true): "load" | "external" | "block" {
+    if (this.gateway && !mainFrame && (url === "about:blank" || url === "about:srcdoc"))
+      return "load";
     if (!androidTransportAllowed(this.identity, url)) return "block";
-    return new URL(url).origin === this.identity.origin ||
-      (this.gateway && url.startsWith("https:"))
+    if (!mainFrame) return "load";
+    const target = new URL(url);
+    if (
+      target.protocol === "https:" &&
+      (target.hostname.endsWith(".cloudflareaccess.com") ||
+        (target.origin === this.identity.origin && target.pathname.startsWith("/cdn-cgi/access/")))
+    ) {
+      this.gateway = true;
+      this.token = null;
+    }
+    return target.origin === this.identity.origin || (this.gateway && url.startsWith("https:"))
       ? "load"
       : "external";
+  }
+
+  challengeObserved(url: string): void {
+    if (!androidTransportAllowed(this.identity, url)) return;
+    const page = new URL(url);
+    if (page.origin !== this.identity.origin || page.pathname.startsWith("/cdn-cgi/")) return;
+    this.token = null;
+    this.expectedUrl = null;
+    this.gateway = true;
+    this.gatewayVisited = true;
+    this.barrier = null;
   }
 
   start(url: string): string | null {
@@ -157,6 +179,7 @@ export class AndroidNavigationPolicy {
       return null;
     this.barrier = null;
     this.gateway = false;
+    this.gatewayVisited = false;
     this.expectedUrl = barrier.returnUrl;
     return barrier.returnUrl;
   }
@@ -166,11 +189,13 @@ export class AndroidNavigationPolicy {
       this.barrier !== null ||
       url !== this.expectedUrl ||
       new URL(url).origin !== this.identity.origin ||
-      (this.gateway && (this.gatewayVisited || new URL(url).pathname.startsWith("/cdn-cgi/"))) ||
+      new URL(url).pathname.startsWith("/cdn-cgi/") ||
+      (this.gateway && this.gatewayVisited) ||
       !/^[0-9a-f]{64}$/.test(freshToken)
     )
       return false;
     this.gateway = false;
+    this.gatewayVisited = false;
     this.token = freshToken;
     return true;
   }

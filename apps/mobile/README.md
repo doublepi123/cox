@@ -60,8 +60,8 @@ During `unlockAndAutofillPassword`, native code verifies that the caller is the 
 
 When a Cox server sits behind Cloudflare Access (`*.cloudflareaccess.com` or `/cdn-cgi/access/`), preflight raises `RemoteGatewayRequiredError` and opens the workspace in gateway handoff mode (`apps/mobile/android/app/src/main/java/dev/doublepi/cox/mobile/GatewayHandoff.kt`, `apps/mobile/ios/App/Plugins/WorkspacePolicy.swift`):
 
-1. Foreign HTTPS identity-provider pages may load in the main frame so you can complete SSO, while `window.__coxMobileShell__` stays detached.
-2. When authentication returns to the bound Cox origin outside `/cdn-cgi/`, the WebView quarantines the transition through a ticketed `about:blank` barrier before loading the workspace.
+1. Foreign HTTPS identity-provider pages may load in the main frame so you can complete SSO, while `window.__coxMobileShell__` stays detached. A `cf-mitigated: challenge` response also initiates verification. During gateway sign-in only, verification subframes can load `about:blank` and `about:srcdoc`. Neither document can complete a sign-in or use the workspace bridge.
+2. When authentication returns to the bound Cox origin outside `/cdn-cgi/`, Android quarantines the transition through a ticketed `about:blank` barrier. iOS checks the main-frame navigation response before allowing the workspace bridge.
 3. Once the main frame commits on the exact canonical origin, native code mints a fresh 256-bit `bridgeToken` and injects `window.__coxMobileShell__` (`apps/mobile/ios/App/Plugins/WorkspaceShellBridge.swift`).
 
 The shell bridge contract (`packages/contracts/src/mobileShellBridge.ts`, `apps/web/src/mobile/mobileShellBridge.ts`) permits only token-authenticated messages from the top-level frame: `openServerSwitcher`, `openConnectionManager`, `setServerSwitcherProvided` (`provided: true` hides the iOS fallback Back control), `syncThemeColor`, `hapticSelection`, and `saveBlobDownload` (capped at `16 MiB` with sanitized filenames).

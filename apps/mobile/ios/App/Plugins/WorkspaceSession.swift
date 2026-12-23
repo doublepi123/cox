@@ -37,6 +37,9 @@ final class WorkspaceSession: NSObject, WKNavigationDelegate, WKScriptMessageHan
     var webSwitcherMounted = false {
         didSet { updatePresentation() }
     }
+    private(set) var failureNotice: WorkspaceNotice? {
+        didSet { updatePresentation() }
+    }
     var onLauncher: ((String) -> Void)?
     var onLocation: ((String) -> Void)?
     let logger = Logger(subsystem: "dev.doublepi.cox.mobile", category: "workspace")
@@ -115,29 +118,26 @@ final class WorkspaceSession: NSObject, WKNavigationDelegate, WKScriptMessageHan
             decisionHandler(.cancel)
             return
         }
-        let main = action.targetFrame?.isMainFrame ?? true
-        let gateway = profile.isGateway(url) || policy.phase == .gatewayHandoff
-        if action.targetFrame == nil && !gateway {
-            if profile.permitsTransport(url) && isActive { UIApplication.shared.open(url) }
-            else { logger.warning("workspace.security_refusal reason=transport") }
-            decisionHandler(.cancel)
-            return
-        }
-        switch policy.navigate(url, profile: profile, main: main) {
+        let newWindow = action.targetFrame == nil
+        let main = action.targetFrame?.isMainFrame ?? false
+        switch policy.navigate(url, profile: profile, main: main, newWindow: newWindow) {
         case .refuse:
             logger.warning("workspace.security_refusal reason=transport")
             decisionHandler(.cancel)
         case .external:
             decisionHandler(.cancel)
-            if isActive { UIApplication.shared.open(url) }
+            if WorkspacePolicy.canOpenExternally(action.request), isActive {
+                UIApplication.shared.open(url)
+            } else { logger.warning("workspace.security_refusal reason=external") }
         case .allow:
-            if main {
+            if main || newWindow {
                 clearBridge()
                 gatewayResponse = false
+                failureNotice = nil
             }
-            if action.targetFrame == nil {
+            if newWindow {
                 decisionHandler(.cancel)
-                webView.load(URLRequest(url: url))
+                webView.load(action.request)
             } else {
                 decisionHandler(action.shouldPerformDownload && profile.matches(url) ? .download : .allow)
             }
@@ -151,18 +151,26 @@ final class WorkspaceSession: NSObject, WKNavigationDelegate, WKScriptMessageHan
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if !response.isForMainFrame, let url = response.response.url,
+           WorkspaceFrames.isExactBlank(url) {
+            decisionHandler(policy.phase == .gatewayHandoff ? .allow : .cancel)
+            return
+        }
         guard let url = response.response.url, profile.permitsTransport(url) else {
             logger.warning("workspace.security_refusal reason=response_transport")
             decisionHandler(.cancel)
             return
         }
+        if !response.isForMainFrame, policy.phase == .gatewayHandoff,
+           WorkspaceFrames.verificationFailed(response.response) {
+            logger.error("workspace.verification_frame_failed")
+            failureNotice = .verification
+        }
         if response.isForMainFrame {
             if let http = response.response as? HTTPURLResponse,
-               [401, 403].contains(http.statusCode) {
-                let headers = http.allHeaderFields
-                gatewayResponse = headers.keys.contains { String(describing: $0).lowercased().hasPrefix("cf-access-") } ||
-                    (http.value(forHTTPHeaderField: "www-authenticate")?.localizedCaseInsensitiveContains("Cloudflare-Access") ?? false)
-                if gatewayResponse { detach(gateway: true) }
+               WorkspaceProfile.isAccessChallenge(http) {
+                gatewayResponse = true
+                detach(gateway: true)
             }
             if !profile.matches(url) && policy.phase != .gatewayHandoff {
                 detach(gateway: false)
@@ -210,13 +218,23 @@ final class WorkspaceSession: NSObject, WKNavigationDelegate, WKScriptMessageHan
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
         guard let navigation, navigation === currentNavigation else { return }
-        pageState = .failed
-        detach(gateway: policy.phase == .gatewayHandoff)
+        failMain(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         guard let navigation, navigation === currentNavigation else { return }
+        failMain(error)
+    }
+
+    private func failMain(_ error: Error) {
+        let code = (error as NSError).code
+        guard code != NSURLErrorCancelled else { return }
+        let gateway = policy.phase == .gatewayHandoff || gatewayResponse
         pageState = .failed
+        failureNotice = gateway ? .verification : .network
+        detach(gateway: gateway)
+        if gateway { logger.error("workspace.verification_load_failed code=\(code)") }
+        else { logger.error("workspace.main_load_failed code=\(code)") }
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction,

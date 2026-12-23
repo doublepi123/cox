@@ -49,11 +49,58 @@ struct WorkspaceProfile {
              (matches(url) && url.path.hasPrefix("/cdn-cgi/access/")))
     }
 
+    static func isAccessChallenge(_ response: HTTPURLResponse) -> Bool {
+        if response.value(forHTTPHeaderField: "cf-mitigated")?
+            .trimmingCharacters(in: .whitespaces).lowercased() == "challenge" { return true }
+        guard [401, 403].contains(response.statusCode) else { return false }
+        let headers = response.allHeaderFields
+        return headers.keys.contains { String(describing: $0).lowercased().hasPrefix("cf-access-") } ||
+            (response.value(forHTTPHeaderField: "www-authenticate")?.localizedCaseInsensitiveContains("Cloudflare-Access") ?? false)
+    }
+
     var startURL: URL {
         guard let path = lastThreadPath, path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: path, relativeTo: origin)?.absoluteURL, matches(url)
         else { return origin }
         return url
+    }
+}
+
+enum WorkspaceFrames {
+    static func isExactBlank(_ url: URL) -> Bool {
+        let value = url.absoluteString
+        return value == "about:blank" || value == "about:srcdoc"
+    }
+
+    static func verificationFailed(_ response: URLResponse) -> Bool {
+        guard let http = response as? HTTPURLResponse, let url = http.url,
+              url.scheme == "https", url.host?.lowercased() == "challenges.cloudflare.com",
+              url.port == nil || url.port == 443 else { return false }
+        return http.statusCode >= 500 && !WorkspaceProfile.isAccessChallenge(http)
+    }
+}
+
+enum WorkspaceNotice: Equatable, Sendable {
+    case verification, network
+
+    func title(chinese: Bool) -> String {
+        switch self {
+        case .verification: return chinese ? "人机验证加载失败" : "Verification failed to load"
+        case .network: return chinese ? "网络连接失败" : "Connection problem"
+        }
+    }
+
+    func detail(chinese: Bool) -> String {
+        switch self {
+        case .verification:
+            return chinese
+                ? "验证组件未能加载，请检查网络后返回重试。"
+                : "The verification component could not load. Check your connection and try again."
+        case .network:
+            return chinese
+                ? "页面暂时无法加载，请检查网络后重试。"
+                : "The page could not load. Check your connection and try again."
+        }
     }
 }
 
@@ -70,17 +117,30 @@ struct WorkspacePolicy {
         bridgeToken = nil
     }
 
-    mutating func navigate(_ url: URL, profile: WorkspaceProfile, main: Bool) -> Decision {
+    static func canOpenExternally(_ request: URLRequest) -> Bool {
+        let method = request.httpMethod?.uppercased() ?? "GET"
+        return method == "GET" && request.httpBody == nil && request.httpBodyStream == nil
+    }
+
+    mutating func navigate(_ url: URL, profile: WorkspaceProfile, main: Bool,
+                           newWindow: Bool = false) -> Decision {
+        if !main && !newWindow, WorkspaceFrames.isExactBlank(url) {
+            return phase == .gatewayHandoff ? .allow : .refuse
+        }
         guard profile.permitsTransport(url) else { return .refuse }
-        guard main else { return .allow }
+        if !main && !newWindow { return .allow }
         let gateway = profile.isGateway(url) || phase == .gatewayHandoff
-        guard profile.matches(url) || gateway else { return .external }
+        if newWindow {
+            guard gateway else { return .external }
+        } else {
+            guard profile.matches(url) || gateway else { return .external }
+        }
         detach(gateway: gateway)
         return .allow
     }
 
     mutating func commit(_ url: URL, profile: WorkspaceProfile, token: String) -> Bool {
-        guard profile.matches(url), !profile.isGateway(url) else { return false }
+        guard profile.matches(url), !profile.isGateway(url), !url.path.hasPrefix("/cdn-cgi/") else { return false }
         phase = .ready
         bridgeToken = token
         return true

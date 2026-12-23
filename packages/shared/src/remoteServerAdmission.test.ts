@@ -176,6 +176,9 @@ describe("remote admission network boundaries", () => {
     [302, { location: "/cdn-cgi/access/login" }, true],
     [401, { "www-authenticate": "Cloudflare-Access" }, true],
     [403, { "cf-access-domain": "cox.example.com" }, true],
+    [403, { "Cf-Mitigated": "challenge" }, true],
+    [200, { "cf-mitigated": "Challenge" }, true],
+    [403, { "cf-mitigated": "other" }, false],
     [403, {}, false],
     [302, { location: "https://evil.test/cdn-cgi/access/login" }, false],
     [302, { location: "http://team.cloudflareaccess.com" }, false],
@@ -209,6 +212,17 @@ describe("remote admission network boundaries", () => {
     await expect(
       inspectRemoteServer("https://cox.example.com", { fetcher: async () => response() }),
     ).rejects.toMatchObject({ code });
+  });
+
+  it("opens an isolated HTTPS gateway instead of parsing challenge HTML as a descriptor", async () => {
+    const headers = new Headers({ "cf-mitigated": "challenge" });
+    expect(isCloudflareAccessGate("http://host:3773", 403, headers)).toBe(false);
+    await expect(
+      inspectRemoteServer("https://cox.example.com", {
+        fetcher: async () =>
+          new Response("<html>Checking your browser</html>", { status: 403, headers }),
+      }),
+    ).rejects.toBeInstanceOf(RemoteGatewayRequiredError);
   });
 
   it("propagates cancellation through preflight", async () => {

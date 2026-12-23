@@ -81,6 +81,38 @@ describe("iOS profile isolation", () => {
 });
 
 describe("iOS navigation barrier", () => {
+  it("allows only internal challenge subframes during handoff and never attaches the bridge", () => {
+    const gateway = navigateWorkspace(profile, ready, {
+      url: "https://team.cloudflareaccess.com/login",
+      isMainFrame: true,
+      newWindow: false,
+    }).state;
+    for (const url of ["about:blank", "about:srcdoc"]) {
+      const frame = { url, isMainFrame: false, newWindow: false };
+      expect(navigateWorkspace(profile, ready, frame).action).toBe("refuse");
+      expect(navigateWorkspace(profile, gateway, frame)).toEqual({
+        action: "allow",
+        state: gateway,
+      });
+      expect(navigateWorkspace(profile, gateway, { ...frame, isMainFrame: true }).action).toBe(
+        "refuse",
+      );
+      expect(navigateWorkspace(profile, gateway, { ...frame, newWindow: true }).action).toBe(
+        "refuse",
+      );
+      expect(
+        navigateWorkspace(profile, gateway, { ...frame, url: `${url}?profile=1` }).action,
+      ).toBe("refuse");
+    }
+    expect(gateway.bridgeToken).toBeNull();
+    expect(
+      commitWorkspace(profile, gateway, {
+        url: `${profile.origin}/cdn-cgi/challenge-platform/verify`,
+        generation: gateway.generation,
+        freshToken: token,
+      }).bridgeToken,
+    ).toBeNull();
+  });
   it.each([
     ["https://host:3773/thread/1", false, "allow"],
     ["https://host:3774", false, "external"],

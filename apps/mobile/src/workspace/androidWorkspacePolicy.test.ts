@@ -126,6 +126,38 @@ describe("Android isolated workspace policy", () => {
     expect(navigation.accepts({ origin: identity.origin, mainFrame: true, token })).toBe(false);
   });
 
+  it("separates challenge subframes from top-level handoff tickets and bridge access", () => {
+    const navigation = new AndroidNavigationPolicy(identity);
+    navigation.start(identity.origin);
+    expect(navigation.commit(identity.origin, token)).toBe(true);
+    expect(navigation.route("about:blank", false)).toBe("block");
+    expect(navigation.route("https://team.cloudflareaccess.com/login")).toBe("load");
+    for (const url of ["about:blank", "about:srcdoc"]) {
+      expect(navigation.route(url, false)).toBe("load");
+      expect(navigation.route(url)).toBe("block");
+      expect(navigation.route(`${url}?cox-gateway=1`, false)).toBe("block");
+    }
+    expect(navigation.route("https://challenges.cloudflare.com/frame", false)).toBe("load");
+    expect(navigation.route("http://challenges.cloudflare.com/frame", false)).toBe("block");
+    expect(navigation.accepts({ origin: identity.origin, mainFrame: true, token })).toBe(false);
+  });
+
+  it("keeps an origin challenge detached until a fresh navigation completes the barrier", () => {
+    const navigation = new AndroidNavigationPolicy(identity);
+    const target = `${identity.origin}/`;
+    navigation.start(target);
+    navigation.challengeObserved(target);
+    expect(navigation.commit(target, token)).toBe(false);
+    expect(navigation.route("about:srcdoc", false)).toBe("load");
+    const ticket = navigation.start(target);
+    if (!ticket) throw new Error("Expected gateway ticket");
+    navigation.start(ticket);
+    expect(navigation.finishBarrier(ticket)).toBe(target);
+    navigation.start(target);
+    expect(navigation.commit(target, nextToken)).toBe(true);
+    expect(navigation.route("about:srcdoc", false)).toBe("block");
+  });
+
   it("quarantines gateway return until its exact blank ticket starts and finishes", () => {
     const navigation = new AndroidNavigationPolicy(identity, true);
     const idp = "https://login.example/login";

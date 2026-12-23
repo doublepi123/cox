@@ -2,9 +2,12 @@ package dev.doublepi.cox.mobile
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -138,8 +141,41 @@ internal class WorkspacePreflight(
                     setSupportMultipleWindows(false)
                     javaScriptCanOpenWindowsAutomatically = false
                 }
+                webView.webChromeClient = object : WebChromeClient() {
+                    override fun onCreateWindow(
+                        view: WebView,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: android.os.Message,
+                    ): Boolean = false
+                }
+                val isZh = Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
+                val mainFailureText = if (isZh) {
+                    "登录页面加载失败，请检查网络连接后重试。"
+                } else {
+                    "Sign-in page failed to load. Check your connection and try again."
+                }
+                val challengeFailureText = if (isZh) {
+                    "人机验证资源加载失败，请检查网络连接后重试。"
+                } else {
+                    "Verification resources failed to load. Check your connection and try again."
+                }
+                val verificationRequiredText = if (isZh) {
+                    "请完成人机验证后继续。"
+                } else {
+                    "Complete the verification to continue."
+                }
                 var settled = false
                 var failedMainUrl: String? = null
+                var erroredMainUrl: String? = null
+                var challengedMainUrl: String? = null
+                var statusView: TextView? = null
+                val showStatus = { message: String ->
+                    statusView?.let { view ->
+                        view.text = message
+                        view.visibility = View.VISIBLE
+                    }
+                }
                 val finish = { errorCode: String?, errorMessage: String? ->
                     if (!settled) {
                         settled = true
@@ -156,19 +192,37 @@ internal class WorkspacePreflight(
                             uri.host != null && uri.rawUserInfo == null
                     }
 
+                    private fun permitsSubframe(url: String): Boolean =
+                        permitsHttps(url) || (!settled && isGatewayFrameDocument(url))
+
+                    private fun blocked(): WebResourceResponse = WebResourceResponse(
+                        "text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))
+                    )
+
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        return !permitsHttps(request.url.toString())
+                        val url = request.url.toString()
+                        if (request.isForMainFrame) return !permitsHttps(url)
+                        return !permitsSubframe(url)
                     }
 
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                        if (permitsHttps(request.url.toString())) return null
-                        return WebResourceResponse(
-                            "text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))
-                        )
+                        val url = request.url.toString()
+                        if (request.isForMainFrame) {
+                            if (permitsHttps(url)) return null
+                            return blocked()
+                        }
+                        if (permitsSubframe(url)) return null
+                        return blocked()
                     }
 
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                         failedMainUrl = null
+                        erroredMainUrl = null
+                        challengedMainUrl = null
+                        statusView?.let { view ->
+                            view.text = ""
+                            view.visibility = View.GONE
+                        }
                         if (!permitsHttps(url)) view.stopLoading()
                     }
 
@@ -177,20 +231,47 @@ internal class WorkspacePreflight(
                         request: WebResourceRequest,
                         error: WebResourceError,
                     ) {
-                        if (request.isForMainFrame) failedMainUrl = request.url.toString()
+                        if (request.isForMainFrame) {
+                            failedMainUrl = request.url.toString()
+                            showStatus(mainFailureText)
+                            Log.w("CoxMobile", "Cloudflare Access sign-in page failed to load (${error.errorCode})")
+                        } else if (isCloudflareChallengeResource(request.url.toString())) {
+                            showStatus(challengeFailureText)
+                            Log.w("CoxMobile", "Cloudflare Access verification resource failed to load (${error.errorCode})")
+                        }
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        errorResponse: WebResourceResponse,
+                    ) {
+                        val url = request.url.toString()
+                        if (request.isForMainFrame) {
+                            if (errorResponse.statusCode >= 400) erroredMainUrl = url
+                            if (isCloudflareChallengeResponse(errorResponse.responseHeaders)) {
+                                challengedMainUrl = url
+                                showStatus(verificationRequiredText)
+                                Log.w("CoxMobile", "Cloudflare Access challenge page returned for the main frame")
+                            } else if (errorResponse.statusCode >= 500) {
+                                showStatus(mainFailureText)
+                                Log.w("CoxMobile", "Cloudflare Access sign-in page returned HTTP ${errorResponse.statusCode}")
+                            }
+                        } else if (isCloudflareChallengeResource(url) && errorResponse.statusCode >= 500) {
+                            showStatus(challengeFailureText)
+                            Log.w("CoxMobile", "Cloudflare Access verification resource returned HTTP ${errorResponse.statusCode}")
+                        }
                     }
 
                     override fun onPageFinished(view: WebView, url: String) {
-                        if (settled || view.url != url || failedMainUrl == url) return
-                        val path = try { URI(url).rawPath ?: "" } catch (_: Exception) { return }
-                        if (canonicalOrigin(url) == identity.origin && !path.startsWith("/cdn-cgi/")) {
-                            finish(null, null)
-                        }
+                        if (settled || view.url != url || failedMainUrl == url ||
+                            erroredMainUrl == url || challengedMainUrl == url) return
+                        if (!isGatewayOriginReturn(url, identity)) return
+                        finish(null, null)
                     }
                 }
                 val density = activity.resources.displayMetrics.density
                 val pad = (12 * density).toInt()
-                val isZh = Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
                 val headerColor = Color.parseColor("#151518")
                 webView.setBackgroundColor(headerColor)
                 val header = LinearLayout(activity).apply {
@@ -213,9 +294,18 @@ internal class WorkspacePreflight(
                     WorkspaceChrome.styleCapsuleControl(this, false)
                     setOnClickListener { finish("gateway_cancelled", "Cloudflare Access sign-in was cancelled.") }
                 })
+                val status = TextView(activity).apply {
+                    setTextColor(Color.parseColor("#FCA5A5"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setBackgroundColor(Color.parseColor("#2A1618"))
+                    setPadding(pad, (8 * density).toInt(), pad, (8 * density).toInt())
+                    visibility = View.GONE
+                }
+                statusView = status
                 val layout = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(header, LinearLayout.LayoutParams(-1, -2))
+                    addView(status, LinearLayout.LayoutParams(-1, -2))
                     addView(webView, LinearLayout.LayoutParams(-1, 0, 1f))
                 }
                 val root = FrameLayout(activity).apply {

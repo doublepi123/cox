@@ -54,6 +54,10 @@ const chinese = {
     "请先登录 Cloudflare Access 再连接此服务器。",
   "Cloudflare Access sign-in was closed before it finished.":
     "Cloudflare Access 登录窗口在完成前被关闭。",
+  "Cloudflare verification failed to load. Check your network or firewall, then try again.":
+    "Cloudflare 人机验证加载失败，请检查网络或防火墙后重试。",
+  "Cloudflare Access sign-in page failed to load. Check your network or firewall, then try again.":
+    "Cloudflare Access 登录页面加载失败，请检查网络或防火墙后重试。",
   "Remote server redirected the request. Enter the server's final HTTPS origin.":
     "远程服务器重定向了请求，请输入服务器最终的 HTTPS 地址。",
   "Updating quits Cox. Remote agent tasks and terminals continue on the server.":

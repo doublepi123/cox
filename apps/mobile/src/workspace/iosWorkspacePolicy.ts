@@ -65,6 +65,13 @@ export function navigateWorkspace(
   state: WorkspaceState,
   request: NavigationRequest,
 ): { readonly action: "allow" | "external" | "refuse"; readonly state: WorkspaceState } {
+  if (
+    state.phase === "gateway_handoff" &&
+    !request.isMainFrame &&
+    !request.newWindow &&
+    (request.url === "about:blank" || request.url === "about:srcdoc")
+  )
+    return { action: "allow", state };
   const url = URL.parse(request.url);
   if (
     !url ||
@@ -97,6 +104,9 @@ export function commitWorkspace(
     commit.generation !== state.generation ||
     !url ||
     url.origin !== profile.origin ||
+    url.username ||
+    url.password ||
+    url.pathname.startsWith("/cdn-cgi/") ||
     accessChallenge(url, profile) ||
     !/^[0-9a-f]{64}$/.test(commit.freshToken)
   )
