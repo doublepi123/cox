@@ -33,8 +33,10 @@ export function ThreadDetailsTasks({
   const count = (
     <span
       className={cn(
-        "text-2xs font-medium tabular-nums",
-        done === plan.steps.length ? "text-success-foreground" : "text-muted-foreground",
+        "text-2xs font-medium tabular-nums light:font-semibold",
+        done === plan.steps.length
+          ? "text-success-foreground"
+          : "text-muted-foreground light:text-foreground/75",
       )}
     >
       {done}/{plan.steps.length}
@@ -50,10 +52,20 @@ export function ThreadDetailsTasks({
         showHeading={false}
         data-thread-details-compact-rows
       >
-        <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
-          <span className="shrink-0 text-muted-foreground">{t("Tasks")}</span>
+        <div
+          className={cn(
+            "flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs",
+            current?.status === "running" && "light:rounded-md light:bg-primary/[0.08]",
+          )}
+        >
+          <span className="shrink-0 text-muted-foreground light:font-semibold light:text-foreground/75">
+            {t("Tasks")}
+          </span>
           <span
-            className="min-w-0 flex-1 truncate text-left text-foreground/80"
+            className={cn(
+              "min-w-0 flex-1 truncate text-left text-foreground/80",
+              current?.status === "running" && "light:font-medium light:text-foreground",
+            )}
             dir={textDirection(label)}
           >
             {label}
@@ -96,19 +108,27 @@ export function ThreadDetailsTasks({
     >
       <ul data-thread-details-task-list className="flex max-h-48 flex-col overflow-y-auto text-xs">
         {!expanded && !current ? (
-          <li className="px-2.5 py-1 text-muted-foreground/60">{t("All done")}</li>
+          <li className="px-2.5 py-1 text-muted-foreground/60 light:text-muted-foreground">
+            {t("All done")}
+          </li>
         ) : null}
         {(expanded ? plan.steps : current ? [current] : []).map((step) => (
-          <li key={step.id} className="flex min-w-0 items-start gap-2 px-2.5 py-1">
+          <li
+            key={step.id}
+            className={cn(
+              "flex min-w-0 items-start gap-2 px-2.5 py-1",
+              step.status === "running" && "light:rounded-md light:bg-primary/[0.08]",
+            )}
+          >
             <span
               aria-hidden
               className={cn(
                 "flex h-4 shrink-0 items-center [&>svg]:size-3.5",
                 step.status === "completed"
-                  ? "text-success"
+                  ? "text-success light:text-success-foreground"
                   : step.status === "running"
                     ? "text-primary"
-                    : "text-muted-foreground/40",
+                    : "text-muted-foreground/40 light:text-muted-foreground/80",
               )}
             >
               {step.status === "completed" ? (
@@ -123,17 +143,17 @@ export function ThreadDetailsTasks({
               className={cn(
                 "min-w-0 flex-1 wrap-anywhere",
                 step.status === "completed"
-                  ? "text-muted-foreground/60"
+                  ? "text-muted-foreground/60 light:text-muted-foreground"
                   : step.status === "running"
-                    ? "text-foreground/90"
-                    : "text-muted-foreground",
+                    ? "text-foreground/90 light:font-medium light:text-foreground"
+                    : "text-muted-foreground light:text-foreground/75",
               )}
             >
               <span className="sr-only">{t(STATUS_LABEL[step.status])}: </span>
               {step.text}
             </span>
             {step.durationMs !== undefined ? (
-              <span className="shrink-0 text-3xs/4 text-muted-foreground/50 tabular-nums">
+              <span className="shrink-0 text-3xs/4 text-muted-foreground/50 tabular-nums light:text-muted-foreground/80">
                 {formatDuration(step.durationMs)}
               </span>
             ) : null}

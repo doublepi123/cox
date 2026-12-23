@@ -21,20 +21,39 @@ function paintedChannels(variable: string, canvas: readonly number[] = [0, 0, 0]
   }
 }
 
+const paintedSurfaces = [
+  ["--background", "canvas"],
+  ["--card", "surface"],
+  ["--surface-raised", "surfaceRaised"],
+  ["--message-surface", "messageSurface"],
+] as const;
+
+const paintedLightForegroundAndSidebar = [
+  ["--foreground", "text"],
+  ["--muted-foreground", "textMuted"],
+  ["--sidebar", "sidebar"],
+  ["--sidebar-foreground", "sidebarForeground"],
+  ["--sidebar-muted-foreground", "sidebarMutedForeground"],
+  ["--sidebar-control-surface", "sidebarControlSurface"],
+  ["--sidebar-row-hover", "sidebarRowHover"],
+  ["--sidebar-row-active", "sidebarRowActive"],
+  ["--sidebar-row-selected", "sidebarRowSelected"],
+  ["--sidebar-border", "sidebarBorder"],
+] as const;
+
 describe("standard painted theme colors", () => {
-  it("match the chip surfaces index.css paints", () => {
+  it("match the surfaces, foregrounds, and sidebar states index.css paints", () => {
     const root = document.documentElement;
     try {
       for (const appearance of ["light", "dark"] as const) {
         root.classList.toggle("dark", appearance === "dark");
         const colors = getStandardPaintedThemeColors(appearance);
         const canvas = paintedChannels("--background");
-        for (const [variable, role] of [
-          ["--background", "canvas"],
-          ["--card", "surface"],
-          ["--surface-raised", "surfaceRaised"],
-          ["--message-surface", "messageSurface"],
-        ] as const) {
+        const roles =
+          appearance === "light"
+            ? [...paintedSurfaces, ...paintedLightForegroundAndSidebar]
+            : paintedSurfaces;
+        for (const [variable, role] of roles) {
           const expected = toRgb(colors[role])!;
           const painted = paintedChannels(variable, canvas);
           [expected.r, expected.g, expected.b].forEach((channel, index) => {

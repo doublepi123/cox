@@ -446,6 +446,43 @@ function legacyThemeMode(theme: ThemePreference): ThemeAppearance | null {
   return theme === LEGACY_T3_CHAT_DARK_THEME_ID ? "dark" : null;
 }
 
+const STANDARD_WEB_LIGHT_THEME_COLORS: Partial<ThemeColors> = {
+  canvas: "#f9fafc",
+  chrome: "#f9fafc",
+  toolbar: "#f9fafc",
+  toolbarForeground: "#1c2535",
+  toolbarBorder: "#dbe2ec",
+  toolbarControlForeground: "#1c2535",
+  toolbarControlHover: "#e8eef7",
+  surfaceRaised: "#ffffff",
+  text: "#1c2535",
+  textMuted: "#59667a",
+  border: "#dbe2ec",
+  input: "#c7d1df",
+  secondary: "#f3f6fa",
+  secondaryForeground: "#1c2535",
+  muted: "#f1f4f8",
+  mutedForeground: "#59667a",
+  placeholder: "#59667a",
+  secondaryLabel: "#59667a",
+  iconMuted: "#59667a",
+  accentSurface: "#e8eef7",
+  accentSurfaceForeground: "#1c2535",
+  messageSurface: "#e5eeff",
+  messageForeground: "#1c2535",
+  codeForeground: "#1c2535",
+  sidebar: "#eff3f8",
+  sidebarForeground: "#1c2535",
+  sidebarMutedForeground: "#59667a",
+  sidebarControlSurface: "#e4ebf4",
+  sidebarRowHover: "#dce5f0",
+  sidebarRowActive: "#d6e4fb",
+  sidebarRowSelected: "#dfeafc",
+  sidebarBorder: "#dbe2ec",
+  terminalBackground: "#f9fafc",
+  terminalForeground: "#1c2535",
+};
+
 export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors {
   if (appearance === "dark") {
     return (standardDarkThemeColors ??= decodeThemeColors({
@@ -453,18 +490,21 @@ export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors
       canvas: "#000000",
     }));
   }
-  return (standardLightThemeColors ??= decodeThemeColors(T3_CODE_LIGHT_THEME_COLORS));
+  return (standardLightThemeColors ??= decodeThemeColors({
+    ...T3_CODE_LIGHT_THEME_COLORS,
+    ...STANDARD_WEB_LIGHT_THEME_COLORS,
+  }));
 }
 
-// index.css paints the light bubble a step darker than the shared palette mobile uses.
-const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>> = {
-  light: { messageSurface: "#ebebed" },
-  dark: { canvas: "#000000", messageSurface: "#1e1e1e" },
+const STANDARD_WEB_DARK_PAINTED_COLORS: Partial<ThemeColors> = {
+  canvas: "#000000",
+  messageSurface: "#1e1e1e",
 };
 
 /** The standard theme as index.css paints it, for solves that measure the page. */
 export function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
-  return { ...getStandardThemeColors(appearance), ...STANDARD_WEB_PAINTED_COLORS[appearance] };
+  const colors = getStandardThemeColors(appearance);
+  return appearance === "dark" ? { ...colors, ...STANDARD_WEB_DARK_PAINTED_COLORS } : colors;
 }
 
 type ThemeRgbColor = {

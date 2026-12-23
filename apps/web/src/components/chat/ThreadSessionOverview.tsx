@@ -72,7 +72,10 @@ export function ThreadSessionOverview({
   return (
     <section aria-label={t("Session")} className="space-y-2 px-2 pt-2 pb-2.5" data-session-overview>
       <div className="flex min-h-8 items-center gap-2 px-2.5">
-        <MessageSquareIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <MessageSquareIcon
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground light:text-primary/75"
+        />
         <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
           {t("Session")}
         </h3>
@@ -88,7 +91,7 @@ export function ThreadSessionOverview({
               <GaugeIcon aria-hidden className="size-3.5 shrink-0" />
               {t("Context")}
             </span>
-            <span className="shrink-0 tabular-nums">
+            <span className="shrink-0 tabular-nums light:font-medium light:text-foreground/85">
               {formatContextWindowTokens(contextWindow.usedTokens)}
               {contextMax === null ? null : ` / ${formatContextWindowTokens(contextMax)}`}
               {contextUsed === null ? null : ` · ${contextUsed}%`}
@@ -101,7 +104,7 @@ export function ThreadSessionOverview({
             aria-valuemax={100}
             aria-valuenow={contextUsed ?? undefined}
             title={compactionMessage ?? undefined}
-            className="h-1 overflow-hidden rounded-full bg-muted"
+            className="h-1 overflow-hidden rounded-full bg-muted light:bg-primary/15"
           >
             <div
               className={cn(
@@ -110,7 +113,7 @@ export function ThreadSessionOverview({
                   ? "bg-destructive"
                   : contextTone === "warning"
                     ? "bg-warning"
-                    : "bg-info/70",
+                    : "bg-info/70 light:bg-info",
               )}
               style={{ width: `${contextUsed ?? 0}%` }}
             />
@@ -124,7 +127,9 @@ export function ThreadSessionOverview({
         >
           <DatabaseIcon aria-hidden className="size-3.5 shrink-0" />
           <span>{t("Prompt cache")}</span>
-          <span className="ms-auto tabular-nums">{cachePercent.toFixed(1)}%</span>
+          <span className="ms-auto tabular-nums light:font-medium light:text-foreground/85">
+            {cachePercent.toFixed(1)}%
+          </span>
         </div>
       ) : null}
       {usage && total && hasUsage ? (
@@ -137,14 +142,21 @@ export function ThreadSessionOverview({
               />
               {t("Usage")}
             </span>
-            <ThreadUsageAmountView amount={total} showTokenUnit />
+            <ThreadUsageAmountView
+              amount={total}
+              showTokenUnit
+              className="light:font-medium light:text-foreground/85"
+            />
           </summary>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 ps-4 text-2xs text-muted-foreground">
             {(["main", "subagents"] as const).map((part) => (
               <span key={part} className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
                 <span>{part === "main" ? t("Main session") : t("Subagents")}:</span>
                 {hasThreadUsageAmount(usage[part]) ? (
-                  <ThreadUsageAmountView amount={usage[part]} />
+                  <ThreadUsageAmountView
+                    amount={usage[part]}
+                    className="light:font-medium light:text-foreground/75"
+                  />
                 ) : (
                   <span>—</span>
                 )}
