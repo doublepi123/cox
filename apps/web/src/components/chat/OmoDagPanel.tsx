@@ -1024,11 +1024,19 @@ function OmoDagRunsPanel({
     if (nodeId !== undefined) setSelection({ runId, nodeId });
   };
   const renderRunContent = (candidate: OmoDagRun, index: number, focused: boolean) => {
-    const candidateSelectedNode = focused
+    const selected = focused
       ? selectedGraphNode(candidate, selection)
       : selection?.runId === candidate.id
         ? selectedGraphNode(candidate, selection)
         : undefined;
+    const candidateSelectedNode =
+      !focused &&
+      view === "list" &&
+      filter !== "all" &&
+      selected &&
+      omoDagNodeCategory(selected.state) !== filter
+        ? undefined
+        : selected;
     const candidateExpandButtonId = focused ? expandButtonId : `${expandButtonId}-${index}`;
     return (
       <>

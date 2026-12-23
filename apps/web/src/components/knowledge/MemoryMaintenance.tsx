@@ -763,6 +763,9 @@ export function MemoryMaintenanceView({
                       },
                     )
                   : null}
+                {scheduledSettings?.schedule === "threshold"
+                  ? ` ${t("If 20 eligible memories already exist, the first review may run immediately.")}`
+                  : null}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

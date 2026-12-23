@@ -397,7 +397,7 @@ describe("OMP native Workpool/Workflowz graph", () => {
     expect(after[1]?.graph.edges).toEqual([]);
   });
 
-  it("drops cross-pool upstreamTask when a tool call ID is reused or owned by a later task", () => {
+  it("keeps verified cross-pool provenance when a tool call ID is later reused and rejects forward ownership", () => {
     const workflow = new OmpWorkflow();
     const childPrompt = workpoolPrompt("child", "child-b1", ["Verify fixture"]);
     workflow.observe(batchCard("parent", "parent-1", "parent-b1", ["Coordinate"]), 100);
@@ -436,11 +436,14 @@ describe("OMP native Workpool/Workflowz graph", () => {
         }),
         150,
       ),
-    ).toBe(true);
+    ).toBe(false);
     const afterReuse = coordinatorsOf(workflow);
     expect(afterReuse[1]?.graph.nodes[0]?.id).toBe("child-b1");
-    expect(afterReuse[1]?.graph.nodes[0]?.upstreamTask).toBeUndefined();
-    expect(afterReuse[1]?.graph.lastSeq).toBe((linkedSeq ?? 0) + 1);
+    expect(afterReuse[1]?.graph.nodes[0]?.upstreamTask).toEqual({
+      runId: "parent",
+      nodeId: "parent-b1",
+    });
+    expect(afterReuse[1]?.graph.lastSeq).toBe(linkedSeq);
 
     const forward = new OmpWorkflow();
     const forwardPrompt = workpoolPrompt("early", "early-b1", ["Early"]);
@@ -472,6 +475,277 @@ describe("OMP native Workpool/Workflowz graph", () => {
     expect(forwardEntries[0]?.graph.nodes[0]?.id).toBe("early-b1");
     expect(forwardEntries[0]?.graph.nodes[0]?.upstreamTask).toBeUndefined();
     expect(forwardEntries[0]?.graph.lastSeq).toBe(earlyBefore?.graph.lastSeq);
+  });
+
+  it("keeps a verified parent bound to its original owner when another earlier batch reports the same tool call ID", () => {
+    const workflow = new OmpWorkflow();
+    const childPrompt = workpoolPrompt("child", "child-b1", ["Verify fixture"]);
+    workflow.observe(batchCard("pool-a", "a", "a-b1", ["A"]), 100);
+    workflow.observe(batchCard("pool-b", "b", "b-b1", ["B"]), 110);
+    workflow.observe(batchCard("child", "child-1", "child-b1", ["Verify fixture"]), 120);
+    workflow.observe(lifecycle("a", "started"), 125);
+    workflow.observe(lifecycle("b", "started"), 126);
+    workflow.observe(
+      childEvent("a", {
+        type: "tool_execution_start",
+        toolCallId: "shared-x",
+        toolName: "task",
+      }),
+      130,
+    );
+    workflow.observe(
+      progress(
+        "child-1",
+        { status: "running", task: childPrompt },
+        { assignment: childPrompt, parentToolCallId: "shared-x", sessionFile: "/child-1" },
+      ),
+      140,
+    );
+    const linked = coordinatorsOf(workflow);
+    expect(linked[2]?.graph.nodes[0]?.upstreamTask).toEqual({
+      runId: "pool-a",
+      nodeId: "a-b1",
+    });
+    workflow.observe(lifecycle("child-1", "completed"), 150);
+    const completed = coordinatorsOf(workflow);
+    expect(completed[2]?.coordinator.status).toBe("completed");
+    expect(
+      workflow.observe(
+        childEvent("b", {
+          type: "tool_execution_start",
+          toolCallId: "shared-x",
+          toolName: "task",
+        }),
+        500,
+      ),
+    ).toBe(false);
+    const afterOwnerReuse = coordinatorsOf(workflow);
+    expect(afterOwnerReuse[2]?.graph.nodes[0]?.upstreamTask).toEqual({
+      runId: "pool-a",
+      nodeId: "a-b1",
+    });
+    expect(afterOwnerReuse[2]?.graph.lastSeq).toBe(completed[2]?.graph.lastSeq);
+    expect(afterOwnerReuse[2]?.graph.updatedAt).toBe(completed[2]?.graph.updatedAt);
+    workflow.observe(batchCard("child", "child-2", "child-2-b1", ["Second"]), 510);
+    const ambiguousPrompt = workpoolPrompt("child", "child-2-b1", ["Second"]);
+    workflow.observe(
+      progress(
+        "child-2",
+        { status: "running", task: ambiguousPrompt },
+        {
+          assignment: ambiguousPrompt,
+          parentToolCallId: "shared-x",
+          sessionFile: "/child-2",
+        },
+      ),
+      520,
+    );
+    const ambiguous = coordinatorsOf(workflow)[2]?.graph.nodes.find(
+      (node) => node.id === "child-2-b1",
+    );
+    expect(ambiguous?.upstreamTask).toBeUndefined();
+    workflow.observe(lifecycle("child-2", "completed"), 530);
+    const beforeEviction = coordinatorsOf(workflow)[2]!.graph;
+    for (let index = 0; index < 512; index++) {
+      workflow.observe(
+        childEvent("b", {
+          type: "tool_execution_start",
+          toolCallId: `read-${index}`,
+          toolName: "read",
+        }),
+        550 + index,
+      );
+    }
+    workflow.observe(
+      childEvent("b", { type: "tool_execution_start", toolCallId: "shared-x", toolName: "task" }),
+      1200,
+    );
+    expect(coordinatorsOf(workflow)[2]!.graph).toEqual(beforeEviction);
+  });
+
+  it("does not inherit parent provenance when a worker changes batches or pools without reporting a parent", () => {
+    const workflow = new OmpWorkflow();
+    const cPrompt = workpoolPrompt("pool-c", "c-b1", ["C"]);
+    const dPrompt = workpoolPrompt("pool-d", "d-b1", ["D"]);
+    workflow.observe(batchCard("pool-a", "a", "a-b1", ["A"]), 100);
+    workflow.observe(batchCard("pool-c", "shared-worker", "c-b1", ["C"]), 110);
+    workflow.observe(lifecycle("a", "started"), 115);
+    workflow.observe(
+      childEvent("a", {
+        type: "tool_execution_start",
+        toolCallId: "spawn-x",
+        toolName: "task",
+      }),
+      120,
+    );
+    workflow.observe(
+      progress(
+        "shared-worker",
+        { status: "running", task: cPrompt },
+        {
+          assignment: cPrompt,
+          parentToolCallId: "spawn-x",
+          sessionFile: "/shared-worker",
+        },
+      ),
+      130,
+    );
+    const linked = coordinatorsOf(workflow);
+    expect(linked[1]?.graph.nodes[0]?.upstreamTask).toEqual({
+      runId: "pool-a",
+      nodeId: "a-b1",
+    });
+    workflow.observe(batchCard("pool-d", "shared-worker", "d-b1", ["D"]), 140);
+    workflow.observe(
+      progress(
+        "shared-worker",
+        { status: "running", task: dPrompt },
+        { assignment: dPrompt, sessionFile: "/shared-worker" },
+      ),
+      150,
+    );
+    const moved = coordinatorsOf(workflow);
+    expect(moved[2]?.graph.nodes.map((node) => node.id)).toEqual(["d-b1"]);
+    expect(moved[2]?.graph.nodes[0]?.upstreamTask).toBeUndefined();
+    workflow.observe(batchCard("pool-d", "shared-worker", "d-b2", ["D again"]), 160);
+    const samePoolReuse = coordinatorsOf(workflow)[2]?.graph.nodes.find(
+      (node) => node.id === "d-b2",
+    );
+    expect(samePoolReuse?.upstreamTask).toBeUndefined();
+  });
+
+  it("binds successive assignments to their own parents and restores terminal roster entries", () => {
+    const workflow = new OmpWorkflow();
+    for (const id of ["A", "B"]) {
+      workflow.observe(batchCard(id, id, id, ["Delegate"]), 100);
+      workflow.observe(
+        childEvent(id, {
+          type: "tool_execution_start",
+          toolCallId: `call-${id}`,
+          toolName: "task",
+        }),
+        110,
+      );
+    }
+    for (const [pool, parent] of [
+      ["C", "A"],
+      ["D", "B"],
+    ] as const) {
+      workflow.observe(
+        progress(
+          "worker",
+          { status: "running" },
+          {
+            assignment: workpoolPrompt(pool, pool, ["Review"]),
+            parentToolCallId: `call-${parent}`,
+          },
+        ),
+        120,
+      );
+    }
+    workflow.observeRoster([
+      {
+        id: "finished",
+        status: "completed",
+        lastUpdate: 130,
+        assignment: workpoolPrompt("E", "E", ["Audit"]),
+        parentToolCallId: "call-A",
+      },
+    ]);
+    expect(
+      coordinatorsOf(workflow)
+        .slice(2)
+        .map(({ graph }) => graph.nodes[0]?.upstreamTask),
+    ).toEqual([
+      { runId: "A", nodeId: "A" },
+      { runId: "B", nodeId: "B" },
+      { runId: "A", nodeId: "A" },
+    ]);
+  });
+
+  it.each([true, false])(
+    "prefers the roster assignment over a pending parent after IRC (previous turn ended: %s)",
+    (ended) => {
+      const workflow = new OmpWorkflow();
+      for (const id of ["A", "B"]) {
+        workflow.observe(batchCard(id, id, id, ["Delegate"]), 100);
+        workflow.observe(
+          childEvent(id, {
+            type: "tool_execution_start",
+            toolCallId: `call-${id}`,
+            toolName: "task",
+          }),
+          110,
+        );
+      }
+      workflow.observe(lifecycle("worker", "started", { parentToolCallId: "call-A" }), 120);
+      if (ended) workflow.observe(lifecycle("worker", "completed"), 130);
+      workflow.observe(batchCard("D", "worker", "D", ["Review"]), 140);
+      const child = () => coordinatorsOf(workflow)[2]?.graph.nodes[0];
+      if (ended) expect(child()?.upstreamTask).toBeUndefined();
+      else expect(child()?.upstreamTask?.runId).toBe("A");
+      workflow.observeRoster([
+        {
+          id: "worker",
+          status: "completed",
+          lastUpdate: 150,
+          assignment: workpoolPrompt("D", "D", ["Review"]),
+          parentToolCallId: "call-B",
+        },
+      ]);
+      expect(child()?.upstreamTask).toEqual({ runId: "B", nodeId: "B" });
+      expect(child()?.state).toBe("completed");
+    },
+  );
+
+  it("preserves verified same-pool parent edges and waves through tool call owner eviction", () => {
+    const workflow = new OmpWorkflow();
+    const childPrompt = workpoolPrompt("work", "child-1-b1", ["Verify fixture"]);
+    workflow.observe(batchCard("work", "root-1", "root-1-b1", ["Coordinate"]), 100);
+    workflow.observe(batchCard("work", "child-1", "child-1-b1", ["Verify fixture"]), 110);
+    workflow.observe(lifecycle("root-1", "started"), 115);
+    workflow.observe(
+      childEvent("root-1", {
+        type: "tool_execution_start",
+        toolCallId: "task-tool",
+        toolName: "task",
+      }),
+      120,
+    );
+    workflow.observe(
+      progress(
+        "child-1",
+        { status: "running", task: childPrompt },
+        {
+          assignment: childPrompt,
+          parentToolCallId: "task-tool",
+          sessionFile: "/child-1",
+        },
+      ),
+      130,
+    );
+    const before = onlyCoordinator(workflow).graph;
+    expect(before.edges).toEqual([{ from: "root-1-b1", to: "child-1-b1" }]);
+    expect(before.waves).toEqual([
+      { index: 0, nodeIds: ["root-1-b1"] },
+      { index: 1, nodeIds: ["child-1-b1"] },
+    ]);
+    for (let index = 0; index < 512; index++) {
+      workflow.observe(
+        childEvent("root-1", {
+          type: "tool_execution_start",
+          toolCallId: `read-${index}`,
+          toolName: "read",
+        }),
+        140 + index,
+      );
+    }
+    const after = onlyCoordinator(workflow).graph;
+    expect(after.edges).toEqual([{ from: "root-1-b1", to: "child-1-b1" }]);
+    expect(after.waves).toEqual([
+      { index: 0, nodeIds: ["root-1-b1"] },
+      { index: 1, nodeIds: ["child-1-b1"] },
+    ]);
   });
 
   it("omits cross-pool upstreamTask when the owner node falls outside the truncated owner graph", () => {

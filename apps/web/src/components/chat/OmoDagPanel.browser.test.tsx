@@ -1286,7 +1286,10 @@ it("filters waiting, cancelled and skipped nodes without hiding their real topol
 
   await screen.getByRole("button", { name: "Waiting 4" }).click();
   expect(screen.container.querySelectorAll("[data-omo-dag-list-node]")).toHaveLength(4);
+  await screen.getByRole("button", { name: "Select graph node State coverage task 1" }).click();
+  expect(screen.container.querySelector("[data-omo-dag-details]")).not.toBeNull();
   await screen.getByRole("button", { name: "Cancelled 1" }).click();
+  expect(screen.container.querySelector("[data-omo-dag-details]")).toBeNull();
   expect(screen.container.querySelectorAll("[data-omo-dag-list-node]")).toHaveLength(1);
   expect(screen.container.querySelector("[data-omo-dag-list-node]")?.textContent).toContain(
     "Cancelled",

@@ -15,7 +15,9 @@ import {
   type ModelSelection,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2WorkflowGraph,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
   NodeId,
@@ -61,6 +63,10 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
+import {
+  compactProjectionItemBodiesForWire,
+  projectThreadProjectionForWire,
+} from "./WireProjection.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 
 declare module "node:sqlite" {
@@ -3817,6 +3823,359 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
         );
       }
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("SQL snapshot windows keep out-of-window OMP/OMO workflow graph coordinators", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const targetThreadId = ThreadId.make("thread:window-workflow:target");
+    const otherThreadId = ThreadId.make("thread:window-workflow:other");
+    const createThread = (threadId: ThreadId, projectId: ProjectId) =>
+      store.apply({
+        id: EventId.make(`event:window-workflow:thread:${threadId}`),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId,
+          title: "Window workflow",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+    yield* createThread(targetThreadId, ProjectId.make("project:window-workflow:target"));
+    yield* createThread(otherThreadId, ProjectId.make("project:window-workflow:other"));
+
+    const workflowGraph = (runId: string): OrchestrationV2WorkflowGraph => ({
+      schemaVersion: 1,
+      runId,
+      parentSessionId: "parent-session",
+      generation: 0,
+      lastSeq: 0,
+      name: "Workflow",
+      status: "completed",
+      createdAt: 1,
+      updatedAt: 1,
+      nodes: [],
+      edges: [],
+      waves: [],
+    });
+    const runId = (turn: number) => RunId.make(`run:window-workflow:${turn}`);
+    const nodeId = (turn: number) => NodeId.make(`node:window-workflow:${turn}`);
+    let ordinal = 0;
+    for (let turn = 1; turn <= 4; turn += 1) {
+      const currentRunId = runId(turn);
+      const currentNodeId = nodeId(turn);
+      const userMessageId = MessageId.make(`message:window-workflow:${turn}:user`);
+      yield* store.apply({
+        id: EventId.make(`event:window-workflow:run:${turn}`),
+        type: "run.created",
+        threadId: targetThreadId,
+        runId: currentRunId,
+        nodeId: currentNodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: currentRunId,
+          threadId: targetThreadId,
+          ordinal: turn,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId,
+          rootNodeId: currentNodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      ordinal += 1;
+      yield* store.apply({
+        id: EventId.make(`event:window-workflow:turn:${turn}:user`),
+        type: "turn-item.updated",
+        threadId: targetThreadId,
+        runId: currentRunId,
+        nodeId: currentNodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:window-workflow:${turn}:user`),
+          type: "user_message",
+          threadId: targetThreadId,
+          runId: currentRunId,
+          nodeId: currentNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          messageId: userMessageId,
+          text: `Turn ${turn}`,
+          attachments: [],
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+      ordinal += 1;
+      yield* store.apply({
+        id: EventId.make(`event:window-workflow:turn:${turn}:reply`),
+        type: "turn-item.updated",
+        threadId: targetThreadId,
+        runId: currentRunId,
+        nodeId: currentNodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:window-workflow:${turn}:reply`),
+          type: "assistant_message",
+          threadId: targetThreadId,
+          runId: currentRunId,
+          nodeId: currentNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          messageId: MessageId.make(`message:window-workflow:${turn}:reply`),
+          text: `Reply ${turn}`,
+          streaming: false,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+
+    const emitSubagent = (input: {
+      readonly id: NodeId;
+      readonly turn: number;
+      readonly driverKind: "claudeAgent" | "codex" | "omo" | "omp";
+      readonly origin: "app_owned" | "provider_native";
+      readonly workflow?: NonNullable<OrchestrationV2Subagent["workflow"]>;
+      readonly threadId?: ThreadId;
+      readonly runId?: RunId;
+      readonly parentNodeId?: NodeId;
+    }) => {
+      const threadId = input.threadId ?? targetThreadId;
+      const subagentDriver = ProviderDriverKind.make(input.driverKind);
+      const subagentProviderInstanceId = ProviderInstanceId.make(input.driverKind);
+      return store.apply({
+        id: EventId.make(`event:window-workflow:subagent:${threadId}:${input.id}`),
+        type: "subagent.updated",
+        threadId,
+        nodeId: input.id,
+        driver: subagentDriver,
+        providerInstanceId: subagentProviderInstanceId,
+        occurredAt: now,
+        payload: {
+          id: input.id,
+          threadId,
+          runId: input.runId ?? runId(input.turn),
+          parentNodeId: input.parentNodeId ?? nodeId(input.turn),
+          origin: input.origin,
+          createdBy: "agent",
+          driver: subagentDriver,
+          providerInstanceId: subagentProviderInstanceId,
+          providerThreadId: null,
+          childThreadId: null,
+          nativeTaskRef: null,
+          prompt: "Run the workflow",
+          title: `Task ${input.id}`,
+          model: null,
+          status: "completed",
+          ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
+          result: "Done",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    };
+    const historicalCoordinator = NodeId.make("node:window-workflow:historical-coordinator");
+    yield* emitSubagent({
+      id: historicalCoordinator,
+      turn: 1,
+      driverKind: "omo",
+      origin: "provider_native",
+      workflow: {
+        name: "Historical",
+        phases: [],
+        agents: [],
+        graph: workflowGraph("historical-graph"),
+      },
+    });
+    for (const [id, driverKind, origin, workflow] of [
+      ["node:window-workflow:historical-worker", "omp", "provider_native", undefined],
+      [
+        "node:window-workflow:historical-workflow-without-graph",
+        "omo",
+        "provider_native",
+        { phases: [], agents: [] },
+      ],
+      [
+        "node:window-workflow:historical-other-driver-graph",
+        "claudeAgent",
+        "provider_native",
+        {
+          name: "Other driver",
+          phases: [],
+          agents: [],
+          graph: workflowGraph("other-driver-graph"),
+        },
+      ],
+      [
+        "node:window-workflow:historical-app-owned-graph",
+        "omp",
+        "app_owned",
+        {
+          name: "App owned",
+          phases: [],
+          agents: [],
+          graph: workflowGraph("app-owned-graph"),
+        },
+      ],
+    ] as const) {
+      yield* emitSubagent({
+        id: NodeId.make(id),
+        turn: 1,
+        driverKind,
+        origin,
+        ...(workflow === undefined ? {} : { workflow }),
+      });
+    }
+    const currentCoordinator = NodeId.make("node:window-workflow:current-coordinator");
+    yield* emitSubagent({
+      id: currentCoordinator,
+      turn: 4,
+      driverKind: "omp",
+      origin: "provider_native",
+      workflow: {
+        name: "Current",
+        phases: [],
+        agents: [],
+        graph: workflowGraph("current-graph"),
+      },
+    });
+    const currentWorker = NodeId.make("node:window-workflow:current-worker");
+    yield* emitSubagent({
+      id: currentWorker,
+      turn: 4,
+      driverKind: "omo",
+      origin: "provider_native",
+    });
+    const otherCoordinator = NodeId.make("node:window-workflow:other-coordinator");
+    yield* emitSubagent({
+      id: otherCoordinator,
+      threadId: otherThreadId,
+      turn: 4,
+      runId: runId(4),
+      parentNodeId: nodeId(4),
+      driverKind: "omp",
+      origin: "provider_native",
+      workflow: {
+        name: "Other thread",
+        phases: [],
+        agents: [],
+        graph: workflowGraph("current-graph"),
+      },
+    });
+
+    const { statements, tracer } = traceSqlStatements();
+    const window = yield* store
+      .getThreadSnapshotWindow(targetThreadId, { rowLimit: 20, userTurnLimit: 1 })
+      .pipe(Effect.withTracer(tracer));
+    assert.isFalse(window.projection.runs.some((run) => run.id === runId(1)));
+    assert.isFalse(window.projection.turnItems.some((item) => item.runId === runId(1)));
+    assert.deepEqual(
+      window.projection.subagents.map((subagent) => subagent.id).toSorted(),
+      [currentCoordinator, currentWorker, historicalCoordinator].toSorted(),
+    );
+    assert.lengthOf(window.projection.subagents, 3);
+    assert.equal(
+      window.projection.subagents.find((subagent) => subagent.id === historicalCoordinator)
+        ?.workflow?.graph?.runId,
+      "historical-graph",
+    );
+    const subagentQuery = statements.find(
+      (statement) =>
+        statement.includes("FROM orchestration_v2_projection_subagents") &&
+        statement.includes("$.workflow.graph"),
+    );
+    assert.isDefined(subagentQuery);
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${subagentQuery}`,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.notMatch(plan, /SCAN orchestration_v2_projection_subagents\b/);
+    assert.match(
+      plan,
+      /SEARCH orchestration_v2_projection_subagents USING (?:COVERING )?INDEX orchestration_v2_projection_subagents_(?:settled|thread)_idx \(thread_id=\?\)/,
+    );
+
+    const bounded = buildBoundedThreadProjection({
+      projection: window.projection,
+      snapshotSequence: window.snapshotSequence,
+    });
+    const wired = compactProjectionItemBodiesForWire(
+      projectThreadProjectionForWire(bounded.projection, { compactItemBodies: true }),
+    );
+    assert.equal(
+      wired.subagents.find((subagent) => subagent.id === historicalCoordinator)?.workflow?.graph
+        ?.runId,
+      "historical-graph",
+    );
+    assert.isTrue(wired.subagents.some((subagent) => subagent.id === currentCoordinator));
+
+    assert.deepEqual(
+      (yield* store.getThreadRecords(otherThreadId, ["subagents"])).subagents.map(
+        (subagent) => subagent.id,
+      ),
+      [otherCoordinator],
+    );
+    const otherWindow = yield* store.getThreadSnapshotWindow(otherThreadId, {
+      rowLimit: 10,
+      userTurnLimit: 1,
+    });
+    assert.deepEqual(
+      otherWindow.projection.subagents.map((subagent) => subagent.id),
+      [otherCoordinator],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

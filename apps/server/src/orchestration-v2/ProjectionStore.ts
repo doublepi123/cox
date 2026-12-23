@@ -5831,6 +5831,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               UNION ALL
               SELECT rowid FROM orchestration_v2_projection_subagents
               WHERE parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+              UNION ALL
+              SELECT rowid FROM orchestration_v2_projection_subagents
+              WHERE thread_id = ${threadId}
+                AND origin = 'provider_native'
+                AND driver IN ('omo', 'omp')
+                AND CASE WHEN json_valid(payload_json)
+                  THEN json_type(payload_json, '$.workflow.graph') = 'object'
+                  ELSE 0 END
             )
               -- Unary + keeps the thread check on the selected rows instead of the whole thread.
               AND +thread_id = ${threadId}

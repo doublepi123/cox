@@ -70,7 +70,18 @@ interface BatchState {
   failedItem: ErrorInfo | undefined;
   model: string | undefined;
   parentToolCallId: string | undefined;
+  parentOwner: ToolCallOwner | "ambiguous" | undefined;
+  parentFromAssignment: boolean;
   clipped: boolean;
+}
+
+interface ToolCallOwner {
+  readonly runKey: string;
+  readonly batchKey: string;
+}
+
+interface ToolCallOwnerRecord extends ToolCallOwner {
+  readonly ambiguous: boolean;
 }
 
 interface PoolRun {
@@ -92,7 +103,7 @@ interface PoolRun {
 interface WorkerState {
   readonly agentId: string;
   sessionFile: string | undefined;
-  parentToolCallId: string | undefined;
+  pendingParentToolCallId: string | undefined;
   status: WorkerStatus;
   startedAt: number | undefined;
   completedAt: number | undefined;
@@ -288,10 +299,7 @@ export class OmpWorkflow {
     string,
     { readonly lastSeq: number; readonly updatedAt: number }
   >();
-  private readonly toolCallOwners = new Map<
-    string,
-    { readonly runKey: string; readonly batchKey: string }
-  >();
+  private readonly toolCallOwners = new Map<string, ToolCallOwnerRecord>();
   private runOrder = 0;
   private batchOrder = 0;
   private boundSessionId: string | undefined;
@@ -474,16 +482,45 @@ export class OmpWorkflow {
     this.relationshipChanges.add(run);
   }
 
-  private invalidateParentToolCall(callId: string): void {
+  private resolveToolCallOwner(callId: string, childOrder: number): ToolCallOwner | undefined {
+    const entry = this.toolCallOwners.get(callId);
+    if (entry === undefined || entry.ambiguous) return undefined;
+    const ownerRun = this.runs.get(entry.runKey);
+    if (ownerRun === undefined) return undefined;
+    const ownerBatch = ownerRun.batches.get(entry.batchKey);
+    if (ownerBatch === undefined || ownerBatch.order >= childOrder) return undefined;
+    return { runKey: entry.runKey, batchKey: entry.batchKey };
+  }
+
+  private bindBatchParent(batch: BatchState): boolean {
+    if (batch.parentToolCallId === undefined || batch.parentOwner !== undefined) return false;
+    if (this.toolCallOwners.get(batch.parentToolCallId)?.ambiguous) {
+      batch.parentOwner = "ambiguous";
+      return false;
+    }
+    const owner = this.resolveToolCallOwner(batch.parentToolCallId, batch.order);
+    if (owner === undefined) return false;
+    batch.parentOwner = owner;
+    return true;
+  }
+
+  private bindPendingParents(callId: string): void {
     for (const run of this.runs.values()) {
       let affected = false;
       for (const batch of run.batches.values()) {
         if (batch.parentToolCallId !== callId) continue;
-        affected = true;
-        break;
+        if (this.bindBatchParent(batch)) affected = true;
       }
       if (affected) this.markRelationshipChange(run);
     }
+  }
+
+  private setBatchParent(run: PoolRun, batch: BatchState, parent: string): void {
+    if (batch.parentToolCallId === parent) return;
+    batch.parentToolCallId = parent;
+    batch.parentOwner = undefined;
+    this.bindBatchParent(batch);
+    this.touch(run);
   }
 
   private invalidateUpstreamReferences(ownerRun: PoolRun): void {
@@ -542,7 +579,7 @@ export class OmpWorkflow {
     const worker: WorkerState = {
       agentId: id,
       sessionFile,
-      parentToolCallId: undefined,
+      pendingParentToolCallId: undefined,
       status: "pending",
       startedAt: undefined,
       completedAt: undefined,
@@ -608,14 +645,24 @@ export class OmpWorkflow {
     return found;
   }
 
-  private updateParent(worker: WorkerState, parent: string | undefined): void {
-    if (parent === undefined || worker.parentToolCallId === parent) return;
-    worker.parentToolCallId = parent;
+  private updateParent(
+    worker: WorkerState,
+    parent: string | undefined,
+    allowPending: boolean,
+  ): void {
+    if (parent === undefined) return;
     const active = this.activeBatch(worker);
-    if (active !== undefined && active.batch.parentToolCallId !== parent) {
-      active.batch.parentToolCallId = parent;
-      this.touch(active.run);
+    if (active === undefined) {
+      if (allowPending) worker.pendingParentToolCallId = parent;
+      return;
     }
+    worker.pendingParentToolCallId = undefined;
+    if (active.batch.parentFromAssignment) return;
+    if (active.batch.parentToolCallId === parent) {
+      if (this.bindBatchParent(active.batch)) this.touch(active.run);
+      return;
+    }
+    this.setBatchParent(active.run, active.batch, parent);
   }
 
   private startWorkerTurn(worker: WorkerState, at: number): void {
@@ -650,6 +697,7 @@ export class OmpWorkflow {
   }
 
   private finishWorker(worker: WorkerState, status: WorkerStatus, at: number): void {
+    worker.pendingParentToolCallId = undefined;
     const active = this.activeBatch(worker);
     const terminal = isTerminalStatus(worker.status);
     if (!terminal || worker.status === status) {
@@ -683,10 +731,10 @@ export class OmpWorkflow {
     if (id === undefined) return;
     const worker = this.workerFor(id, nonEmpty(payload.sessionFile));
     if (worker === undefined || (worker.lastEventTime > 0 && at < worker.lastEventTime)) return;
-    this.updateParent(worker, nonEmpty(payload.parentToolCallId));
     const status = workerStatus(payload.status);
     if (status === "running") this.startWorkerTurn(worker, at);
-    else if (status === "completed" || status === "failed" || status === "aborted")
+    this.updateParent(worker, nonEmpty(payload.parentToolCallId), status === "running");
+    if (status === "completed" || status === "failed" || status === "aborted")
       this.finishWorker(worker, status, at);
     worker.lastEventTime = Math.max(worker.lastEventTime, at);
   }
@@ -698,7 +746,33 @@ export class OmpWorkflow {
     if (id === undefined) return;
     const worker = this.workerFor(id, nonEmpty(payload.sessionFile));
     if (worker === undefined || (worker.lastEventTime > 0 && at < worker.lastEventTime)) return;
-    this.updateParent(worker, nonEmpty(payload.parentToolCallId));
+    const status = workerStatus(progress.status) ?? workerStatus(payload.status);
+    const parent = nonEmpty(payload.parentToolCallId);
+    let assigned = false;
+    for (const candidate of [
+      payload.assignment,
+      payload.task,
+      progress.assignment,
+      progress.task,
+    ]) {
+      if (typeof candidate !== "string") continue;
+      const parsed = parseOmpWorkpoolPrompt(candidate);
+      if (parsed === undefined) continue;
+      const { run, batch } = this.recordBatchEnvelope(worker, candidate, parsed, at, parent);
+      if (parent !== undefined && !batch.parentFromAssignment) {
+        this.setBatchParent(run, batch, parent);
+        batch.parentFromAssignment = true;
+      }
+      if (isTerminalStatus(batch.status)) return;
+      assigned = true;
+      break;
+    }
+    if (!assigned)
+      this.updateParent(
+        worker,
+        parent,
+        status !== "completed" && status !== "failed" && status !== "aborted",
+      );
     const model = nonEmpty(progress.resolvedModelIdentity) ?? nonEmpty(progress.resolvedModel);
     if (model !== undefined) {
       const bounded = boundedText(model, modelBytes);
@@ -712,19 +786,6 @@ export class OmpWorkflow {
         }
       }
     }
-    for (const candidate of [
-      payload.assignment,
-      payload.task,
-      progress.assignment,
-      progress.task,
-    ]) {
-      if (typeof candidate !== "string") continue;
-      const parsed = parseOmpWorkpoolPrompt(candidate);
-      if (parsed !== undefined) {
-        this.recordBatchEnvelope(worker, candidate, parsed, at);
-        break;
-      }
-    }
     const stage =
       nonEmpty(progress.stage) ?? nonEmpty(progress.lastIntent) ?? nonEmpty(progress.currentTool);
     const active = this.activeBatch(worker);
@@ -736,7 +797,6 @@ export class OmpWorkflow {
         this.touch(active.run);
       }
     }
-    const status = workerStatus(progress.status) ?? workerStatus(payload.status);
     const retryState = record(progress.retryState);
     const retryFailure = record(progress.retryFailure);
     if (status !== "completed") {
@@ -843,7 +903,8 @@ export class OmpWorkflow {
     rawText: string,
     parsed: ParsedWorkpool,
     at: number,
-  ): void {
+    reportedParent?: string,
+  ): { run: PoolRun; batch: BatchState } {
     const pool = parsed.pool.trim();
     const runKey = this.poolKey(pool);
     const run = this.ensureRun(runKey, at);
@@ -873,6 +934,8 @@ export class OmpWorkflow {
     let batch = run.batches.get(key);
     let changed = false;
     if (batch === undefined) {
+      const pendingParentToolCallId = reportedParent ?? worker.pendingParentToolCallId;
+      worker.pendingParentToolCallId = undefined;
       const startedAt =
         worker.status === "running" &&
         worker.activeBatchKey === undefined &&
@@ -902,9 +965,12 @@ export class OmpWorkflow {
         lastError: undefined,
         failedItem: undefined,
         model: worker.model,
-        parentToolCallId: worker.parentToolCallId,
+        parentToolCallId: pendingParentToolCallId,
+        parentFromAssignment: reportedParent !== undefined,
+        parentOwner: undefined,
         clipped: prompt.clipped || label.clipped,
       };
+      this.bindBatchParent(batch);
       run.batches.set(key, batch);
       if (run.batches.size > maxNodes) this.invalidateUpstreamReferences(run);
       changed = true;
@@ -935,11 +1001,8 @@ export class OmpWorkflow {
       batch.model = worker.model;
       changed = true;
     }
-    if (batch.parentToolCallId === undefined && worker.parentToolCallId !== undefined) {
-      batch.parentToolCallId = worker.parentToolCallId;
-      changed = true;
-    }
     if (changed) this.touch(run);
+    return { run, batch };
   }
 
   private applyWorkpoolMessage(message: PiRpcRecord, at: number): void {
@@ -1332,21 +1395,24 @@ export class OmpWorkflow {
   private recordToolOwner(callId: string, worker: WorkerState): void {
     const active = this.activeBatch(worker);
     if (active === undefined) return;
-    const previous = this.toolCallOwners.get(callId);
     const owner = { runKey: active.run.key, batchKey: active.batch.key };
-    this.toolCallOwners.delete(callId);
-    this.toolCallOwners.set(callId, owner);
-    if (
-      previous === undefined ||
-      previous.runKey !== owner.runKey ||
-      previous.batchKey !== owner.batchKey
-    )
-      this.invalidateParentToolCall(callId);
+    const previous = this.toolCallOwners.get(callId);
+    const sameOwner =
+      previous !== undefined &&
+      previous.runKey === owner.runKey &&
+      previous.batchKey === owner.batchKey;
+    const ambiguous = previous === undefined ? false : previous.ambiguous || !sameOwner;
+    if (previous !== undefined) this.toolCallOwners.delete(callId);
+    this.toolCallOwners.set(callId, {
+      runKey: previous?.runKey ?? owner.runKey,
+      batchKey: previous?.batchKey ?? owner.batchKey,
+      ambiguous,
+    });
+    this.bindPendingParents(callId);
     while (this.toolCallOwners.size > maxToolCalls) {
       const oldest = this.toolCallOwners.keys().next();
       if (oldest.done) break;
       this.toolCallOwners.delete(oldest.value);
-      this.invalidateParentToolCall(oldest.value);
     }
   }
 
@@ -1436,9 +1502,9 @@ export class OmpWorkflow {
     const upstreamTaskFor = (
       batch: BatchState,
     ): { readonly runId: string; readonly nodeId: string } | undefined => {
-      if (batch.parentToolCallId === undefined) return undefined;
-      const owner = this.toolCallOwners.get(batch.parentToolCallId);
-      if (owner === undefined || owner.runKey === run.key) return undefined;
+      const owner = batch.parentOwner;
+      if (owner === undefined || owner === "ambiguous" || owner.runKey === run.key)
+        return undefined;
       const ownerRun = this.runs.get(owner.runKey);
       if (ownerRun === undefined) return undefined;
       const ownerBatch = ownerRun.batches.get(owner.batchKey);
@@ -1501,9 +1567,8 @@ export class OmpWorkflow {
       lastByAgent.set(batch.agentId, batch);
     }
     for (const batch of batches) {
-      if (batch.parentToolCallId === undefined) continue;
-      const owner = this.toolCallOwners.get(batch.parentToolCallId);
-      if (owner === undefined || owner.runKey !== run.key) continue;
+      const owner = batch.parentOwner;
+      if (owner === undefined || owner === "ambiguous" || owner.runKey !== run.key) continue;
       const ownerBatch = run.batches.get(owner.batchKey);
       if (ownerBatch !== undefined && ownerBatch.order < batch.order)
         addEdge(ownerBatch.nodeId, batch.nodeId);

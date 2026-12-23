@@ -8685,6 +8685,8 @@ export const zh = {
   "Manual only": "仅手动",
   Weekly: "每周",
   "After 20 new memories": "新增 20 条记忆后",
+  "If 20 eligible memories already exist, the first review may run immediately.":
+    "如果已有 20 条符合条件的记忆，启用后可能立即进行首次整理。",
   "Maintenance model": "维护模型",
   "Local exact duplicates only": "仅本地精确查重",
   "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.":

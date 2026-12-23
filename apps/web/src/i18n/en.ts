@@ -9020,6 +9020,8 @@ export const en = {
   "Manual only": "Manual only",
   Weekly: "Weekly",
   "After 20 new memories": "After 20 new memories",
+  "If 20 eligible memories already exist, the first review may run immediately.":
+    "If 20 eligible memories already exist, the first review may run immediately.",
   "Maintenance model": "Maintenance model",
   "Local exact duplicates only": "Local exact duplicates only",
   "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.":
