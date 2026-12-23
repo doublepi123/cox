@@ -14,6 +14,7 @@ import {
   type ServerProviderState,
 } from "@t3tools/contracts";
 import {
+  isProviderSnapshotPickerReady,
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
@@ -45,9 +46,17 @@ export interface ProviderInstanceEntry {
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
 
-/** Disabled instances may retain ready status until reconciliation. */
+const readinessSnapshot = ({ installed, models, snapshot, status }: ProviderInstanceEntry) => ({
+  ...snapshot,
+  installed,
+  models,
+  status,
+});
+
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
-  return entry.enabled && entry.isAvailable && entry.status === "ready";
+  return (
+    entry.enabled && entry.isAvailable && isProviderSnapshotPickerReady(readinessSnapshot(entry))
+  );
 }
 
 export function isProviderInstancePickerVisible(entry: ProviderInstanceEntry): boolean {
@@ -164,6 +173,12 @@ export function providerInstanceEntriesFor(
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
     (entries) => orderProviderInstances(entries, settings.providerInstanceOrder),
   );
+}
+
+export function sortProviderInstanceEntries(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+): ReadonlyArray<ProviderInstanceEntry> {
+  return orderProviderInstances(entries);
 }
 
 function getProviderInstanceEntry(

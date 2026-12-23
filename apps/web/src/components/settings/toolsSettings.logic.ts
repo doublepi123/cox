@@ -29,11 +29,23 @@ export type McpServerNoteTone = "ready" | "muted" | "warning" | "error";
 export interface McpServerNote {
   readonly kind: McpServerNoteKind;
   readonly tone: McpServerNoteTone;
+  readonly unreachableReason?: McpGatewayServer["unreachableReason"];
 }
 
 export interface GroupedMcpServers {
   readonly group: McpServerGroup;
   readonly servers: ReadonlyArray<McpGatewayServer>;
+}
+
+/** Whether Settings → Tools has anything to show for an environment's settings. */
+export function hasToolsSettings(
+  settings: Pick<ServerSettings, "mcpGatewayEnabled" | "disabledAgentMcpServers" | "mcpServers">,
+): boolean {
+  return (
+    settings.mcpGatewayEnabled ||
+    settings.disabledAgentMcpServers.length > 0 ||
+    Object.keys(settings.mcpServers).length > 0
+  );
 }
 
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
@@ -101,7 +113,11 @@ export function mcpServerNote(
     case "labs-off":
     default:
       if (server.signIn === "unreachable") {
-        return { kind: "unreachable", tone: "error" };
+        return {
+          kind: "unreachable",
+          tone: "error",
+          unreachableReason: server.unreachableReason,
+        };
       }
       if (server.signIn === "no-sign-in") {
         return config?.transport.type === "http" && config.transport.headers.length > 0

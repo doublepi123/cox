@@ -4734,8 +4734,13 @@ describe("orchestration v2 provider switching", () => {
           turnFor("user-first")!.nativeThreadId,
         );
         // The task belongs to the user's session; the scheduled side session never saw it.
-        const wake = turns.find((turn) => turn.text.startsWith(`Delegated task ${taskId}`));
-        assert.equal(wake?.nativeThreadId, turnFor("user-first")!.nativeThreadId);
+        const wake = turns.find((turn) =>
+          turn.text.startsWith(
+            `Delegated task "Background work" [completed] (…${taskId.slice(-4)})`,
+          ),
+        );
+        assert.isDefined(wake);
+        assert.equal(wake.nativeThreadId, turnFor("user-first")!.nativeThreadId);
       }).pipe(
         Effect.provide(
           ProviderReplayHarness.layerWithRegistry(
@@ -4907,10 +4912,19 @@ describe("orchestration v2 provider switching", () => {
           scheduledThread,
           turns.find((turn) => turn.text.endsWith("user-first"))!.nativeThreadId,
         );
-        const wakeFor = (taskId: string) =>
-          turns.find((turn) => turn.text.startsWith(`Delegated task ${taskId}`));
-        assert.equal(wakeFor(firstTask)?.nativeThreadId, scheduledThread);
-        assert.equal(wakeFor(followUpTask)?.nativeThreadId, scheduledThread);
+        const wakeFor = (taskId: string) => {
+          const wake = turns.find((turn) =>
+            turn.text.startsWith(
+              `Delegated task "Background work" [completed] (…${taskId.slice(-4)})`,
+            ),
+          );
+          assert.isDefined(wake);
+          return wake;
+        };
+        const firstTaskWake = wakeFor(firstTask);
+        assert.equal(firstTaskWake.nativeThreadId, scheduledThread);
+        const followUpTaskWake = wakeFor(followUpTask);
+        assert.equal(followUpTaskWake.nativeThreadId, scheduledThread);
       }).pipe(
         Effect.provide(
           ProviderReplayHarness.layerWithRegistry(

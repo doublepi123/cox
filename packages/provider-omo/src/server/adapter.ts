@@ -17,7 +17,7 @@ import {
 import { OmoSettings } from "../settings.ts";
 import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
-import { prepareOmoConfiguration } from "./configuration.ts";
+import { makeOmoRuntimeConfiguration, type OmoRuntimeConfiguration } from "./configuration.ts";
 import { buildOmoLaunch, materializeOmoExtension, omoSessionSelection } from "./extension.ts";
 import { OMO_MODEL_TIMING_EVENT } from "./modelTiming.ts";
 import { makeOmoRpcConnection } from "./runtime.ts";
@@ -30,14 +30,17 @@ export const OMO_DRIVER = ProviderDriverKind.make("omo");
 const decodeOmoSettings = Schema.decodeSync(OmoSettings);
 export type OmoAdapterEnv = PiAdapterV2DriverEnv | Path.Path;
 
+type OmoAdapterDriverInput = Parameters<
+  ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>["create"]
+>[0] & {
+  readonly runtimeConfiguration?: OmoRuntimeConfiguration | undefined;
+};
+
 export const OmoAdapterDriver = {
   driverKind: OMO_DRIVER,
   configSchema: OmoSettings,
   defaultConfig: () => decodeOmoSettings({}),
-  create: (
-    input: Parameters<ProviderAdapterDriver<OmoSettings, OmoAdapterEnv>["create"]>[0],
-    onUsageLimits?: OmoSubscriptionLimitsHandler,
-  ) =>
+  create: (input: OmoAdapterDriverInput, onUsageLimits?: OmoSubscriptionLimitsHandler) =>
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
       const hostEnvironment = yield* HostProcess.Environment;
@@ -46,15 +49,18 @@ export const OmoAdapterDriver = {
         input.environment,
         hostEnvironment,
       );
-      const configured = yield* prepareOmoConfiguration(
-        { ...input.config, enabled: input.enabled },
-        environment,
-        host.paths.baseDir,
-        input.instanceId,
-      );
+      const configured =
+        input.runtimeConfiguration ??
+        (yield* makeOmoRuntimeConfiguration({
+          settings: { ...input.config, enabled: input.enabled },
+          environment,
+          baseDir: host.paths.baseDir,
+          instanceId: input.instanceId,
+        }));
       return yield* makePiAdapterV2({
         instanceId: input.instanceId,
-        ...configured,
+        settings: configured.settings,
+        environment: configured.environment,
         continuationRequests,
         runtime: {
           driver: OMO_DRIVER,

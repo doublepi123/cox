@@ -96,6 +96,7 @@ import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -525,7 +526,7 @@ const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
     const orchestrator = yield* OrchestratorV2;
     const service = yield* BackgroundCompactionService.make;
-    yield* service.start(orchestrator.streamDomainEvents);
+    yield* service.start(orchestrator.streamReactorEvents("withTurnItems"));
   }),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
@@ -569,7 +570,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerModelServicePriceSync,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
-  StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  StorageCleanup.layer.pipe(
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, ThreadCommandExecutor.layer)),
+  ),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(

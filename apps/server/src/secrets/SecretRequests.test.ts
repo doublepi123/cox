@@ -103,7 +103,10 @@ const withService = <A, E>(
         ServerSecretStore.ServerSecretStore.of({
           ...(options.directory === undefined ? {} : { directory: options.directory }),
           get: (name) => Effect.yieldNow.pipe(Effect.as(Option.fromNullishOr(stored.get(name)))),
-          set: (name, value) => Effect.sync(() => void stored.set(name, value)),
+          set: (name, value) =>
+            Effect.sync(() => void stored.set(name, value)).pipe(
+              Effect.andThen(options.afterCreate ?? Effect.void),
+            ),
           create: (name, value) =>
             stored.has(name)
               ? Effect.fail(

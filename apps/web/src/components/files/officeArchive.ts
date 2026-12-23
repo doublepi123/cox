@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
 import { checkZipDirectory } from "@t3tools/client-runtime/zip/directory";
@@ -206,8 +207,6 @@ function wordDocuments(
   return { documents, truncated };
 }
 
-const cellGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 const isSpreadsheetTag = (uri: string) =>
   !uri ||
   uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
@@ -384,9 +383,7 @@ function boundedWorksheet(
       const end = cell.selfClosing ? cell.start : xml.lastIndexOf("<", parser.position - 1);
       const raw = cell.opening + xml.slice(cell.start, end) + `</${cell.name}>`;
       const shown = cell.shared ? (strings[Number(cell.value)] ?? "") : cell.text || cell.value;
-      let limit = Math.min(4096, budget.remaining);
-      if (shown.length > limit) limit = cellGraphemes.segment(shown).containing(limit)!.index;
-      const kept = shown.slice(0, limit);
+      const kept = graphemePrefix(shown, Math.min(4096, budget.remaining));
       budget.remaining -= kept.length;
       if (kept.length < shown.length) {
         truncated = true;

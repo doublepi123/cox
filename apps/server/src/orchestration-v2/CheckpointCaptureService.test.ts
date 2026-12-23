@@ -1530,6 +1530,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           readonly files?: ReadonlyArray<string>;
         }>
       >;
+      readonly baseline: (ordinal: number) => Effect.Effect<void>;
       readonly capture: (ordinal: number) => Effect.Effect<void>;
       readonly commits: Ref.Ref<number>;
       readonly threadId: ThreadId;
@@ -1789,14 +1790,18 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               scopeId: repositoryRootScopeId,
             })
             .pipe(Effect.orDie);
-        const turn = (ordinal: number, edits: Effect.Effect<void>) =>
-          Effect.gen(function* () {
-            yield* seedRun(ordinal);
-            yield* checkpoints.captureBaseline({
+        const baseline = (ordinal: number) =>
+          checkpoints
+            .captureBaseline({
               scope: rootScope,
               ordinalWithinScope: ordinal - 1,
               thread: { projectId, worktreePath: null },
-            });
+            })
+            .pipe(Effect.orDie);
+        const turn = (ordinal: number, edits: Effect.Effect<void>) =>
+          Effect.gen(function* () {
+            yield* seedRun(ordinal);
+            yield* baseline(ordinal);
             yield* edits;
             yield* captureRun(ordinal);
             return (yield* Ref.get(committed)).flatMap((recorded) => {
@@ -1824,6 +1829,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           initRepository,
           write,
           turn,
+          baseline,
           capture: captureRun,
           commits,
           threadId: repositoryThreadId,
@@ -1888,6 +1894,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.deepEqual(committed.files, ["README.md"]);
         assert.isFalse(committed.commands.includes("for-each-ref"));
         assert.equal(committed.commands.filter((command) => command === "rev-list").length, 1);
+        // An index that only Git can compare, as every large one: with nothing new staged, no
+        // ls-files lists the repository's ignored paths.
+        yield* thread.git(root, "update-index", "--index-version", "4");
+        const compare = ["rev-parse", "log", "config", "diff-tree", "diff"];
+        const compared = yield* capture(5, Effect.void);
+        assert.deepEqual(compared.commands.slice(0, 6), [...compare, "add"]);
+        // When Git fails to compare it, the listing decides and the checkpoint is still saved. Here
+        // a change is staged and the configured order file is not on this branch.
+        yield* thread.git(root, "config", "diff.orderFile", "only-on-another-branch");
+        yield* thread.git(root, "rm", "--cached", "README.md");
+        const failed = yield* capture(6, Effect.void);
+        assert.deepEqual(failed.commands.slice(0, 7), [...compare, "ls-files", "add"]);
+        assert.include(failed.commands, "update-ref");
       }),
     ),
   );

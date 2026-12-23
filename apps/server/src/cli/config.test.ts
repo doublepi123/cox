@@ -16,6 +16,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveBaseDir } from "../os-jank.ts";
 import { DEFAULT_PORT } from "../config.ts";
+import { resolveLocalOrigin } from "../startupAccess.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -268,6 +269,43 @@ it.layer(NodeServices.layer)("local CLI configuration", (it) => {
       expect(config.port).toBe(50_123);
     }),
   );
+  it.effect("binds, selects a port for and announces an unwrapped bracketed IPv6 host", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "cox-cli-ipv6-host-" })),
+      );
+      const cases: ReadonlyArray<readonly [string, string]> = [
+        ["[::1]", "::1"],
+        ["[::]", "::"],
+      ];
+      for (const [input, expected] of cases) {
+        const selected: Array<string | undefined> = [];
+        const config = yield* resolveServerConfig(
+          { ...flags(baseDir), port: Option.none(), host: Option.some(input) },
+          Option.none(),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              Layer.succeed(NetService.NetService, {
+                ...NetService.make(),
+                findAvailablePort: (_preferred, host) =>
+                  Effect.sync(() => {
+                    selected.push(host);
+                    return 50_123;
+                  }),
+              }),
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({ env: { COX_AUTH_PASSWORD: "cox-password" } }),
+              ),
+            ),
+          ),
+        );
+        expect(config.host).toBe(expected);
+        expect(selected).toEqual([expected]);
+      }
+      expect(resolveLocalOrigin("::1", 50_123)).toBe("http://[::1]:50123");
+    }),
+  );
   it.effect("rejects an invalid injected password even on loopback", () =>
     Effect.flip(validateListenHost("127.0.0.1", Redacted.make("short"))).pipe(
       Effect.map((error) => expect(error.message).toContain("at least 8 characters")),
@@ -327,6 +365,26 @@ it.layer(NodeServices.layer)("local CLI configuration", (it) => {
       );
       expect(config.authPolicyReadOnly).toBe(true);
       expect(config.authPassword).toBeUndefined();
+    }),
+  );
+  it.effect("reads env log levels in the spellings --log-level accepts", () =>
+    Effect.gen(function* () {
+      for (const [value, level] of [
+        ["debug", "Debug"],
+        ["Debug", "Debug"],
+        ["WARN", "Warn"],
+        ["warning", "Warn"],
+        [" trace ", "Trace"],
+      ] as const) {
+        const config = yield* resolveWithEnv({
+          T3CODE_LOG_LEVEL: value,
+          T3CODE_TRACE_MIN_LEVEL: value,
+        });
+        expect([config.logLevel, config.traceMinLevel]).toEqual([level, level]);
+      }
+
+      const error = yield* resolveWithEnv({ T3CODE_LOG_LEVEL: "bogus" }).pipe(Effect.flip);
+      expect(String(error)).toContain("Invalid log level. Use one of:");
     }),
   );
   it.effect("keeps trailing whitespace in the startup directory", () =>

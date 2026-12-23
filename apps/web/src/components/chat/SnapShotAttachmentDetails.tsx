@@ -173,7 +173,7 @@ export function SnapShotAttachmentDetails({
             <SnapShotContentsButton source={source} />
           </span>
         </div>
-        <div className="truncate text-3xs leading-3.5 text-white/70">
+        <div dir="auto" className="truncate text-3xs leading-3.5 text-white/70">
           {source.windowTitle || translateUi("Captured window")}
         </div>
       </div>

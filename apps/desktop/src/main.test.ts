@@ -90,9 +90,20 @@ class TestWindow extends EventEmitter {
   excludedFromShownWindowsMenu = false;
   readonly setWindowButtonPosition = vi.fn();
   readonly setPosition = vi.fn();
+  readonly maximize = vi.fn(() => {
+    this.maximized = true;
+  });
+  readonly setBounds = vi.fn((bounds: { x: number; y: number; width: number; height: number }) => {
+    this.boundOverride = bounds;
+  });
+  readonly unmaximize = vi.fn(() => {
+    this.maximized = false;
+  });
   readonly options: BrowserWindowConstructorOptions;
   visible: boolean;
   minimized = false;
+  maximized = false;
+  boundOverride: { x: number; y: number; width: number; height: number } | undefined;
   destroyed = false;
   constructor(options: BrowserWindowConstructorOptions) {
     super();
@@ -116,10 +127,15 @@ class TestWindow extends EventEmitter {
     return this.minimized;
   }
   isMaximized() {
-    return false;
+    return this.maximized;
   }
   getBounds() {
-    return { x: 0, y: 0, width: this.options.width, height: this.options.height };
+    return (
+      this.boundOverride ?? { x: 0, y: 0, width: this.options.width, height: this.options.height }
+    );
+  }
+  getNormalBounds() {
+    return this.getBounds();
   }
   isFullScreen() {
     return false;
@@ -156,6 +172,7 @@ class TestWindow extends EventEmitter {
 
 const fixture = {
   windows: [] as TestWindow[],
+  displays: [] as Array<{ bounds: { x: number; y: number; width: number; height: number } }>,
   focused: undefined as TestWindow | undefined,
   files: new Map<string, string>(),
   sessions: new Map<string, ReturnType<typeof createSession>>(),
@@ -262,7 +279,9 @@ vi.mock("electron", () => ({
     getApplicationMenu: () => ({ getMenuItemById: () => undefined }),
   },
   net: { fetch: vi.fn() },
-  screen: {},
+  screen: {
+    getAllDisplays: () => fixture.displays,
+  },
   session: { fromPartition },
   shell: { openExternal: vi.fn(), openPath: vi.fn() },
   nativeImage: { createFromBitmap: vi.fn(() => ({ kind: "bitmap" })) },
@@ -413,6 +432,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("process", Object.assign(Object.create(process), { resourcesPath }));
   fixture.windows.length = 0;
+  fixture.displays = [];
   fixture.focused = undefined;
   fixture.files.clear();
   fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: null }));
@@ -517,6 +537,56 @@ describe("desktop connection manager windows", () => {
       );
     },
   );
+
+  it("returns a restored Windows window to its previous display while that display is connected", async () => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    await start();
+    const target = primary();
+    const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
+    const displayTwo = { x: 1920, y: 0, width: 1920, height: 1080 };
+    const normalBounds = { x: 2330, y: 126, width: 1100, height: 780 };
+    fixture.displays = [{ bounds: displayOne }, { bounds: displayTwo }];
+    vi.spyOn(target, "getNormalBounds").mockReturnValue(normalBounds);
+    vi.useFakeTimers({ toFake: ["setImmediate"] });
+    try {
+      target.maximized = true;
+      target.boundOverride = displayTwo;
+      target.emit("move");
+      target.minimized = true;
+      target.boundOverride = { x: -32000, y: -32000, width: 160, height: 28 };
+      target.emit("minimize");
+      target.minimized = false;
+      target.boundOverride = displayOne;
+      target.emit("move");
+      target.emit("restore");
+      expect(target.setBounds).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(target.unmaximize).toHaveBeenCalledTimes(1);
+      expect(target.setBounds).toHaveBeenCalledWith(normalBounds);
+      expect(target.maximize).toHaveBeenCalledTimes(1);
+      expect(target.unmaximize.mock.invocationCallOrder[0]).toBeLessThan(
+        target.setBounds.mock.invocationCallOrder[0]!,
+      );
+      expect(target.setBounds.mock.invocationCallOrder[0]).toBeLessThan(
+        target.maximize.mock.invocationCallOrder[0]!,
+      );
+
+      target.maximized = true;
+      target.boundOverride = displayTwo;
+      target.emit("move");
+      target.minimized = true;
+      target.boundOverride = { x: -32000, y: -32000, width: 160, height: 28 };
+      target.emit("minimize");
+      fixture.displays = [{ bounds: displayOne }];
+      target.minimized = false;
+      target.boundOverride = displayOne;
+      target.emit("restore");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(target.setBounds).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("opens and reuses a separate local usage window without navigating the main window", async () => {
     fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));

@@ -19,8 +19,11 @@ import { ChevronDownIcon } from "lucide-react";
 
 const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,
-  heading: cn(THREAD_DETAILS_PANEL_ROW_CLASS, "border-0 pe-1.5"),
-  checks: cn(THREAD_DETAILS_PANEL_META_ACTION_CLASS, "ms-7 min-w-0 border-0 ps-2 font-normal"),
+  title: cn(
+    THREAD_DETAILS_PANEL_ROW_CLASS,
+    "h-auto min-h-8 items-start pt-1.5 pb-0 disabled:opacity-100 sm:h-auto [&>svg]:mt-px",
+  ),
+  checks: cn(THREAD_DETAILS_PANEL_META_ACTION_CLASS, "min-w-0 shrink border-0 font-normal"),
   select: THREAD_DETAILS_PANEL_SELECT_ROW_CLASS,
   primary: THREAD_DETAILS_PANEL_SPLIT_PRIMARY_CLASS,
   secondary: THREAD_DETAILS_PANEL_SPLIT_SECONDARY_CLASS,
@@ -67,8 +70,7 @@ export function ThreadDetailsControl({
             "bg-black/[0.035] text-foreground/80 hover:text-foreground hover:!bg-black/[0.06] data-pressed:!bg-black/[0.06] dark:bg-white/[0.08] dark:hover:!bg-white/[0.12] dark:data-pressed:!bg-white/[0.12]",
           tone === "destructive" &&
             "text-destructive hover:text-destructive data-pressed:text-destructive",
-          (part === "heading" ||
-            part === "checks" ||
+          (part === "checks" ||
             (part === "meta" && (tone === "primary" || tone === "destructive"))) &&
             "h-5 focus-visible:ring-1 focus-visible:ring-offset-0 pointer-coarse:h-8",
           part === "meta" &&

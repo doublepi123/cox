@@ -290,6 +290,24 @@ describe("VS Code theme import", () => {
     expect(
       contrastRatio(colors.messageActionForeground, colors.messageAction),
     ).toBeGreaterThanOrEqual(4.5);
+    expect(asHex(colors.messageActionHover)).not.toBe(asHex(colors.messageAction));
+    expect(
+      contrastRatio(colors.messageActionForeground, colors.messageActionHover),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("replaces a button hover color the button label is unreadable on", () => {
+    const { colors } = parseVsCodeThemeFile({
+      name: "Light",
+      type: "light",
+      colors: {
+        "editor.background": "#ffffff",
+        "button.background": "#007acc",
+        "button.foreground": "#ffffff",
+        "button.hoverBackground": "#b8b5df",
+      },
+    });
+    expect(asHex(colors.messageActionHover)).toBe("#006bb4");
   });
 
   it("falls back to the editor background when the type is missing or odd", () => {
@@ -461,6 +479,78 @@ describe("VS Code theme import", () => {
     expect(themes.map((theme) => theme.label).sort()).toEqual(["Solar", "Solar Dark Soft"]);
   });
 
+  it("cleans leftover delimiters and separators when pairing themes", () => {
+    const make = (name: string, type: "light" | "dark") =>
+      parseVsCodeThemeFile({
+        name,
+        type,
+        colors: {
+          "editor.background": type === "dark" ? "#101014" : "#fdfdfd",
+          "editor.foreground": type === "dark" ? "#e6e6e6" : "#1f1f1f",
+        },
+      });
+    const pairLabels = (lightName: string, darkName: string) =>
+      pairVsCodeThemes([make(lightName, "light"), make(darkName, "dark")]).map(
+        (theme) => theme.label,
+      );
+
+    expect(pairLabels("Solarized (Light)", "Solarized (Dark)")).toEqual(["Solarized"]);
+    expect(pairLabels("One - Light", "One - Dark")).toEqual(["One"]);
+    expect(pairLabels("GitHub (Light Default)", "GitHub (Dark Default)")).toEqual([
+      "GitHub (Default)",
+    ]);
+    expect(pairLabels("Catppuccin (Light)", "Catppuccin Dark")).toEqual(["Catppuccin"]);
+    expect(pairLabels("Gruvbox-Material Light", "Gruvbox-Material Dark")).toEqual([
+      "Gruvbox-Material",
+    ]);
+    expect(pairLabels("(Light)", "(Dark)")).toEqual(["(Light)", "(Dark)"]);
+    expect(pairLabels("- Custom", "- Custom")).toEqual(["- Custom", "- Custom"]);
+  });
+
+  it("pairs non-Latin and cross-case names and keeps unpaired variants in import order", () => {
+    const make = (name: string, type: "light" | "dark") =>
+      parseVsCodeThemeFile({
+        name,
+        type,
+        colors: {
+          "editor.background": type === "dark" ? "#101014" : "#fdfdfd",
+          "editor.foreground": type === "dark" ? "#e6e6e6" : "#1f1f1f",
+        },
+      });
+    const labels = (themes: Parameters<typeof pairVsCodeThemes>[0]) =>
+      pairVsCodeThemes(themes).map((theme) => theme.label);
+
+    const paired = pairVsCodeThemes([
+      make("Other", "dark"),
+      make("桜-dark", "dark"),
+      make("Москва Light", "light"),
+      make("桜-light", "light"),
+      make("москва Dark", "dark"),
+    ]);
+    expect(paired.map((theme) => theme.label)).toEqual(["Other", "桜", "Москва"]);
+    expect(new Set(paired.map((theme) => theme.id)).size).toBe(3);
+    for (const theme of paired.slice(1)) {
+      expect(getThemeColorsForMode(theme, "light")).not.toBeNull();
+      expect(getThemeColorsForMode(theme, "dark")).not.toBeNull();
+    }
+
+    expect(labels([make("*** Light", "light"), make("*** Dark", "dark")])).toEqual([
+      "*** Light",
+      "*** Dark",
+    ]);
+
+    expect(
+      labels([
+        make("Light SOLAR", "light"),
+        make("Solar Light", "light"),
+        make("Solar Dark", "dark"),
+      ]),
+    ).toEqual(["Light SOLAR", "Solar"]);
+    expect(
+      labels([make("海 Dark", "dark"), make("Other", "light"), make("Dark 海", "dark")]),
+    ).toEqual(["海 Dark", "Other", "Dark 海"]);
+  });
+
   it("tells same-named variants apart by their file names", () => {
     // Both Dracula theme files declare the same internal name.
     const dracula = (bg: string) =>
@@ -611,5 +701,25 @@ describe("VS Code theme import", () => {
     ]);
     expect(collided[1]?.label).toBe(`${"a".repeat(44)} 2`);
     expect(numberedThemeName(`${"a".repeat(42)}🇺🇸`, " (1)")).toBe(`${"a".repeat(42)} (1)`);
+  });
+});
+
+describe("paired VS Code themes with reserved shared names", () => {
+  it("pairs light and dark files whose shared name is reserved", () => {
+    const make = (name: string, type: "light" | "dark") =>
+      parseVsCodeThemeFile({
+        name,
+        type,
+        colors: {
+          "editor.background": type === "dark" ? "#101014" : "#fdfdfd",
+          "editor.foreground": type === "dark" ? "#e6e6e6" : "#1f1f1f",
+        },
+      });
+    const themes = pairVsCodeThemes([make("Ocean Light", "light"), make("Ocean Dark", "dark")]);
+
+    expect(themes).toHaveLength(1);
+    expect(themes[0]).toMatchObject({ id: "ocean-vscode", label: "Ocean", appearance: "light" });
+    expect(getThemeColorsForMode(themes[0]!, "light")).not.toBeNull();
+    expect(getThemeColorsForMode(themes[0]!, "dark")).not.toBeNull();
   });
 });

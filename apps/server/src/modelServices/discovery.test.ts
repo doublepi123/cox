@@ -409,6 +409,15 @@ describe("model service discovery", () => {
       expect(result.models[0]).toMatchObject({ id: "gpt-5", name: "GPT-5", capabilities: null });
     }).pipe(Effect.provide(ServerSettingsService.layerTest({ modelServices: { [id]: config() } }))),
   );
+  it("falls back to model ids when optional display names are null", () => {
+    const openAI = parseModelServiceModel({ id: "gpt-4o", name: null }, ["openai-chat"]);
+    expect(openAI).toMatchObject({ id: "gpt-4o", name: "GPT-4o" });
+    const anthropic = parseModelServiceModel({ id: "claude-sonnet", display_name: null }, [
+      "anthropic-messages",
+    ]);
+    expect(anthropic?.id).toBe("claude-sonnet");
+    expect(typeof anthropic?.name).toBe("string");
+  });
   it("preserves exact model IDs and explicit capabilities while ignoring declared protocols", () => {
     const found = parseModelServiceModel(
       {

@@ -171,4 +171,32 @@ describe("providerThreadsRetiredByCompaction", () => {
       [],
     );
   });
+
+  it("retires imported roots but keeps pending reservations and rolled-back compactions", () => {
+    const withRef = (id: string, lastRunOrdinal: number | null, nativeId: string | null) =>
+      ({
+        ...root(id, lastRunOrdinal as number),
+        lastRunOrdinal,
+        nativeThreadRef:
+          nativeId === null ? null : { driver: "claudeAgent", nativeId, strength: "strong" },
+      }) as unknown as OrchestrationV2ProviderThread;
+    const imported = withRef("imported", null, "native-imported");
+    const pending = withRef("pending", null, null);
+    const active = withRef("active", 2, "native-active");
+    const runs = [run(1, "completed"), run(2, "completed")];
+    assert.deepEqual(
+      [
+        ...providerThreadsRetiredByCompaction(
+          {
+            thread: { id: appThreadId } as OrchestrationV2ThreadProjection["thread"],
+            providerThreads: [imported, pending, active],
+            runs,
+            turnItems: [],
+          },
+          [compaction("active", 2)],
+        ),
+      ],
+      [imported.id],
+    );
+  });
 });

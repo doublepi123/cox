@@ -6,10 +6,11 @@ import { useTranslation } from "../../i18n";
 import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useLocalServiceUpdate } from "../../hooks/useLocalServiceUpdate";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { isHomeDraftOpen } from "../../homeDraft";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { cn } from "../../lib/utils";
 import { usePullRequestsSupported } from "../../state/environments";
@@ -109,6 +110,7 @@ export function SidebarBrandWidthProbe({
 }
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const { t } = useTranslation();
+  const router = useRouter();
   return (
     <Link
       aria-label={t("Cox home")}
@@ -116,6 +118,12 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
         "relative z-10 flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:ml-[var(--workspace-titlebar-content-left)]",
         onBackdrop ? "text-white" : "text-foreground",
       )}
+      onClick={(event) => {
+        // Modified clicks open another tab or window.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        // Home would replace itself with this same draft, leaving a duplicate Back stop.
+        if (isHomeDraftOpen(router)) event.preventDefault();
+      }}
       to="/"
     >
       <SidebarBrandMark onBackdrop={onBackdrop} />

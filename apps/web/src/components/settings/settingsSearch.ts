@@ -632,6 +632,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["notification sound alert completion input approval desktop"],
   },
   {
+    id: "notifications-only-when-needed",
+    title: "Only when a thread needs you",
+    to: "/settings/general",
+    searchTerms: ["notification sound quiet completion finished approval input failure"],
+  },
+  {
     id: "in-app-notifications",
     title: "In-app notifications",
     to: "/settings/notifications",
@@ -1193,7 +1199,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "open-threads-at-last-user-message",
     title: "Open threads at your last message",
     to: "/settings/threads",
-    searchTerms: ["open last prompt reply position scroll history"],
+    searchTerms: ["opening threads", "open last prompt reply position scroll history"],
   },
   {
     id: "side-thread-open-target",

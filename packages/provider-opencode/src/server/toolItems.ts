@@ -111,6 +111,14 @@ function patchChanges(metadata: unknown) {
 }
 
 // OpenCode 2 reports each file's unified patch and line counts under metadata.files.
+function singlePatchPath(input: Record<string, unknown>) {
+  const patch = recordText(input, "patchText");
+  if (!patch || /^\*\*\* Move to:/m.test(patch)) return undefined;
+  const [first, second] = patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File:(.*)/gm);
+  if (second) return undefined;
+  return first?.[1]?.trim() || undefined;
+}
+
 function openCodeFileOperation(status: string | undefined) {
   switch (status) {
     case "added":
@@ -222,10 +230,8 @@ export function openCodeToolTurnItem(
         recordString(tool.completedMetadata, "diff", "patch") ??
         filePatches.diffStr ??
         (base.status === "failed" && output?.trim() ? output : undefined);
-      const files =
-        tool.name === "apply_patch" || tool.name === "patch"
-          ? patchChanges(tool.completedMetadata)
-          : [];
+      const isPatch = tool.name === "apply_patch" || tool.name === "patch";
+      const files = isPatch ? patchChanges(tool.completedMetadata) : [];
       const loneOperation = files.length === 1 ? files[0]?.operation : undefined;
       const changes = loneOperation === "add" || loneOperation === "delete" ? [] : files;
       const operation =
@@ -241,6 +247,9 @@ export function openCodeToolTurnItem(
           recordString(input, "filePath", "path", "file") ??
           files[0]?.path ??
           filePatches.path ??
+          (isPatch && (base.status === "running" || base.status === "failed")
+            ? singlePatchPath(input)
+            : undefined) ??
           tool.name,
         ...(operation === undefined || changes.length > 1 ? {} : { operation }),
         ...(changes.length === 0 ? {} : { changes }),

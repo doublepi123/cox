@@ -335,6 +335,23 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(loaded);
   });
 
+  it("recovers focus lost during a request once the request times out", async () => {
+    using _timers = fakeTimers();
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const details = fixture.area("details", 3);
+
+    details.button.focus();
+    fixture.controller.request({ area: "panel" });
+    details.button.remove();
+    await vi.advanceTimersByTimeAsync(2100);
+
+    expect(document.activeElement).not.toBe(document.body);
+    expect([composer.element, details.element]).toContain(
+      document.activeElement?.closest("[data-workspace-area]"),
+    );
+  });
+
   it("waits for the selected tab's content while a kept document panel stays mounted", () => {
     using fixture = setup();
     const panel = fixture.area("panel", 3);

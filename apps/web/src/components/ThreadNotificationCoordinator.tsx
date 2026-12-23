@@ -41,6 +41,7 @@ import {
   resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import {
   createThreadNotificationGate,
   type ThreadNotificationKind,
@@ -122,7 +123,14 @@ export function startThreadNotifications(
   ) => {
     const { thread, status } = state;
     if (!inProjectScope(environmentId, thread)) return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
+      getClientSettings();
+    // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
+    const mode =
+      kind === "completion" &&
+      !resolveThreadAlertKinds(notificationsOnlyWhenNeeded).notifyOnCompletion
+        ? "off"
+        : notificationMode;
     const active = (router.state.matches.at(-1)?.params ?? {}) as {
       environmentId?: string;
       threadId?: string;

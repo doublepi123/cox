@@ -2,11 +2,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   canonicalOmoCategoryAssignments,
+  canonicalOmoCategoryRoleSettings,
   OMO_LEGACY_CATEGORY_NAMES,
   OMO_MAIN_AGENT_CHAIN,
   OMO_NATIVE_AGENT_ROLES,
   OMO_NATIVE_CATEGORY_ROLES,
+  omoNativeAgentRoles,
+  omoNativeCategoryRoles,
   omoRoleInfo,
+  omoVersionHasCurrentRoleCatalog,
   officialOmoAssignment,
   officialOmoFallbackChain,
   type OmoCatalogModel,
@@ -114,6 +118,22 @@ describe("officialOmoAssignment", () => {
     expect(omoRoleInfo("category", "deep-high")).toBe(deep);
     expect(omoRoleInfo("agent", "deep-low")).toBeUndefined();
   });
+
+  it("keeps retired roles before 5.1.168 and maps them to current roles afterwards", () => {
+    expect(omoRoleInfo("agent", "librarian", "5.1.108")?.name).toBe("librarian");
+    expect(omoRoleInfo("agent", "librarian", "5.1.164")?.officialChain).toHaveLength(6);
+    expect(omoRoleInfo("agent", "librarian", "5.1.168")).toBeUndefined();
+    expect(omoRoleInfo("agent", "librarian", "5.1.180")).toBeUndefined();
+    expect(omoRoleInfo("category", "ultrabrain", "5.1.164")?.name).toBe("ultrabrain");
+    expect(omoRoleInfo("category", "ultrabrain", "5.1.168")?.name).toBe("deep");
+    expect(omoRoleInfo("category", "ultrabrain", "5.1.180")?.officialChain).toEqual(
+      omoRoleInfo("category", "deep", "5.1.180")?.officialChain,
+    );
+    expect(omoRoleInfo("category", "artistry", "5.1.180")?.name).toBe("visual-engineering");
+    expect(omoRoleInfo("category", "writing", "5.1.180")?.name).toBe("unspecified-low");
+    expect(omoRoleInfo("category", "git", "5.1.180")?.name).toBe("quick");
+    expect(omoRoleInfo("category", "git", "5.1.164")).toBeUndefined();
+  });
 });
 
 describe("OMO Native role catalog", () => {
@@ -122,28 +142,57 @@ describe("OMO Native role catalog", () => {
     expect(OMO_NATIVE_AGENT_ROLES.every((role) => role.officialChain.length > 0)).toBe(true);
     expect(OMO_NATIVE_CATEGORY_ROLES.every((role) => role.officialChain.length > 0)).toBe(true);
   });
+
+  it("switches to the v5.1.168 catalog only at or above that version", () => {
+    expect(omoVersionHasCurrentRoleCatalog("5.1.108")).toBe(false);
+    expect(omoVersionHasCurrentRoleCatalog("5.1.164")).toBe(false);
+    expect(omoVersionHasCurrentRoleCatalog("5.1.167")).toBe(false);
+    expect(omoVersionHasCurrentRoleCatalog("5.1.168")).toBe(true);
+    expect(omoVersionHasCurrentRoleCatalog("v5.1.180")).toBe(true);
+    expect(omoVersionHasCurrentRoleCatalog(undefined)).toBe(false);
+    expect(omoVersionHasCurrentRoleCatalog("unknown")).toBe(false);
+    expect(omoNativeAgentRoles("5.1.164").map((role) => role.name)).toEqual([
+      "explore",
+      "librarian",
+      "plan-consultant",
+      "plan-reviewer",
+    ]);
+    expect(omoNativeAgentRoles("5.1.168").map((role) => role.name)).toEqual([
+      "explore",
+      "plan-consultant",
+      "plan-reviewer",
+    ]);
+    expect(omoNativeCategoryRoles("5.1.164").map((role) => role.name)).toEqual([
+      "visual-engineering",
+      "architect",
+      "ultrabrain",
+      "deep",
+      "artistry",
+      "quick",
+      "unspecified-low",
+      "unspecified-high",
+      "writing",
+    ]);
+    expect(omoNativeCategoryRoles("5.1.180").map((role) => role.name)).toEqual([
+      "visual-engineering",
+      "architect",
+      "deep",
+      "quick",
+      "unspecified-low",
+      "unspecified-high",
+    ]);
+  });
 });
 
 function chainTable(roles: ReadonlyArray<OmoRoleInfo>) {
   return roles.map((role) => [role.name, role.officialChain] as const);
 }
 
-describe("OMO Native v5.1.141 role chains", () => {
+describe("OMO Native v5.1.180 role chains", () => {
   it("pins the agent chains", () => {
     expect(chainTable(OMO_NATIVE_AGENT_ROLES)).toEqual([
       [
         "explore",
-        [
-          { model: "kimi-for-coding-highspeed", reasoning: "off" },
-          { model: "gpt-6-luna-fast", reasoning: "low" },
-          { model: "claude-haiku-5-5", reasoning: "medium" },
-          { model: "deepseek-flash", reasoning: "max" },
-          { model: "qwen3.7-plus" },
-          { model: "minimax-m2.7" },
-        ],
-      ],
-      [
-        "librarian",
         [
           { model: "kimi-for-coding-highspeed", reasoning: "off" },
           { model: "gpt-6-luna-fast", reasoning: "low" },
@@ -196,26 +245,10 @@ describe("OMO Native v5.1.141 role chains", () => {
         ],
       ],
       [
-        "ultrabrain",
-        [
-          { model: "gpt-6.3-astra", reasoning: "max" },
-          { model: "gpt-6.2-astra", reasoning: "max" },
-        ],
-      ],
-      [
         "deep",
         [
           { model: "gpt-6.3-astra", reasoning: "medium" },
           { model: "gpt-6.2-astra", reasoning: "medium" },
-        ],
-      ],
-      [
-        "artistry",
-        [
-          { model: "claude-fable-5-2", reasoning: "max" },
-          { model: "claude-fable-5-1", reasoning: "max" },
-          { model: "claude-opus-5-5", reasoning: "max" },
-          { model: "kimi-k3.1-pro", reasoning: "max" },
         ],
       ],
       [
@@ -257,14 +290,6 @@ describe("OMO Native v5.1.141 role chains", () => {
           { model: "kimi-k3.1-pro", reasoning: "max" },
         ],
       ],
-      [
-        "writing",
-        [
-          { model: "gemini-4-argon", reasoning: "low" },
-          { model: "claude-opus-5-5", reasoning: "low" },
-          { model: "claude-opus-4-6", reasoning: "max" },
-        ],
-      ],
     ]);
   });
 
@@ -273,6 +298,32 @@ describe("OMO Native v5.1.141 role chains", () => {
       { model: "claude-opus-5-5", reasoning: "medium" },
       { model: "claude-fable-5-2", reasoning: "medium" },
       { model: "kimi-k3.1-pro", reasoning: "max" },
+    ]);
+  });
+
+  it("pins the retired chains that runtimes before 5.1.168 still use", () => {
+    expect(omoRoleInfo("agent", "librarian", "5.1.164")?.officialChain).toEqual([
+      { model: "kimi-for-coding-highspeed", reasoning: "off" },
+      { model: "gpt-6-luna-fast", reasoning: "low" },
+      { model: "claude-haiku-5-5", reasoning: "medium" },
+      { model: "deepseek-flash", reasoning: "max" },
+      { model: "qwen3.7-plus" },
+      { model: "minimax-m2.7" },
+    ]);
+    expect(omoRoleInfo("category", "ultrabrain", "5.1.164")?.officialChain).toEqual([
+      { model: "gpt-6.3-astra", reasoning: "max" },
+      { model: "gpt-6.2-astra", reasoning: "max" },
+    ]);
+    expect(omoRoleInfo("category", "artistry", "5.1.164")?.officialChain).toEqual([
+      { model: "claude-fable-5-2", reasoning: "max" },
+      { model: "claude-fable-5-1", reasoning: "max" },
+      { model: "claude-opus-5-5", reasoning: "max" },
+      { model: "kimi-k3.1-pro", reasoning: "max" },
+    ]);
+    expect(omoRoleInfo("category", "writing", "5.1.164")?.officialChain).toEqual([
+      { model: "gemini-4-argon", reasoning: "low" },
+      { model: "claude-opus-5-5", reasoning: "low" },
+      { model: "claude-opus-4-6", reasoning: "max" },
     ]);
   });
 });
@@ -309,6 +360,98 @@ describe("canonicalOmoCategoryAssignments", () => {
   it("returns other keys unchanged when no deep key is present", () => {
     expect(canonicalOmoCategoryAssignments({ quick: "cox/quick" })).toEqual({
       quick: "cox/quick",
+    });
+  });
+
+  it("maps the v5.1.168 retired category aliases for current runtimes", () => {
+    expect(
+      canonicalOmoCategoryAssignments(
+        { artistry: "cox/a", writing: "cox/w", git: "cox/g", ultrabrain: "cox/u" },
+        "5.1.180",
+      ),
+    ).toEqual({
+      "visual-engineering": "cox/a",
+      "unspecified-low": "cox/w",
+      quick: "cox/g",
+      deep: "cox/u",
+    });
+    expect(
+      canonicalOmoCategoryAssignments(
+        {
+          deep: "cox/deep",
+          ultrabrain: "cox/old",
+          quick: "cox/quick",
+          git: "cox/old-git",
+          "visual-engineering": "cox/visual",
+          artistry: "cox/old-artistry",
+        },
+        "5.1.180",
+      ),
+    ).toEqual({ deep: "cox/deep", quick: "cox/quick", "visual-engineering": "cox/visual" });
+    expect(
+      canonicalOmoCategoryAssignments(
+        { "deep-high": "cox/high", ultrabrain: "cox/u", "deep-low": "cox/low" },
+        "5.1.180",
+      ),
+    ).toEqual({ deep: "cox/high" });
+    expect(
+      canonicalOmoCategoryAssignments(
+        { artistry: "cox/a", writing: "cox/w", ultrabrain: "cox/u", git: "cox/g" },
+        "5.1.164",
+      ),
+    ).toEqual({ artistry: "cox/a", writing: "cox/w", ultrabrain: "cox/u", git: "cox/g" });
+  });
+});
+
+describe("canonicalOmoCategoryRoleSettings", () => {
+  it("chooses current category names across models, reasoning and fallbacks as one role", () => {
+    expect(
+      canonicalOmoCategoryRoleSettings(
+        {
+          models: { deep: "cox/current", ultrabrain: "cox/old" },
+          reasoning: { ultrabrain: "max" },
+          fallbacks: { ultrabrain: ["cox/backup"] },
+        },
+        "5.1.180",
+      ),
+    ).toEqual({
+      models: { deep: "cox/current" },
+      reasoning: {},
+      fallbacks: {},
+    });
+  });
+
+  it("suppresses aliases across fields when only another field names the current role", () => {
+    expect(
+      canonicalOmoCategoryRoleSettings(
+        {
+          models: { ultrabrain: "cox/old", quick: "cox/quick" },
+          reasoning: { deep: "max" },
+          fallbacks: { "deep-low": ["cox/backup"] },
+        },
+        "5.1.180",
+      ),
+    ).toEqual({
+      models: { quick: "cox/quick" },
+      reasoning: { deep: "max" },
+      fallbacks: {},
+    });
+  });
+
+  it("folds aliases across fields when the current role is absent everywhere", () => {
+    expect(
+      canonicalOmoCategoryRoleSettings(
+        {
+          models: { ultrabrain: "cox/old" },
+          reasoning: { "deep-high": "max" },
+          fallbacks: { "deep-low": ["cox/backup"] },
+        },
+        "5.1.180",
+      ),
+    ).toEqual({
+      models: { deep: "cox/old" },
+      reasoning: { deep: "max" },
+      fallbacks: { deep: ["cox/backup"] },
     });
   });
 });

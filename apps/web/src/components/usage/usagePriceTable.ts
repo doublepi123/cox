@@ -1,5 +1,6 @@
 import {
   parseUsagePriceForm,
+  parseUsagePriceRate,
   usagePriceForm,
   USAGE_PRICE_FIELDS,
   type UsagePriceForm,
@@ -61,12 +62,17 @@ export function usagePriceCell(
   };
 }
 
+/** Why a draft cannot be saved on one environment. */
+export type UsagePriceIssue =
+  | { readonly kind: "modelId" | "sameModel" | "invalid" | "mapped" | "cycle" }
+  | { readonly kind: "required"; readonly field: UsagePriceField };
+
 export function usagePriceTableChanges(
   target: UsagePriceTarget,
   drafts: readonly UsagePriceDraft[],
 ) {
   const changes: UsagePriceChange[] = [];
-  const errors = new Map<string, string>();
+  const errors = new Map<string, UsagePriceIssue>();
   for (const draft of drafts) {
     if (isEmptyUsagePriceDraft(draft)) continue;
     const model = draft.model.trim();
@@ -78,15 +84,15 @@ export function usagePriceTableChanges(
     }
     const alias = (draft.alias ?? currentAlias ?? "").trim();
     if (alias !== "") {
-      if (draft.alias === undefined && Object.keys(draft.values).length > 0) {
-        errors.set(
-          draft.id,
-          `${target.label} maps this model. Remove it from "Apply to" or clear its mapping first.`,
-        );
+      if (
+        draft.alias === undefined &&
+        Object.values(draft.values).some((value) => value.trim() !== "")
+      ) {
+        errors.set(draft.id, { kind: "mapped" });
         continue;
       }
-      if (model === "") errors.set(draft.id, "Enter a model ID.");
-      else if (alias === model) errors.set(draft.id, "Map to a different model.");
+      if (model === "") errors.set(draft.id, { kind: "modelId" });
+      else if (alias === model) errors.set(draft.id, { kind: "sameModel" });
       else {
         if (alias !== currentAlias) changes.push({ model, alias });
         if (modelPrice(target, model)) changes.push({ model, price: null });
@@ -107,13 +113,15 @@ export function usagePriceTableChanges(
       const missing = USAGE_PRICE_FIELDS.find(
         (field) => !field.optional && form[field.key].trim() === "",
       );
+      // A typed non-number is reported even while another price is blank, so it is not held back.
       errors.set(
         draft.id,
         model === ""
-          ? "Enter a model ID."
-          : missing
-            ? `${missing.label} is required on ${target.label}.`
-            : "Use non-negative numbers for prices.",
+          ? { kind: "modelId" }
+          : missing &&
+              USAGE_PRICE_FIELDS.every((field) => parseUsagePriceRate(form[field.key]) !== null)
+            ? { kind: "required", field: missing.key }
+            : { kind: "invalid" },
       );
       continue;
     }
@@ -134,7 +142,7 @@ export function usagePriceTableChanges(
     const seen = new Set<string>();
     while (aliases.has(model)) {
       if (seen.has(model)) {
-        errors.set(draft.id, `Model mappings cannot form a cycle on ${target.label}.`);
+        errors.set(draft.id, { kind: "cycle" });
         break;
       }
       seen.add(model);
@@ -144,13 +152,74 @@ export function usagePriceTableChanges(
   return { changes, errors };
 }
 
+function formatUsageTargets(targets: readonly string[]): string {
+  if (targets.length <= 1) return targets[0] ?? "";
+  if (targets.length === 2) return `${targets[0]} and ${targets[1]}`;
+  return `${targets.slice(0, -1).join(", ")}, and ${targets.at(-1)}`;
+}
+
+/** `targets` names the environments the issue is limited to; empty means every selected one. */
+export function usagePriceIssueMessage(issue: UsagePriceIssue, targets: readonly string[]): string {
+  const target = formatUsageTargets(targets);
+  switch (issue.kind) {
+    case "modelId":
+      return "Enter a model ID.";
+    case "sameModel":
+      return "Map to a different model.";
+    case "invalid":
+      return "Use non-negative numbers for prices.";
+    case "required": {
+      const field = USAGE_PRICE_FIELDS.find((entry) => entry.key === issue.field)!.label;
+      return targets.length === 0 ? `${field} is required.` : `${field} is required on ${target}.`;
+    }
+    case "cycle":
+      return targets.length === 0
+        ? "Model mappings cannot form a cycle."
+        : `Model mappings cannot form a cycle on ${target}.`;
+    case "mapped":
+      return targets.length === 1
+        ? `${target} maps this model. Remove it from "Apply to" or clear its mapping first.`
+        : `${target} map this model. Remove them from "Apply to" or clear their mappings first.`;
+  }
+}
+
+export interface UsagePriceRowError {
+  readonly message: string;
+  /** Only required prices are missing, as while the row is still being filled in. */
+  readonly incomplete: boolean;
+}
+
+/** Each environment validates on its own; a row gets one message that covers all of them. */
 export function usagePriceTableErrors(
   targets: readonly UsagePriceTarget[],
   drafts: readonly UsagePriceDraft[],
 ) {
-  return new Map(
-    targets
-      .filter((target) => target.unavailable === null && target.prices !== null)
-      .flatMap((target) => [...usagePriceTableChanges(target, drafts).errors]),
+  const checked = targets.filter((target) => target.unavailable === null && target.prices !== null);
+  type Found = { readonly issue: UsagePriceIssue; readonly labels: string[] };
+  const found = new Map<string, Map<string, Found>>();
+  for (const target of checked) {
+    for (const [id, issue] of usagePriceTableChanges(target, drafts).errors) {
+      const key = issue.kind === "required" ? `required:${issue.field}` : issue.kind;
+      const issues = found.get(id) ?? new Map<string, Found>();
+      const entry = issues.get(key) ?? { issue, labels: [] };
+      entry.labels.push(target.label);
+      issues.set(key, entry);
+      found.set(id, issues);
+    }
+  }
+  return new Map<string, UsagePriceRowError>(
+    [...found].map(([id, issues]) => {
+      const entries = [...issues.values()];
+      const message = entries
+        .map(({ issue, labels }) =>
+          // A mapping lives on specific environments, so its message always says which.
+          usagePriceIssueMessage(
+            issue,
+            issue.kind !== "mapped" && labels.length === checked.length ? [] : labels,
+          ),
+        )
+        .join(" ");
+      return [id, { message, incomplete: entries.every(({ issue }) => issue.kind === "required") }];
+    }),
   );
 }

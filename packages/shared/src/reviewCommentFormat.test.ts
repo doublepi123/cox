@@ -1,7 +1,17 @@
-import { COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS as MAX } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_LABEL_MAX_CHARS as LABEL_MAX,
+  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS as MAX,
+  ReviewCommentContextRecord,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildReviewCommentContextRecord, clampReviewCommentText } from "./reviewCommentFormat.ts";
+import { DIFF_EXCERPT_TRUNCATION_MARKER } from "./diffExcerpt.ts";
+import {
+  buildReviewCommentContextRecord,
+  clampReviewCommentText,
+  relocateReviewComment,
+} from "./reviewCommentFormat.ts";
 
 function fileQuoteDiff(contents: ReadonlyArray<string>): string {
   const lines = contents.map((content, index) => ({
@@ -39,5 +49,67 @@ describe("file quote diff", () => {
     for (const contents of selections) {
       expect(fileQuoteDiff(contents)).toBe(clampReviewCommentText(contents.join("\n"), MAX));
     }
+  });
+});
+
+describe("relocateReviewComment", () => {
+  it("clamps relocated diffs and labels to schema limits when line numbers grow", () => {
+    const isReviewCommentRecord = Schema.is(ReviewCommentContextRecord);
+    const line = (lineNumber: number, content: string) => ({
+      kind: "line" as const,
+      change: "add" as const,
+      oldLineNumber: null,
+      newLineNumber: lineNumber,
+      oldPosition: 1,
+      newPosition: lineNumber,
+      content,
+    });
+    const content = "x".repeat(MAX - "@@ -0,0 +1,1 @@\n+".length);
+    const comment = buildReviewCommentContextRecord(
+      {
+        sectionId: "working-tree",
+        sectionTitle: "Working tree",
+        filePath: `${"a".repeat(LABEL_MAX - 6)}.ts`,
+        lines: [line(1, content)],
+        startIndex: 0,
+        endIndex: 0,
+      },
+      "note",
+    );
+    expect(isReviewCommentRecord(comment)).toBe(true);
+
+    const moved = relocateReviewComment(comment, [line(1000, content)]);
+    expect(moved?.rangeLabel).toBe("+1000");
+    expect(isReviewCommentRecord(moved)).toBe(true);
+
+    const movedAgain = relocateReviewComment(moved!, [line(1001, content)]);
+    expect(movedAgain?.rangeLabel).toBe("+1001");
+    expect(isReviewCommentRecord(movedAgain)).toBe(true);
+  });
+
+  it("follows a truncated excerpt until its span ends", () => {
+    const row = (index: number, content: string) => ({
+      kind: "line" as const,
+      change: "add" as const,
+      oldLineNumber: null,
+      newLineNumber: 1000 + index,
+      oldPosition: index,
+      newPosition: index,
+      content,
+    });
+    const comment = {
+      startIndex: 1,
+      endIndex: 2,
+      rangeLabel: "+1001 to +1002",
+      diff: `@@ -0,0 +1,2 @@\n+alpha\n+beta-long${DIFF_EXCERPT_TRUNCATION_MARKER}`,
+    };
+    const moved = relocateReviewComment(comment, [
+      row(0, "inserted"),
+      row(1, "alpha"),
+      row(2, "beta-long-snapshot"),
+    ]);
+    expect(moved).not.toBeNull();
+    expect(moved?.startIndex).toBe(1);
+    expect(moved?.endIndex).toBe(2);
   });
 });

@@ -18,6 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -37,7 +38,11 @@ import {
   makeCursorAdapterV2,
   nestedToolCallFromEnvelope,
 } from "./adapter.ts";
-import { cursorSdkModelSelection, cursorSdkReasoningEffort } from "./sdkModel.ts";
+import {
+  cursorContextWindowTokens,
+  cursorSdkModelSelection,
+  cursorSdkReasoningEffort,
+} from "./sdkModel.ts";
 import { buildCursorDiscoveredModelsFromSdk } from "./status.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { loadCursorSdk } from "./sdk.ts";
@@ -46,9 +51,225 @@ const layerTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).p
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+const openCursorRepeatHarness = Effect.fn("test.openCursorRepeatHarness")(function* (
+  suffix: string,
+  send: CursorAgentSdk.CursorAgentSdkSession["send"],
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const workspace = yield* fileSystem.makeTempDirectoryScoped({
+    prefix: `cursor-v2-repeat-${suffix}-`,
+  });
+  const instanceId = ProviderInstanceId.make("cursor");
+  const threadId = ThreadId.make(`cursor-repeat-thread-${suffix}`);
+  const modelSelection = { instanceId, model: "composer-2.5" };
+  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    cwd: workspace,
+  });
+  const adapter = yield* makeCursorAdapterV2({
+    instanceId,
+    environment: { HOME: workspace },
+  }).pipe(
+    Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+      assertComplete: Effect.void,
+      open: () =>
+        Effect.succeed({
+          agentId: `native-cursor-${suffix}`,
+          listMessages: Effect.succeed([]),
+          close: Effect.void,
+          send,
+        }),
+    }),
+    Effect.provide(TestProviderHost.layer({ cwd: workspace })),
+  );
+  const runtime = yield* adapter.openSession({
+    threadId,
+    providerSessionId: ProviderSessionId.make(`cursor-repeat-session-${suffix}`),
+    modelSelection,
+    runtimePolicy,
+  });
+  const providerThread = yield* runtime.ensureThread({
+    threadId,
+    modelSelection,
+    runtimePolicy,
+  });
+  const now = yield* DateTime.now;
+  return {
+    runtime,
+    threadId,
+    providerThread,
+    input: (text: string) => ({
+      threadId,
+      providerThread,
+      modelSelection,
+      runtimePolicy,
+      runId: RunId.make(`cursor-repeat-run-${suffix}`),
+      runOrdinal: 1,
+      providerTurnOrdinal: 1,
+      attemptId: RunAttemptId.make(`cursor-repeat-attempt-${suffix}`),
+      rootNodeId: NodeId.make(`cursor-repeat-root-${suffix}`),
+      appThread: {
+        id: threadId,
+        projectId: ProjectId.make(`cursor-repeat-project-${suffix}`),
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        title: "Cursor repeat",
+        providerInstanceId: instanceId,
+        modelSelection,
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: providerThread.id,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+      message: {
+        messageId: MessageId.make(`cursor-repeat-message-${suffix}`),
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        text,
+        attachments: [],
+      },
+    }),
+  };
+});
+
 const { ConfigurationError } = loadCursorSdk();
 
 describe("CursorAdapterV2", () => {
+  it.effect("stops a run that keeps repeating its answer without turn-ended", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const harness = yield* openCursorRepeatHarness("repeat", (input) =>
+        Effect.succeed({
+          agentId: "native-cursor-repeat",
+          runId: "native-cursor-run",
+          // Cursor's SDK resumes from its checkpoint whenever the stream drops before turn-ended,
+          // so each pass is a new step with no tool, prompt or steer behind it.
+          wait: Effect.gen(function* () {
+            for (let stepId = 0; stepId < 10 && !cancelled; stepId++) {
+              yield* input.onDelta!({ type: "step-started", stepId }).pipe(Effect.orDie);
+              yield* input.onDelta!({ type: "text-delta", text: "The work is done." }).pipe(
+                Effect.orDie,
+              );
+              yield* input.onDelta!({ type: "step-completed", stepId, stepDurationMs: 1 }).pipe(
+                Effect.orDie,
+              );
+            }
+            return {
+              id: "native-cursor-run",
+              requestId: "native-request",
+              status: cancelled ? ("cancelled" as const) : ("finished" as const),
+              model: { id: "composer-2.5" },
+              durationMs: 1,
+            };
+          }),
+          cancel: Effect.sync(() => {
+            cancelled = true;
+          }),
+        }),
+      );
+      const events = yield* harness.runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* harness.runtime.startTurn(harness.input("hi"));
+      const terminal = (yield* Fiber.join(events)).at(-1);
+      assert.isTrue(cancelled, "the run repeated its answer until the SDK gave up");
+      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("lets a run continue past its answer after turn-ended, a tool call or a steer", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const steered = yield* Deferred.make<void>();
+      let emitDelta!: (update: InteractionUpdate) => Effect.Effect<void>;
+      const harness = yield* openCursorRepeatHarness("continue", (input) =>
+        Effect.sync(() => {
+          emitDelta = (update) => input.onDelta!(update).pipe(Effect.orDie);
+          return {
+            agentId: "native-cursor-continue",
+            runId: "native-cursor-run",
+            wait: Effect.gen(function* () {
+              const answerTwice = Effect.fnUntraced(function* () {
+                for (let stepId = 0; stepId < 2; stepId++) {
+                  yield* emitDelta({ type: "step-started", stepId });
+                  yield* emitDelta({ type: "text-delta", text: "The work is done." });
+                  yield* emitDelta({ type: "step-completed", stepId, stepDurationMs: 1 });
+                }
+              });
+              const call = {
+                callId: "read",
+                modelCallId: "model-call",
+                toolCall: { type: "read" as const, args: { path: "a.ts" } },
+              };
+              yield* answerTwice();
+              yield* emitDelta({ type: "turn-ended" });
+              yield* answerTwice();
+              yield* emitDelta({ type: "tool-call-started", ...call });
+              yield* emitDelta({ type: "tool-call-completed", ...call });
+              yield* answerTwice();
+              yield* Deferred.await(steered);
+              yield* answerTwice();
+              yield* emitDelta({ type: "turn-ended" });
+              return {
+                id: "native-cursor-run",
+                requestId: "native-request",
+                status: "finished" as const,
+                model: { id: "composer-2.5" },
+                durationMs: 1,
+              };
+            }),
+            steer: () =>
+              Deferred.succeed(steered, undefined).pipe(Effect.as("complete_delivered" as const)),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          };
+        }),
+      );
+      const events = yield* harness.runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* harness.runtime.startTurn(harness.input("hi"));
+      const providerTurn = yield* harness.runtime.events.pipe(
+        Stream.filter((event) => event.type === "provider_turn.updated"),
+        Stream.runHead,
+      );
+      if (providerTurn._tag !== "Some") throw new Error("Expected provider turn");
+      yield* Effect.yieldNow;
+      yield* harness.runtime.steerTurn({
+        threadId: harness.threadId,
+        runId: RunId.make("cursor-repeat-run-continue"),
+        providerThread: harness.providerThread,
+        providerTurnId: providerTurn.value.providerTurn.id,
+        message: {
+          messageId: MessageId.make("cursor-repeat-steer"),
+          createdBy: "user",
+          creationSource: "web",
+          text: "One more thing.",
+          attachments: [],
+        },
+      });
+      const terminal = (yield* Fiber.join(events)).at(-1);
+      assert.isFalse(cancelled);
+      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     { status: "finished", model: undefined, lateModel: undefined },
     { status: "cancelled", model: "claude-opus-4-6", lateModel: undefined },
@@ -2215,6 +2436,52 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("coalesces streamed Cursor text and reasoning chunks between flushes", () =>
+    Effect.gen(function* () {
+      const chunks = (prefix: string, count: number) =>
+        Array.from({ length: count }, (_, index) => `${prefix}${index} `);
+      const rootReasoning = chunks("r", 40);
+      const rootText = chunks("t", 80);
+      const childText = chunks("c", 40);
+      const { events, childThreadId } = yield* runCursorTaskTurn(
+        [
+          ...childText.map((text) => ({ type: "text-delta", text }) as const),
+          { type: "step-completed", stepId: 1, stepDurationMs: 1 },
+        ],
+        [{ assistantMessage: { text: childText.join("") } }],
+        [
+          ...rootReasoning.map((text) => ({ type: "thinking-delta", text }) as const),
+          ...rootText.map((text) => ({ type: "text-delta", text }) as const),
+        ],
+      );
+      const textEvents = events.filter(
+        (event) =>
+          (event.type === "message.updated" && event.message.role === "assistant") ||
+          (event.type === "node.updated" &&
+            (event.node.kind === "assistant_message" || event.node.kind === "reasoning")) ||
+          (event.type === "turn_item.updated" &&
+            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")),
+      );
+      // One opening and one completed snapshot per segment: root reasoning (node + item),
+      // root answer and child answer (node + message + item).
+      assert.equal(textEvents.length, 2 * 2 + 2 * 3 + 2 * 3, "text snapshots per streamed chunk");
+      assert.deepEqual(
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.status === "completed" &&
+          (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
+            ? [{ child: event.turnItem.threadId === childThreadId, text: event.turnItem.text }]
+            : [],
+        ),
+        [
+          { child: true, text: childText.join("") },
+          { child: false, text: rootReasoning.join("") },
+          { child: false, text: rootText.join("") },
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("fills a Cursor Task child from its saved steps where live updates fell short", () =>
     Effect.gen(function* () {
       const { events, childThreadId } = yield* runCursorTaskTurn(
@@ -2712,7 +2979,7 @@ describe("CursorAdapterV2", () => {
               delivery: "message_text",
               detail: "Background command completed (exit 0): sleep 6",
               notification: {
-                source: { kind: "command" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "completed",
                 summary: 'Command "sleep 6" finished (exit 0)',
                 detail: "sleep 6",
@@ -2724,7 +2991,7 @@ describe("CursorAdapterV2", () => {
               delivery: "message_text",
               detail: "Background command completed (exit 1): sleep 8\n\nOutput: /terminals/8.txt",
               notification: {
-                source: { kind: "command" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "failed",
                 summary: 'Command "sleep 8" failed (exit 1)',
                 detail: "sleep 8",
@@ -3157,6 +3424,44 @@ describe("CursorAdapterV2", () => {
     );
   });
 
+  it("resolves catalog defaults, maxMode, effort, and context window by alias", () => {
+    const sdkModels = [
+      {
+        id: "gemini-4-neon",
+        displayName: "Gemini 4 Neon",
+        aliases: ["neon"],
+        parameters: [
+          { id: "effort", values: [{ value: "medium" }, { value: "high" }] },
+          { id: "context", values: [{ value: "300k" }, { value: "1m" }] },
+        ],
+        variants: [
+          {
+            displayName: "1M High",
+            isDefault: true,
+            isMaxMode: true,
+            params: [
+              { id: "effort", value: "high" },
+              { id: "context", value: "1m" },
+            ],
+          },
+        ],
+      },
+    ];
+    const discovered = buildCursorDiscoveredModelsFromSdk(sdkModels);
+    const instanceId = ProviderInstanceId.make("cursor");
+    const selection = cursorSdkModelSelection({ instanceId, model: "neon" }, discovered, sdkModels);
+    assert.deepEqual(selection, {
+      id: "neon",
+      params: [
+        { id: "effort", value: "high" },
+        { id: "context", value: "1m" },
+      ],
+      maxMode: true,
+    });
+    assert.equal(cursorSdkReasoningEffort(selection), "high");
+    assert.equal(cursorContextWindowTokens({ instanceId, model: "neon" }, discovered), 1_000_000);
+  });
+
   it("sends catalog default model parameters on Cursor agent options", () => {
     const options = makeCursorAgentOptions({
       modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model: "grok-4.5" },
@@ -3374,6 +3679,7 @@ type CursorTaskUpdate = Extract<
 const runCursorTaskTurn = Effect.fnUntraced(function* (
   taskUpdates: ReadonlyArray<CursorTaskUpdate>,
   conversationSteps: ReadonlyArray<unknown>,
+  afterTask: ReadonlyArray<InteractionUpdate> = [],
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-task-" });
@@ -3436,6 +3742,7 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
                   },
                 },
               });
+              for (const update of afterTask) yield* input.onDelta!(update);
               return {
                 agentId: "native-cursor-task",
                 runId: "native-cursor-run",

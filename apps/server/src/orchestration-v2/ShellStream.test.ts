@@ -19,9 +19,11 @@ import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   activeShellRowsForSubscriber,
   applyShellStreamWireOptions,
@@ -30,6 +32,7 @@ import {
   dedupeShellEnrichment,
   diffThreadShell,
   guardShellChains,
+  loadSubscriberShellSnapshot,
   omitIdleSubagentShells,
   omitOlderSettledShells,
   shellStreamItemFromEnrichmentRefresh,
@@ -466,6 +469,52 @@ describe("omitOlderSettledShells", () => {
     ]);
     expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 5 }]);
   });
+
+  it.effect("trims settled workflow steps by a cut that counts them", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const step = (id: string, settledDaysAgo: number) =>
+        row(id, settledDaysAgo, {
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: ThreadId.make(id),
+            workflowStep: true,
+          },
+        });
+      // "late-step" is newer than the 25th listed thread, but not among the 25 newest settled.
+      const steps = [step("new-step", 0), step("late-step", 2.35), step("old-step", 30)];
+      const all = [...newest, ...steps, row("old", 30)];
+      const { snapshot } = yield* loadSubscriberShellSnapshot({
+        sql,
+        listShellIndex: Effect.succeed(
+          all.map((thread) => ({
+            ...thread,
+            pinnedAt: null,
+            snoozedUntil: null,
+            mayBeLive: false,
+          })),
+        ),
+        readThreads: (threadIds) =>
+          Effect.succeed(
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: 0,
+              threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
+              archivedThreads: [],
+            }),
+          ),
+        listProjects: Effect.succeed([]),
+        latestSequence: Effect.succeed(0),
+        options: { omitIdleSubagents: true, omitOlderSettled: true },
+      });
+      expect(snapshot.threads.map((thread) => thread.id)).toEqual([
+        ...newest.map((thread) => thread.id),
+        "new-step",
+      ]);
+      expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 1 }]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
 });
 
 describe("shellStreamItemsFromInitialSnapshot", () => {
@@ -721,7 +770,7 @@ describe("dedupeShellEnrichment", () => {
   const marked = { ...initial, resolvedRepositoryIdentityRoots: [project.workspaceRoot] };
 
   it.effect(
-    "keeps initial/resume resolution and real changes but drops sequence-only repeats",
+    "keeps initial/resume resolution and real changes but drops repeats, even split across frames",
     () =>
       Effect.gen(function* () {
         const repeated = {
@@ -732,6 +781,11 @@ describe("dedupeShellEnrichment", () => {
           ...repeated,
           resolvedRepositoryIdentityRoots: [project.workspaceRoot, "/workspace/b"],
         };
+        const splitRepeat = {
+          ...progressed,
+          resolvedRepositoryIdentityRoots: ["/workspace/b"],
+          snapshot: { ...progressed.snapshot, projects: [] },
+        };
         const changed = {
           ...progressed,
           snapshot: { ...progressed.snapshot, projects: [{ ...project, title: "Renamed" }] },
@@ -741,6 +795,8 @@ describe("dedupeShellEnrichment", () => {
           marked,
           repeated,
           progressed,
+          splitRepeat,
+          repeated,
           changed,
           changed,
         ).pipe(dedupeShellEnrichment, Stream.runCollect);

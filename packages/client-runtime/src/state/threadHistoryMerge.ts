@@ -18,9 +18,10 @@ export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
 // Kept under its original module for importers written before gaps split the history cursor.
 export { isActiveHistoryRequestCursor } from "./threadHistoryMeta.ts";
 
-function projectedItemKey(row: OrchestrationV2ProjectedTurnItem): string {
-  return `${row.sourceThreadId}:${row.sourceItemId}`;
-}
+type HistoryRowKey = (row: OrchestrationV2ProjectedTurnItem) => string;
+
+const projectedItemKey: HistoryRowKey = (row) => `${row.sourceThreadId}:${row.sourceItemId}`;
+const sourceItemKey: HistoryRowKey = (row) => row.sourceItemId;
 
 function renumberVisible(
   rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -32,9 +33,10 @@ function renumberVisible(
 function placeByOrdinal(
   current: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  keyOf: HistoryRowKey,
+  currentIndex: ReadonlyMap<string, number>,
 ): OrchestrationV2ProjectedTurnItem[] {
-  const held = new Set(current.map(projectedItemKey));
-  const fresh = page.filter((row) => !held.has(projectedItemKey(row)));
+  const fresh = page.filter((row) => !currentIndex.has(keyOf(row)));
   const merged: OrchestrationV2ProjectedTurnItem[] = [];
   let next = 0;
   for (const row of current) {
@@ -123,7 +125,19 @@ export function mergeOlderHistoryIntoProjection(
   ) {
     return projection;
   }
-  const currentByKey = new Map(currentRows.map((row) => [projectedItemKey(row), row]));
+  const isOwnRow = (row: OrchestrationV2ProjectedTurnItem) =>
+    row.sourceThreadId === projection.thread.id;
+  // When every row comes from this thread, its item ID alone identifies it.
+  const keyOf =
+    olderItems.every(isOwnRow) && currentRows.every(isOwnRow) ? sourceItemKey : projectedItemKey;
+  // Index only the visible rows the page names; the last of any duplicate wins.
+  const requestedKeys = new Set(olderItems.map(keyOf));
+  const currentIndex = new Map<string, number>();
+  currentRows.forEach((row, index) => {
+    const key = keyOf(row);
+    if (!requestedKeys.has(key)) return;
+    currentIndex.set(key, index);
+  });
   const pageKeys = new Set<string>();
   const page: ThreadHistoryRow[] = [];
   let overlapsCurrent = false;
@@ -143,13 +157,12 @@ export function mergeOlderHistoryIntoProjection(
         pageRow.item.ordinal > deferred.lastOrdinal)
     )
       continue;
-    const key = projectedItemKey(pageRow);
+    const key = keyOf(pageRow);
     if (pageKeys.has(key)) continue;
-    let row = currentByKey.get(key) ?? pageRow;
-    if (
-      !currentByKey.has(key) &&
-      (row.visibility === "local" || row.sourceThreadId === projection.thread.id)
-    ) {
+    const currentAt = currentIndex.get(key);
+    const held = currentAt !== undefined;
+    let row = held ? currentRows[currentAt]! : pageRow;
+    if (!held && (row.visibility === "local" || row.sourceThreadId === projection.thread.id)) {
       const currentItem = turnItemById.get(String(row.sourceItemId));
       if (currentItem !== undefined) {
         if (
@@ -168,7 +181,7 @@ export function mergeOlderHistoryIntoProjection(
       }
     }
     pageKeys.add(key);
-    if (currentByKey.has(key)) overlapsCurrent = true;
+    if (held) overlapsCurrent = true;
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
@@ -196,9 +209,7 @@ export function mergeOlderHistoryIntoProjection(
     const updated = { ...anchor, item, ...earlierWork };
     const section = [
       ...page,
-      ...projection.visibleTurnItems
-        .slice(start, end)
-        .filter((row) => !pageKeys.has(projectedItemKey(row))),
+      ...projection.visibleTurnItems.slice(start, end).filter((row) => !pageKeys.has(keyOf(row))),
     ];
     const ordered = section
       .map((row) => (row.sourceItemId === anchor.sourceItemId ? updated : row))
@@ -211,9 +222,9 @@ export function mergeOlderHistoryIntoProjection(
     if (anchor.visibility === "local") turnItemById.set(String(updated.item.id), updated.item);
   } else {
     visible = detached
-      ? placeByOrdinal(currentRows, page)
+      ? placeByOrdinal(currentRows, page, keyOf, currentIndex)
       : overlapsCurrent
-        ? [...page, ...currentRows.filter((row) => !pageKeys.has(projectedItemKey(row)))]
+        ? [...page, ...currentRows.filter((row) => !pageKeys.has(keyOf(row)))]
         : [...page, ...currentRows];
   }
   if (

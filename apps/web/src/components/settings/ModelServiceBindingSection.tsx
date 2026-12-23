@@ -71,6 +71,7 @@ export function ModelServiceBindingSection({
   instanceId,
   instance,
   omoModelRouting,
+  omoVersion,
   readOnly,
   onUpdate,
 }: {
@@ -78,6 +79,7 @@ export function ModelServiceBindingSection({
   readonly instanceId?: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
   readonly omoModelRouting?: ReadonlyArray<OmoModelRoutingRow> | undefined;
+  readonly omoVersion?: string | null | undefined;
   readonly readOnly: boolean;
   readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean> | void;
 }) {
@@ -159,6 +161,7 @@ export function ModelServiceBindingSection({
           {...(instanceId === undefined ? {} : { instanceId })}
           savedInstance={instance}
           modelRouting={omoModelRouting}
+          omoVersion={omoVersion}
           onSavingChange={setSaving}
           onReset={() => setBinding(instance.modelService)}
           instance={candidate}

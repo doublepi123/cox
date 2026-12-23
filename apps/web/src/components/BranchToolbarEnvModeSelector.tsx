@@ -87,11 +87,13 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <FolderIcon className="size-3" />
         )}
         <ComposerContextLabel>
-          {t(
-            forceNewWorktree
-              ? resolveEnvModeLabel("worktree")
-              : resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode),
-          )}
+          <bdi dir="ltr">
+            {t(
+              forceNewWorktree
+                ? resolveEnvModeLabel("worktree")
+                : resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode),
+            )}
+          </bdi>
         </ComposerContextLabel>
       </span>
     );
@@ -101,10 +103,12 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         render={lockedRow}
         label={
           <>
-            {t(
-              forceNewWorktree
-                ? "Each model starts in its own worktree."
-                : (activeWorktreePath ?? resolveLockedWorkspaceLabel(null, effectiveEnvMode)),
+            {forceNewWorktree ? (
+              t("Each model starts in its own worktree.")
+            ) : activeWorktreePath ? (
+              <bdi dir="ltr">{activeWorktreePath}</bdi>
+            ) : (
+              t(resolveLockedWorkspaceLabel(null, effectiveEnvMode))
             )}
           </>
         }

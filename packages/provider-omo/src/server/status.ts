@@ -33,7 +33,11 @@ import {
   record,
   type OmoInventoryModel,
 } from "./statusModels.ts";
-import { OMO_MINIMUM_VERSION, isSupportedOmoVersion } from "./configuration.ts";
+import {
+  OMO_MINIMUM_VERSION,
+  isSupportedOmoVersion,
+  type OmoRuntimeConfiguration,
+} from "./configuration.ts";
 
 const isRoutingSnapshot = Schema.is(
   Schema.Struct({ schemaVersion: Schema.Literal(1), rows: Schema.Array(Schema.Unknown) }),
@@ -87,6 +91,7 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
   environment: NodeJS.ProcessEnv,
   cwd: string,
   extensionPath?: string,
+  runtimeConfiguration?: OmoRuntimeConfiguration,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   if (!settings.enabled) return yield* initialOmoSnapshot(settings);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -122,11 +127,15 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
         true,
         version,
       );
-    const args = configuredPiLaunchArgs(settings);
+    const active =
+      runtimeConfiguration === undefined ? undefined : yield* runtimeConfiguration.refresh(version);
+    const activeSettings = active?.settings ?? settings;
+    const activeEnvironment = active?.environment ?? environment;
+    const args = configuredPiLaunchArgs(activeSettings);
     if (!args.ok) return fallback(args.message, true, version);
     const launch = buildOmoLaunch({
       launchArgs: args.args,
-      environment,
+      environment: activeEnvironment,
       mcpSession: undefined,
       extensionPath,
       ephemeral: true,
@@ -175,7 +184,8 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
     const omoModelRouting =
       extensionPath === undefined
         ? undefined
-        : (omoModelRoutingRows(routingPayload) ?? configuredOmoRoutingRows(settings));
+        : (omoModelRoutingRows(routingPayload) ??
+          configuredOmoRoutingRows(activeSettings, installedVersion));
     const usageLimits = omoSubscriptionLimits(
       yield* connection
         .request({ type: "get_subscription_limits" }, 2_000)
@@ -185,7 +195,7 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
       presentation,
       enabled: true,
       checkedAt,
-      models: modelsFromSettings(settings, discovered, inventoryModels),
+      models: modelsFromSettings(activeSettings, discovered, inventoryModels),
       ...commands,
       slashCommands: withPiBuiltinSlashCommands(commands.slashCommands),
       probe: {
@@ -194,14 +204,14 @@ export const checkOmoStatus = Effect.fn("checkOmoStatus")(function* (
         ...(usageLimits === undefined ? {} : { usageLimits }),
         status: discovered.length ? "ready" : "warning",
         auth: { status: discovered.length ? "authenticated" : "unauthenticated", type: "omo" },
-        ...(discovered.length && !settings.modelServiceWarning
+        ...(discovered.length && !activeSettings.modelServiceWarning
           ? {}
           : {
               message:
-                settings.modelServiceWarning ??
+                activeSettings.modelServiceWarning ??
                 "Configure a model service binding or OMO Native model credentials.",
             }),
-        ...(settings.modelServiceWarning ? { status: "warning" as const } : {}),
+        ...(activeSettings.modelServiceWarning ? { status: "warning" as const } : {}),
       },
     });
     return omoModelRouting === undefined ? draft : { ...draft, omoModelRouting };

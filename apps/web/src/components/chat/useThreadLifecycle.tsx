@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -150,6 +150,7 @@ interface ThreadLifecycleInput {
  */
 export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const { t: translateUi } = useTranslation();
+  const locale = useFormattingLocale();
   const {
     environmentId,
     routeThreadKey,
@@ -573,6 +574,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           driver: threadDriver,
           isWorking,
           translate: translateUi,
+          locale,
           onSendCommand: sendStandaloneCommandStable,
         })
       : null;
@@ -587,6 +589,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     activeThread && runStop !== null
       ? runStopNowItem({
           threadId: activeThread.id,
+          locale,
           stop: runStop,
           canForceStop: forceStop.canForceStop,
           forceStopping: forceStop.stoppingThreadId === activeThread.id,
@@ -599,6 +602,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         threadId: activeThread.id,
         tasks: activeBackgroundTasks,
         turnItems,
+        locale,
         stopDisabled: !canOperateThread || isStoppingBackgroundWork,
         stopping: isStoppingBackgroundWork,
         onStop: handleStopBackgroundWorkStable,

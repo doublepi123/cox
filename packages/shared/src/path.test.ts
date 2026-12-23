@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   fileBasename,
+  foldSearchText,
   isWslSharePath,
   workspaceRelativeFilePath,
   newProjectFolderName,
@@ -52,6 +53,10 @@ describe("path helpers", () => {
     expect(normalizeProjectPathForComparison("C:")).toBe(normalizeProjectPathForComparison("C:\\"));
     expect(normalizeProjectPathForComparison("C:")).toBe(normalizeProjectPathForComparison("C:/"));
     expect(normalizeProjectPathForDispatch("C:\\repo\\")).toBe("C:\\repo");
+  });
+
+  it("matches Greek words whose query ends in sigma", () => {
+    expect(foldSearchText("Κόσμος")).toContain(foldSearchText("ΚΌΣ"));
   });
 
   it("names a new project's folder from any typed name", () => {

@@ -951,3 +951,23 @@ describe("hosted thread links", () => {
     expect(formatThreadLink(v1("work item"))).toBe("<t3-thread://v1/work%20item>");
   });
 });
+
+describe("thread link fences next to lists", () => {
+  it("reads fences next to lists as Markdown does", () => {
+    const link = (id: string) => `<t3-thread://v2/local/${id}>`;
+    const refs = (lines: string[]) =>
+      threadLinkRefs(lines.join("\n"), local).map(({ threadId }) => threadId);
+    expect(refs(["- See " + link("item"), "```", link("code"), "```", link("after")])).toEqual([
+      "item",
+      "after",
+    ]);
+    // A list item's own fence ends with the item, so the next column-one fence opens new code.
+    expect(refs(["- ```", "  " + link("code"), link("prose"), "```", link("late")])).toEqual([
+      "prose",
+    ]);
+    // An HTML block runs to the next blank line and takes the first fence marker with it.
+    expect(refs(["<div>", "```", "</div>", "", "- " + link("item"), "```", link("code")])).toEqual([
+      "item",
+    ]);
+  });
+});

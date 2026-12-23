@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveSubagentElapsedMs } from "./orchestrationTiming.ts";
+import { deriveSubagentElapsedMs, formatLiveDuration } from "./orchestrationTiming.ts";
 
 describe("deriveSubagentElapsedMs", () => {
   const startedAt = "2026-09-21T12:00:00.000Z";
@@ -39,5 +39,12 @@ describe("deriveSubagentElapsedMs", () => {
     expect(
       deriveSubagentElapsedMs({ status: "running", startedAt: null, completedAt: null }, now),
     ).toBeNull();
+  });
+});
+
+describe("formatLiveDuration", () => {
+  it("shows a decimal comma in the app's locale", () => {
+    expect(formatLiveDuration(1_234, "de-DE")).toBe("1,2s");
+    expect(formatLiveDuration(1_234, "en")).toBe("1.2s");
   });
 });

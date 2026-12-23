@@ -12,11 +12,12 @@ const BASELINE_INSET = 2;
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
 // Ultracode changes the workflow, not only intensity, so it keeps its name like Ultrathink.
-// Max and Ultra sit above the bar scale. Default leaves the level to the agent.
+// Max and Ultra sit above the bar scale. Default and Auto leave the level to the agent.
 const NAMED_LEVELS = new Set([
   "ultracode",
   "max",
   "default",
+  "auto",
   DEFAULT_VARIANT_CHOICE_ID,
   "ultra",
   "persistent",
@@ -25,7 +26,7 @@ const OFF_LEVELS = new Set(["off", "none"]);
 
 /**
  * Maps a reasoning select to bars: one per ordinary level, filled up to the current one, with an
- * off level as none filled. Max, prompt-injected and workflow levels are named instead of drawn.
+ * off level as none filled. Max, Default, Auto, prompt-injected and workflow levels are named instead of drawn.
  */
 export function resolveEffortGlyph(descriptor: SelectDescriptor, current: string | null) {
   const special = new Set([...(descriptor.promptInjectedValues ?? []), ...NAMED_LEVELS]);

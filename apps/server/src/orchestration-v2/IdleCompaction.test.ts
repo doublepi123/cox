@@ -351,14 +351,15 @@ describe("IdleCompactionService", () => {
           const dependencies = Layer.mergeAll(
             BackgroundCompactionService.layer,
             Layer.mock(Orchestrator.OrchestratorV2)({
-              streamDomainEvents: Stream.make({
-                id: EventId.make("idle-completed"),
-                type: "run.updated",
-                threadId,
-                runId,
-                occurredAt: at(),
-                payload: data.runs[0]!,
-              }),
+              streamReactorEvents: () =>
+                Stream.make({
+                  id: EventId.make("idle-completed"),
+                  type: "run.updated",
+                  threadId,
+                  runId,
+                  occurredAt: at(),
+                  payload: data.runs[0]!,
+                }),
               dispatch: () =>
                 Effect.sync(() => {
                   dispatches++;
@@ -433,14 +434,15 @@ describe("IdleCompactionService", () => {
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
-          streamDomainEvents: Stream.make({
-            id: EventId.make("preparing-completed"),
-            type: "run.updated",
-            threadId,
-            runId,
-            occurredAt: at(),
-            payload: data.runs[0]!,
-          }),
+          streamReactorEvents: () =>
+            Stream.make({
+              id: EventId.make("preparing-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            }),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command.commandId);
@@ -528,14 +530,15 @@ describe("IdleCompactionService", () => {
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
-          streamDomainEvents: Stream.make({
-            id: EventId.make("lead-window-completed"),
-            type: "run.updated",
-            threadId,
-            runId,
-            occurredAt: at(),
-            payload: data.runs[0]!,
-          }),
+          streamReactorEvents: () =>
+            Stream.make({
+              id: EventId.make("lead-window-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            }),
           dispatch: () =>
             Effect.sync(() => {
               dispatches++;
@@ -633,14 +636,15 @@ describe("IdleCompactionService", () => {
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
-          streamDomainEvents: Stream.make({
-            id: EventId.make("scheduled-completed"),
-            type: "run.updated",
-            threadId,
-            runId,
-            occurredAt: at(),
-            payload: data.runs[0]!,
-          }),
+          streamReactorEvents: () =>
+            Stream.make({
+              id: EventId.make("scheduled-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            }),
           dispatch: () =>
             Effect.sync(() => {
               dispatches++;

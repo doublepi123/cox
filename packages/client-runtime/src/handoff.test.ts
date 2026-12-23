@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
+  resolveModelSwitchLabel,
   resolvePendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
@@ -217,6 +218,56 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(started, { instanceId: from, model: "source" }, [])?.from).toEqual(
       [{ instanceId: to, model: "first" }],
     );
+  });
+});
+
+describe("model switch label", () => {
+  const selection = (model: string, options?: Record<string, string>) => ({
+    instanceId: "p" as ProviderInstanceId,
+    model,
+    ...(options === undefined
+      ? {}
+      : { options: Object.entries(options).map(([id, value]) => ({ id, value })) }),
+  });
+  const providers = [
+    {
+      instanceId: "p",
+      models: ["gpt", "mini"].map((slug) => ({
+        slug,
+        name: slug.toUpperCase(),
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "thought_level",
+              type: "select",
+              role: "reasoning",
+              options: [
+                { id: "medium", label: "Medium", isDefault: true },
+                { id: "high", label: "High" },
+              ],
+            },
+          ],
+        },
+      })),
+    },
+  ] as unknown as ServerProvider[];
+
+  it("labels only the model and effort that changed", () => {
+    expect(
+      resolveModelSwitchLabel(
+        { from: selection("gpt"), to: selection("gpt", { thought_level: "high" }) },
+        providers,
+      ),
+    ).toBe("Medium → High");
+    expect(
+      resolveModelSwitchLabel({ from: selection("gpt"), to: selection("mini") }, providers),
+    ).toBe("GPT → MINI");
+    expect(
+      resolveModelSwitchLabel(
+        { from: selection("gpt"), to: selection("gpt", { thought_level: "medium" }) },
+        providers,
+      ),
+    ).toBeNull();
   });
 });
 

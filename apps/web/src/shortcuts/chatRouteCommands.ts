@@ -1,4 +1,8 @@
-import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthPreviewOperateScope,
+  type EnvironmentId,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -17,6 +21,7 @@ import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { translateCurrent } from "../i18n";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
+import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
@@ -86,7 +91,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         useUiStateStore.getState().projectOrder,
         selectProjectGroupingSettings(getClientSettings()),
       ),
-      handleNewThread,
+      handleNewThread: (ref: ScopedProjectRef) => handleNewThread(readNewThreadProjectRef(ref)),
     };
   };
   // Grouped like the sidebar, so the shortcut and the New thread button agree.
@@ -164,7 +169,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         });
         if (scopedProjectRef) {
           claim(event);
-          void handleNewThread(scopedProjectRef);
+          void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
           return;
         }
         if (

@@ -12,6 +12,7 @@ const { listEntries, mocks } = vi.hoisted(() => ({
   listEntries: vi.fn(),
   mocks: {
     reconnect: false,
+    generation: 0,
     reachable: null as unknown as Atom.Writable<boolean>,
     connectedSession: null as unknown as Atom.Writable<number>,
   },
@@ -21,26 +22,39 @@ vi.mock("~/connection/catalog", () => ({
     sessionGenerationAtom: () => Atom.make((get) => get(mocks.connectedSession)),
   },
 }));
-vi.mock("~/state/projects", () => ({
-  projectEnvironment: {
-    listEntries: (request: unknown) =>
-      mocks.reconnect
-        ? Atom.make((get) =>
-            get(mocks.reachable)
-              ? AsyncResult.success({
-                  entries: [{ path: "README.md", kind: "file" }],
-                  truncated: false,
-                })
-              : AsyncResult.failure(Cause.fail(new Error("Environment is reconnecting."))),
-          )
-        : Atom.make(Effect.promise(() => listEntries(request))),
-  },
-}));
+vi.mock("~/state/projects", () => {
+  const queries = new Map<string, ReturnType<typeof makeQuery>>();
+  const makeQuery = (request: unknown) => Atom.make(Effect.promise(() => listEntries(request)));
+  return {
+    projectEnvironment: {
+      listEntries: (request: unknown) =>
+        mocks.reconnect
+          ? Atom.make((get) =>
+              get(mocks.reachable)
+                ? AsyncResult.success({
+                    entries: [{ path: "README.md", kind: "file" }],
+                    truncated: false,
+                  })
+                : AsyncResult.failure(Cause.fail(new Error("Environment is reconnecting."))),
+            )
+          : (() => {
+              const key = JSON.stringify([mocks.generation, request]);
+              let query = queries.get(key);
+              if (!query) {
+                query = makeQuery(request);
+                queries.set(key, query);
+              }
+              return query;
+            })(),
+    },
+  };
+});
 
 import { useDirectoryEntries } from "./useDirectoryEntries";
 
 function setup() {
   mocks.reconnect = false;
+  mocks.generation++;
   mocks.reachable = Atom.make(false);
   mocks.connectedSession = Atom.make(1);
   let view!: ReturnType<typeof useDirectoryEntries>;
@@ -291,4 +305,30 @@ it("reads a folder that failed while unreachable again once a new session is up"
     appAtomRegistry.set(mocks.connectedSession, 2);
   });
   await expect.element(screen.getByText("README.md")).toBeInTheDocument();
+});
+
+it("reads again the listings a new explorer joins that a closed one left pending", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using screen = await render(<state.Probe key="closed" />, { router: false });
+  await act(async () => {
+    void state.view.load("src");
+  });
+  await screen.rerender(<state.Probe key="reopened" />);
+  await act(async () => {
+    void state.view.load("src");
+  });
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src"]);
+
+  const folder = { path: "src", kind: "directory" } as const;
+  const known = { path: "src/a.ts", kind: "file" } as const;
+  const added = { path: "src/b.ts", kind: "file" } as const;
+  await state.settle(0, [folder]);
+  await state.settle(1, [known]);
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src", "", "src"]);
+  await state.settle(2, [folder]);
+  await state.settle(3, [known, added]);
+  expect(state.calls).toHaveLength(4);
+  expect(state.view.entries).toEqual([folder, known, added]);
+  expect(state.view.isPending).toBe(false);
 });

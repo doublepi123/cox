@@ -22,6 +22,7 @@ import { isTriagePrompt } from "~/hooks/useStartTriage";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
+import { readNewThreadProject } from "~/lib/newThreadProject";
 import {
   deriveLogicalProjectKeyFromSettings,
   groupIconFallbacks,
@@ -236,7 +237,7 @@ export function DraftHeroHeadline({
         if (!entry || item.value === activeProjectKey) {
           return;
         }
-        selectProject(entry.targetProject, entry.group.projectKey);
+        selectProject(readNewThreadProject(entry.targetProject), entry.group.projectKey);
       }}
     >
       <Tooltip>

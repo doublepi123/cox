@@ -32,8 +32,11 @@ import {
 import type { DshSettings } from "../settings.ts";
 import {
   DSH_DRIVER_KIND,
+  DSH_PERMISSION_PRESET_CONFIG_OPTION_ID,
   DSH_SUPPORTED_RUNTIME_MODES,
+  DSH_VERSION,
   dshModelSlug,
+  dshSupportsPermissionPresetConfigOption,
   makeDshAcpRuntime,
   type DshRuntimeLaunch,
 } from "./acpSupport.ts";
@@ -55,11 +58,20 @@ export const DSH_CREDENTIALS_MESSAGE =
 
 export function dshModelsFromConfigOptions(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+  version: string | null | undefined = DSH_VERSION,
 ): ReadonlyArray<ServerProviderModel> {
   const model = findModelConfigOption(configOptions);
   if (model === undefined) return [];
+  const supportedConfigOptions = configOptions?.filter(
+    (option) =>
+      option.id !== DSH_PERMISSION_PRESET_CONFIG_OPTION_ID ||
+      dshSupportsPermissionPresetConfigOption(version),
+  );
   const capabilities = createModelCapabilities({
-    optionDescriptors: acpProviderOptionDescriptors({ configOptions, modeState: undefined }),
+    optionDescriptors: acpProviderOptionDescriptors({
+      configOptions: supportedConfigOptions,
+      modeState: undefined,
+    }),
   });
   const seen = new Set<string>();
   return flattenSelectChoices(model.options).flatMap(({ value, name }) => {
@@ -137,6 +149,7 @@ const probeRuntime = Effect.fn("probeDshRuntime")(function* (
   launch: DshRuntimeLaunch,
   environment: NodeJS.ProcessEnv,
   cwd: string,
+  version: string,
 ) {
   const commands = yield* Ref.make<ReadonlyArray<EffectAcpSchema.AvailableCommand>>([]);
   const advertised = yield* Deferred.make<void>();
@@ -161,7 +174,7 @@ const probeRuntime = Effect.fn("probeDshRuntime")(function* (
   yield* Deferred.await(advertised).pipe(Effect.timeoutOption(COMMAND_GRACE));
   const capabilities = started.initializeResult.agentCapabilities;
   return {
-    models: dshModelsFromConfigOptions(started.sessionSetupResult.configOptions),
+    models: dshModelsFromConfigOptions(started.sessionSetupResult.configOptions, version),
     commands: dshSlashCommands(yield* Ref.get(commands)),
     nativeSessions: {
       canList: capabilities?.sessionCapabilities?.list != null,
@@ -207,7 +220,7 @@ export const checkDshProviderStatus = Effect.fn("checkDshProviderStatus")(functi
       message: "DeepSeek Harness is not installed. Install it from Cox.",
     });
   }
-  const result = yield* probeRuntime(input.launch, input.environment, input.cwd).pipe(
+  const result = yield* probeRuntime(input.launch, input.environment, input.cwd, version).pipe(
     Effect.scoped,
     Effect.timeoutOption(PROBE_TIMEOUT),
     Effect.result,

@@ -149,7 +149,9 @@ export function PullRequestBaseBranch({
         <span className="inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1">{label}</span>
       }
       side="top"
-      label={stacked ? t("Stacked on {base}", { base: baseBranch }) : baseBranch}
+      label={
+        stacked ? t("Stacked on {base}", { base: baseBranch }) : <bdi dir="ltr">{baseBranch}</bdi>
+      }
     />
   );
 }

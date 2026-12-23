@@ -18,10 +18,9 @@ import type {
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 
-import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { makeThreadFixture } from "../../test-fixtures";
 import {
-  scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
   scheduleFromDraft,
@@ -331,6 +330,26 @@ describe("webhook scheduled tasks", () => {
     ).toBeNull();
   });
 
+  it("keeps untouched legacy filter paths when editing other fields, but rejects submitting them", () => {
+    const draft = taskToDraft({
+      ...webhookTask,
+      schedule: {
+        type: "webhook",
+        signature,
+        filters: [{ path: "body.action.", op: "exists" }],
+      },
+    });
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" })).not.toHaveProperty("filters");
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" }, true)).toBeNull();
+    expect(
+      scheduleFromDraft({
+        ...draft,
+        filters: [...draft.filters, { id: "f2", path: "body.repo", op: "exists", value: "" }],
+      }),
+    ).toBeNull();
+    expect(scheduleFromDraft({ ...draft, filters: [] })).toMatchObject({ filters: [] });
+  });
+
   it("saves the webhook settings the form shows after the schedule type changed elsewhere", () => {
     const filters = [{ path: "body.action", op: "equals", value: "opened" }] as const;
     const dedupe = { replayKey: "{{headers.delivery-id}}" };
@@ -357,7 +376,11 @@ describe("scheduled task model defaults", () => {
   };
   const projectSelection = { instanceId, model: "project-model" };
   const config = {
-    settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: environmentSelection },
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: environmentSelection,
+      providerInstances: { [instanceId]: { driver: "codex", enabled: true } },
+    },
     providers: [
       {
         instanceId,
@@ -385,12 +408,7 @@ describe("scheduled task model defaults", () => {
   const resolve = (
     value: ServerConfig,
     project: { id: typeof projectId; defaultModelSelection?: typeof projectSelection } | null,
-  ) =>
-    scheduledTaskDefaultModel(
-      value.settings,
-      project,
-      deriveProviderInstanceEntries(value.providers),
-    );
+  ) => scheduledTaskDefaultModel({ settings: value.settings, providers: value.providers }, project);
   it("uses the advertised default instead of catalog order when no default is configured", () => {
     expect(
       resolve({ ...config, settings: { ...config.settings, defaultModelSelection: null } }, null),

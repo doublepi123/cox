@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
 import { InfoIcon } from "lucide-react";
 
-import { serverEnvironment } from "../../state/server";
+import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { Alert, AlertDescription } from "../ui/alert";
 
 const MULTIPLE_ACCOUNTS_FAQ_URL =
@@ -23,13 +23,15 @@ export function MultipleAccountsNote({
   readonly driver: ProviderDriverKind;
 }) {
   const { t } = useTranslation();
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const providerName = PROVIDER_NAMES.get(driver);
-  const hasSignedInAccount =
-    providerName !== undefined &&
-    providers?.some(
-      (provider) => provider.driver === driver && provider.auth.status === "authenticated",
-    );
+  const hasSignedInAccount = useAtomValue(
+    providersIgnoringCheckedAtAtom(environmentId),
+    (providers) =>
+      providerName !== undefined &&
+      providers.some(
+        (provider) => provider.driver === driver && provider.auth.status === "authenticated",
+      ),
+  );
   if (!hasSignedInAccount) return null;
   return (
     <Alert variant="info" role="note">

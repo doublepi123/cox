@@ -27,6 +27,8 @@ describe("detectPullRequestComposerTrigger", () => {
     ["#crash", 0, "#", "crash"],
     ["Thanks (@ju)", 8, "@", "ju"],
     ["(cc @ju)", 4, "@", "ju"],
+    ["请看，@ju", 3, "@", "ju"],
+    ["请看（#12）", 3, "#", "12"],
     ["#किताब", 0, "#", "किताब"],
     ["#cafe\u0301", 0, "#", "cafe\u0301"],
   ])("finds the trigger in %j", (text, rangeStart, sigil, query) => {
@@ -84,6 +86,7 @@ describe("insertPullRequestCompletion", () => {
     ["", "thanks @julius ", "thanks @julius ".length, false],
     [" )", "thanks @julius )", "thanks @julius ".length, false],
     [")", "thanks @julius)", "thanks @julius".length, true],
+    ["）", "thanks @julius）", "thanks @julius".length, true],
   ])("replaces the partial token before %j", (suffix, inserted, cursor, stillTriggers) => {
     const text = `thanks @ju${suffix}`;
     const trigger = detectPullRequestComposerTrigger(text, "thanks @ju".length, GITLAB)!;
@@ -142,6 +145,10 @@ describe("debouncedPullRequestCompletionSearch", () => {
     ["a settled bare sigil", { sigil: "@" }, "@", undefined],
     ["a lagging search", { sigil: "#" }, "#cra", "cra"],
     ["the other sigil's key", { sigil: "!" }, "#12", undefined],
+    ["a zero-padded # reference", { sigil: "#" }, "#0042", "42"],
+    ["a zero-padded ! reference", { sigil: "!" }, "!0042", "42"],
+    ["an all-zero # reference", { sigil: "#" }, "#000", "0"],
+    ["a zero-padded @ mention", { sigil: "@" }, "@007", "007"],
     ["no key yet", { sigil: "#" }, null, undefined],
   ] as const)("sends %s as the host search", (_, trigger, key, sent) => {
     expect(debouncedPullRequestCompletionSearch(trigger, key)).toBe(sent);
@@ -176,6 +183,22 @@ describe("narrowPullRequestReferences", () => {
     expect(narrowed("#", "12")).toEqual(["#12", "#3", "#120"]);
     expect(narrowed("!", "CRASH")).toEqual(["!12"]);
     expect(narrowed("#", "")).toEqual(["#12", "#3", "#120"]);
+  });
+
+  it("matches zero-padded numeric queries by number while keeping raw title matching", () => {
+    const candidates = [
+      { reference: "#42", number: 42, title: "Fix crash" },
+      { reference: "!42", number: 42, title: "Merge fix" },
+      { reference: "#420", number: 420, title: "Unrelated" },
+      { reference: "#9", number: 9, title: "Ref 0042" },
+      { reference: "#10", number: 10, title: "Ref 42" },
+    ];
+    const narrowed = (sigil: "#" | "!", query: string) =>
+      narrowPullRequestReferences(candidates, { sigil, query }, 5).map((c) => c.reference);
+    expect(narrowed("#", "0042")).toEqual(["#42", "#420", "#9"]);
+    expect(narrowed("!", "0042")).toEqual(["!42"]);
+    expect(narrowed("#", "0")).toEqual(["#9"]);
+    expect(narrowed("#", "000")).toEqual([]);
   });
 });
 

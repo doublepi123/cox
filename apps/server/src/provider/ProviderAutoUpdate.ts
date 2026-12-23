@@ -13,8 +13,6 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const DAY_MS = 86_400_000;
 
-export type SeenReleases = Map<string, { version: string; installAt: number; attempts: number }>;
-
 const hasProviderWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly active: number }>`
@@ -49,7 +47,6 @@ const hasProviderWork = Effect.gen(function* () {
 
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   machineBusy: Effect.Effect<boolean>,
-  seen: SeenReleases,
 ) {
   const settings = yield* Settings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
@@ -86,14 +83,23 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
         yield* registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, next.driver),
       ) ?? instanceId;
     if (compatibility === "broken" || compatibility === "unsupported") {
-      seen.delete(installation);
+      yield* sql`DELETE FROM provider_auto_update_releases WHERE installation = ${installation}`;
       continue;
     }
     if (skippedInstallations.has(installation)) continue;
-    let release = seen.get(installation);
+    // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
+    // is installed: one pulled or marked broken in that time never is. Whenever the latest release
+    // changes, or comes back, its day starts again. A failed install is retried once, a day later.
+    // Stored, because a server that is closed every day never runs for a whole day.
+    let [release] = yield* sql<{ version: string; installAt: number; attempts: number }>`
+      SELECT version, install_at AS "installAt", attempts
+      FROM provider_auto_update_releases WHERE installation = ${installation}`;
     if (release?.version !== latest) {
       release = { version: latest, installAt: now + DAY_MS, attempts: 0 };
-      seen.set(installation, release);
+      yield* sql`
+        INSERT OR REPLACE INTO provider_auto_update_releases
+          (installation, version, install_at, attempts)
+        VALUES (${installation}, ${latest}, ${release.installAt}, 0)`;
     }
     if (now < release.installAt || release.attempts >= 2) continue;
     if (!(yield* isEligible)) return;
@@ -113,8 +119,10 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       (provider) => provider.instanceId === instanceId,
     );
     if (after?.updateState?.finishedAt !== finishedAt) {
-      release.attempts += 1;
-      release.installAt = now + DAY_MS;
+      yield* sql`
+        UPDATE provider_auto_update_releases
+        SET attempts = attempts + 1, install_at = ${now + DAY_MS}
+        WHERE installation = ${installation}`;
     } else {
       skippedInstallations.add(installation);
     }
@@ -149,11 +157,11 @@ export const layer = Layer.effectDiscard(
       ),
     ).pipe(forkParked);
     yield* publishWork;
-    const seen: SeenReleases = new Map();
+    // The first pass waits out startup's provider probes; later ones run every 30 minutes.
     const sweepPeriodically = Effect.sleep("5 minutes").pipe(
       Effect.andThen(
         Effect.forever(
-          sweep(machineHasWork(undefined), seen).pipe(
+          sweep(machineHasWork(undefined)).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Provider auto-update failed", { cause }),
             ),

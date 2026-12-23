@@ -260,6 +260,50 @@ describe("deriveThreadTurnSubagents", () => {
     expect(pillWithNextTask("reviewer")).toBe("1/1");
   });
 
+  it("counts only agents the Agents sheet lists once the latest turn's child is archived", () => {
+    const parentId = ThreadId.make("thread-1");
+    const keptId = ThreadId.make("child-kept");
+    const archivedId = ThreadId.make("child-archived");
+    const projection = {
+      runs: [finishedRun, run("run-2", "completed")],
+      subagents: [
+        subagent({ id: "kept", childThreadId: keptId, status: "completed" }),
+        subagent({
+          id: "archived",
+          runId: RunId.make("run-2"),
+          childThreadId: archivedId,
+          status: "completed",
+          updatedAt: at("2026-06-20T00:00:05.000Z"),
+        }),
+      ],
+    };
+    const shells = [
+      {
+        id: keptId,
+        status: "idle",
+        activityRunStatus: null,
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+        },
+        updatedAt: at("2026-06-20T00:00:10.000Z"),
+        createdAt: at("2026-06-20T00:00:00.000Z"),
+      },
+    ] as unknown as ReadonlyArray<OrchestrationV2ThreadShell>;
+    const family = { currentThreadId: parentId, projection, shells, childShellsComplete: true };
+
+    const sheetChildIds = deriveThreadSubagentsOverview(family).rows.map(
+      (row) => row.childThreadId,
+    );
+    expect(sheetChildIds).toEqual([keptId]);
+
+    const turn = deriveThreadTurnSubagents(projection, family);
+    const pill = hasAnyThreadSubagents(family) ? resolveSubagentPillSegment(turn) : null;
+    const pillChildIds = pill === null ? [] : (turn?.subagents ?? []).map((s) => s.childThreadId);
+    expect(pillChildIds.filter((id) => !sheetChildIds.includes(id))).toEqual([]);
+  });
+
   it("keeps the finished agents reachable while their turn is the latest", () => {
     const turn = deriveThreadTurnSubagents({
       runs: [finishedRun],

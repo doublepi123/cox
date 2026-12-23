@@ -619,6 +619,7 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
   );
 
 const commands: unknown[] = [];
+let holdDispatchCommand: ((command: Record<string, unknown>) => boolean) | null = null;
 
 export function dispatchedCommands() {
   return commands.slice();
@@ -674,6 +675,14 @@ const handlers: Record<string, (input: never) => unknown> = {
   },
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: unknown) => {
     commands.push(command);
+    if (
+      holdDispatchCommand !== null &&
+      typeof command === "object" &&
+      command !== null &&
+      holdDispatchCommand(command as Record<string, unknown>)
+    ) {
+      return Effect.never;
+    }
     if (
       shellSubscriber &&
       typeof command === "object" &&
@@ -780,6 +789,7 @@ export function installFakeEnvironment(
     | {
         readonly projects?: typeof additionalProjects;
         readonly holdConfig?: boolean;
+        readonly holdCommand?: (command: Record<string, unknown>) => boolean;
         readonly settings?: Record<string, unknown>;
         readonly providers?: readonly unknown[];
         readonly scratchWorkspaceRoot?: string;
@@ -791,6 +801,7 @@ export function installFakeEnvironment(
         | {
             readonly projects?: typeof additionalProjects;
             readonly holdConfig?: boolean;
+            readonly holdCommand?: (command: Record<string, unknown>) => boolean;
             readonly settings?: Record<string, unknown>;
             readonly providers?: readonly unknown[];
             readonly scratchWorkspaceRoot?: string;
@@ -799,6 +810,7 @@ export function installFakeEnvironment(
   const projects = Array.isArray(projectsOrOptions) ? projectsOrOptions : (options?.projects ?? []);
   const holdConfig = options?.holdConfig === true;
   providers = options?.providers ?? [CODEX_PROVIDER];
+  holdDispatchCommand = options?.holdCommand ?? null;
   settingsOverride = options?.settings ?? {};
   scratchWorkspaceRoot = options?.scratchWorkspaceRoot;
   configGate = holdConfig ? Deferred.makeUnsafe<void>() : null;
@@ -836,6 +848,7 @@ export function installFakeEnvironment(
       additionalProjects = [];
       configGate = null;
       providers = [CODEX_PROVIDER];
+      holdDispatchCommand = null;
       settingsOverride = {};
       scratchWorkspaceRoot = undefined;
     },

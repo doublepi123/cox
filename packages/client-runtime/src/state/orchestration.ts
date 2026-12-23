@@ -5,8 +5,12 @@ import {
   type OrchestrationGetTurnDiffResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { HttpClient } from "effect/http";
 import { Atom } from "effect/reactivity";
@@ -27,9 +31,56 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { yieldToHostTimer } from "../platform/hostYield.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+
+const loadThreadLinkMetadata = Effect.fn("orchestration.loadThreadLinkMetadata")(function* (
+  threadIds: ReadonlyArray<ThreadId>,
+) {
+  return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, { threadIds });
+});
+
+class ThreadLinkRequest extends Request.Class<
+  {
+    threadIds: ReadonlyArray<ThreadId>;
+    environmentId: EnvironmentId;
+    supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+  },
+  Effect.Success<ReturnType<typeof loadThreadLinkMetadata>>,
+  Effect.Error<ReturnType<typeof loadThreadLinkMetadata>>
+> {}
+
+const threadLinkResolver = RequestResolver.makeWith<ThreadLinkRequest>({
+  batchKey: ({ request }) => request.environmentId,
+  delay: yieldToHostTimer,
+  collectWhile: () => true,
+  runAll: Effect.fnUntraced(function* (entries) {
+    const { supervisor } = entries[0].request;
+    const threadIds = [...new Set(entries.flatMap(({ request }) => request.threadIds))];
+    const metadata = yield* loadThreadLinkMetadata(threadIds).pipe(
+      Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    );
+    for (const entry of entries) {
+      entry.completeUnsafe(Exit.succeed(Struct.pick(metadata, entry.request.threadIds)));
+    }
+  }),
+});
+
+const lookUpThreads = Effect.fn("orchestration.lookUpThreads")(function* (input: {
+  readonly threadIds: ReadonlyArray<ThreadId>;
+}) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  return yield* Effect.request(
+    new ThreadLinkRequest({
+      ...input,
+      environmentId: supervisor.target.environmentId,
+      supervisor,
+    }),
+    threadLinkResolver,
+  );
+});
 
 export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
@@ -54,19 +105,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       refreshIntervalMs: 60_000,
       staleTimeMs: 0,
       idleTtlMs: 0,
-      execute: Effect.fn("orchestration.threadLinkMetadata")(function* (input: {
-        readonly threadIds: ReadonlyArray<ThreadId>;
-      }) {
-        const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        const session = yield* SubscriptionRef.get(supervisor.session);
-        if (Option.isNone(session)) {
-          return yield* new EnvironmentRpcUnavailableError({
-            environmentId: supervisor.target.environmentId,
-            message: "The environment has no session.",
-          });
-        }
-        return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, input);
-      }),
+      execute: lookUpThreads,
     }),
     threadTranscript: createEnvironmentCommand(runtime, {
       label: "environment-data:orchestration:thread-transcript",

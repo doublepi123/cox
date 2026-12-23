@@ -1,6 +1,6 @@
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -42,6 +42,7 @@ function ComposerRemovalHarness() {
     attachmentTargetKey: "attachment-removal-focus",
     attachmentDraftTarget: DraftId.make("attachment-removal-focus"),
     fileStagingLimit: null,
+    indirectUploadRoute: null,
     promptRef,
     composerImagesRef: imagesRef,
     composerFilesRef: filesRef,
@@ -135,6 +136,7 @@ it("names folded pastes from the draft's current files", async () => {
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
     fileStagingLimit: 1024 * 1024,
+    indirectUploadRoute: null,
     promptRef: { current: "" },
     composerImagesRef: { current: [] },
     // Lags the store until React commits, as in the composer.
@@ -215,6 +217,7 @@ it('names a file whose name is only spaces "file"', async () => {
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
     fileStagingLimit: 1024 * 1024,
+    indirectUploadRoute: null,
     promptRef: { current: "" },
     composerImagesRef: { current: [] },
     composerFilesRef: { current: [] },
@@ -265,6 +268,7 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
         fileStagingLimit: 1024 * 1024,
+        indirectUploadRoute: null,
         promptRef: { current: "" },
         composerImagesRef: { current: [] },
         composerFilesRef: { current: [] },
@@ -291,4 +295,121 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
 
   const files = store.getComposerDraft(target)?.files ?? [];
   expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["abc", "xyz", "def"]);
+});
+
+it("adds a pasted file whose held match was removed while a paste ran", async () => {
+  const target = DraftId.make("intake-distinct-files-removed");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  let armed = false;
+  let removedId: string | null = null;
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        projectSelectionRequired: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: 1024 * 1024,
+        indirectUploadRoute: null,
+        promptRef: { current: "" },
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => [image.id],
+        addComposerImagesToDraft: () => [],
+        addComposerFilesToDraft: (files, options) => {
+          const result = store.addFiles(target, files, options);
+          if (armed && removedId !== null) {
+            armed = false;
+            store.removeFile(target, removedId);
+          }
+          return result;
+        },
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences: () => false,
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
+  await act(() => intake.addComposerAttachments([notes("blue")]));
+  removedId = store.getComposerDraft(target)!.files[0]!.id;
+  armed = true;
+  await act(() => intake.addComposerAttachments([notes("gold")]));
+
+  const files = store.getComposerDraft(target)?.files ?? [];
+  expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["gold"]);
+});
+
+it("keeps an edited copy of a file restored after reload without its bytes", async () => {
+  const target = DraftId.make("intake-restored-file");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  // A reload restores an uploaded file with its upload id but no bytes.
+  store.addFiles(target, [
+    {
+      type: "file",
+      id: "restored-notes",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      file: null,
+      uploadedAttachmentId: "uploaded-notes",
+      uploadEnvironmentId: EnvironmentId.make("environment"),
+    },
+  ]);
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        projectSelectionRequired: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: 1024 * 1024,
+        indirectUploadRoute: null,
+        promptRef: { current: "" },
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => [image.id],
+        addComposerImagesToDraft: () => [],
+        addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences: () => false,
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  await act(() =>
+    intake.addComposerAttachments([new File(["gold"], "notes.txt", { type: "text/plain" })]),
+  );
+
+  const files = store.getComposerDraft(target)?.files ?? [];
+  expect(files.map((file) => file.id)).toContain("restored-notes");
+  expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual([undefined, "gold"]);
 });

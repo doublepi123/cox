@@ -78,6 +78,7 @@ export const layerTaskFoldersWithGit = (
               ? null
               : ({
                   projectId: taskFoldersTestProjectId,
+                  deletedAt: null,
                   ...state.thread,
                 } as OrchestrationV2ThreadShell),
           ),
@@ -108,6 +109,17 @@ export const layerTaskFoldersWithGit = (
         pruneWorktrees: git.pruneWorktrees,
         renameBranch: git.renameBranch,
         fetchWorktreeBaseCommit: git.fetchWorktreeBaseCommit,
+        remoteExists: (input) =>
+          succeeds(input.cwd, ["remote", "get-url", input.remoteName]).pipe(
+            Effect.map((remote) => remote !== null),
+          ),
+        remoteBranchExists: (input) =>
+          succeeds(input.cwd, [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `refs/remotes/${input.remoteName}/${input.refName}`,
+          ]).pipe(Effect.map((ref) => ref !== null)),
         hasCommit: ({ cwd, refName }) =>
           succeeds(cwd, ["rev-parse", "--verify", "--quiet", `${refName}^{commit}`]).pipe(
             Effect.map((commit) => commit !== null),

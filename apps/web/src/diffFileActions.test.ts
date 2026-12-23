@@ -85,6 +85,42 @@ describe("openDiffFilePrimaryAction", () => {
     ).toBe("/repo/frontend/back\\slash.txt");
   });
 
+  it.each([
+    { filePath: "a:1.ts", workspaceRoot: "/repo", repositoryRoot: "/repo", expected: "a:1.ts" },
+    {
+      filePath: "a:frontend/a:1.ts",
+      workspaceRoot: "/repo/a:frontend",
+      repositoryRoot: "/repo",
+      expected: "a:1.ts",
+    },
+    {
+      filePath: "/repo/a:1.ts",
+      workspaceRoot: "/repo",
+      repositoryRoot: "/repo",
+      expected: "a:1.ts",
+    },
+  ])(
+    "resolves POSIX $filePath in $workspaceRoot",
+    ({ filePath, workspaceRoot, repositoryRoot, expected }) => {
+      expect(resolveDiffPathForWorkspace({ filePath, workspaceRoot, repositoryRoot })).toBe(
+        expected,
+      );
+    },
+  );
+
+  it.each([
+    { filePath: "C:\\foo.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+    { filePath: "C:/foo.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+    { filePath: "a:1.ts", workspaceRoot: "C:\\repo", repositoryRoot: "C:\\repo" },
+    { filePath: "a:1.ts", workspaceRoot: undefined, repositoryRoot: "/repo" },
+    { filePath: "a:dir/../secret.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+  ])(
+    "rejects drive-prefixed or escaping path $filePath in $workspaceRoot",
+    ({ filePath, workspaceRoot, repositoryRoot }) => {
+      expect(resolveDiffPathForWorkspace({ filePath, workspaceRoot, repositoryRoot })).toBeNull();
+    },
+  );
+
   it("handles Windows roots and mixed diff separators", () => {
     expect(
       resolveDiffPathForWorkspace({

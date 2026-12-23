@@ -72,7 +72,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
+import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
@@ -4767,6 +4767,14 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
   });
+
+  describe("taskPrompt", () => {
+    // Providers run a prompt as a native slash command only when it starts with one.
+    it("keeps a leading slash command first when the task has a role", () => {
+      const prompt = taskPrompt({ task: "/echo-probe alpha", role: "research" });
+      assert.isTrue(prompt.startsWith("/echo-probe alpha"), JSON.stringify(prompt));
+    });
+  });
 });
 
 describe("OrchestratorMcpService thread lookup", () => {
@@ -4957,6 +4965,56 @@ describe("OrchestratorMcpService thread lookup", () => {
       assert.equal(send.message, `Thread ${bareId} was not found.`);
     }),
   );
+
+  it.effect("refuses a different message under a clientRequestId already used", () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make(0);
+      const calls: Array<{ readonly messageId: MessageId; readonly text: string }> = [];
+      const override: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {
+        sendToThread: (input) =>
+          Effect.sync(() => {
+            calls.push({ messageId: input.messageId, text: input.text });
+            return {
+              dispatch: {
+                sequence: 1,
+                replayed: true as const,
+                storedEvents: [
+                  {
+                    event: {
+                      type: "message.updated",
+                      payload: { id: input.messageId, text: "Message A" },
+                    },
+                  },
+                ],
+              },
+              run: { id: RunId.make("run:reused-key"), status: "queued" },
+              delivery: "queued",
+            } as never;
+          }),
+      };
+      yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const first = yield* mcp.sendToThread(client, {
+          threadId: launched.id,
+          message: "Message A",
+          mode: "queue",
+          clientRequestId: "k1",
+        });
+        assert.equal(first.delivery, "queued");
+        const reused = yield* mcp
+          .sendToThread(client, {
+            threadId: launched.id,
+            message: "Message B",
+            mode: "queue",
+            clientRequestId: "k1",
+          })
+          .pipe(Effect.flip);
+        assert.equal(reused.code, "invalid_request");
+        assert.include(reused.message, "k1");
+        assert.equal(calls.length, 2);
+      }).pipe(Effect.provide(service([launched], sent, override)));
+    }),
+  );
 });
 
 describe("OrchestratorMcpService thread list", () => {
@@ -5023,6 +5081,43 @@ describe("OrchestratorMcpService thread list", () => {
       );
     }).pipe(Effect.provide(service)),
   );
+
+  it.effect("lists archived threads only when asked", () => {
+    const archivedShell = {
+      ...shell("thread:a-archived", "project:a", false),
+      archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
+    };
+    const layer = layerOrchestratorService.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            listProjectThreads: (input) =>
+              Effect.succeed(input.archived === true ? [archivedShell] : shells),
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            list: () => Effect.succeed([]),
+          }),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const archived = yield* mcp.listThreads(client, { allProjects: true, archived: true });
+      assert.equal(archived.total, 1);
+      assert.deepStrictEqual(
+        archived.threads.map((thread) => [thread.threadId, thread.archivedAt]),
+        [["thread:a-archived", "2026-01-03T00:00:00.000Z"]],
+      );
+      const active = yield* mcp.listThreads(client, { allProjects: true });
+      assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("finds only the caller's launch by clientRequestId without listing other threads", () =>
     Effect.gen(function* () {

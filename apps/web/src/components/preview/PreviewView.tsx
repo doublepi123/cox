@@ -33,6 +33,7 @@ import { type ComposerImageAttachment } from "~/composerDraftStore";
 
 import { ensureLocalApi } from "~/localApi";
 import { getClientSettings } from "~/hooks/useSettings";
+import { textDirection } from "~/textDirection";
 import {
   rememberPreviewUrl,
   updatePreviewServerSnapshot,
@@ -361,13 +362,15 @@ export function PreviewView({
         onSubmit={(next) => void handleSubmitUrl(next)}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
         onPictureInPicture={tabId && isServerTab ? handlePictureInPicture : undefined}
-        pictureInPictureDisabled={isUnreachable}
+        pictureInPictureDisabled={showEmptyState || isUnreachable}
         leadingActions={
           activeProfileId !== browserDefaults.profileId ? (
             <Tooltip>
               <span className="inline-flex min-w-0 max-w-28 shrink-0">
                 <TooltipTrigger render={<Badge variant="outline" />}>
-                  <span className="truncate">{activeProfileName}</span>
+                  <span className="truncate" dir={textDirection(activeProfileName)}>
+                    {activeProfileName}
+                  </span>
                 </TooltipTrigger>
               </span>
               <TooltipPopup side="top">{activeProfileName}</TooltipPopup>

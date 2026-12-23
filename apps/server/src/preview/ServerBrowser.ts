@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -65,15 +65,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type {
-  BrowserContext,
-  CDPSession,
-  Dialog,
-  Download,
-  FileChooser,
-  Frame,
-  Page,
-} from "playwright-core";
+import type { CDPSession, Dialog, Download, FileChooser, Frame, Page } from "playwright-core";
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -84,7 +76,12 @@ import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
-import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import {
+  grantPreviewPermissions,
+  pagePainting,
+  presentAsChrome,
+  ServerBrowserContexts,
+} from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
@@ -156,32 +153,76 @@ const SELECT_MENU_LABEL_LIMIT = 150;
 /**
  * Guards the dropdown select at a viewport point so the trusted press that follows runs page
  * handlers, then is cancelled after them; `pressed` records whether the page cancelled it first.
- * Returns null where the native popup should open, including selects in frames.
+ * Follows same-origin frames; returns null where the native popup should open, including selects
+ * in cross-origin, sandboxed, or rotated and skewed frames.
  */
-const GUARD_SELECT_AT_POINT_SCRIPT = `(x, y, optionLimit) => {
-  let element = document.elementFromPoint(x, y);
-  while (element && element.shadowRoot) {
-    const inner = element.shadowRoot.elementFromPoint(x, y);
-    if (!inner || inner === element) break;
-    element = inner;
+const GUARD_SELECT_AT_POINT_SCRIPT = String.raw`(x, y, optionLimit) => {
+  const px = (s, k) =>
+    (parseFloat(s["border" + k + "Width"]) || 0) + (parseFloat(s["padding" + k + "Width"]) || 0);
+  const frameBox = (el, view) => {
+    if (!view) return null;
+    const s = view.getComputedStyle(el);
+    if (s.visibility === "hidden" || s.visibility === "collapse") return null;
+    for (let n = el; n; n = n.assignedSlot || n.parentElement || n.getRootNode().host) {
+      const ns = n === el ? s : view.getComputedStyle(n);
+      if (ns.rotate && ns.rotate !== "none" && ns.rotate !== "0deg") return null;
+      if (ns.scale !== "none" && ns.scale?.split(/\s+/).some((v) => !(+v > 0))) return null;
+      if (ns.transform && ns.transform !== "none") {
+        const m = new view.DOMMatrix(ns.transform);
+        if (!m.is2D || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6)
+          return null;
+      }
+    }
+    const r = el.getBoundingClientRect();
+    const [sx, sy] = [r.width / el.offsetWidth, r.height / el.offsetHeight];
+    if (!(sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy))) return null;
+    const [l, t, ri, b] = [
+      r.left + px(s, "Left") * sx,
+      r.top + px(s, "Top") * sy,
+      r.right - px(s, "Right") * sx,
+      r.bottom - px(s, "Bottom") * sy,
+    ];
+    return l < ri && t < b ? [l, t, ri, b, sx, sy] : null;
+  };
+  let [doc, fx, fy, element] = [document, x, y];
+  try {
+    while (true) {
+      element = doc.elementFromPoint(fx, fy);
+      while (element && element.shadowRoot) {
+        const inner = element.shadowRoot.elementFromPoint(fx, fy);
+        if (!inner || inner === element) break;
+        element = inner;
+      }
+      if (!element || (element.tagName !== "IFRAME" && element.tagName !== "FRAME")) break;
+      const [l, t, r, b, sx, sy] = frameBox(element, element.ownerDocument.defaultView) || [];
+      if (!(fx >= l && fx < r && fy >= t && fy < b)) return null;
+      // Cross-origin and opaque-origin sandboxed frames fail closed so the native picker works.
+      doc = element.contentDocument;
+      if (!doc || typeof doc.elementFromPoint !== "function") return null;
+      [fx, fy] = [(fx - l) / sx, (fy - t) / sy];
+    }
+  } catch {
+    return null;
   }
   if (element && element.tagName === "OPTION") element = element.closest("select");
   if (!element || element.tagName !== "SELECT") return null;
-  if (element.multiple || element.size > 1 || element.matches(":disabled")) return null;
+  const view = element.ownerDocument.defaultView;
+  if (!view || element.multiple || element.size > 1 || element.matches(":disabled")) return null;
   // A customizable select draws its picker in the page, where the stream already shows it.
   if (
-    getComputedStyle(element).appearance === "base-select" &&
-    getComputedStyle(element, "::picker(select)").appearance === "base-select"
+    view.getComputedStyle(element).appearance === "base-select" &&
+    view.getComputedStyle(element, "::picker(select)").appearance === "base-select"
   )
     return null;
   if (element.options.length > optionLimit) return null;
-  const state = { select: element, pressed: false, cancelled: false };
+  const preventDefault = view.Event.prototype.preventDefault;
+  const state = { select: element, pressed: false, cancelled: false, frameBox };
   let settled = false;
   const settle = (event) => {
     if (settled || !event.composedPath().includes(element)) return;
     settled = true;
     state.pressed = !event.defaultPrevented;
-    Event.prototype.preventDefault.call(event);
+    preventDefault.call(event);
     if (state.pressed) element.focus({ preventScroll: true });
   };
   // A page that stops the press keeps it from the bubbling guard, so stopping it settles it;
@@ -189,7 +230,7 @@ const GUARD_SELECT_AT_POINT_SCRIPT = `(x, y, optionLimit) => {
   const watch = (event) => {
     event.preventDefault = function () {
       if (this.composedPath().includes(element)) state.cancelled = true;
-      return Event.prototype.preventDefault.call(this);
+      return preventDefault.call(this);
     };
     for (const name of ["stopPropagation", "stopImmediatePropagation"]) {
       const stop = event[name];
@@ -199,29 +240,51 @@ const GUARD_SELECT_AT_POINT_SCRIPT = `(x, y, optionLimit) => {
       };
     }
   };
-  addEventListener("mousedown", watch, true);
-  addEventListener("mousedown", settle);
+  view.addEventListener("mousedown", watch, true);
+  view.addEventListener("mousedown", settle);
   state.stop = () => {
-    removeEventListener("mousedown", watch, true);
-    removeEventListener("mousedown", settle);
+    view.removeEventListener("mousedown", watch, true);
+    view.removeEventListener("mousedown", settle);
   };
   return state;
 }`;
 /** Describes a pressed select in viewport CSS px and keeps the offered options. */
-const OFFER_SELECT_MENU_SCRIPT = `function (labelLimit, optionLimit) {
+const OFFER_SELECT_MENU_SCRIPT = String.raw`function (labelLimit, optionLimit) {
   const select = this.select;
   // Page handlers ran in between: they may have added options or removed the select.
-  if (!this.pressed || this.cancelled || !select.isConnected || !select.ownerDocument.defaultView) return null;
+  if (!this.pressed || this.cancelled || !select.isConnected || !select.ownerDocument.defaultView)
+    return null;
+  if (select.multiple || select.size > 1 || select.matches(":disabled")) return null;
   if (select.options.length > optionLimit) return null;
-  const { left, top, width, height } = select.getBoundingClientRect();
+  let { left, top, width, height } = select.getBoundingClientRect();
+  if (width <= 0 || height <= 0) return null;
   const view = select.ownerDocument.defaultView;
-  const shown = (element) => !element.hidden && view.getComputedStyle(element).display !== "none";
-  this.offered = Array.from(select.options).filter(
-    (option) => shown(option) && (option.parentElement.tagName !== "OPTGROUP" || shown(option.parentElement)),
-  );
+  const { visibility } = view.getComputedStyle(select);
+  if (visibility === "hidden" || visibility === "collapse") return null;
+  try {
+    for (let v = view; v !== window;) {
+      const frame = v.frameElement;
+      const pv = frame && frame.isConnected ? frame.ownerDocument.defaultView : null;
+      const box = this.frameBox(frame, pv);
+      if (!box) return null;
+      const [l, t, , , sx, sy] = box;
+      [left, top, width, height] = [l + left * sx, t + top * sy, width * sx, height * sy];
+      v = pv;
+    }
+  } catch {
+    return null;
+  }
+  const shown = (option) => {
+    for (let node = option; node && node !== select; node = node.parentElement) {
+      if (node.hidden || view.getComputedStyle(node).display === "none") return false;
+    }
+    return true;
+  };
+  this.offered = Array.from(select.options).filter(shown);
+  if (this.offered.length === 0) return null;
   return {
     options: this.offered.map((option) => ({
-      label: option.label.slice(0, labelLimit).replace(/[\\uD800-\\uDBFF]$/u, ""),
+      label: option.label.slice(0, labelLimit).replace(/[\uD800-\uDBFF]$/u, ""),
       disabled: option.matches(":disabled"),
     })),
     selectedIndex: this.offered.indexOf(select.options[select.selectedIndex]),
@@ -231,12 +294,14 @@ const OFFER_SELECT_MENU_SCRIPT = `function (labelLimit, optionLimit) {
     height,
   };
 }`;
-const CHOOSE_SELECT_OPTION_SCRIPT = `function (index) {
+const CHOOSE_SELECT_OPTION_SCRIPT = String.raw`function (index) {
   const { select, offered } = this;
   const option = offered && offered[index];
   if (!option || !option.isConnected || !select.ownerDocument.defaultView || option.closest("select") !== select) return;
   if (option.matches(":disabled") || select.matches(":disabled") || option.selected) return;
   option.selected = true;
+  // A select in a frame gets events from its own realm, as the page's instanceof checks expect.
+  const { Event } = select.ownerDocument.defaultView;
   select.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   select.dispatchEvent(new Event("change", { bubbles: true }));
 }`;
@@ -478,6 +543,16 @@ interface ServerTab {
   recordingStart: Promise<Recording> | null;
   captureLock: Promise<void>;
   capturing: number;
+
+  /** Absent for a desktop page, which its window paints. */
+  readonly setPainting: ((painting: boolean) => void) | undefined;
+  painting: boolean;
+  /** When someone last started or stopped to need the page. */
+  neededAt: number;
+  /** Pieces of work on the page now. A page that does not paint never answers a click. */
+  working: number;
+  /** Settles once a page that paints again has caught up. */
+  caughtUp: Promise<unknown>;
 }
 
 interface ServerDownload {
@@ -500,16 +575,14 @@ const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
 const AGENT_TAB_IDLE_MS = 30 * 60 * 1000;
 const IDLE_SWEEP_INTERVAL = "1 minute";
+/** Longer than almost every pause between two steps of an agent. */
+const UNWATCHED_PAINT_MS = 2 * 60 * 1000;
 
 const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
-const truncatePreviewText = (text: string, limit: number) => {
-  if (text.length <= limit) return text;
-  const boundary = graphemeSegmenter().segment(text).containing(limit)?.index ?? limit;
-  return text.slice(0, boundary);
-};
+const truncatePreviewText = (text: string, limit: number) => graphemePrefix(text, limit);
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
@@ -886,19 +959,23 @@ const make = Effect.gen(function* () {
       ));
     if (isolatedContext) opened.push(() => context.close());
     if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
-    await prepareContext(context);
     const page = adopted?.page ?? (await context.newPage());
     opened.push(() => page.close());
+    await grantPreviewPermissions(context, page);
     const cdp = await context.newCDPSession(page);
     await installPdfDocumentNavigation(cdp);
+    // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
+    const setPainting = host.platform !== "linux" ? undefined : await pagePainting(page);
     // The desktop's page is already a normal browser. A popup's first request
     // went out before it became a tab; everything after presents as Chrome.
     await presentAsChrome(cdp, host);
     await recordCopies(cdp);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    const control = new SessionControl(snapshot.automationOwner ?? null, () =>
-      ServerBrowserPage.invalidateRefs(page),
+    const control = new SessionControl(
+      snapshot.automationOwner ?? null,
+      () => ServerBrowserPage.invalidateRefs(page),
+      (run, agent) => whilePainting(tab, run, agent),
     );
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
@@ -939,6 +1016,11 @@ const make = Effect.gen(function* () {
       abortedNavigation: null,
       captureLock: Promise.resolve(),
       capturing: 0,
+      setPainting,
+      painting: true,
+      neededAt: Date.now(),
+      working: 0,
+      caughtUp: Promise.resolve(),
     };
     {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
@@ -1136,7 +1218,12 @@ const make = Effect.gen(function* () {
 
   const saveDownload = async (tab: ServerTab, download: Download) => {
     const id = NodeCrypto.randomUUID();
-    const path = NodePath.join(downloadDir(tab), id);
+    // Clients and asset previews pick a viewer from the path's extension.
+    const extension = NodePath.extname(download.suggestedFilename()).toLowerCase();
+    const path = NodePath.join(
+      downloadDir(tab),
+      /^\.[a-z0-9]{1,10}$/.test(extension) ? `${id}${extension}` : id,
+    );
     const navigation =
       download.url() === tab.abortedNavigation?.url ? tab.abortedNavigation.generation : null;
     if (navigation !== null) clearAbortedNavigation(tab);
@@ -1359,13 +1446,6 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  const preparedContexts = new WeakSet<BrowserContext>();
-  const prepareContext = async (context: BrowserContext) => {
-    if (preparedContexts.has(context)) return;
-    preparedContexts.add(context);
-    await context.grantPermissions(["clipboard-write"]);
-  };
-
   const recordCopies = async (cdp: CDPSession) => {
     // Scripts for new documents run only while this session's Page domain is on.
     await cdp.send("Page.enable");
@@ -1580,6 +1660,45 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const needsPainting = (tab: ServerTab) =>
+    tab.working > 0 || tab.recording !== null || [...tab.viewers].some((viewer) => !viewer.paused);
+
+  const syncPainting = (tab: ServerTab) => {
+    tab.neededAt = Date.now();
+    if (tab.painting || !needsPainting(tab)) return;
+    tab.painting = true;
+    tab.setPainting?.(true);
+    tab.caughtUp = ServerBrowserPage.catchUp(tab.page, tab.cdp);
+  };
+
+  // A headless page paints on the CPU whether or not anyone sees it, so an unwatched one stops.
+  // Every sweep says so again, so a stop that got lost does not last.
+  const stopUnwatchedTabs = () => {
+    const cutoff = Date.now() - UNWATCHED_PAINT_MS;
+    for (const tab of tabs.values()) {
+      if (!tab.setPainting || needsPainting(tab) || tab.neededAt > cutoff) continue;
+      tab.painting = false;
+      tab.setPainting(false);
+    }
+  };
+
+  const whilePainting = async <A>(
+    tab: ServerTab,
+    run: () => Promise<A>,
+    agent: boolean,
+  ): Promise<A> => {
+    tab.working += 1;
+    syncPainting(tab);
+    try {
+      // `run` then checks that the request has time left and the tab still the same owner.
+      if (agent && !tab.dialog) await tab.caughtUp;
+      return await run();
+    } finally {
+      tab.working -= 1;
+      syncPainting(tab);
+    }
+  };
+
   const latestThreadTab = (threadId: string, agentSessionId?: string) => {
     const threadTabs = [...tabs.values()].filter((tab) => tab.threadId === threadId);
     return (
@@ -1766,10 +1885,13 @@ const make = Effect.gen(function* () {
     url: string,
     readiness: "load" | "domContentLoaded" | "none",
     timeout: number,
+    startedAt = performance.now(),
   ) => {
-    const startedAt = performance.now();
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
-    if (!tab.dialog) await ServerBrowserPage.stopUnresponsiveScript(tab.cdp, timeout / 2);
+    if (!tab.dialog) await ServerBrowserPage.stopUnresponsiveScript(tab.cdp, remaining() / 2);
+    // Chromium would still open the page, although the agent hears that it did not.
+    if (performance.now() - startedAt >= timeout)
+      throw new DOMException("This navigation expired before it could start.", "TimeoutError");
     const navigation = tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" });
     if (readiness === "none") {
       tab.control.track(navigation);
@@ -2384,16 +2506,21 @@ const make = Effect.gen(function* () {
     request: PreviewAutomationRequest,
     deadlineMs: number,
   ) => {
-    const input = request.input;
+    // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
+    // that wakes up, counts against it.
+    const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
+    const input: unknown = { ...(request.input as object), timeoutMs };
     switch (request.operation) {
       case "navigate": {
-        const navigateInput = input as PreviewAutomationNavigateInput;
+        const navigateInput = request.input as PreviewAutomationNavigateInput;
         await recordAction(tab, "navigate", () =>
           navigate(
             tab,
             resolveNavigationUrl(navigateInput),
             navigateInput.readiness ?? "load",
             navigateInput.timeoutMs ?? request.timeoutMs,
+            // When the request came in.
+            deadlineMs - request.timeoutMs,
           ),
         );
         return statusWithTitle(tab, request.agentSessionId);
@@ -2427,13 +2554,11 @@ const make = Effect.gen(function* () {
           }),
         );
       }
-      case "click": {
-        const clickInput = input as PreviewAutomationClickInput;
+      case "click":
         await recordAction(tab, "click", () =>
-          ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab)),
+          ServerBrowserPage.click(tab.page, input as PreviewAutomationClickInput, pointerFor(tab)),
         );
         return undefined;
-      }
       case "hover":
         return recordAction(tab, "hover", () =>
           ServerBrowserPage.hover(tab.page, input as PreviewAutomationHoverInput, pointerFor(tab)),
@@ -2450,27 +2575,23 @@ const make = Effect.gen(function* () {
         return recordAction(tab, "upload", () =>
           uploadFiles(tab, input as PreviewAutomationUploadInput),
         );
-      case "type": {
-        // As for click: typing stops at the broker's deadline instead of running on after the reply.
-        const typeInput = {
-          ...(input as PreviewAutomationTypeInput),
-          timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
-        };
-        return recordAction(tab, "type", () => ServerBrowserPage.type(tab.page, typeInput));
-      }
+      case "type":
+        return recordAction(tab, "type", () =>
+          ServerBrowserPage.type(tab.page, input as PreviewAutomationTypeInput),
+        );
       case "press":
         return recordAction(tab, "press", () =>
-          ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput),
+          ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput, timeoutMs),
         );
       case "scroll":
         return recordAction(tab, "scroll", () =>
-          ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput),
+          ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput, timeoutMs),
         );
       case "evaluate":
         return ServerBrowserPage.evaluate(
           tab.cdp,
           input as PreviewAutomationEvaluateInput,
-          request.timeoutMs,
+          timeoutMs,
         );
       case "waitFor":
         return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
@@ -3048,6 +3169,7 @@ const make = Effect.gen(function* () {
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         tab.viewers.add(viewer);
+        syncPainting(tab);
         reportLiveTabs();
       }),
       () =>
@@ -3057,6 +3179,7 @@ const make = Effect.gen(function* () {
             viewer.requestedSize = null;
           });
           tab.viewers.delete(viewer);
+          syncPainting(tab);
           broadcastControl(tab);
           reportLiveTabs();
         }),
@@ -3135,6 +3258,7 @@ const make = Effect.gen(function* () {
           if (viewerClosed || streamPaused === paused) return;
           streamPaused = paused;
           viewer.paused = paused;
+          syncPainting(tab);
           streamGeneration += 1;
           const currentStreamGeneration = streamGeneration;
           if (paused) {
@@ -3273,10 +3397,10 @@ const make = Effect.gen(function* () {
     );
   }
 
-  yield* Effect.sync(closeIdleAgentTabs).pipe(
-    Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)),
-    Effect.forkScoped,
-  );
+  yield* Effect.sync(() => {
+    closeIdleAgentTabs();
+    stopUnwatchedTabs();
+  }).pipe(Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)), Effect.forkScoped);
   const environmentId = yield* environment.getEnvironmentId;
   const hostSession = broker
     .connect(

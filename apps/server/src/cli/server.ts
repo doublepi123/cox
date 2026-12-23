@@ -26,6 +26,8 @@ const runServerCommand = Effect.fnUntraced(function* (
     readonly rejectRunningServer?: boolean;
   },
 ) {
+  // First: a supervisor can also stop the server while it is still starting.
+  yield* markServerRunning;
   const { runServer } = yield* Effect.promise(() => import("../server.ts"));
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveServerConfig(flags, logLevel, options);
@@ -36,7 +38,6 @@ const runServerCommand = Effect.fnUntraced(function* (
         "Project paths cannot end in whitespace. Rename the folder or start Cox from another directory.",
     });
   }
-  yield* markServerRunning;
   const run = runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
   return yield* run;
 });

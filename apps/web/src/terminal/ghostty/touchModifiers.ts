@@ -76,7 +76,9 @@ export class TerminalTouchModifiers {
         const controlCode = /^[a-hj-ln-z]$/i.test(character)
           ? code & 0x1f
           : LEGACY_CONTROL_CODES[character];
-        if (
+        if (ctrl && character === "`" && !alt) {
+          encoded += "\x00";
+        } else if (
           ctrl &&
           code >= 32 &&
           code <= 126 &&

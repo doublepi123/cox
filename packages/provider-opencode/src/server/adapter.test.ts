@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OpencodeClient, ToolPart } from "@opencode-ai/sdk/v2";
 import {
   CheckpointId,
+  EnvironmentId,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -206,10 +207,12 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
   client: object,
   {
     host,
+    external,
     ...logging
   }: {
     readonly host?: Partial<ProviderHost.ProviderHost["Service"]>;
     readonly nativeEventLogger?: ProviderEventLoggers.EventNdjsonLogger;
+    readonly external?: boolean;
   } = {},
   turnSettings: { readonly backgroundCompaction?: boolean | Effect.Effect<boolean> } = {},
 ) {
@@ -228,7 +231,12 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     ...logging,
   }).pipe(
     Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
-      connectToOpenCodeServer: () => Effect.succeed({ url: "http://test.invalid", external: true }),
+      connectToOpenCodeServer: () =>
+        Effect.succeed({
+          url: "http://test.invalid",
+          external: external ?? true,
+          exitCode: Effect.never,
+        }),
       createOpenCodeSdkClient: () => client,
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
     Effect.provideService(ProviderHost.ProviderHost, {
@@ -577,6 +585,61 @@ describe("OpenCodeAdapterV2", () => {
     ),
   );
 
+  it.effect("starts user MCP servers side by side and waits one timeout window for a hang", () =>
+    Effect.gen(function* () {
+      const suffix = "mcp-side-by-side";
+      const threadId = ThreadId.make(`thread-opencode-${suffix}`);
+      const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
+      const added: Array<string> = [];
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* mcp.set({
+        environmentId: EnvironmentId.make("environment-opencode-mcp"),
+        threadId,
+        providerSessionId: `session-opencode-${suffix}`,
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:4773/mcp",
+        authorizationHeader: "Bearer credential",
+        browserToolsAvailable: false,
+        tools: {
+          servers: ["hangs", "reports"].map((name) => ({
+            name,
+            transport: { type: "stdio" as const, command: `${name}-mcp`, args: [], env: [] },
+          })),
+          disabledSkills: [],
+          fingerprint: "hangs,reports",
+        },
+      });
+      const opened = yield* makeOpenCodeRuntimeHarness(
+        suffix,
+        "root",
+        {
+          event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
+          session: {
+            create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+            promptAsync: async () => ({ data: true }),
+            abort: async () => ({ data: true }),
+            children: async () => ({ data: [] }),
+          },
+          mcp: {
+            add: async ({ name }: { name: string }) => {
+              added.push(name);
+              if (name === "hangs") await new Promise<never>(() => {});
+              return { data: { [name]: { status: "connected" } } };
+            },
+          },
+        },
+        { external: false },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("11 seconds");
+      yield* Fiber.join(opened);
+      assert.deepEqual(added, ["cox", "hangs", "reports"]);
+    }).pipe(
+      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
+      Effect.scoped,
+    ),
+  );
+
   it.effect("keeps the first line's indentation of a multi-line prompt", () =>
     Effect.gen(function* () {
       const fragment = '    if ready:\n        print("go")';
@@ -641,6 +704,180 @@ describe("OpenCodeAdapterV2", () => {
       Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
       Effect.scoped,
     ),
+  );
+
+  it.effect("surfaces usage-limit retries with their reset time", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      let promptId = "";
+      const harness = yield* makeOpenCodeRuntimeHarness("usage-limit-retry", "root", {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async (input: { messageID: string }) => {
+            promptId = input.messageID;
+            return { data: true };
+          },
+          abort: async () => ({ data: true }),
+          children: async () => ({ data: [] }),
+        },
+      });
+      yield* harness.startTurn("hello");
+      const received = yield* harness.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+      const freeTierMessage =
+        "You've used today's free messages. They reset at Dec 19, 2026, 10:21 PM.";
+      const next = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+      const retry = (message: string, attempt: number) => ({
+        type: "session.status",
+        properties: {
+          sessionID: "root",
+          status: { type: "retry", attempt, message, next },
+        },
+      });
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: promptId, sessionID: "root", role: "user", time: { created: 1 } },
+        },
+      });
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "busy" } },
+      });
+      yield* push(retry(freeTierMessage, 2));
+      yield* push({
+        type: "message.part.updated",
+        properties: {
+          sessionID: "root",
+          part: {
+            id: "part-recovered",
+            sessionID: "root",
+            messageID: "assistant",
+            type: "text",
+            text: "Recovered",
+            time: { start: 4, end: 5 },
+          },
+        },
+      });
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "idle" } },
+      });
+      const events = yield* Fiber.join(received);
+      const items = events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "error"
+          ? [event.turnItem]
+          : [],
+      );
+      const running = items.find((item) => item.status === "running");
+      assert.isDefined(running);
+      assert.equal(running!.failure.class, "usage_limit");
+      assert.equal(running!.failure.message, freeTierMessage);
+      assert.isUndefined(running!.failure.resetAt);
+      assert.equal(running!.retry?.attempt, 2);
+      assert.isAbove(running!.retry?.retryDelayMs ?? 0, 3_500_000);
+      const recovered = items.find((item) => item.status === "completed");
+      assert.equal(recovered?.id, running!.id);
+      const terminal = events.findLast((event) => event.type === "turn.terminal");
+      assert.equal(terminal?.status, "completed");
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+
+  it.effect("keeps the retry reset time on a terminal usage-limit failure", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      let promptId = "";
+      const harness = yield* makeOpenCodeRuntimeHarness("usage-limit-reset", "root", {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async (input: { messageID: string }) => {
+            promptId = input.messageID;
+            return { data: true };
+          },
+          abort: async () => ({ data: true }),
+          children: async () => ({ data: [] }),
+        },
+      });
+      yield* harness.startTurn("hello");
+      const received = yield* harness.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+      const expectedRetryResetAt = "2026-12-19T22:21:00.000Z";
+      const next = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: promptId, sessionID: "root", role: "user", time: { created: 1 } },
+        },
+      });
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "busy" } },
+      });
+      yield* push({
+        type: "session.status",
+        properties: {
+          sessionID: "root",
+          status: {
+            type: "retry",
+            attempt: 2,
+            message: "You've hit your session limit · Resets at 2026-12-19T16:21:00-06:00",
+            next,
+          },
+        },
+      });
+      yield* push({
+        type: "session.status",
+        properties: {
+          sessionID: "root",
+          status: { type: "retry", attempt: 3, message: "Rate limit exceeded", next },
+        },
+      });
+      yield* push({
+        type: "session.error",
+        properties: {
+          sessionID: "root",
+          error: {
+            name: "APIError",
+            data: { message: "Rate limit exceeded", statusCode: 429 },
+          },
+        },
+      });
+      const events = yield* Fiber.join(received);
+      const terminal = events.findLast((event) => event.type === "turn.terminal");
+      assert.equal(terminal?.status, "failed");
+      if (terminal?.type !== "turn.terminal" || terminal.status !== "failed")
+        return assert.fail("expected a failed turn terminal");
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.equal(terminal.failure.resetAt, expectedRetryResetAt);
+      assert.equal(terminal.retry?.attempt, 3);
+      assert.isDefined(terminal.retryStartedAt);
+      const failed = events.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "error" &&
+          event.turnItem.status === "failed",
+      );
+      if (
+        failed?.type !== "turn_item.updated" ||
+        failed.turnItem.type !== "error" ||
+        failed.turnItem.status !== "failed"
+      )
+        return assert.fail("expected a failed retry turn item");
+      assert.equal(failed.turnItem.retry?.attempt, 3);
+      assert.equal(failed.turnItem.failure.resetAt, expectedRetryResetAt);
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
 
   it.effect("applies a changed runtime policy to the session on resume and turn start", () =>
@@ -955,6 +1192,118 @@ describe("OpenCodeAdapterV2", () => {
       });
       assert.equal(permissionAction(nativePermissions.get(child)!, "bash"), "ask");
       assert.equal(permissionAction(nativePermissions.get(child)!, "task"), "deny");
+    }).pipe(
+      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
+      Effect.scoped,
+    ),
+  );
+
+  it.effect("publishes a streaming part's running node once per change and coalesces deltas", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+      let promptId = "";
+      const harness = yield* makeOpenCodeRuntimeHarness("delta-coalesce", "root", {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        provider: {
+          list: async () => ({
+            data: {
+              all: [
+                { id: "anthropic", models: { "claude-sonnet": { limit: { context: 200_000 } } } },
+              ],
+            },
+          }),
+        },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async (input: { messageID: string }) => {
+            promptId = input.messageID;
+            return { data: true };
+          },
+          abort: async () => ({ data: true }),
+          children: async () => ({ data: [] }),
+        },
+      });
+      yield* harness.startTurn("hello");
+      const received = yield* harness.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const delta = (text: string) => ({
+        type: "message.part.delta",
+        properties: {
+          sessionID: "root",
+          messageID: "msg_a",
+          partID: "t",
+          field: "text",
+          delta: text,
+        },
+      });
+      const watcher = {
+        type: "file.watcher.updated",
+        properties: { file: "/repo/src/index.ts", event: "change" },
+      };
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: promptId, role: "user", time: { created: 1 } },
+        },
+      });
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "busy" } },
+      });
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: "msg_a", role: "assistant", time: { created: 1 }, parentID: promptId },
+        },
+      });
+      yield* push({
+        type: "message.part.updated",
+        properties: {
+          sessionID: "root",
+          part: {
+            id: "t",
+            sessionID: "root",
+            messageID: "msg_a",
+            type: "text",
+            text: "a",
+            time: { start: 3 },
+          },
+        },
+      });
+      for (let index = 0; index < 20; index += 1) {
+        yield* push(delta("b"));
+        yield* push(watcher);
+      }
+      yield* TestClock.adjust("50 millis");
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "idle" } },
+      });
+      const events = yield* Fiber.join(received);
+      yield* TestClock.adjust("200 millis");
+      const textItems = events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.deepEqual(
+        textItems.map((item) => [item.status, item.text]),
+        [
+          ["running", "a"],
+          ["running", `a${"b".repeat(20)}`],
+          ["completed", `a${"b".repeat(20)}`],
+        ],
+      );
+      const nodes = events.filter(
+        (event) => event.type === "node.updated" && event.node.kind === "assistant_message",
+      );
+      assert.equal(nodes.length, 2);
     }).pipe(
       Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
       Effect.scoped,

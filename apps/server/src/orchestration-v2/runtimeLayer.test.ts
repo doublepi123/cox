@@ -14,6 +14,7 @@ import {
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -103,6 +104,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -117,6 +119,7 @@ const layerPlatformTest = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
     runForThread: () => Effect.succeed({ status: "no-script" }),
   }),
+  WorktreeSetupTracker.layer,
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
   Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
     resolveLink: () => Effect.die("unused title link"),
@@ -3050,6 +3053,83 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.isNull(transfer.error);
     }),
   );
+
+  it.effect("a question card answer from the web preserves suggestions and queue holds", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-async-question-suggestion");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-async-question-suggestion-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-async-question-suggestion-project"),
+        title: "Async question answered from the web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      for (const text of ["ask", "later"]) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${text}`),
+          messageId: MessageId.make(`${threadId}:${text}`),
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const { requestId } = yield* seedPendingQuestion(threadId, runs[0]!.id, {
+        type: "message",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`${threadId}:stop`),
+        threadId,
+      });
+      const stopped = yield* orchestrator.getThreadProjection(threadId);
+      const held = stopped.runs.find((run) => run.status === "queued");
+      assert.isTrue(held?.queueHeld);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:agent`),
+        messageId: MessageId.make(`${threadId}:agent`),
+        threadId,
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Agent follow-up",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("runtime-async-question-suggestion-answer"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        requestId,
+        answers: { color: "Blue", sizes: [], note: "" },
+      });
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      const answer = answered.messages.find(
+        (message) => message.id === `async-answer:${requestId}`,
+      );
+      assert.isDefined(answer);
+      assert.isTrue(canSuggestPrompt({ appThread: answered.thread, message: answer }));
+      const answerRun = answered.runs.find((run) => run.userMessageId === answer.id);
+      assert.equal(answerRun?.status, "queued");
+      assert.isNotTrue(answerRun?.queueHeld);
+      assert.isTrue(answered.runs.find((run) => run.id === held?.id)?.queueHeld);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
 });
 
 it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {
@@ -4041,7 +4121,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           number,
           source,
         })),
-        [{ number: 2, source: "stack-dismissed" }],
+        [
+          { number: 1, source: "stack-dismissed" },
+          { number: 2, source: "stack-dismissed" },
+        ],
       );
       yield* orchestrator.dispatch({
         type: "thread.pull-request.link",
@@ -4053,12 +4136,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         source: "stack",
       });
       assert.equal(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.source,
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.find(
+          (link) => link.number === 2,
+        )?.source,
         "stack-dismissed",
       );
       assert.isTrue((yield* maintenance.rebuild).valid);
       assert.equal(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.source,
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.find(
+          (link) => link.number === 2,
+        )?.source,
         "stack-dismissed",
       );
       yield* orchestrator.dispatch({
@@ -4071,7 +4158,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         source: "manual",
       });
       assert.equal(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.source,
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.find(
+          (link) => link.number === 2,
+        )?.source,
         "manual",
       );
     }),
@@ -9170,6 +9259,129 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(cancelAgainError._tag, "OrchestratorDispatchError");
     }),
   );
+
+  it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("restart-first-send");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("first", "user", true);
+      const first = yield* thread.runFor("first");
+      const restart = Effect.gen(function* () {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+      });
+      const claim = outbox.claimNext({ workerId: "restart-worker", lane: "turns" });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        yield* restart;
+        assert.deepEqual(yield* thread.runFor("first"), first);
+        const start = Option.getOrThrow(yield* claim);
+        assert.deepEqual(start.request, { type: "provider-turn.start", runId: first.id });
+        // Another shutdown cuts the worker before it reaches the provider.
+      }
+      yield* restart;
+      assert.include(yield* thread.runFor("first"), { status: "queued", queueHeld: true });
+      assert.isTrue(Option.isNone(yield* claim));
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([
+    "crash",
+    "crash-after-restart",
+    "stale-quit",
+    "disabled",
+    "stop",
+    "started",
+    "follow-up",
+  ] as const)("keeps an unsent user message held on restart after %s", (scenario) =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make(`restart-hold-${scenario}`);
+      const thread = yield* queueTestThread(threadId);
+      if (scenario === "follow-up") {
+        yield* thread.send("earlier", "user", true);
+        yield* thread.end("earlier", "completed");
+      }
+      yield* thread.send("prompt", "user", true);
+      const run = yield* thread.runFor("prompt");
+      const now = yield* DateTime.now;
+      if (scenario === "started" || scenario === "stop") {
+        const event = {
+          id: EventId.make(`${threadId}:cut`),
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+        };
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            scenario === "started"
+              ? {
+                  ...event,
+                  type: "run.updated",
+                  payload: { ...run, status: "running", startedAt: now },
+                }
+              : {
+                  ...event,
+                  type: "turn-item.updated",
+                  payload: {
+                    id: TurnItemId.make(`${threadId}:stop`),
+                    type: "run_interrupt_request",
+                    threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: run.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 2,
+                    status: "completed",
+                    title: "Interrupt requested",
+                    message: "Stop",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+          ],
+        });
+      }
+      if (scenario === "crash-after-restart") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+        const claimed = Option.getOrThrow(
+          yield* outbox.claimNext({ workerId: "worker", lane: "turns" }),
+        );
+        assert.equal(claimed.threadId, threadId);
+        yield* TestClock.adjust("1 second");
+      } else if (scenario !== "crash") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        if (scenario === "stale-quit") yield* TestClock.adjust("6 minutes");
+      }
+      if (scenario === "disabled") {
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          projectSettingsOverrides: {
+            [`${threadId}:project`]: { continueThreadsAfterServerUpdate: false },
+          },
+        });
+      }
+      yield* recovery.recover;
+      assert.include(yield* thread.runFor("prompt"), { status: "queued", queueHeld: true });
+      const resends = yield* outbox.listByCommandId(
+        CommandId.make(`command:restart-resend:${run.id}`),
+      );
+      assert.deepEqual(
+        resends.filter((effect) => effect.status === "pending"),
+        [],
+      );
+    }),
+  );
 });
 
 const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
@@ -10545,6 +10757,7 @@ const layerWorkspaceRecoveryTest = ThreadWorkspaceService.layer.pipe(
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
+  Layer.provideMerge(WorktreeSetupTracker.layer),
 );
 
 it.layer(layerWorkspaceRecoveryTest)("thread workspace recovery", (it) => {
@@ -10614,6 +10827,66 @@ it.layer(layerWorkspaceRecoveryTest)("thread workspace recovery", (it) => {
       assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
       assert.equal(direct.cause, refused.message);
     }),
+  );
+
+  it.effect(
+    "blocks a move while worktree setup holds the thread and clears a failed launch after moving",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const fs = yield* FileSystem.FileSystem;
+        const sourceRoot = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-workspace-hold-source-",
+        });
+        const targetRoot = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-workspace-hold-target-",
+        });
+        const sourceProjectId = ProjectId.make("workspace-hold-source-project");
+        const targetProjectId = ProjectId.make("workspace-hold-target-project");
+        const threadId = ThreadId.make("workspace-hold-thread");
+        yield* projects.create({
+          commandId: CommandId.make("workspace-hold-source-project-create"),
+          projectId: sourceProjectId,
+          title: "Source",
+          workspaceRoot: sourceRoot,
+        });
+        yield* projects.create({
+          commandId: CommandId.make("workspace-hold-target-project-create"),
+          projectId: targetProjectId,
+          title: "Target",
+          workspaceRoot: targetRoot,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("workspace-hold-thread-create"),
+          threadId,
+          projectId: sourceProjectId,
+          title: "Held workspace",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const target = { type: "project", projectId: targetProjectId } as const;
+        const release = yield* tracker.holdWorkspace(threadId);
+        const blocked = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+        assert.match(blocked.message, /Finish or stop/);
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.projectId, sourceProjectId);
+        yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
+        yield* release;
+        assert.deepEqual(yield* workspace.moveWorkspace({ threadId, target }), {
+          projectId: targetProjectId,
+          cwd: targetRoot,
+        });
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.projectId, targetProjectId);
+        assert.isNull(yield* tracker.workspaceFailure(threadId));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("repairs the root of a project after its folder is moved", () =>
@@ -11754,6 +12027,74 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("compact PR events", 
         (yield* threadEvents()).map((row) => row.event_type),
         ["thread.metadata-updated"],
       );
+    }),
+  );
+
+  it.effect("keeps a lean unlink tombstone for every pull request", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const threadId = ThreadId.make("compact-pr-unlink");
+      const key = { host: "github.com", repository: "pingdotgg/t3code" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("compact-pr-unlink-create"),
+        threadId,
+        projectId: ProjectId.make("compact-pr-unlink-project"),
+        title: "PR unlink",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      for (const number of [1, 2]) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make(`compact-pr-unlink-link-${number}`),
+          threadId,
+          ...key,
+          number,
+          url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+          source: "manual",
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("compact-pr-unlink-watch"),
+        threadId,
+        ...key,
+        number: 2,
+        watching: true,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("compact-pr-unlink-1"),
+        threadId,
+        ...key,
+        number: 1,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("compact-pr-unlink-2"),
+        threadId,
+        ...key,
+        number: 2,
+      });
+      const afterUnlink = yield* orchestrator.getThreadShell(threadId);
+      const unlinked1 = afterUnlink?.pullRequests?.find((link) => link.number === 1);
+      const unlinked2 = afterUnlink?.pullRequests?.find((link) => link.number === 2);
+      assert.equal(unlinked1?.source, "stack-dismissed");
+      assert.equal(unlinked1?.snapshot, null);
+      assert.equal(unlinked1?.stack, null);
+      assert.equal(unlinked2?.source, "stack-dismissed");
+      assert.equal(unlinked2?.snapshot, null);
+      assert.equal(unlinked2?.stack, null);
+      assert.isUndefined(unlinked2?.watch);
+      assert.isDefined(unlinked2?.endedWatch);
+      assert.isTrue((yield* maintenance.rebuild).valid);
     }),
   );
 

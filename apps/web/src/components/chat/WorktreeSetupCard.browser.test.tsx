@@ -54,7 +54,7 @@ it("ticks the running stage while finished stages keep their duration", async ()
   const section = screen.getByRole("region", { name: "Worktree setup" });
 
   expect(section.element().textContent).toContain("Fetch base branch3s");
-  expect(section.element().textContent).toContain("Check out files7s");
+  expect(section.element().textContent).toContain("Check out files7.0s");
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5_000);
@@ -75,4 +75,37 @@ it("stops a stage interrupted by the setup ending at the setup's end", async () 
     await vi.advanceTimersByTimeAsync(5_000);
   });
   expect(section.element().textContent).toContain("Check out files2s");
+});
+
+it("shows a failed setup script's exit status and output tail in collapsed details", async () => {
+  const failed = snapshot({
+    phase: "done",
+    endedAt: "2026-10-26T12:00:10.000Z",
+    setupScript: { name: "Setup", command: "pnpm install", terminalId: "term-1" },
+    stages: [
+      {
+        id: "setup-script",
+        status: "failed",
+        startedAt: "2026-10-26T12:00:00.000Z",
+        endedAt: "2026-10-26T12:00:10.000Z",
+        percent: null,
+        detail: "exit 1",
+        tail: ["tail line 1", "tail line 2", "tail line 3", "tail line 4", "tail line 5"],
+      },
+    ],
+  });
+  await using screen = await render(
+    <WorktreeSetupCard
+      embedded
+      snapshot={failed}
+      onCancel={null}
+      onWorkLocally={null}
+      onOpenTerminal={null}
+    />,
+  );
+  await screen.getByRole("button", { name: "Details" }).click();
+  const text = screen.getByRole("region", { name: "Worktree setup" }).element().textContent;
+  expect(text).toContain("exit 1");
+  expect(text).toContain("tail line 2");
+  expect(text).toContain("tail line 5");
 });

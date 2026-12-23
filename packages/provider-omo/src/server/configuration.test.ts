@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { OmoSettings } from "../settings.ts";
 import {
   buildOmoTaskConfiguration,
+  makeOmoRuntimeConfiguration,
   omoEnvironment,
   omoTaskConfiguration,
   prepareOmoConfiguration,
@@ -203,6 +204,293 @@ describe("OMO model configuration", () => {
       models_distribution: "round_robin",
       reasoning: "high",
     });
+  });
+
+  it("uses the v5.1.168 role catalog only on current runtimes and folds retired categories", () => {
+    const configured = settings({
+      provider: "cox",
+      model: "main",
+      agentModels: { librarian: "cox/research", explore: "cox/main" },
+      agentReasoning: { librarian: "high" },
+      agentFallbacks: { librarian: ["cox/other"] },
+      categoryModels: {
+        ultrabrain: "cox/u",
+        artistry: "cox/a",
+        writing: "cox/w",
+        git: "cox/g",
+        quick: "cox/explicit",
+      },
+      categoryReasoning: { ultrabrain: "max", quick: "low" },
+    });
+    const current = buildOmoTaskConfiguration(configured, "/tasks", "5.1.180");
+    expect(Object.keys(current.config.agents)).toEqual([
+      "explore",
+      "plan-consultant",
+      "plan-reviewer",
+    ]);
+    expect(current.config.agents).not.toHaveProperty("librarian");
+    expect(current.config.agents.explore).toMatchObject({
+      models: ["cox/main"],
+      models_distribution: "round_robin",
+    });
+    expect(Object.keys(current.config.categories)).toEqual([
+      "visual-engineering",
+      "architect",
+      "deep",
+      "quick",
+      "unspecified-low",
+      "unspecified-high",
+    ]);
+    expect(current.config.categories.deep).toMatchObject({
+      models: ["cox/u"],
+      models_distribution: "round_robin",
+      reasoning: "max",
+    });
+    expect(current.config.categories["visual-engineering"]?.models).toEqual(["cox/a"]);
+    expect(current.config.categories["unspecified-low"]?.models).toEqual(["cox/w"]);
+    expect(current.config.categories.quick).toMatchObject({
+      models: ["cox/explicit"],
+      reasoning: "low",
+    });
+    expect(current.fixedRoles).toEqual({
+      agents: ["explore"],
+      categories: ["visual-engineering", "deep", "quick", "unspecified-low"],
+    });
+
+    for (const version of ["5.1.108", "5.1.164"]) {
+      const previous = buildOmoTaskConfiguration(configured, "/tasks", version);
+      expect(Object.keys(previous.config.agents)).toContain("librarian");
+      expect(previous.config.agents.librarian).toMatchObject({
+        models: [{ model: "cox/research", reasoning: "high" }, "cox/other"],
+        models_distribution: "sequential",
+      });
+      expect(Object.keys(previous.config.categories)).toEqual([
+        "visual-engineering",
+        "architect",
+        "ultrabrain",
+        "deep",
+        "artistry",
+        "quick",
+        "unspecified-low",
+        "unspecified-high",
+        "writing",
+        "git",
+      ]);
+      expect(previous.config.categories.ultrabrain).toMatchObject({
+        models: ["cox/u"],
+        reasoning: "max",
+      });
+      expect(previous.config.categories.artistry?.models).toEqual(["cox/a"]);
+      expect(previous.config.categories.writing?.models).toEqual(["cox/w"]);
+      expect(previous.config.categories.git?.models).toEqual(["cox/g"]);
+      expect(previous.fixedRoles.agents).toContain("librarian");
+    }
+  });
+
+  it("reads the runtime package version when preparing role settings", async () => {
+    if (process.platform === "win32") return;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "cox-omo-version-" });
+        const packageRoot = path.join(base, "node_modules", "omo-ai");
+        const binaryPath = path.join(packageRoot, "bin", "omo.js");
+        yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
+        yield* fs.writeFileString(binaryPath, "#!/usr/bin/env node\n", { mode: 0o755 });
+        yield* fs.writeFileString(
+          path.join(packageRoot, "package.json"),
+          JSON.stringify({ name: "omo-ai", version: "5.1.180" }),
+        );
+        const prepared = yield* prepareOmoConfiguration(
+          settings({
+            binaryPath,
+            provider: "cox",
+            model: "main",
+            agentModels: { librarian: "cox/research" },
+            categoryModels: { ultrabrain: "cox/u" },
+          }),
+          { PATH: "" },
+          base,
+          "versioned",
+        );
+        const config = JSON.parse(prepared.environment.COX_OMO_TASK_CONFIG!);
+        expect(Object.keys(config.agents)).toEqual(["explore", "plan-consultant", "plan-reviewer"]);
+        expect(Object.keys(config.categories)).toEqual([
+          "visual-engineering",
+          "architect",
+          "deep",
+          "quick",
+          "unspecified-low",
+          "unspecified-high",
+        ]);
+        expect(config.categories.deep.models).toEqual(["cox/u"]);
+        expect(prepared.environment.COX_OMO_PACKAGE_ROOT).toBe(packageRoot);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  });
+
+  it("probes the launcher version when no runtime manifest is adjacent and injects the matching role config", async () => {
+    if (process.platform === "win32") return;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "cox-omo-launcher-version-" });
+        for (const version of ["5.1.180", "5.1.164"] as const) {
+          const binaryPath = path.join(base, `launcher-${version}`, "bin", "omo");
+          yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
+          yield* fs.writeFileString(
+            binaryPath,
+            `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "omo ${version}"; exit 0; fi\nexit 1\n`,
+            { mode: 0o755 },
+          );
+          const prepared = yield* prepareOmoConfiguration(
+            settings({
+              enabled: true,
+              binaryPath,
+              provider: "cox",
+              model: "main",
+              agentModels: { librarian: "cox/research" },
+              categoryModels: { ultrabrain: "cox/u" },
+            }),
+            { PATH: "" },
+            base,
+            `launcher-${version}`,
+          );
+          expect(prepared.runtimeVersion).toBe(version);
+          const config = JSON.parse(prepared.environment.COX_OMO_TASK_CONFIG!);
+          const fixedRoles = JSON.parse(prepared.environment.COX_OMO_FIXED_ROLES!);
+          if (version === "5.1.180") {
+            expect(Object.keys(config.agents)).toEqual([
+              "explore",
+              "plan-consultant",
+              "plan-reviewer",
+            ]);
+            expect(config.agents).not.toHaveProperty("librarian");
+            expect(Object.keys(config.categories)).toEqual([
+              "visual-engineering",
+              "architect",
+              "deep",
+              "quick",
+              "unspecified-low",
+              "unspecified-high",
+            ]);
+            expect(config.categories.deep.models).toEqual(["cox/u"]);
+            expect(fixedRoles.agents).not.toContain("librarian");
+            expect(fixedRoles.categories).toContain("deep");
+            expect(fixedRoles.categories).not.toContain("ultrabrain");
+          } else {
+            expect(Object.keys(config.agents)).toContain("librarian");
+            expect(config.agents.librarian.models).toEqual(["cox/research"]);
+            expect(Object.keys(config.categories)).toContain("ultrabrain");
+            expect(config.categories.ultrabrain.models).toEqual(["cox/u"]);
+            expect(fixedRoles.agents).toContain("librarian");
+            expect(fixedRoles.categories).toContain("ultrabrain");
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  });
+
+  it("does not execute a manifest-free launcher while the instance is disabled", async () => {
+    if (process.platform === "win32") return;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "cox-omo-disabled-launcher-" });
+        const marker = path.join(base, "launcher-calls.log");
+        const binaryPath = path.join(base, "bin", "omo");
+        yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
+        yield* fs.writeFileString(
+          binaryPath,
+          `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(marker)}\nexit 1\n`,
+          { mode: 0o755 },
+        );
+        const prepared = yield* prepareOmoConfiguration(
+          settings({
+            enabled: false,
+            binaryPath,
+            provider: "cox",
+            model: "main",
+            agentModels: { librarian: "cox/research" },
+            categoryModels: { ultrabrain: "cox/u" },
+          }),
+          { PATH: "" },
+          base,
+          "disabled-launcher",
+        );
+        expect(yield* fs.exists(marker)).toBe(false);
+        expect(prepared.runtimeVersion).toBeUndefined();
+        const config = JSON.parse(prepared.environment.COX_OMO_TASK_CONFIG!);
+        expect(Object.keys(config.agents)).toContain("librarian");
+        expect(Object.keys(config.categories)).toContain("ultrabrain");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  });
+
+  it("matches a refreshed runtime version through one instance configuration", async () => {
+    if (process.platform === "win32") return;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "cox-omo-runtime-refresh-" });
+        const binaryPath = path.join(base, "bin", "omo");
+        yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
+        yield* fs.writeFileString(binaryPath, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+        const configuration = yield* makeOmoRuntimeConfiguration({
+          settings: settings({
+            enabled: true,
+            binaryPath,
+            provider: "cox",
+            model: "main",
+            agentModels: { librarian: "cox/research" },
+            categoryModels: { ultrabrain: "cox/u" },
+          }),
+          environment: { PATH: "" },
+          baseDir: base,
+          instanceId: "refresh",
+        });
+        expect(configuration.runtimeVersion).toBeUndefined();
+        const target = configuration.environment;
+        const previousTaskConfig = target.COX_OMO_TASK_CONFIG;
+        expect(Object.keys(JSON.parse(previousTaskConfig!).agents)).toContain("librarian");
+        const prepared = yield* configuration.refresh("5.1.180");
+        expect(prepared.runtimeVersion).toBe("5.1.180");
+        expect(configuration.runtimeVersion).toBe("5.1.180");
+        expect(configuration.environment).toBe(target);
+        expect(target.COX_OMO_TASK_CONFIG).not.toBe(previousTaskConfig);
+        const config = JSON.parse(target.COX_OMO_TASK_CONFIG!);
+        const fixedRoles = JSON.parse(target.COX_OMO_FIXED_ROLES!);
+        expect(Object.keys(config.agents)).not.toContain("librarian");
+        expect(Object.keys(config.categories)).not.toContain("ultrabrain");
+        expect(config.categories.deep.models).toEqual(["cox/u"]);
+        expect(fixedRoles.agents).not.toContain("librarian");
+        expect(fixedRoles.categories).toContain("deep");
+        expect(fixedRoles.categories).not.toContain("ultrabrain");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  });
+
+  it("applies a current category name over every alias field as one role", () => {
+    const current = buildOmoTaskConfiguration(
+      settings({
+        provider: "cox",
+        model: "main",
+        categoryModels: { deep: "cox/current", ultrabrain: "cox/old" },
+        categoryReasoning: { ultrabrain: "max" },
+        categoryFallbacks: { ultrabrain: ["cox/backup"] },
+      }),
+      "/tasks",
+      "5.1.180",
+    );
+    expect(current.config.categories.deep).toEqual({
+      models: ["cox/current"],
+      models_distribution: "round_robin",
+    });
+    expect(current.fixedRoles.categories).toEqual(["deep"]);
   });
 
   it("orders valid role fallbacks sequentially and applies task controls", () => {

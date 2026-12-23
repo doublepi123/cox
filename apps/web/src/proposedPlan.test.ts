@@ -120,6 +120,11 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
 });
 
 describe("buildProposedPlanMarkdownFilename", () => {
+  it("keeps the final sigma of a Greek title", () => {
+    expect(buildProposedPlanMarkdownFilename("# Σχέδιο για τον Κόσμος\n")).toBe(
+      "σχέδιο-για-τον-κόσμος.md",
+    );
+  });
   it.each([
     ["# CON\n", "con-plan.md"],
     ["# LPT1\n", "lpt1-plan.md"],

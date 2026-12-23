@@ -186,6 +186,89 @@ const insertRow = (
     run_count: 0,
   })}`;
 
+it.effect("a concurrent toggle and unbind during a task edit are kept", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const project = ProjectId.make("project:test");
+    const destination = ThreadId.make("thread:destination");
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(sql, { id: "task:race", next: now, enabled: 1, status: "never" }, now);
+    yield* sql`
+      UPDATE scheduled_tasks SET thread_id = ${destination}, thread_mode = 'continue'
+      WHERE task_id = 'task:race'
+    `;
+    yield* TestClock.setTime(Date.parse(now));
+    const blockNext = yield* Ref.make(false);
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(project)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+          Layer.succeed(
+            ScheduledTaskService.ScheduledTaskWebhookOrigin,
+            Effect.gen(function* () {
+              if (yield* Ref.getAndSet(blockNext, false)) {
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(release);
+              }
+              return { baseUrl: null };
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* Ref.set(blockNext, true);
+      const saving = yield* Effect.forkChild(
+        service.upsert({
+          id: ScheduledTaskId.make("task:race"),
+          title: "edited",
+          prompt: "Run task",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: project,
+          threadId: destination,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+      yield* Deferred.await(entered);
+      yield* sql`
+        UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL, thread_id = NULL
+        WHERE task_id = 'task:race'
+      `;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(saving);
+      const [row] = yield* sql<{
+        enabled: number;
+        thread_id: string | null;
+        title: string;
+        next_run_at: string | null;
+      }>`SELECT enabled, thread_id, title, next_run_at FROM scheduled_tasks WHERE task_id = 'task:race'`;
+      assert.deepStrictEqual(row, {
+        enabled: 0,
+        thread_id: null,
+        title: "edited",
+        next_run_at: null,
+      });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("loads only due tasks and skips corrupt due rows without decoding settled tasks", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -492,6 +575,76 @@ it.effect("a restart does not resend an interval run with an accepted receipt", 
     assert.deepEqual(edited.launches, []);
     assert.equal(edited.row?.next_run_at, saved);
   }),
+);
+
+it.effect("a restart after a continue task's first launch was accepted keeps its thread", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    const taskId = "continue-stopped";
+    const first = ThreadId.make("thread:continue-first");
+    yield* insertRow(
+      sql,
+      { id: taskId, next: "2026-09-09T13:00:00.000Z", enabled: 1, status: "running" },
+      now,
+    );
+    yield* sql`
+      UPDATE scheduled_tasks
+      SET thread_mode = 'continue', last_run_at = ${now}, updated_at = ${now},
+        last_run_webhook_delivery_id = NULL
+      WHERE task_id = ${taskId}
+    `;
+    yield* sql`
+      INSERT INTO orchestration_command_receipts
+        (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence,
+          status, error)
+      VALUES (${`scheduled-task:${taskId}:${Date.parse(now)}:scheduled`}, 'thread', ${first},
+        'thread.create', ${now}, 1, 'accepted', NULL)
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (
+        ${first}, 'project:test', 'task', 'codex', 'full-access', 'default', ${now}, ${now}, '{}'
+      )
+    `;
+    yield* TestClock.setTime(Date.parse(now) + 6_000);
+    const launches = yield* Ref.make(0);
+    yield* Effect.scoped(
+      Layer.build(
+        Layer.provideMerge(
+          ScheduledTaskService.layer,
+          Layer.mergeAll(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              launch: () =>
+                Ref.update(launches, (n) => n + 1).pipe(
+                  Effect.as({
+                    threadId: ThreadId.make("thread:second"),
+                    resumed: false,
+                  } as never),
+                ),
+            }),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            NodeCrypto.layer,
+            Scheduler.layer,
+          ),
+        ),
+      ),
+    );
+    const [row] = yield* sql<{
+      thread_id: string | null;
+      last_run_status: string;
+    }>`SELECT thread_id, last_run_status FROM scheduled_tasks WHERE task_id = ${taskId}`;
+    assert.equal(row?.thread_id, first);
+    assert.equal(row?.last_run_status, "failed");
+    assert.equal(yield* Ref.get(launches), 0);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a server stop before a one-time run is dispatched still sends it after restart", () =>

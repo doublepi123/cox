@@ -1,8 +1,9 @@
 import type { ModelSelection, RunId, ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
   WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
@@ -17,6 +18,7 @@ import { createThreadTriageOutbox } from "./threadTriageOutbox.ts";
 import * as DateTime from "effect/DateTime";
 
 import {
+  type AtomCommand,
   createAtomCommandScheduler,
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
@@ -26,6 +28,7 @@ import {
   type UpdateThreadMetadataInput,
   archiveThread,
   cancelQueuedRun,
+  confirmSideChatTurn,
   createThread,
   deleteThread,
   editQueuedRun,
@@ -66,6 +69,7 @@ import {
 } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
@@ -368,6 +372,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    confirmSideChatTurn: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:confirm-side-chat-turn",
+      execute: confirmSideChatTurn,
+      scheduler,
+      concurrency,
+    }),
     startTurn: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:start-turn",
       execute: startThreadTurn,
@@ -561,6 +571,78 @@ export function createThreadEnvironmentAtoms<R, E>(
           }),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom);
+  /**
+   * Shows `update` before the reply. A dropped connection interrupts the request, and callers say
+   * nothing about an interrupt. Here the row goes back, so it fails with a reason.
+   */
+  const early = <
+    Input extends { readonly threadId: ThreadId },
+    A extends { readonly sequence: number },
+    CE,
+  >(
+    command: AtomCommand<{ readonly environmentId: EnvironmentId; readonly input: Input }, A, CE>,
+    update: (
+      thread: OrchestrationV2ThreadShell,
+      input: Input,
+      now: DateTime.Utc,
+      accepted: boolean,
+    ) => OrchestrationV2ThreadShell,
+  ) => {
+    const wrapped = optimistic.wrap(command, update);
+    return {
+      label: wrapped.label,
+      run: async (
+        registry: AtomRegistry.AtomRegistry,
+        target: { readonly environmentId: EnvironmentId; readonly input: Input },
+      ) => {
+        const result = await wrapped.run(registry, target);
+        if (result._tag === "Failure" && isLostTransportCause(result.cause)) {
+          return AsyncResult.failure(
+            Cause.fail(
+              new EnvironmentRpcUnavailableError({
+                environmentId: target.environmentId,
+                message: "The connection dropped before this finished.",
+              }),
+            ),
+          );
+        }
+        return result;
+      },
+    };
+  };
+  const markUnreadUpdate: (
+    thread: OrchestrationV2ThreadShell,
+    input: unknown,
+    now: DateTime.Utc,
+  ) => OrchestrationV2ThreadShell = (thread, _input, now) =>
+    thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null
+      ? thread
+      : {
+          ...thread,
+          lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
+          ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
+            ? { snoozedUntil: null, snoozedAt: null }
+            : {}),
+        };
+  const archiveUpdate: (
+    thread: OrchestrationV2ThreadShell,
+    input: unknown,
+    now: DateTime.Utc,
+    accepted: boolean,
+  ) => OrchestrationV2ThreadShell = (thread, _input, now, accepted) =>
+    !accepted && (thread.runningSubagentCount ?? 0) > 0 ? thread : { ...thread, archivedAt: now };
+  const deleteUpdate: (
+    thread: OrchestrationV2ThreadShell,
+    input: { readonly threadId: ThreadId; readonly onlyIfUnused?: boolean },
+    now: DateTime.Utc,
+  ) => OrchestrationV2ThreadShell = (thread, input, now) =>
+    input.onlyIfUnused === true ? thread : { ...thread, archivedAt: now };
+  const renameUpdate: (
+    thread: OrchestrationV2ThreadShell,
+    input: UpdateThreadMetadataInput,
+  ) => OrchestrationV2ThreadShell = (thread, input) =>
+    input.title === undefined ? thread : { ...thread, title: input.title };
+  const renameMetadata = early(commands.updateMetadata, renameUpdate);
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
   );
@@ -581,6 +663,21 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       modelSelection: input.modelSelection,
     })),
+    // A new title shows until the server publishes it; other metadata is sent as before.
+    updateMetadata: {
+      label: commands.updateMetadata.label,
+      run: (
+        registry: AtomRegistry.AtomRegistry,
+        target: {
+          readonly environmentId: EnvironmentId;
+          readonly input: UpdateThreadMetadataInput;
+        },
+      ) =>
+        (target.input.title === undefined ? commands.updateMetadata : renameMetadata).run(
+          registry,
+          target,
+        ),
+    },
     unsettle: optimistic.wrap(
       triage.cancelQueued(commands.unsettle, "settle"),
       (thread, input, now) => ({
@@ -634,5 +731,8 @@ export function createThreadEnvironmentAtoms<R, E>(
       activeOrderKey: input.orderKey,
       activeOrderAt: now,
     })),
+    markUnread: early(commands.markUnread, markUnreadUpdate),
+    archive: early(commands.archive, archiveUpdate),
+    delete: early(commands.delete, deleteUpdate),
   };
 }

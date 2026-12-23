@@ -100,6 +100,8 @@ fragment PullRequestCoreFields on PullRequest {
   headRepositoryOwner {
     login
   }
+  # The source branch's own repository and ref, which is what deleting the branch needs: write
+  # there, and a branch still to delete.
   headRepository {
     nameWithOwner
     viewerPermission
@@ -118,6 +120,8 @@ fragment PullRequestCoreFields on PullRequest {
   autoMergeRequest {
     mergeMethod
   }
+  # Merge queue checks run on a commit of the queue's own, so a pull request the queue drops
+  # can keep a green head. Only this event says it left without merging.
   mergeQueueRemovals: timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT])
     @include(if: $mergeQueue) {
     nodes {
@@ -146,6 +150,8 @@ fragment PullRequestCoreFields on PullRequest {
         ... on Bot {
           login
         }
+        # A team's name and avatar are nullable differently from a person's, so they travel
+        # under their own aliases. `combinedSlug` is the `org/slug` a reviewer row shows.
         ... on Team {
           slug
           combinedSlug
@@ -217,6 +223,7 @@ query PullRequestCore(
   }
 }
 
+# GraphQL validates even skipped fields. GHES does not expose all of the cloud branch fields.
 query PullRequestCoreEnterprise(
   $owner: String!
   $name: String!
@@ -343,6 +350,8 @@ query PullRequestActivity(
           name
         }
       }
+      # `last` rather than `first`: a pull request with more than a hundred commits keeps the
+      # newest ones, which is what a reader scoping a diff wants.
       commits(last: 100) @include(if: $head) {
         nodes {
           commit {
@@ -350,13 +359,14 @@ query PullRequestActivity(
             oid
             messageHeadline
             committedDate
-            parents(first: 1) {
+            # Without a page: GitHub charges one for each of the hundred commits.
+            parents {
               totalCount
             }
-            authors(first: 10) {
+            authors(first: 3) {
               nodes {
                 name
-                email
+                avatarUrl
                 user {
                   login
                 }
@@ -491,6 +501,8 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
   }
 }
 
+# The lightweight permission check does not resolve merge methods. It carries the head, so a write
+# pinned to a commit needs no second read.
 query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     mergeCommitAllowed
@@ -499,6 +511,7 @@ query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
     autoMergeAllowed
     viewerPermission
     pullRequest(number: $number) {
+      headRefOid
       viewerCanUpdate
       viewerDidAuthor
       headRepository {

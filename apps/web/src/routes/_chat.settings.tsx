@@ -13,7 +13,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeftIcon, RotateCcwIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
-import { Spinner } from "../components/ui/spinner";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
@@ -31,7 +30,10 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
-import { SettingsPageContainer } from "../components/settings/settingsLayout";
+import {
+  SettingsLoadingNotice,
+  SettingsPageContainer,
+} from "../components/settings/settingsLayout";
 import {
   retainSettingsScope,
   validateSettingsRouteSearch,
@@ -177,10 +179,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   if (scope.kind === "environment" && configPending) {
     return (
       <SettingsPageContainer>
-        <p role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-          <Spinner size="sm" tone="muted" aria-hidden />
-          {t("Loading…")}
-        </p>
+        <SettingsLoadingNotice />
       </SettingsPageContainer>
     );
   }

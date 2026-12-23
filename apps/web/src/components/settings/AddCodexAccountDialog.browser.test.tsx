@@ -28,6 +28,7 @@ vi.mock(import("../../state/server"), async (original) => {
       providersValueAtom: (() => providersAtom.current) as never,
       updateSettings: setup.update as never,
     },
+    providersIgnoringCheckedAtAtom: (() => providersAtom.current) as never,
   };
 });
 vi.mock(import("../../state/use-atom-command"), async (original) => ({

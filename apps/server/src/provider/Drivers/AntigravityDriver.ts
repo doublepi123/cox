@@ -718,6 +718,7 @@ export const AntigravityDriver: ProviderDriver<
       makeRuntime,
       withProcess: authFlow.withProcess,
       defaultModel,
+      models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)

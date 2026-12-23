@@ -310,10 +310,11 @@ export function goalNowItem(input: {
   readonly driver: ProviderDriverKind | null;
   readonly isWorking: boolean;
   readonly translate: Parameters<typeof presentProviderGoal>[2];
+  readonly locale: string | undefined;
   readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
 }): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
-  const presentation = presentProviderGoal(input.goal, isWorking, input.translate);
+  const presentation = presentProviderGoal(input.goal, isWorking, input.translate, input.locale);
   const controls = providerGoalControls({
     goal: input.goal,
     driver: input.driver,
@@ -357,6 +358,7 @@ export function goalNowItem(input: {
 /** A Stop the provider has not finished; Force stop once it stops answering. */
 export function runStopNowItem(input: {
   readonly threadId: ThreadId;
+  readonly locale: string | undefined;
   readonly stop: RunStopPresentation;
   readonly canForceStop: boolean;
   readonly forceStopping: boolean;
@@ -379,7 +381,7 @@ export function runStopNowItem(input: {
       : undefined,
     actions: (
       <>
-        <span ref={tickLiveDuration(requestedAtMs)} className="tabular-nums" />
+        <span ref={tickLiveDuration(requestedAtMs, input.locale)} className="tabular-nums" />
         {unresponsive && input.canForceStop ? (
           <InlineButton disabled={input.forceStopping} onClick={input.onForceStop}>
             {input.forceStopping
@@ -412,6 +414,7 @@ interface BackgroundWorkNowInput {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
+  readonly locale: string | undefined;
   readonly stopDisabled: boolean;
   readonly stopping: boolean;
   readonly onStop: () => Promise<void>;
@@ -492,7 +495,7 @@ function backgroundWorkNowItem(
     actions: (
       <>
         {startedAtMs === null ? null : (
-          <span ref={tickLiveDuration(startedAtMs)} className="tabular-nums" />
+          <span ref={tickLiveDuration(startedAtMs, input.locale)} className="tabular-nums" />
         )}
         <BackgroundWorkDetailsTrigger
           environmentId={input.environmentId}

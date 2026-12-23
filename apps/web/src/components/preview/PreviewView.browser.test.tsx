@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
   showEmptyState: false,
   loading: false,
   nativeServerTab: false,
+  idleServerTab: false,
+  streamedServerTab: false,
   serverEpoch: null as string | null,
   servers: [] as PreviewableServer[],
   recordingTabIds: new Set<string>(),
@@ -83,19 +85,31 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
       },
     },
     recentlySeenUrls: [],
-    sessions: mocks.showEmptyState
-      ? {}
-      : {
+    sessions: mocks.idleServerTab
+      ? {
           "tab-1": {
             threadId: "thread-1",
             tabId: "tab-1",
-            runtime: mocks.nativeServerTab ? "server" : "desktop",
-            navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+            runtime: "server",
+            navStatus: { _tag: "Idle" },
             canGoBack: false,
             canGoForward: false,
             updatedAt: "2026-07-13T00:00:00.000Z",
           },
-        },
+        }
+      : mocks.showEmptyState
+        ? {}
+        : {
+            "tab-1": {
+              threadId: "thread-1",
+              tabId: "tab-1",
+              runtime: mocks.nativeServerTab || mocks.streamedServerTab ? "server" : "desktop",
+              navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+              canGoBack: false,
+              canGoForward: false,
+              updatedAt: "2026-07-13T00:00:00.000Z",
+            },
+          },
   })) as never,
 }));
 vi.mock(import("~/connection/catalog"), async (original) => {
@@ -168,6 +182,8 @@ function setup() {
   mocks.showEmptyState = false;
   mocks.loading = false;
   mocks.nativeServerTab = false;
+  mocks.idleServerTab = false;
+  mocks.streamedServerTab = false;
   mocks.serverEpoch = null;
   mocks.servers = [];
   mocks.recordingTabIds = new Set();
@@ -217,6 +233,22 @@ describe("PreviewView", () => {
       await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
     },
   );
+
+  it("disables Float preview over chat on an idle server tab until a page loads", async () => {
+    setup();
+    mocks.idleServerTab = true;
+    await using screen = await render(view());
+    await expect
+      .element(page.getByRole("button", { name: "Float preview over chat" }))
+      .toBeDisabled();
+
+    mocks.idleServerTab = false;
+    mocks.streamedServerTab = true;
+    await screen.rerender(view());
+    await expect
+      .element(page.getByRole("button", { name: "Float preview over chat" }))
+      .toBeEnabled();
+  });
 
   it("focuses the address bar each time the focus-url shortcut fires", async () => {
     setup();

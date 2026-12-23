@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   projectIconFallbacksByKey,
+  sameProjects,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
@@ -11,6 +12,7 @@ import { WS_METHODS } from "@t3tools/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSnapshotAtom } from "./shell";
@@ -23,13 +25,26 @@ export const environmentProjects = createEnvironmentProjectAtoms({
 });
 
 export const projectIconFallbacksByKeyAtom = Atom.family((settings: ProjectGroupingSettings) =>
-  Atom.make((get) =>
-    projectIconFallbacksByKey({
+  Atom.make((get): ReadonlyMap<string, ReadonlyArray<EnvironmentProject>> => {
+    const byKey = projectIconFallbacksByKey({
       projects: get(environmentProjects.projectsAtom),
       settings,
       preferredEnvironmentId: get(primaryEnvironmentIdAtom),
-    }),
-  ).pipe(Atom.withLabel("web-project-icon-fallbacks")),
+    });
+    const previous = Option.getOrNull(
+      get.self<ReadonlyMap<string, ReadonlyArray<EnvironmentProject>>>(),
+    );
+    if (previous === null || previous.size !== byKey.size) return byKey;
+    const stable = new Map<string, ReadonlyArray<EnvironmentProject>>();
+    let unchanged = true;
+    for (const [key, fallbacks] of byKey) {
+      const prior = previous.get(key);
+      const kept = prior !== undefined && sameProjects(prior, fallbacks) ? prior : fallbacks;
+      if (kept !== prior) unchanged = false;
+      stable.set(key, kept);
+    }
+    return unchanged ? previous : stable;
+  }).pipe(Atom.withLabel("web-project-icon-fallbacks")),
 );
 
 const EMPTY_ICON_FALLBACKS: ReadonlyArray<EnvironmentProject> = [];

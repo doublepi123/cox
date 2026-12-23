@@ -77,13 +77,14 @@ export function ProviderAuthenticationSection({
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? t("Starting sign-in…"))
-      : auth?.phase === "verifying"
-        ? t("Checking your account…")
-        : interaction?.type === "terminal"
-          ? t("Complete sign-in in the terminal below.")
-          : interaction?.type === "credentials"
-            ? t("Enter your credentials below.")
-            : t("Finish signing in in your browser.")
+      : ((interaction ? null : auth?.message) ??
+        (auth?.phase === "verifying"
+          ? t("Checking your account…")
+          : interaction?.type === "terminal"
+            ? t("Complete sign-in in the terminal below.")
+            : interaction?.type === "credentials"
+              ? t("Enter your credentials below.")
+              : t("Finish signing in in your browser.")))
     : signedIn
       ? t("Signed in.")
       : isDiscovering

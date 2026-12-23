@@ -3,6 +3,10 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -10,7 +14,12 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
+import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { getClientSettings } from "../hooks/useSettings";
 import { moveDraftToProject } from "./moveDraftToProject";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import type { T3ProjectFile } from "@t3tools/contracts";
@@ -124,6 +133,33 @@ describe("moveDraftToProject", () => {
       }),
     ).toBe(true);
     expect(store.getComposerDraft(draftId)?.activeProvider).toBe(model.instanceId);
+  });
+
+  it("moves a draft holding only an image that is still preparing", () => {
+    const store = useComposerDraftStore.getState();
+    const destinationDraftId = DraftId.make("draft-2");
+    store.setLogicalProjectDraftThreadId(
+      deriveLogicalProjectKeyFromSettings(
+        added,
+        selectProjectGroupingSettings(getClientSettings()),
+      ),
+      addedRef,
+      destinationDraftId,
+    );
+    const file = new File(["image"], "screenshot.png", { type: "image/png" });
+    const targetKeys = [composerTargetKey(draftId), composerTargetKey(destinationDraftId)];
+    for (const [index, targetKey] of targetKeys.entries()) {
+      addPreparingComposerImages(targetKey, [{ id: `prep-${index}`, name: file.name, file }]);
+    }
+    try {
+      expect(moveDraftToProject(draftId, added)).toBe(true);
+      expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
+      expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
+      // The destination's own draft is displaced, but its pending image keeps it alive.
+      expect(store.getDraftSession(destinationDraftId)).not.toBeNull();
+    } finally {
+      for (const targetKey of targetKeys) cancelPreparingComposerImages(targetKey);
+    }
   });
 
   it("leaves an empty draft in its project", () => {

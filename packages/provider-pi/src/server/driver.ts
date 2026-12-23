@@ -14,13 +14,14 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
-import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
+import { createPiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
   checkPiProviderStatus,
   discoverPiCommandsForCwd,
   enrichPiSnapshot,
+  probePiVersion,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
@@ -34,7 +35,6 @@ import { makePiInstallation } from "./installation.ts";
 import { piEnvironment } from "./configuration.ts";
 import {
   makeCachedProviderMaintenanceResolution,
-  makePackageManagedProviderMaintenanceResolver,
   makeManualOnlyProviderMaintenanceCapabilities,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -147,17 +147,29 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     );
 
-    const orchestrationAdapter = yield* PiAdapterV2Driver.create({
-      instanceId,
-      displayName,
-      accentColor,
-      environment: [
-        ...environment,
-        { name: installation.pathKey, value: processEnv[installation.pathKey]!, sensitive: false },
-      ],
-      enabled,
-      config,
-    }).pipe(
+    const piVersion = yield* Effect.cached(
+      probePiVersion(effectiveConfig, processEnv).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      ),
+    );
+    const orchestrationAdapter = yield* createPiAdapterV2Driver(
+      {
+        instanceId,
+        displayName,
+        accentColor,
+        environment: [
+          ...environment,
+          {
+            name: installation.pathKey,
+            value: processEnv[installation.pathKey]!,
+            sensitive: false,
+          },
+        ],
+        enabled,
+        config,
+      },
+      piVersion,
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({

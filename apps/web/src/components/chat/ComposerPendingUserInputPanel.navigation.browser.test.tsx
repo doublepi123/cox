@@ -145,6 +145,7 @@ function MobileChatComposerFixture({
           supportsAttachmentUploads={false}
           supportsQuestionAttachments={attachments}
           maxFileAttachmentBytes={null}
+          indirectUploadRoute={null}
           routeKind="server"
           routeThreadRef={threadRef}
           draftId={null}

@@ -36,6 +36,9 @@ describe("terminalOutputCollapseRedraws", () => {
     ["\u0301abc\r", "\u0301abc"],
     ["\u0301abc\r\u0302", "\u0301\u0302abc"],
     ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
+    ["lint:   FAIL\r\tPASS", "lint:   PASS"],
+    // Fields of one redraw cut wide glyphs: a cut glyph's cells turn blank and its mark goes.
+    ["0123456进\u0301 9abcde进\u0301x\r01234567\tZ", "01234567  9abcdeZ x"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
     expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
@@ -48,6 +51,15 @@ describe("appendTerminalOutput", () => {
     const expected = "web: FAIL\napi: PASS";
     expect(appendTerminalOutput(first, "api: PASS").text).toBe(expected);
     expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
+  });
+
+  it("applies C1 index and reverse index like ESC D and ESC M", () => {
+    const first = feed(["web: FAIL\u0084"]);
+    const expected = "web: FAIL\n         api: PASS";
+    expect(appendTerminalOutput(first, "api: PASS").text).toBe(expected);
+    expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
+    expect(feed(["build: ..\ntests: PASS\u008d\r\u001b[7Cok"]).text).toBe("build: ok\ntests: PASS");
+    expect(feed(["one\u0084two\u008dX"]).text).toBe(feed(["one\u001bDtwo\u001bMX"]).text);
   });
 
   it("keeps long plain text output across the live line window", () => {
@@ -431,6 +443,32 @@ describe("appendTerminalOutput under adversarial output", () => {
       expect(terminalOutputReplayLineEdits(line)).toBe(expected);
     }
   });
+
+  it("expands literal tabs in live output and keeps tabbed rows linear across chunks", () => {
+    const input = "abcdef\rX\u001b[31mred\u001b[0m\nnext line\r\u001b[2Kdone\n";
+    const tabbed = "name\tsize\t\n\tindented 进\tx\nlint:   FAIL\r\tPASS\ttail\t";
+    expect(feed([tabbed]).text).toBe(
+      "name    size\n        indented 进     x\nlint:   PASS    tail",
+    );
+    const trimmed = "0123456进\u0301 9abcdef\rA\u0301\tB\u0301\tC\u0301\tD";
+    for (const text of [input, tabbed, trimmed]) {
+      for (const maxChars of [3, 17, 1_024]) {
+        const whole = feed([text, "|"], maxChars).text;
+        for (let cut = 1; cut < text.length; cut += 1) {
+          expect(feed([text.slice(0, cut), text.slice(cut), "|"], maxChars).text).toBe(whole);
+        }
+      }
+    }
+  });
+
+  it("coalesces consecutive CSI P deletes so repeated single deletes keep later erases", () => {
+    const line = "FAILED: uploading build artifacts to the staging environment\r";
+    const expected = "uploading build artifacts to the staging environment";
+    expect(terminalOutputReplayLineEdits(`${line}\u001b[8P`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
+    expect(terminalOutputReplayLineEdits(`${line}${"\r\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
+  });
 });
 
 describe("terminalOutputResumeText", () => {
@@ -704,5 +742,17 @@ describe("ported a7f6c68fe9 regression", () => {
     for (let cut = 1; cut < input.length; cut += 1) {
       expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(text);
     }
+  });
+});
+
+describe("terminal cursor movement in live and saved output", () => {
+  it("coalesces consecutive CSI P deletes so repeated single deletes keep later erases", () => {
+    const line = "FAILED: uploading build artifacts to the staging environment\r";
+    const expected = "uploading build artifacts to the staging environment";
+    expect(feed([line, "\u001b[", "8P"]).text).toBe(expected);
+    expect(feed([line, "\u001b[P".repeat(8)]).text).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}\u001b[8P`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
   });
 });

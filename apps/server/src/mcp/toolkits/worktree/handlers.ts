@@ -1,4 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as GitWorkflow from "../../../git/GitWorkflowService.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -31,8 +32,22 @@ const handlers = {
           message: "The project was not found.",
         });
       const git = yield* GitWorkflow.GitWorkflowService;
+      const workspaceRoot = project.value.workspaceRoot;
+      const worktreePath = thread.worktreePath;
+      if (worktreePath !== null && worktreePath !== workspaceRoot) {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const exists = yield* fileSystem
+          .exists(worktreePath)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (exists) {
+          const worktreeRefs = yield* git
+            .listRefs({ ...refs, cwd: worktreePath })
+            .pipe(Effect.mapError(unavailable));
+          if (worktreeRefs.isRepo) return worktreeRefs;
+        }
+      }
       return yield* git
-        .listRefs({ ...refs, cwd: thread.worktreePath ?? project.value.workspaceRoot })
+        .listRefs({ ...refs, cwd: workspaceRoot })
         .pipe(Effect.mapError(unavailable));
     }),
   ),

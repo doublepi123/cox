@@ -568,6 +568,25 @@ describe("makeManagedServerProvider", () => {
     ),
   );
 
+  it.effect("refreshes a disabled provider without resolving maintenance", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const disabledSnapshot = { ...initialSnapshot, enabled: false };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.die("disabled providers must not look up versions"),
+          getSettings: Effect.succeed({ enabled: false }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(disabledSnapshot),
+          checkProvider: Effect.succeed(disabledSnapshot),
+          refreshInterval: "1 hour",
+        });
+
+        assert.deepStrictEqual(yield* provider.refresh, disabledSnapshot);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("retries a failed first check after 30 seconds when the provider asks for it", () =>
     Effect.scoped(
       Effect.gen(function* () {

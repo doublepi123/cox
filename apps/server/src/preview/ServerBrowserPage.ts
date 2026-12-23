@@ -230,6 +230,8 @@ const withoutTreeDataPayloads = (tree: string) =>
 // The broker waits 15s for the host; a snapshot, retry included, answers well before.
 const SNAPSHOT_TIMEOUT_MS = 10_000;
 const FRAME_ANSWER_MS = 1_000;
+const CATCH_UP_FRAMES = 30;
+const CATCH_UP_LIMIT_MS = 2_000;
 
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text.
 const DOTTED_SCRIPT = `(() => {
@@ -268,10 +270,10 @@ const VALUE_TOO_LONG = "A password field holds a value too long to hide, so no s
 const frameSessions = new WeakMap<Frame, Promise<CDPSession>>();
 
 /** Returns undefined on failure or frame timeout. */
-const answered = <A>(promise: Promise<A>) => {
+const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), FRAME_ANSWER_MS);
+    timer = setTimeout(() => resolve(undefined), limitMs);
   });
   return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
 };
@@ -623,23 +625,45 @@ export const captureViewport = async (
   }
 };
 
-export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
+/**
+ * Resolves once the page has drawn `frames` frames and every finite animation has ended. One that
+ * the page pauses never ends, so the script stops waiting for it.
+ */
+const settle = (cdp: CDPSession, frames = 2) =>
+  cdp.send("Runtime.evaluate", {
+    expression: `(async () => {
+      const paint = async (frames) => {
+        while (frames-- > 0) await new Promise(requestAnimationFrame);
+      };
+      await paint(${frames});
+      const ended = Promise.allSettled(document.getAnimations()
+        .filter(animation => animation.playState === "running" && animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map(animation => animation.finished));
+      await Promise.race([ended, new Promise(resolve => setTimeout(resolve, ${CATCH_UP_LIMIT_MS}))]);
+      await paint(2);
+    })()`,
+    awaitPromise: true,
+  });
+
+/**
+ * Gives a page that paints again half a second for what it put off: animations, observers, frame
+ * callbacks, and what many pages fetch once they are visible. An agent then sees what a page that
+ * never stopped shows.
+ */
+export const catchUp = (page: Page, cdp: CDPSession) =>
   answered(
-    cdp
-      .send("Runtime.evaluate", {
-        // Capture the destination of finite transitions, not their initially transparent frame.
-        expression: `(async () => {
-          const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          await paint();
-          await Promise.allSettled(document.getAnimations()
-            .filter(animation => animation.playState === "running" && animation.effect?.getComputedTiming().iterations !== Infinity)
-            .map(animation => animation.finished));
-          await paint();
-        })()`,
-        awaitPromise: true,
-      })
-      .then(() => captureViewport(cdp, { format: "jpeg", quality })),
+    settle(cdp, CATCH_UP_FRAMES).catch(async () => {
+      // The page reloaded, as Vite's do after a server restart. Playwright hears of that after `cdp`.
+      await settle(cdp);
+      await page.waitForLoadState();
+      await settle(cdp);
+    }),
+    CATCH_UP_LIMIT_MS,
   );
+
+// Shows the destination of finite transitions, not their initially transparent frame.
+export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
+  answered(settle(cdp).then(() => captureViewport(cdp, { format: "jpeg", quality })));
 
 const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   const size = pngSize(png);
@@ -891,7 +915,21 @@ type FocusCandidate = EventTarget & {
   readonly isContentEditable?: boolean;
   readonly isConnected: boolean;
   readonly parentElement?: FocusCandidate | null;
-  readonly ownerDocument: { hasFocus(): boolean; readonly defaultView: EventTarget };
+  readonly ownerDocument: {
+    hasFocus(): boolean;
+    readonly defaultView: EventTarget & {
+      getSelection?: () => {
+        readonly rangeCount: number;
+        readonly anchorNode: unknown;
+        removeAllRanges: () => void;
+        addRange: (range: unknown) => void;
+      } | null;
+    };
+    createRange?: () => {
+      selectNodeContents: (node: unknown) => void;
+      collapse: (toStart: boolean) => void;
+    };
+  };
   closest(selector: string): { readonly control?: FocusCandidate | null } | null;
   readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
   readonly focus?: () => void;
@@ -900,14 +938,25 @@ type FocusCandidate = EventTarget & {
 };
 
 // Serialized into the page's main world, so it must not reference module scope.
-const resolveTextTarget = (target: FocusCandidate | null) => {
+const resolveTextTarget = (target: FocusCandidate | null, fill = false) => {
+  const editingHost = (node: FocusCandidate): FocusCandidate => {
+    let host = node;
+    while (host.parentElement?.isContentEditable) host = host.parentElement;
+    return host;
+  };
+  // Resolve labels before fill, whose input event can move focus to another field.
+  if (target && fill) {
+    if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      return target;
+    return target.closest("label")?.control ?? target;
+  }
   let element =
     target ??
     (globalThis as unknown as { document: { activeElement: FocusCandidate | null } }).document
       .activeElement;
   if (target === null) {
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
-    // Focus inside a frame cannot be checked from here, and an editable frame would pass as contentEditable.
+    // focusedTextTarget looks inside frames; an editable frame would pass as contentEditable here.
     if (element && ["IFRAME", "FRAME", "FENCEDFRAME", "OBJECT", "EMBED"].includes(element.tagName))
       return null;
   } else if (!["INPUT", "TEXTAREA"].includes(target.tagName) && !target.isContentEditable) {
@@ -930,10 +979,28 @@ const resolveTextTarget = (target: FocusCandidate | null) => {
   const textControl =
     element.tagName === "TEXTAREA" ||
     (element.tagName === "INPUT" && !nonText.includes(element.type ?? "text"));
-  if (!(textControl || element.isContentEditable) || element.disabled || element.readOnly) {
-    return null;
+  if (!(textControl || element.isContentEditable)) return null;
+  const host = textControl ? element : editingHost(element);
+  if (host.disabled || host.readOnly) return null;
+  host.focus?.();
+  const active = host.getRootNode().activeElement;
+  if (active == null || !(active === host || host.contains(active))) return null;
+  if (textControl) return active;
+  const doc = host.ownerDocument;
+  const selection = doc.defaultView.getSelection?.();
+  if (
+    selection &&
+    doc.createRange &&
+    (selection.rangeCount === 0 ||
+      !(selection.anchorNode && host.contains(selection.anchorNode as FocusCandidate)))
+  ) {
+    const range = doc.createRange();
+    range.selectNodeContents(target ?? host);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
   }
-  return element;
+  return active;
 };
 
 // Playwright's own timeout covers finding the element, not a page that stops answering the evaluation.
@@ -953,6 +1020,119 @@ const pageAnswer = async <A>(answer: Promise<A>, timeout: number, message?: stri
     );
   });
   return await Promise.race([answer, expired]).finally(() => clearTimeout(timer));
+};
+
+type FrameFocus = { activeElement: { focus?: () => void } | null };
+type FrameSelection = {
+  readonly rangeCount: number;
+  getRangeAt: (index: number) => { cloneRange: () => unknown };
+  removeAllRanges: () => void;
+  addRange: (range: unknown) => void;
+} | null;
+
+// Focusing an element inside a cross-origin OOPIF in a hidden desktop tab does not always move
+// the parent document's activeElement onto the <iframe>; focusing the frame chain top-down keeps
+// main-frame focus aligned so CDP key routing reaches the child frame. Focusing an <iframe> resets
+// the element focused inside it, so a frame already focused is left alone and the rest restored.
+const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number) => {
+  const chain: Array<Frame> = [];
+  for (let current: Frame | null = frame; current && current !== page.mainFrame();) {
+    chain.push(current);
+    current = current.parentFrame();
+  }
+  chain.reverse();
+  const saved = await pageAnswer(
+    frame.evaluateHandle(() => {
+      const scope = globalThis as unknown as {
+        document: FrameFocus;
+        getSelection: () => FrameSelection;
+      };
+      const selection = scope.getSelection();
+      return {
+        element: scope.document.activeElement,
+        range: selection && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null,
+      };
+    }),
+    remaining(),
+  );
+  try {
+    let moved = false;
+    for (const child of chain) {
+      const frameElement = await pageAnswer(child.frameElement(), remaining());
+      const focused = await pageAnswer(
+        frameElement.evaluate((element) => {
+          const target = element as unknown as {
+            focus?: () => void;
+            ownerDocument: FrameFocus;
+          };
+          if (target.ownerDocument.activeElement === target) return false;
+          target.focus?.();
+          return true;
+        }),
+        remaining(),
+      );
+      moved ||= focused;
+      await frameElement.dispose().catch(constVoid);
+    }
+    if (!moved) return;
+    await pageAnswer(
+      saved.evaluate(({ element, range }) => {
+        element?.focus?.();
+        const selection = (
+          globalThis as unknown as { getSelection: () => FrameSelection }
+        ).getSelection();
+        if (range === null || selection === null) return;
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }),
+      remaining(),
+    );
+  } finally {
+    await saved.dispose().catch(constVoid);
+  }
+};
+
+// A frame still loading has no context to answer from, and one that does not answer at once is
+// not where the agent is typing; it must not hold the key back for the whole deadline.
+const FRAME_FOCUS_PROBE_MS = 500;
+
+const activeTagName = (frame: Frame, remaining: () => number) =>
+  pageAnswer(
+    frame.evaluate(
+      () =>
+        (
+          globalThis as unknown as {
+            document: { activeElement: { readonly tagName: string } | null };
+          }
+        ).document.activeElement?.tagName ?? null,
+    ),
+    Math.min(remaining(), FRAME_FOCUS_PROBE_MS),
+  ).catch(() => null);
+
+const holdsFocus = (tagName: string | null) =>
+  tagName !== null && tagName !== "BODY" && tagName !== "HTML";
+
+// In a hidden desktop tab, a routed click into a cross-origin OOPIF can focus its editor without
+// moving the parent's activeElement onto the <iframe>, so ask the frames. Chromium resets a frame's
+// activeElement to <body> when the frame loses focus.
+const focusedChildFrame = async (page: Page, remaining: () => number) => {
+  const children = page
+    .frames()
+    .filter((frame) => frame !== page.mainFrame() && !frame.isDetached());
+  const tags = await Promise.all(children.map((frame) => activeTagName(frame, remaining)));
+  const focused = children.filter((_, index) => holdsFocus(tags[index] ?? null));
+  // The focused frame's ancestors report its <iframe> as their activeElement.
+  return focused.find((frame) => !focused.some((other) => other.parentFrame() === frame)) ?? null;
+};
+
+const focusedTextTarget = async (page: Page, remaining: () => number) => {
+  const main = await pageAnswer(page.evaluateHandle(resolveTextTarget, null), remaining());
+  if (main.asElement() || page.frames().length === 1) return main;
+  await main.dispose().catch(constVoid);
+  const frame = await focusedChildFrame(page, remaining);
+  if (frame === null) return null;
+  await focusFrameChain(page, frame, remaining);
+  return await pageAnswer(frame.evaluateHandle(resolveTextTarget, null), remaining());
 };
 
 // Serialized into the page's main world, so it must not reference module scope.
@@ -1077,20 +1257,31 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const timeout = remaining();
   const targetRequest =
     locator === null
-      ? page.evaluateHandle(resolveTextTarget, null)
-      : locator.evaluateHandle(resolveTextTarget, undefined);
+      ? focusedTextTarget(page, remaining)
+      : locator.evaluateHandle(resolveTextTarget, input.clear);
   const handle = await pageAnswer(targetRequest, timeout).catch((error: unknown) => {
-    void targetRequest.then((late) => late.dispose()).catch(constVoid);
+    void Promise.resolve(targetRequest)
+      .then((late) => late?.dispose())
+      .catch(constVoid);
     throw error;
   });
   let cleanupGuard: (() => void) | undefined;
   try {
-    const target = handle.asElement() as ElementHandle<FocusCandidate> | null;
+    const target = (
+      handle === null ? null : handle.asElement()
+    ) as ElementHandle<FocusCandidate> | null;
     if (target === null) {
       throw new ServerBrowserOperationError(
         "PreviewAutomationTargetNotEditableError",
         "The target is not an enabled text field, so no text was typed.",
       );
+    }
+    if (locator !== null) {
+      const ownerFrame = await pageAnswer(target.ownerFrame(), remaining());
+      if (ownerFrame && ownerFrame !== page.mainFrame()) {
+        await focusFrameChain(page, ownerFrame, remaining);
+        if (!input.clear) await pageAnswer(target.focus(), remaining());
+      }
     }
     const guardHandle = await pageAnswer(
       target.evaluateHandle(guardTyping, remaining()),
@@ -1134,7 +1325,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       );
   } finally {
     cleanupGuard?.();
-    void handle.dispose().catch(constVoid);
+    void handle?.dispose().catch(constVoid);
   }
 };
 
@@ -1158,9 +1349,9 @@ export const select = async (
   page: Page,
   input: PreviewAutomationSelectInput,
 ): Promise<PreviewAutomationSelectResult> => {
+  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input)!;
-  const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const deadline = Date.now() + timeout;
   const selection = await locator.evaluate(
     (element) =>
       element.tagName === "SELECT"
@@ -1175,7 +1366,7 @@ export const select = async (
           )
         : null,
     undefined,
-    { timeout },
+    { timeout: remaining() },
   );
   if (selection === null)
     throw new ServerBrowserOperationError(
@@ -1203,15 +1394,7 @@ export const select = async (
     }
     return matches[0] ?? { value: entry };
   });
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) {
-    throw new ServerBrowserOperationError(
-      "PreviewAutomationTimeoutError",
-      "The dropdown timed out before selection; no option was changed.",
-      { timeoutMs: timeout },
-    );
-  }
-  return { selected: await locator.selectOption(values, { timeout: remaining }) };
+  return { selected: await locator.selectOption(values, { timeout: remaining() }) };
 };
 
 export const drag = async (
@@ -1242,11 +1425,29 @@ export const setInputFiles = async (page: Page, input: PreviewAutomationUploadIn
   return true;
 };
 
-export const press = async (page: Page, input: PreviewAutomationPressInput) => {
+export const press = async (
+  page: Page,
+  input: PreviewAutomationPressInput,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+) => {
+  const deadline = Date.now() + timeoutMs;
+  const remaining = () => Math.max(1, deadline - Date.now());
+  if (page.frames().length > 1 && !holdsFocus(await activeTagName(page.mainFrame(), remaining))) {
+    const frame = await focusedChildFrame(page, remaining);
+    if (frame !== null) await focusFrameChain(page, frame, remaining);
+  }
+  if (Date.now() >= deadline) {
+    const reason = "The page did not say in time where the focus is, so the key was not pressed.";
+    throw new ServerBrowserOperationError("PreviewAutomationTimeoutError", reason, { reason });
+  }
   await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
 };
 
-export const scroll = async (page: Page, input: PreviewAutomationScrollInput) => {
+export const scroll = async (
+  page: Page,
+  input: PreviewAutomationScrollInput,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+) => {
   const delta = [input.deltaX ?? 0, input.deltaY ?? 0] as const;
   const locator = targetLocator(page, input);
   if (locator === null) {
@@ -1257,6 +1458,7 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput) =>
   await locator.evaluate(
     (element, [left, top]) => element.scrollBy({ left, top, behavior: "instant" }),
     delta,
+    { timeout: timeoutMs },
   );
 };
 
@@ -1322,9 +1524,12 @@ export const evaluate = async (
   void evaluation.catch(constVoid);
   const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));
   if (result.exceptionDetails) {
+    const { exception, text } = result.exceptionDetails;
+    // A thrown string, boolean or null has a value but no description.
+    const thrown = exception && "value" in exception ? `${text} ${exception.value}` : text;
     throw new ServerBrowserOperationError(
       "PreviewAutomationExecutionError",
-      result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
+      exception?.description ?? thrown,
     );
   }
   const value =

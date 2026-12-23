@@ -251,6 +251,44 @@ describe("stripUnservedToolOutputImageBytes", () => {
     expect(output.content[1]).toBe(servable);
   });
 
+  it.each([
+    ["image", { type: "image", mime: "image/png" }],
+    ["file", { type: "file", mime: "image/png", id: "prt_1" }],
+  ])(
+    "strips data-URL image bodies of an ACP Read %s attachment when viewedImagePath previews it",
+    (_, attachment) => {
+      const item = toolItem(
+        {
+          output: "Image read successfully",
+          attachments: [{ ...attachment, url: `data:image/png;base64,${PNG_BASE64}` }],
+        },
+        "Read",
+        "/repo/shot.png",
+      );
+
+      expect(JSON.stringify(outputOf(stripUnservedToolOutputImageBytes(item)))).not.toContain(
+        PNG_BASE64,
+      );
+    },
+  );
+
+  it("strips data-URL image bytes in nested tool output when viewedImagePath previews it", () => {
+    const item = toolItem(
+      {
+        structuredContent: {
+          thumbnail: `data:image/png;base64,${PNG_BASE64}`,
+          url: "https://example.test/shot.png",
+        },
+      },
+      "mcp__grafana__get_panel_image",
+      "/repo/shot.png",
+    );
+
+    expect(outputOf(stripUnservedToolOutputImageBytes(item))).toEqual({
+      structuredContent: { url: "https://example.test/shot.png", sizeBytes: PNG_BYTES },
+    });
+  });
+
   it("keeps image fields whose value is not a base64 body", () => {
     const item = toolItem({
       nested: {

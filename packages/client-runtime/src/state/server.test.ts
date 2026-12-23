@@ -347,7 +347,21 @@ describe("server state projection", () => {
           );
           yield* h.send(snapshotEvent(CONFIG));
           yield* TestClock.adjust("500 millis");
-          yield* h.send({ version: 1, type: "usageLimitSourcesUpdated", payload: { sources: [] } });
+          yield* h.send({
+            version: 1,
+            type: "usageLimitSourcesUpdated",
+            payload: {
+              sources: [
+                {
+                  id: UsageLimitSourceId.make("source-test"),
+                  kind: "cliproxy",
+                  label: "Test source",
+                  checkedAt: "2026-10-20T07:50:37.633Z",
+                  accounts: [],
+                },
+              ],
+            },
+          });
           yield* TestClock.adjust("10 seconds");
         }),
       );

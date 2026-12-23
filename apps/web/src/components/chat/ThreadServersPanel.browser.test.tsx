@@ -1,6 +1,41 @@
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
+import type { Atom } from "effect/reactivity";
+import { Profiler } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+
+const mocks = vi.hoisted(() => ({
+  presentationAtom: null as Atom.Writable<unknown> | null,
+}));
+
+vi.mock(import("../../state/presentation"), async (importOriginal) => {
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+  const actual = await importOriginal();
+  const presentationAtom = ReactivityAtom.make<unknown>(null);
+  mocks.presentationAtom = presentationAtom;
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationAtom: (() => presentationAtom) as never,
+    },
+  };
+});
+vi.mock(import("../../state/preview"), async (importOriginal) => {
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    previewEnvironment: {
+      ...actual.previewEnvironment,
+      stopLocalServer: {
+        ...actual.previewEnvironment.stopLocalServer,
+        permissionAtom: (() => ReactivityAtom.make(true)) as never,
+      },
+    },
+  };
+});
 
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -24,6 +59,7 @@ vi.mock(import("../../portDiscoveryState"), async (importOriginal) => ({
 }));
 
 import { act, fakeTimers, render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 
 const panel = (threadId: string) => (
@@ -67,4 +103,54 @@ it("shares the hover delay between adjacent server rows", async () => {
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
+it("skips re-renders on unrelated environment config updates when servers are listed", async () => {
+  appAtomRegistry.set(mocks.presentationAtom!, {
+    connection: { phase: "connected" },
+    serverConfig: {
+      environment: { capabilities: { localServerStop: false } },
+      revision: 0,
+    },
+  });
+  let updateCommits = 0;
+  await using _screen = await render(
+    <Profiler
+      id="ThreadServersPanel-with-servers"
+      onRender={(_id, phase) => {
+        if (phase === "update") updateCommits += 1;
+      }}
+    >
+      <RegistryContext.Provider value={appAtomRegistry}>{panel("b")}</RegistryContext.Provider>
+    </Profiler>,
+  );
+
+  await expect.element(page.getByText("localhost:3000", { exact: true })).toBeVisible();
+  updateCommits = 0;
+
+  for (let revision = 1; revision <= 3; revision++) {
+    await act(() => {
+      appAtomRegistry.set(mocks.presentationAtom!, {
+        connection: { phase: "connected" },
+        serverConfig: {
+          environment: { capabilities: { localServerStop: false } },
+          revision,
+        },
+      });
+    });
+  }
+  expect(updateCommits).toBe(0);
+
+  await act(() => {
+    appAtomRegistry.set(mocks.presentationAtom!, {
+      connection: { phase: "connected" },
+      serverConfig: {
+        environment: { capabilities: { localServerStop: true } },
+        revision: 4,
+      },
+    });
+  });
+  await expect
+    .element(page.getByRole("button", { name: "Stop localhost:3000" }))
+    .toBeInTheDocument();
 });

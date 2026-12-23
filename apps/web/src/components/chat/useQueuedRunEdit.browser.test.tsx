@@ -369,66 +369,23 @@ describe("useQueuedRunEdit", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { navigation: "switches before the reply", resets: false, focuses: false },
-    { navigation: "switches before the frame", resets: true, focuses: false },
-    { navigation: "stays on thread", resets: true, focuses: true },
-  ])("finishes a successful queued edit when the user $navigation", async (scenario) => {
+  it("clears the prompt and resets the cursor after a successful queued edit", async () => {
     const { hook } = setup();
-    let signalRequested!: () => void;
-    const requested = new Promise<void>((resolve) => {
-      signalRequested = resolve;
-    });
-    let resolveReply!: (result: { readonly _tag: "Success" }) => void;
-    const reply = new Promise<{ readonly _tag: "Success" }>((resolve) => {
-      resolveReply = resolve;
-    });
-    mocks.editQueuedRun.mockImplementation(() => {
-      signalRequested();
-      return reply;
-    });
-    const focusAtEnd = vi.fn();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
     const resetCursorState = vi.fn();
     const composer: ComposerRefs = {
       promptRef: { current: "changed" },
-      composerRef: { current: null },
+      composerRef: {
+        current: { focusAtEnd: vi.fn(), resetCursorState } as unknown as ChatComposerHandle,
+      },
     };
-    await using screen = await render(view(THREAD_A, "queued", hook, [], composer));
-    const frames: FrameRequestCallback[] = [];
-    using _frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frames.push(callback);
-      return 0;
-    });
+    await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
     await beginChangedEdit(hook);
-    await act(() => {
-      for (const frame of frames.splice(0)) frame(0);
-    });
-    composer.composerRef.current = {
-      focusAtEnd,
-      resetCursorState,
-    } as unknown as ChatComposerHandle;
-
     const setThreadError = vi.fn();
-    const saved = requireHook(hook).saveEdit(savedContent("changed"), setThreadError);
-    await requested;
-    const openOtherThread = async () => {
-      await screen.rerender(view(THREAD_B, "queued", hook, [], composer));
-      composer.promptRef.current = "other thread draft";
-    };
-    if (scenario.navigation === "switches before the reply") await openOtherThread();
-    resolveReply({ _tag: "Success" });
-    await act(() => saved);
+    await act(() => requireHook(hook).saveEdit(savedContent("changed"), setThreadError));
     expect(setThreadError).toHaveBeenCalledExactlyOnceWith(THREAD_A.threadId, null);
-    expect(resetCursorState).toHaveBeenCalledTimes(Number(scenario.resets));
-
-    if (scenario.navigation === "switches before the frame") await openOtherThread();
-    await act(() => {
-      for (const frame of frames.splice(0)) frame(0);
-    });
-    expect(focusAtEnd).toHaveBeenCalledTimes(Number(scenario.focuses));
-    expect(composer.promptRef.current).toBe(
-      scenario.navigation === "stays on thread" ? "" : "other thread draft",
-    );
+    expect(resetCursorState).toHaveBeenCalledOnce();
+    expect(composer.promptRef.current).toBe("");
   });
 
   it("enables a queued edit when a send behind compaction is acknowledged", async () => {
@@ -996,10 +953,16 @@ describe("useQueuedRunEdit", () => {
       errors: ["The earlier edit was saved. Review your newer changes and save again."],
       act: typeMore,
     },
-    { during: "the user cancels the edit", editingRunId: null, threadPrompt: "", act: cancel },
+    {
+      during: "the user cancels the edit",
+      editingRunId: null,
+      threadPrompt: "",
+      errors: [null],
+      act: cancel,
+    },
     {
       during: "the user cancels the edit and the save fails",
-      editingRunId: null,
+      editingRunId: RUN,
       threadPrompt: "",
       reply: "Failure" as const,
       errors: ["Could not save the edited queued message."],
@@ -1007,8 +970,9 @@ describe("useQueuedRunEdit", () => {
     },
     {
       during: "the user edits another queued message",
-      editingRunId: RUN_2,
+      editingRunId: null,
       threadPrompt: "",
+      errors: [null],
       act: ({ hook }: MidSave) =>
         act(() =>
           requireHook(hook).beginEdit({

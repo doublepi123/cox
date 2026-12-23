@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
   subagentCardPreview,
   subagentDetailPreview,
+  resolveSubagentMetadata,
 } from "./subagentDisplay.ts";
+import { formatSubagentEffort } from "./threadExecution.ts";
 
 it("never falls back to a raw template heading when the task record is unavailable", () => {
   expect(formatSubagentDisplayTitle("# Target", "# Change\n1. Fix validation")).toBe(
@@ -99,6 +102,47 @@ describe("subagent card text", () => {
     expect(subagentDetailPreview({ status: "running", progress: "<workpool>\n" })).toBeNull();
     expect(subagentDetailPreview({ status: "completed", result: prompt })).toContain(
       "Check the event delivery contract",
+    );
+  });
+});
+
+describe("resolveSubagentMetadata", () => {
+  it("labels a reported ID outside the catalog by its catalog selection", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking",
+                type: "select" as const,
+                role: "reasoning" as const,
+                options: [{ id: "high", label: "High" }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const { modelLabel, modelSlug } = resolveSubagentMetadata({
+      model: "gemini-4-neon-high",
+      modelSelection,
+      provider,
+    });
+    expect([modelLabel, modelSlug]).toEqual(["Neon", "gemini-4-neon"]);
+    expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("High");
+    expect(resolveSubagentMetadata({ model: "gemini-4-neon-high", provider }).modelSlug).toBe(
+      "gemini-4-neon-high",
     );
   });
 });

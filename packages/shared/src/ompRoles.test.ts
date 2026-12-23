@@ -10,7 +10,7 @@ import {
 } from "./ompRoles.ts";
 
 describe("OMP official role chains", () => {
-  it("pins the 19.8.6 role chains", () => {
+  it("pins the 19.8.9 role chains", () => {
     expect(OMP_OFFICIAL_ROLE_CHAINS).toEqual({
       smol: [
         "stencil/deepseek/deepseek-v4.1-flash",
@@ -77,6 +77,11 @@ describe("OMP official role chains", () => {
         "glm-5.4",
         "zai/glm-5.3",
         "glm-5.3",
+        "anthropic/claude-opus-5-6",
+        "claude-opus-5-6",
+        "claude-opus-5.6",
+        "opus-5-6",
+        "opus-5.6",
         "anthropic/claude-opus-5-5",
         "claude-opus-5-5",
         "opus-5-5",
@@ -98,6 +103,7 @@ describe("OMP official role chains", () => {
         "google/gemini-nano-banana-3",
         "deepinfra/black-forest-labs/FLUX-2-pro",
         "antigravity-cli/gemini-nano-banana-3",
+        "stencil/xai/grok-imagine-image-2.0",
       ],
       web: [
         "web/parallel",
@@ -273,6 +279,20 @@ describe("recommendOmpRoleModel", () => {
       role: "image",
       selector: "openai/gpt-image-2",
       matchedPattern: "openai/gpt-image-2",
+    });
+    expect(
+      recommendOmpRoleModel("image", [
+        {
+          slug: "stencil/xai/grok-imagine-image-2.0",
+          provider: "stencil",
+          modelId: "xai/grok-imagine-image-2.0",
+          kind: "image",
+        },
+      ]),
+    ).toEqual({
+      role: "image",
+      selector: "stencil/xai/grok-imagine-image-2.0",
+      matchedPattern: "stencil/xai/grok-imagine-image-2.0",
     });
   });
 

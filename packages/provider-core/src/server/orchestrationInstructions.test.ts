@@ -139,7 +139,10 @@ describe("local agent instructions", () => {
       previousState: state,
     });
     assert.notInclude(noTools, T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
-    assert.equal(t3AcpPromptWithInstructions({ prompt: "/compact", state }), "/compact");
+    assert.include(
+      t3AcpPromptWithInstructions({ prompt: "/compact", state }),
+      "<user_request>\n/compact\n</user_request>",
+    );
   });
 
   it("includes browser tool guidance when preview capabilities are enabled", () => {
@@ -193,6 +196,20 @@ describe("local agent instructions", () => {
       "PR #123 checks failed.\nPlease fix them.",
     );
     assert.equal(stripT3PromptInstructions(runtimeBlock), "");
+    const fullRuntimeBlock = buildRuntimeInstructions({
+      harness: "acpRegistry",
+      runtimePolicy: {
+        cwd: "/repo/a",
+        workspace: {
+          folders: [{ name: "a", path: "/repo/a", isGitRepository: true }],
+          extraRoots: [],
+        },
+      },
+    });
+    assert.equal(stripT3PromptInstructions(`Continue.${fullRuntimeBlock}`), "Continue.");
+    assert.equal(stripT3PromptInstructions(`Continue.\n${fullRuntimeBlock}`), "Continue.");
+    const quotedRuntimeBlock = `${fullRuntimeBlock}\nWhy is this in my prompt?`;
+    assert.equal(stripT3PromptInstructions(quotedRuntimeBlock), quotedRuntimeBlock);
     const proseExample = `Explain ${wrappedAcp}`;
     assert.equal(stripT3PromptInstructions(proseExample), proseExample);
 

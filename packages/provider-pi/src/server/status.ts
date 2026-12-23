@@ -268,6 +268,20 @@ const runPiVersionCommand = Effect.fn("PiProviderStatus.runPiVersionCommand")(fu
   );
 });
 
+export const probePiVersion = Effect.fn("PiProviderStatus.probePiVersion")(function* (
+  piSettings: PiSettings,
+  environment: NodeJS.ProcessEnv,
+) {
+  const result = yield* runPiVersionCommand(piSettings, environment).pipe(
+    Effect.timeoutOption(VERSION_PROBE_TIMEOUT_MS),
+    Effect.result,
+  );
+  if (Result.isFailure(result) || Option.isNone(result.success)) return undefined;
+  const output = result.success.value;
+  if (output.code !== 0) return undefined;
+  return parseGenericCliVersion(`${output.stdout}\n${output.stderr}`) ?? undefined;
+});
+
 /**
  * Explains why Pi's active model cannot start a turn. On Pi versions with `auth check`, asks it
  * whether credentials are missing, without refreshing or printing them. That command cannot see

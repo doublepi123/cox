@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- T3 follow-through: port behavior, fixes and tests across 1,131 T3 commits through `31c4531333db`, including migrations 149–156, document and Office previews, checkpoint and orchestration flows, provider and ACP updates, source control, shared UI and web changes. The [T3 review](docs/upstream-audit-2026-12-22/README.md) records every disposition; ten items remain deferred, including `#56301`, `#57906`, `#59955`, `#59040`, `#59475` and `#60929`.
+- DSH (DeepSeek Harness): follow `@deepseek-ai/dsh` 0.3.0-rc.4 and `dsh-acp-plus` `92bbd0e`, version-gating session metadata, permission presets and other new behavior. Requested permission restrictions and reused-session ACP presets are rechecked and fail closed before prompting when they cannot be verified. The [DSH review](docs/upstream-audit-2026-12-22-dsh/README.md) lists what changed; authenticated model turns remain unverified.
+- OMO Native: reviewed through npm 5.1.164 and tags v5.1.180. On 5.1.168 and later, `librarian` is retired and the retired categories fold into current ones; older releases and saved custom choices keep working.
+- Oh My Pi 19.8.9: refresh official role chains, add the Sarvam and Neuralwatt API-key providers, and consume `todo_updated` on 19.8.7 and later with safe session switching. Native CI tests 19.8.9 while the minimum stays 18.20.2. The [Oh My Pi review](docs/upstream-audit-2026-12-22-omp/README.md) lists what changed.
+- OpenCode: move the OpenCode v2 client, protocol and schema packages to 2.6.6 alongside the unchanged 1.19.6 SDK; the change is additive with no adapter changes. The [OpenCode review](docs/upstream-audit-2026-12-22-opencode/README.md) lists what changed.
+- Pi: follow Pi 1.11.0 literal file-tool paths and image read notes while keeping earlier path handling working. Auto-accept checks every legacy and current edit/write destination and fails closed on unsafe candidates. The [Pi review](docs/upstream-audit-2026-12-22-pi/README.md) lists what changed.
+- CLIProxyAPI 8.1.35: the embedded model protocol converter scopes Gemini image generation, keeps multi-choice tool-call streams complete and preserves Responses-to-Codex request normalization. The [CLIProxyAPI review](docs/upstream-audit-2026-12-22-cliproxyapi/README.md) lists what changed.
+
 ## 0.2.107 — 2026-12-22
 
 - Oh My Pi: stop one worker without interrupting its siblings or the parent. Thread details show Workpool batches, dependencies, progress, failures and retry attempts.

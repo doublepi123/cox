@@ -445,7 +445,7 @@ export function PullRequestActionsMenu({
             {shortcutLabelForCommand(keybindings, "pullRequest.copyNumber")}
           </MenuShortcut>
         </MenuItem>
-        {detail.state === "open" && can("close") ? (
+        {can("close") ? (
           <>
             <MenuSeparator />
             <MenuItem
@@ -465,7 +465,7 @@ export function PullRequestActionsMenu({
                 : t("Close {term}", { term: terminology.singular })}
             </MenuItem>
           </>
-        ) : detail.state === "closed" && can("reopen") ? (
+        ) : can("reopen") ? (
           <>
             <MenuSeparator />
             <MenuItem disabled={actionPending} onClick={() => void perform("reopen")}>
@@ -473,7 +473,7 @@ export function PullRequestActionsMenu({
               {t("Reopen {term}", { term: terminology.singular })}
             </MenuItem>
           </>
-        ) : detail.state === "merged" && can("revert") ? (
+        ) : can("revert") ? (
           <>
             <MenuSeparator />
             <MenuItem
@@ -503,7 +503,7 @@ export function PullRequestActionsMenu({
                 <span>
                   {pendingAction === "delete-branch" ? t("Deleting branch...") : t("Delete branch")}
                 </span>
-                <span className="truncate text-xs text-muted-foreground">
+                <span dir="ltr" className="truncate text-xs text-muted-foreground">
                   {environmentConnected ? detail.headBranch : t("Reconnect to delete this branch")}
                 </span>
               </span>

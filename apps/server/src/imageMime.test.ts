@@ -41,6 +41,25 @@ describe("imageMime", () => {
     });
   });
 
+  it("rejects empty or parameter-only media types", () => {
+    expect(parseBase64DataUrl("data:;charset=utf-8;base64,SGVsbG8=")).toBeNull();
+    expect(parseBase64DataUrl("data:charset=utf-8;base64,SGVsbG8=")).toBeNull();
+  });
+
+  it("accepts contiguous base64 without scanning character by character", () => {
+    const chunked = `${"A".repeat(65_538)}==`;
+    expect(parseBase64DataUrl(`data:image/png;base64,${chunked}`)).toEqual({
+      mimeType: "image/png",
+      base64: chunked,
+    });
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_532)}=AAAAAAA`)).toBeNull();
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_535)}!AAAA`)).toBeNull();
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_532)}    AAAA`)).toEqual({
+      mimeType: "image/png",
+      base64: "A".repeat(65_536),
+    });
+  });
+
   it("rejects empty and whitespace-only payloads", () => {
     expect(parseBase64DataUrl("data:image/png;base64,")).toBeNull();
     expect(parseBase64DataUrl("data:image/png;base64, \r\n")).toBeNull();

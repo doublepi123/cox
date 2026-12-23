@@ -52,6 +52,9 @@ const makeHarness = Effect.fn(function* (options: {
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const closed: Array<string | undefined> = [];
+  const openedPids: number[] = [];
+  const closeIdleExpectedPids: Array<number | undefined> = [];
+  let nextPid = 123;
   const writes = yield* Queue.unbounded<string>();
   const outputLines = yield* Queue.unbounded<string>();
   let session = options.previousSession;
@@ -64,7 +67,8 @@ const makeHarness = Effect.fn(function* (options: {
       ).pipe(
         Effect.andThen(
           Effect.sync(() => {
-            const opened = session ?? openSnapshot(options.history ?? "");
+            const opened = session ?? { ...openSnapshot(options.history ?? ""), pid: nextPid++ };
+            if (opened.pid !== null) openedPids.push(opened.pid);
             openedSessions.push(opened);
             return opened;
           }),
@@ -98,7 +102,7 @@ const makeHarness = Effect.fn(function* (options: {
         ),
       ),
     // As if a prompt hook were still running: the idle check keeps the shell.
-    closeIdle: () => Effect.void,
+    closeIdle: (input) => Effect.sync(() => closeIdleExpectedPids.push(input.expectedPid)),
     closeOnSettle: () => Effect.void,
   });
   const runner = yield* ProjectSetupScriptRunner.make.pipe(
@@ -137,7 +141,17 @@ const makeHarness = Effect.fn(function* (options: {
   });
   const emit = (terminalEvent: TerminalEvent) =>
     Effect.forEach([...listeners], (listener) => listener(terminalEvent), { discard: true });
-  return { start, listeners, writes, outputLines, emit, openedSessions, closed };
+  return {
+    start,
+    listeners,
+    writes,
+    outputLines,
+    emit,
+    openedSessions,
+    openedPids,
+    closeIdleExpectedPids,
+    closed,
+  };
 });
 
 const setup = Effect.fn(function* (
@@ -387,6 +401,23 @@ describe("ProjectSetupScriptRunner", () => {
       // The restart lands inside a quiet window, so the next full window decides.
       yield* TestClock.adjust("6 seconds");
       expect(yield* Queue.take(writes)).toContain("vp i");
+    }),
+  );
+
+  it.effect("passes the run's own shell pid when closing after completion", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      const run1 = yield* harness.start;
+      if (run1.status !== "started" || !run1.completion) return yield* Effect.die("no run1");
+      yield* harness.emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+      const sentinel = (yield* Queue.take(harness.writes)).match(
+        /__T3_SETUP_DONE___[a-f0-9]+:/,
+      )?.[0];
+      yield* harness.emit({ ...event, type: "output", data: `${sentinel}0\r\n% ` });
+      yield* harness.start;
+      expect(harness.openedPids).toHaveLength(2);
+      expect(yield* run1.completion).toMatchObject({ exitCode: 0 });
+      expect(harness.closeIdleExpectedPids).toEqual([harness.openedPids[0]]);
     }),
   );
 

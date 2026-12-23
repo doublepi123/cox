@@ -471,6 +471,32 @@ it("marks untouched automated threads and settled/pinned flags in subjects", () 
   ).toBeUndefined();
 });
 
+it("rebuilds only the opened thread's subject after a local open", () => {
+  const shell = (id: string) => ({
+    environmentId: envA,
+    id: ThreadId.make(id),
+    title: id,
+    branch: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    opens: null,
+    projectId: ProjectId.make("proj-active"),
+  });
+  const a = shell("thread-ledger-a");
+  const b = shell("thread-ledger-b");
+  const subjectA = threadSearchSubject(a, "App");
+  const subjectB = threadSearchSubject(b, "App");
+
+  claimThreadOpen(envA, b.id, 1_000);
+
+  expect(threadSearchSubject(a, "App")).toBe(subjectA);
+  expect(threadSearchSubject(b, "App")).not.toBe(subjectB);
+  expect(threadSearchSubject(b, "App").opens?.openedAt).toBe(1_000);
+  expect(threadSearchSubject(a, "App").opens?.openedAt ?? 0).not.toBe(1_000);
+});
+
 it("matches scheduled task destination title words and quoted phrases", () => {
   expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix scroll")).toBe(true);
   expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "sidebar  fix")).toBe(true);

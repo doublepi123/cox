@@ -5,6 +5,7 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { toastManager } from "~/components/ui/toast";
 import { translateCurrent, useFormattingLocale, useTranslation } from "~/i18n";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import { previewFailureText } from "./previewFailureMessages";
 import {
@@ -85,6 +86,7 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const { t } = useTranslation();
+  const view = useOwnerWindow();
   const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
@@ -153,10 +155,21 @@ export default function LargeTextViewer(props: {
             // Keeps the painted first screen until the worker's own pages replace it.
             prefetched = false;
             pending.current.clear();
+            const stale: number[] = [];
             for (const index of [0, 1]) {
-              if (index * PREVIEW_PAGE_ROWS >= result.count) break;
-              pending.current.add(index);
-              engine.postMessage({ type: "page", index }, []);
+              if (index * PREVIEW_PAGE_ROWS >= result.count) stale.push(index);
+              else {
+                pending.current.add(index);
+                engine.postMessage({ type: "page", index }, []);
+              }
+            }
+            if (stale.length) {
+              setPages((old) => {
+                if (!stale.some((index) => old.has(index))) return old;
+                const next = new Map(old);
+                for (const index of stale) next.delete(index);
+                return next;
+              });
             }
           }
           setMeta(result);
@@ -303,12 +316,12 @@ export default function LargeTextViewer(props: {
     session.writing = true;
     try {
       const text = readContents(true);
-      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      if (view.navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
         // Start the write within the copy gesture while the worker reads the full file.
         const data = text.then((value) => new Blob([value], { type: "text/plain" }));
         void data.catch(() => undefined);
         try {
-          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          await view.navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
           session.writing = false;
           return;
         } catch {

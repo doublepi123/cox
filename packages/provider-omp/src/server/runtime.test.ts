@@ -17,6 +17,7 @@ const harness = Effect.fnUntraced(function* (options?: {
     record: PiRpcRecord,
   ) => { readonly success?: boolean; readonly data?: unknown; readonly error?: string } | undefined;
   readonly btwInjectSupported?: Effect.Effect<boolean>;
+  readonly todoUpdatedSupported?: Effect.Effect<boolean>;
 }) {
   const stdout = yield* Queue.unbounded<Uint8Array>();
   const writes = yield* Queue.unbounded<PiRpcRecord>();
@@ -140,9 +141,16 @@ const harness = Effect.fnUntraced(function* (options?: {
       cwd: undefined,
       env: {},
     },
-    options?.btwInjectSupported === undefined
+    options?.btwInjectSupported === undefined && options?.todoUpdatedSupported === undefined
       ? undefined
-      : { btwInjectSupported: options.btwInjectSupported },
+      : {
+          ...(options?.btwInjectSupported === undefined
+            ? {}
+            : { btwInjectSupported: options.btwInjectSupported }),
+          ...(options?.todoUpdatedSupported === undefined
+            ? {}
+            : { todoUpdatedSupported: options.todoUpdatedSupported }),
+        },
   ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   const takeWrite = (type: string) =>
     Effect.gen(function* () {
@@ -357,6 +365,58 @@ describe("OMP native wire normalization", () => {
           }),
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "refreshes native todos on todo_updated and keeps the settlement fallback for older versions",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* harness();
+        yield* fake.connection.request({ type: "get_state" });
+        fake.setState({
+          todoPhases: [
+            { name: "Eval", tasks: [{ content: "Outside tool", status: "in_progress" }] },
+          ],
+        });
+        yield* fake.emit({
+          type: "todo_updated",
+          phases: [{ name: "Eval", tasks: [{ content: "Outside tool", status: "in_progress" }] }],
+        });
+        const update = yield* fake.takeEvent("extension_event");
+        expect(update.name).toBe("cox.omp.todo.updated");
+        expect(ompTodoSnapshot(update.data)?.steps).toMatchObject([
+          { text: "Eval: Outside tool", status: "running" },
+        ]);
+        fake.setState({
+          todoPhases: [{ name: "Fallback", tasks: [{ content: "Settled", status: "completed" }] }],
+        });
+        yield* fake.emit({ type: "session_settled" });
+        const fallback = yield* fake.takeEvent("extension_event");
+        expect(fallback.name).toBe("cox.omp.todo.updated");
+        expect(ompTodoSnapshot(fallback.data)?.steps).toMatchObject([
+          { text: "Fallback: Settled", status: "completed" },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ignores todo_updated when the version gate is off and refreshes on settlement", () =>
+    Effect.gen(function* () {
+      const fake = yield* harness({ todoUpdatedSupported: Effect.succeed(false) });
+      yield* fake.connection.request({ type: "get_state" });
+      fake.setState({
+        todoPhases: [{ name: "Old", tasks: [{ content: "Fallback", status: "pending" }] }],
+      });
+      yield* fake.emit({
+        type: "todo_updated",
+        phases: [{ name: "Old", tasks: [{ content: "Fallback", status: "pending" }] }],
+      });
+      expect(yield* fake.takeEvent("todo_updated")).toMatchObject({ type: "todo_updated" });
+      yield* fake.emit({ type: "session_settled" });
+      const fallback = yield* fake.takeEvent("extension_event");
+      expect(ompTodoSnapshot(fallback.data)?.steps).toMatchObject([
+        { text: "Old: Fallback", status: "pending" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("routes a negotiated chunked response to its pending native request", () =>

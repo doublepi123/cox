@@ -1,6 +1,7 @@
 import { formatFixed } from "../../lib/formatBytes";
 import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t3tools/contracts";
 import { translateCurrent } from "../../i18n";
+import { getFormattingLocale } from "../../i18n/runtime";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
   return `${process.identity.pid}:${process.identity.startTimeMs}`;
@@ -72,7 +73,7 @@ export function formatDurationSeconds(value: number, locale?: string): string {
 }
 
 export function formatDurationMicros(value: number, locale?: string): string {
-  if (Math.round(value) < 1_000) return `${Math.round(value)} µs`;
+  if (Math.round(value) < 1_000) return `${formatFixed(Math.round(value), 0, locale)} µs`;
   const milliseconds = value / 1_000;
   if (Number(milliseconds.toFixed(2)) < 1_000) {
     return `${formatDurationSeconds(milliseconds, locale)} ms`;
@@ -95,15 +96,25 @@ export function formatCpuTime(seconds: number, locale?: string): string {
   return translateCurrent("{value}h", { value: format(Number((seconds / 3600).toFixed(2)), 2) });
 }
 
-export function formatSamplingStatus(intervalMs: number): string {
+export function formatHistoryWindowLabel(windowMs: number, locale?: string): string {
+  const minutes = Math.round(windowMs / 60_000);
+  const hours = Math.round(minutes / 60);
+  return minutes < 60 ? `${formatFixed(minutes, 0, locale)}m` : `${formatFixed(hours, 0, locale)}h`;
+}
+
+export function formatSamplingStatus(intervalMs: number, locale?: string): string {
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return translateCurrent("Sampling on demand");
   if (intervalMs < 1_000) {
-    return translateCurrent("Sampling every {ms} ms", { ms: Math.round(intervalMs) });
+    return translateCurrent("Sampling every {ms} ms", {
+      ms: formatFixed(Math.round(intervalMs), 0, locale),
+    });
   }
   const seconds = intervalMs / 1_000;
-  const formattedSeconds = seconds.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const duration = seconds.toLocaleString(locale ?? getFormattingLocale(), {
+    maximumFractionDigits: 1,
+  });
   return seconds === 1
-    ? translateCurrent("Sampling every {seconds} second", { seconds: formattedSeconds })
-    : translateCurrent("Sampling every {seconds} seconds", { seconds: formattedSeconds });
+    ? translateCurrent("Sampling every {seconds} second", { seconds: duration })
+    : translateCurrent("Sampling every {seconds} seconds", { seconds: duration });
 }

@@ -71,6 +71,57 @@ describe("price table edits", () => {
     ]);
   });
 
+  it("leaves automatic pricing and mapped models alone when an edit on a shared row is cleared", () => {
+    const edits = [draft({ cacheReadCostPerMillionTokens: "" })];
+    const custom = usagePriceTableChanges(
+      target("a", { example: { ...price, cacheReadCostPerMillionTokens: 1 } }),
+      edits,
+    );
+    const automatic = usagePriceTableChanges(target("b", {}), edits);
+    const mapped = usagePriceTableChanges(target("c", {}, { example: "other-model" }), edits);
+    expect(custom).toEqual({ changes: [{ model: "example", price }], errors: new Map() });
+    expect(automatic).toEqual({ changes: [], errors: new Map() });
+    expect(mapped).toEqual({ changes: [], errors: new Map() });
+  });
+
+  it("keeps rejecting non-empty price edits on mapped models", () => {
+    const mapped = usagePriceTableChanges(target("b", {}, { example: "other-model" }), [
+      draft({ cacheReadCostPerMillionTokens: "1" }),
+    ]);
+    expect(mapped.changes).toEqual([]);
+    expect(mapped.errors.get("model:example")).toEqual({ kind: "mapped" });
+  });
+
+  it("names environments in a row's error only when the issue is not on all of them", () => {
+    const newRow: UsagePriceDraft = {
+      id: "new:1",
+      model: "new-model",
+      isNew: true,
+      values: { inputCostPerMillionTokens: "0.09" },
+    };
+    const notANumber: UsagePriceDraft = {
+      ...newRow,
+      id: "new:2",
+      model: "other-model",
+      values: { inputCostPerMillionTokens: " ." },
+    };
+    expect(usagePriceTableErrors([target("a", {}), target("b", {})], [newRow, notANumber])).toEqual(
+      new Map([
+        ["new:1", { message: "Output is required.", incomplete: true }],
+        ["new:2", { message: "Use non-negative numbers for prices.", incomplete: false }],
+      ]),
+    );
+    const errors = usagePriceTableErrors(
+      [target("a", {}), target("b", {}, { example: "other-model" }), target("c", {})],
+      [draft({ cacheReadCostPerMillionTokens: "1" })],
+    );
+    expect(errors.get("model:example")).toEqual({
+      message:
+        'Token input is required on a and c. b maps this model. Remove it from "Apply to" or clear its mapping first.',
+      incomplete: false,
+    });
+  });
+
   it("batches new rows and resets, and distinguishes blank cache rates from explicit zero", () => {
     const plan = usagePriceTableChanges(target("a", { example: price }), [
       { ...draft({}), removed: true },
@@ -118,7 +169,7 @@ describe("price table edits", () => {
       usagePriceTableChanges(mapped, [{ ...draft({}), alias: "example" }]).errors.get(
         "model:example",
       ),
-    ).toBe("Map to a different model.");
+    ).toEqual({ kind: "sameModel" });
   });
 
   it("clears a mapping across mapped and automatically priced environments", () => {
@@ -137,9 +188,10 @@ describe("price table edits", () => {
     const mapped = target("mapped", {}, { example: "example-model" });
     const priced = target("priced", { example: price });
     const edit = draft({ inputCostPerMillionTokens: "3", outputCostPerMillionTokens: "8" });
-    expect(usagePriceTableErrors([mapped, priced], [edit]).get(edit.id)).toBe(
-      'mapped maps this model. Remove it from "Apply to" or clear its mapping first.',
-    );
+    expect(usagePriceTableErrors([mapped, priced], [edit]).get(edit.id)).toEqual({
+      message: 'mapped maps this model. Remove it from "Apply to" or clear its mapping first.',
+      incomplete: false,
+    });
     expect(usagePriceTableChanges(mapped, [edit]).changes).toEqual([]);
 
     const cleared = { ...edit, alias: "" };
@@ -174,9 +226,10 @@ describe("model mapping validation", () => {
     const acyclic = target("one", {}, { a: "b" });
     const cyclic = target("two", {}, { a: "b", b: "c" });
     expect(usagePriceTableChanges(acyclic, edits).errors.size).toBe(0);
-    expect(usagePriceTableErrors([acyclic, cyclic], edits).get("model:c")).toBe(
-      "Model mappings cannot form a cycle on two.",
-    );
+    expect(usagePriceTableErrors([acyclic, cyclic], edits).get("model:c")).toEqual({
+      message: "Model mappings cannot form a cycle on two.",
+      incomplete: false,
+    });
   });
 
   it("validates the final batch so a mapping can be reversed in either row order", () => {

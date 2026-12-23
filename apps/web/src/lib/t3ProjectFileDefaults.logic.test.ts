@@ -6,18 +6,33 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 const projectFile = vi.hoisted(async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
+  let reads = 0;
+  const value = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, never>>(
+    AsyncResult.initial(),
+  );
+  const refreshableQuery = Atom.make((get) => {
+    reads += 1;
+    return get(value);
+  });
   return {
     query: Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, never>>(AsyncResult.initial()),
+    value,
+    refreshableQuery,
+    reads: () => reads,
+    resetReads: () => {
+      reads = 0;
+    },
   };
 });
 
 vi.mock("~/state/projects", async () => {
   const { Atom } = await import("effect/reactivity");
-  const { query } = await projectFile;
+  const { query, refreshableQuery } = await projectFile;
   const optimistic = Atom.make<{ data: ProjectReadFileResult } | null>(null);
   return {
     projectEnvironment: {
-      readFile: () => query,
+      readFile: (input: { readonly input: { readonly cwd: string } }) =>
+        input.input.cwd === "/repo-retry" ? refreshableQuery : query,
       optimisticFile: () => optimistic,
     },
   };
@@ -85,5 +100,18 @@ describe("readT3ProjectFile", () => {
     expect(timeout).toHaveBeenCalledWith(5_000);
     controller.abort();
     await expect(read).resolves.toEqual({ defaultThreadEnvMode: "worktree" });
+  });
+});
+
+describe("readT3ProjectFile cached failure", () => {
+  it("refreshes a settled failed read instead of returning the stale failure", async () => {
+    const pf = await projectFile;
+    pf.resetReads();
+    appAtomRegistry.set(
+      pf.value,
+      AsyncResult.failure<ProjectReadFileResult, never>(Cause.die("read failed")),
+    );
+    await expect(readT3ProjectFile(environmentId, "/repo-retry")).resolves.toBeNull();
+    expect(pf.reads()).toBeGreaterThanOrEqual(2);
   });
 });

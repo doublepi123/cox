@@ -75,6 +75,7 @@ import {
   canResolvePullRequestThread,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { orderDiffFiles } from "./pullRequestFileOrder.logic";
 import {
   buildFileDiffContentVersion,
@@ -392,16 +393,6 @@ function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
       return removed;
     });
   });
-}
-
-function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
-  // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
-  if (provider === "github") return commits.toReversed();
-  // GitLab preserves UTC offsets, so compare instants.
-  return commits
-    .map((commit) => ({ commit, at: Date.parse(commit.committedDate) }))
-    .sort((a, b) => b.at - a.at)
-    .map(({ commit }) => commit);
 }
 
 // Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
@@ -1021,7 +1012,10 @@ function PullRequestCodeTab({
     setToggledFiles(new Set());
   };
 
-  const orderedCommits = newestCommitsFirst(detail);
+  const orderedCommits =
+    detail.provider === "github"
+      ? detail.commits.toReversed()
+      : orderByTime(detail.commits, (commit) => commit.committedDate, true);
 
   const beginComment = (
     range: SelectedLineRange | null,
@@ -1408,8 +1402,11 @@ function PullRequestCodeTab({
         <PullRequestMetaLine>
           <span className="flex shrink-0 items-center gap-1.5">
             <span className="tabular-nums">
-              {fileCount === 1 ? t("1 file") : t("{count} files", { count: fileCount })}
-              {fileCountSuffix}
+              {fileCountSuffix === ""
+                ? fileCount === 1
+                  ? t("{count} file", { count: fileCount })
+                  : t("{count} files", { count: fileCount })
+                : t("{count}+ files", { count: fileCount })}
             </span>
             {hiddenTestFilesLabel !== null && (files.length > 0 || nextCursor !== null) ? (
               <span className="hidden items-center gap-1.5 @2xl:flex">
@@ -1882,7 +1879,11 @@ function PullRequestCodeTab({
                 {[...orphanFiles].map(([path, threads]) => (
                   <div key={path}>
                     <SharedTooltipTrigger
-                      render={<p className="truncate px-3 text-xs text-muted-foreground">{path}</p>}
+                      render={
+                        <p dir="ltr" className="truncate px-3 text-xs text-muted-foreground">
+                          {path}
+                        </p>
+                      }
                       label={<TooltipPath>{path}</TooltipPath>}
                     />
                     <div className="mt-1 space-y-2">

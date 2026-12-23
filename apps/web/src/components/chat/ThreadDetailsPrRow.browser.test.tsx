@@ -36,6 +36,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
         { environment: { capabilities: { pullRequests: true } } },
       ],
     ])) as never,
+  useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("environment")]),
 }));
 const queryData = () => ({
   projectId: ProjectId.make("project"),

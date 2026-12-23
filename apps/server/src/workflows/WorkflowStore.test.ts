@@ -138,6 +138,67 @@ it.effect("a run still waits while one of the things it started side by side is 
   ),
 );
 
+it.effect("a pause from a stale run snapshot changes nothing", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* store.runStarted({
+        runId: "r1",
+        workflow: "duo",
+        version: 1,
+        engineTag: "duo@1",
+        idempotencyKey: "k1",
+        input: {},
+      });
+      const before = (yield* store.run("r1"))!;
+      assert.isTrue(
+        yield* store.runPaused("r1", "first", undefined, {
+          pauses: Number(before.pauses),
+          updatedAt: before.updated_at,
+          held: Number(before.held),
+          status: before.status,
+        }),
+      );
+      assert.isTrue(yield* store.runUnpaused("r1"));
+      assert.isFalse(
+        yield* store.runPaused("r1", "stale", undefined, {
+          pauses: Number(before.pauses),
+          updatedAt: before.updated_at,
+          held: Number(before.held),
+          status: before.status,
+        }),
+      );
+      const current = yield* store.run("r1");
+      assert.deepStrictEqual([current?.status, Number(current?.pauses)], ["running", 1]);
+
+      yield* store.runStarted({
+        runId: "r2",
+        workflow: "pooled",
+        version: 1,
+        engineTag: "pooled@1",
+        idempotencyKey: "k2",
+        input: {},
+      });
+      assert.isTrue(
+        (yield* store.placeAsked({ runId: "r2", name: "slot", pool: "p", size: 2 })).held,
+      );
+      yield* store.runPaused("r2", "first");
+      yield* store.runUnpaused("r2");
+      assert.isTrue(yield* store.placesBack("r2"));
+      const waiting = (yield* store.run("r2"))!;
+      assert.isFalse(
+        yield* store.runPaused("r2", "stale", undefined, {
+          pauses: Number(waiting.pauses),
+          updatedAt: waiting.updated_at,
+          held: Number(waiting.held),
+          status: waiting.status,
+        }),
+      );
+      assert.equal((yield* store.run("r2"))?.status, "waiting");
+    }),
+  ),
+);
+
 it.effect("a key is taken by the first run started under it, whatever its version", () =>
   withStore(
     Effect.gen(function* () {
@@ -1099,6 +1160,29 @@ it.effect("the cancel recovery sweep starts from running steps, not from every c
       )).flatMap((rows) => rows.map((row) => row.detail));
       assert.isFalse(
         plan.some((detail) => /^(SCAN|SEARCH) (workflow_runs|r)\b.*\(status=\?\)/.test(detail)),
+        JSON.stringify(plan),
+      );
+    }),
+  ),
+);
+
+it.effect("the orphan sweep starts from unfinished runs, not from every cancelled run", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      yield* store.orphans.pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+      const plan = (yield* Effect.forEach(statements, ([query, params]) =>
+        sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
+      )).flatMap((rows) => rows.map((row) => row.detail));
+      assert.isFalse(
+        plan.some((detail) => /^(SCAN|SEARCH) (workflow_runs|p)\b.*\(status=\?\)/.test(detail)),
         JSON.stringify(plan),
       );
     }),

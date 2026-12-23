@@ -93,7 +93,7 @@ export function isPathWord(
 // News style writes millions, billions and trillions as `$40mn`, `£1.2bn` and `$3tn`.
 const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
 const CURRENCY_AMOUNT_QUERY = new RegExp(
-  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[A-Za-z]*|%)?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?)*~"'«“‘‹’”»›…]*$`,
+  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[A-Za-z]*|%)?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?\p{Pe}*~"'«“‘‹’”»›…]*$`,
   "u",
 );
 
@@ -111,6 +111,25 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
 }
 
+// Pull request chips also start right after full-width punctuation, as in `请看，#123`.
+const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  "u",
+);
+
+function detectComposerPullRequestTrigger(token: string, cursor: number) {
+  if (/^[@\p{Sc}]/u.test(token)) return null;
+  const match = PULL_REQUEST_TRIGGER_PATTERN.exec(token);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  return {
+    kind: "pull-request" as const,
+    query,
+    rangeStart: cursor - query.length - 1,
+    rangeEnd: cursor,
+  };
+}
+
 // Skill chips also start right after full-width punctuation, as in `请用，$review`.
 const SKILL_TRIGGER_PATTERN = new RegExp(
   String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
@@ -118,7 +137,10 @@ const SKILL_TRIGGER_PATTERN = new RegExp(
 );
 
 // `:skill-name` expands a local skill into prompt text; `:` alone or before a letter, digit, `_` or `-`.
-const COLON_SKILL_TRIGGER_PATTERN = /^:(?=[\p{L}\p{N}_-]|$)(\S*)$/u;
+const COLON_SKILL_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source})):(?=[\p{L}\p{N}_-]|$)((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  "u",
+);
 
 /** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
 export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
@@ -226,14 +248,8 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  const pullRequestMatch = /^#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
-  if (pullRequestMatch)
-    return {
-      kind: "pull-request",
-      query: pullRequestMatch[1] ?? "",
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
+  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+  if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
   return detectComposerPathTrigger(token, tokenStart, cursor);
@@ -275,14 +291,16 @@ export function isForkComposerCommand(text: string): boolean {
   return text.trim().toLowerCase() === "/fork";
 }
 
-/** `/side [prompt]` or its alias `/btw [prompt]` as the whole message. */
+/** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. A `/btw` repeated on the
+ * same line counts once: Claude Code refuses a prompt that opens with `/btw` without calling the
+ * model. After `/side` it stays in the prompt, where it may name a path such as a `/btw` route. */
 export function parseSideChatCommand(
   text: string,
 ): { prompt: string; command: "side" | "btw" } | null {
-  const match = /^\/(side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  const match = /^\/(side|btw(?:[^\S\n]+\/btw)*)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
   if (!match) return null;
   return {
     prompt: trimMessageText(match[2] ?? ""),
-    command: match[1]?.toLowerCase() === "btw" ? "btw" : "side",
+    command: match[1]?.toLowerCase().startsWith("btw") ? "btw" : "side",
   };
 }

@@ -1523,13 +1523,17 @@ function InboxRowItem({
       ) : (
         <ItemGlyph item={row.item} />
       )}
-      <span className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}>
+      <span
+        dir="auto"
+        className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}
+      >
         {title}
       </span>
       {node === null ? null : <WorkflowRunTrack node={node} className="hidden sm:flex" />}
       {answered !== null || pending !== null || asks || node === null ? (
         <>
           <span
+            dir="auto"
             className={cn(
               "w-28 shrink-0 truncate text-xs",
               failed
@@ -1768,11 +1772,13 @@ function InboxPreview({
                   >
                     <span className="flex w-full items-center gap-2 text-sm font-medium">
                       <Kbd>{index + 1}</Kbd>
-                      <span className="min-w-0 flex-1 truncate">{choice.value}</span>
+                      <span dir="auto" className="min-w-0 flex-1 truncate">
+                        {choice.value}
+                      </span>
                       {isPending ? <Spinner size="sm" /> : null}
                     </span>
                     {choice.description === null ? null : (
-                      <span className="line-clamp-2 text-xs text-muted-foreground">
+                      <span dir="auto" className="line-clamp-2 text-xs text-muted-foreground">
                         {choice.description}
                       </span>
                     )}
@@ -1870,7 +1876,11 @@ function RunContext({
       </div>
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         <span className="font-medium text-warning-foreground">{kindLabel}</span>
-        {asks === null ? null : <span className="min-w-0 truncate text-foreground/80">{asks}</span>}
+        {asks === null ? null : (
+          <span dir="auto" className="min-w-0 truncate text-foreground/80">
+            {asks}
+          </span>
+        )}
         <span aria-hidden>·</span>
         <span>
           {t("asked")} <RelativeLabel value={ask.question.askedAt} />
@@ -2050,6 +2060,7 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
         {steps.map((step) => (
           <li key={step.name} className="flex min-w-0 gap-2">
             <span
+              dir="auto"
               className={cn(
                 "w-24 shrink-0 truncate font-medium",
                 step.status === "failed" && "text-destructive-foreground",
@@ -2057,7 +2068,7 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
             >
               {step.name}
             </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            <span dir="auto" className="min-w-0 flex-1 truncate text-muted-foreground">
               {(step.said ??
                 workflowResultLines(step.result)
                   .map((line) =>

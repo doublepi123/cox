@@ -10,6 +10,11 @@ import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
 } from "@t3tools/client-runtime/scheduled-task-send-mode";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import {
+  SCHEDULED_TASK_TEMPLATES,
+  type ScheduledTaskTemplate,
+} from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -44,6 +49,7 @@ import {
   parseWebhookFilterDrafts,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
+  webhookFilterDraftsChanged,
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
@@ -100,6 +106,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsGroup } from "./SettingsGroup";
 import { WorkflowSettings } from "./WorkflowSettings";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
@@ -112,7 +119,6 @@ import {
   matchesScheduledTaskScope,
   scheduleFromDraft,
   isFutureRunAt,
-  scheduledTaskDefaultModel,
   taskToDraft,
   type DraftState,
   type ScheduleMode,
@@ -249,6 +255,7 @@ function WebhookFiltersField({
           <div className="flex items-center gap-2">
             <div className="grid min-w-0 flex-1 grid-cols-1">
               <Input
+                dir="ltr"
                 aria-label={t("Filter {index} path", { index: index + 1 })}
                 placeholder={t("body.action")}
                 value={filter.path}
@@ -563,6 +570,7 @@ function ScheduledTaskEnvironmentList({
     return {
       environment,
       connected: index >= 0,
+      pending: isServerConfigPending(environment),
       timeZone: data?.timeZone,
       hasAnyTask: (data?.tasks.length ?? 0) > 0,
       tasks: data?.tasks.filter((task) =>
@@ -576,7 +584,9 @@ function ScheduledTaskEnvironmentList({
 
   const loaded = states.filter((state) => state.connected && state.error === null && state.tasks);
   const populated = loaded.filter((state) => state.tasks && state.tasks.length > 0);
-  const loading = states.some((state) => state.connected && state.error === null && !state.tasks);
+  const loading = states.some(
+    (state) => (state.connected || state.pending) && state.error === null && !state.tasks,
+  );
   const placeholder = loading && populated.length === 0;
   const empty = populated.length === 0 && loaded.length > 0 && !loading;
   const hiddenBySelection = loaded.some((state) => state.hasAnyTask);
@@ -586,9 +596,9 @@ function ScheduledTaskEnvironmentList({
     "Could not load scheduled tasks:": [],
     "No tasks on": [],
   };
-  for (const { environment, connected, tasks, error } of states) {
+  for (const { environment, connected, pending, tasks, error } of states) {
     const label = settingsScopeEnvironmentLabel(environment, environments);
-    if (!connected) {
+    if (!connected && !pending) {
       summaries["Not connected:"]!.push(
         t("{environment} ({status})", {
           environment: label,
@@ -715,7 +725,9 @@ function ScheduledTaskEnvironmentSection({
         />
       }
     >
-      {!connected ? (
+      {isServerConfigPending(environment) ? (
+        <ScheduledTaskRowsSkeleton />
+      ) : !connected ? (
         <SettingsRow
           title={t("Environment disconnected")}
           description={t("Reconnect {environment} to view its scheduled tasks.", {
@@ -763,55 +775,34 @@ function ScheduledTaskEnvironmentSection({
   );
 }
 
+function templateDraft(template: ScheduledTaskTemplate): Partial<DraftState> {
+  return template.schedule.type === "interval"
+    ? { scheduleMode: "interval", intervalMinutes: String(template.schedule.everyMs / 60_000) }
+    : {
+        scheduleMode: "fixed",
+        timeOfDay: template.schedule.timeOfDay,
+        weekdays: new Set(template.schedule.weekdays ?? []),
+      };
+}
+
 function ScheduledTaskEmptyState({
   onUseTemplate,
 }: {
   readonly onUseTemplate: ((template: Partial<DraftState>) => void) | undefined;
 }) {
   const { t } = useTranslation();
-  const weekdayTasks: ReadonlyArray<{
-    title: string;
-    badge: string;
-    description: string;
-    draft: Partial<DraftState>;
-  }> = [
-    {
-      title: t("Nightly dependency check"),
-      badge: t("Daily at 02:00"),
-      description: t("Check for outdated dependencies and open a pull request when tests pass."),
-      draft: {
-        title: t("Nightly dependency check"),
-        prompt: t("Check for outdated dependencies and open a pull request when tests pass."),
-        scheduleMode: "fixed",
-        timeOfDay: "02:00",
-        weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
-      },
-    },
-    {
-      title: t("Triage new issues"),
-      badge: t("Weekdays at 09:30"),
-      description: t("Label and summarize issues opened since yesterday."),
-      draft: {
-        title: t("Triage new issues"),
-        prompt: t("Label and summarize issues opened since yesterday."),
-        scheduleMode: "fixed",
-        timeOfDay: "09:30",
-        weekdays: new Set([1, 2, 3, 4, 5]),
-      },
-    },
-  ];
-  const intervalTask = {
-    title: t("Watch flaky tests"),
-    badge: t("Every 6 hours"),
-    description: t("Rerun flaky tests and report failures that happen twice."),
-    draft: {
-      title: t("Watch flaky tests"),
-      prompt: t("Rerun flaky tests and report failures that happen twice."),
-      scheduleMode: "interval" as const,
-      intervalMinutes: "360",
-    },
-  };
-  const templates = [...weekdayTasks, intervalTask];
+  const templates = SCHEDULED_TASK_TEMPLATES.map((template) => {
+    const title = t(template.title);
+    const badge = t(template.badge);
+    const description = t(template.description);
+    return {
+      id: template.id,
+      title,
+      badge,
+      description,
+      draft: { ...templateDraft(template), title, prompt: description },
+    };
+  });
   return (
     <div className="space-y-4">
       <Empty size="compact">
@@ -834,7 +825,7 @@ function ScheduledTaskEmptyState({
           <p className="px-3 text-sm font-medium">{t("Start from an example")}</p>
           {templates.map((template) => (
             <SettingsRow
-              key={template.title}
+              key={template.id}
               title={template.title}
               description={
                 <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -938,7 +929,11 @@ function ScheduledTaskRow({
   return (
     <SettingsRow
       title={<span dir={textDirection(task.title)}>{task.title}</span>}
-      description={<span className="line-clamp-2">{task.prompt}</span>}
+      description={
+        <span dir="auto" className="line-clamp-2">
+          {task.prompt}
+        </span>
+      }
       status={
         <div className="flex flex-wrap items-center gap-2">
           <span>
@@ -1593,7 +1588,7 @@ function ScheduledTaskEditorForm({
     draftSelection &&
     instanceEntries.some((entry) => entry.instanceId === draftSelection.instanceId && entry.enabled)
       ? draftSelection
-      : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
+      : scheduledTaskDefaultModel({ settings, providers }, selectedProject ?? null);
   const activeInstanceId =
     activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";
@@ -1638,26 +1633,32 @@ function ScheduledTaskEditorForm({
       );
       return;
     }
-    const parsedFilters = parseWebhookFilterDrafts(draft.filters, (error) =>
-      error.kind === "too-many"
-        ? t("Use at most {count} filters.", { count: error.maximum })
-        : t(
-            error.op === "exists"
-              ? "Filter {row} needs a path under body, headers or query."
-              : error.op === "in"
-                ? "Filter {row} needs a path under body, headers or query, and at least one value."
-                : "Filter {row} needs a path under body, headers or query, and a value.",
-            { row: error.row },
-          ),
+    const sendWebhookSettings = cannotInheritWebhookSettings(
+      task?.schedule.type,
+      liveTask?.schedule.type,
     );
-    if (draft.scheduleMode === "webhook" && "error" in parsedFilters) {
-      reportFailure(t("Invalid filter"), parsedFilters.error);
-      return;
+    if (
+      draft.scheduleMode === "webhook" &&
+      (sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters))
+    ) {
+      const parsedFilters = parseWebhookFilterDrafts(draft.filters, (error) =>
+        error.kind === "too-many"
+          ? t("Use at most {count} filters.", { count: error.maximum })
+          : t(
+              error.op === "exists"
+                ? "Filter {row} needs a path under body, headers or query."
+                : error.op === "in"
+                  ? "Filter {row} needs a path under body, headers or query, and at least one value."
+                  : "Filter {row} needs a path under body, headers or query, and a value.",
+              { row: error.row },
+            ),
+      );
+      if ("error" in parsedFilters) {
+        reportFailure(t("Invalid filter"), parsedFilters.error);
+        return;
+      }
     }
-    const schedule = scheduleFromDraft(
-      draft,
-      cannotInheritWebhookSettings(task?.schedule.type, liveTask?.schedule.type),
-    );
+    const schedule = scheduleFromDraft(draft, sendWebhookSettings);
     if (
       draft.scheduleMode === "once" &&
       (schedule?.type !== "once" || !isFutureRunAt(schedule.runAt))
@@ -1939,7 +1940,10 @@ function ScheduledTaskEditorForm({
                           (other.environmentId !== project.environmentId ||
                             other.id !== project.id),
                       ) ? (
-                        <span className="block max-w-72 truncate text-xs text-muted-foreground">
+                        <span
+                          dir="ltr"
+                          className="block max-w-72 truncate text-xs text-muted-foreground"
+                        >
                           {project.workspaceRoot}
                         </span>
                       ) : null}
@@ -1989,6 +1993,7 @@ function ScheduledTaskEditorForm({
             <Field label={t("Checkout path")} htmlFor="scheduled-task-checkout">
               <Input
                 id="scheduled-task-checkout"
+                dir="ltr"
                 value={draft.existingWorktreePath}
                 placeholder="/path/to/checkout"
                 onChange={(event) =>
@@ -2004,6 +2009,7 @@ function ScheduledTaskEditorForm({
           {canEditGateScript && draft.scheduleMode !== "webhook" ? (
             <Field label={t("Command")} hint={t("Optional")} htmlFor="scheduled-task-gate">
               <Input
+                dir="ltr"
                 id="scheduled-task-gate"
                 placeholder={t('test -n "$(git status --porcelain)"')}
                 value={draft.gateScript}

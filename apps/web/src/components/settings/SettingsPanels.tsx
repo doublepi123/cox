@@ -195,6 +195,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
       ? [t("Thread notifications")]
       : []),
+    ...(settings.notificationsOnlyWhenNeeded !==
+    DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
+      ? [t("Only when a thread needs you")]
+      : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [t("In-app notifications")]
       : []),
@@ -378,6 +382,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
+      notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
@@ -1429,7 +1434,7 @@ export function ThreadsSettingsPanel() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, target, scope } = useSettingsScope();
+  const { environment, connectedEnvironments, target, scope, configPending } = useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -1542,6 +1547,7 @@ export function ThreadsSettingsPanel() {
             <div className="min-w-0 w-full sm:w-72">
               <DraftInput
                 size="sm"
+                dir="ltr"
                 value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
                 onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
                 placeholder={mixedAddProjectBaseDirectory ? t("Mixed") : "~/"}
@@ -1754,7 +1760,9 @@ export function ThreadsSettingsPanel() {
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">
-                {t("Connect an environment to choose its text generation model.")}
+                {configPending
+                  ? t("Loading…")
+                  : t("Connect an environment to choose its text generation model.")}
               </span>
             ) : !hasTextGenerationProvider ? (
               <span className="text-sm text-muted-foreground">
@@ -1899,7 +1907,7 @@ export function MaintenanceSettingsPanel() {
   const { t } = useTranslation();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -1945,7 +1953,7 @@ export function MaintenanceSettingsPanel() {
             "Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.",
           )}
           status={
-            !hasServerTargets
+            !configPending && !hasServerTargets
               ? t("All selected connected environments must support restart continuation.")
               : undefined
           }

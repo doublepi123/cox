@@ -28,6 +28,20 @@ export function deriveSubagentElapsedMs(
   return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;
 }
 
+const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
+export function formatLiveDuration(elapsedMs: number, locale: string | undefined): string {
+  if (elapsedMs >= 10_000) return formatDuration(elapsedMs);
+  const tenths = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 100)) : 0;
+  let format = tenthFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    tenthFormats.set(locale, format);
+  }
+  return `${format.format(tenths / 10)}s`;
+}
+
 export function formatDuration(durationMs: number): string {
   if (!Number.isFinite(durationMs) || durationMs < 0) return "0ms";
   if (durationMs < 1_000) return `${Math.max(1, Math.round(durationMs))}ms`;

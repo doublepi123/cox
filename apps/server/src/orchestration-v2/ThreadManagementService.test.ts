@@ -1349,6 +1349,360 @@ it.effect("waitForThread returns the cut run once its continuation is declined",
   }),
 );
 
+// regression: #62553 remote follow-ups wait for their own retry after Send now requeues them
+it.effect(
+  "waitForThread follows a promoted message back to the queue when steering is declined",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:thread-management:wait-promoted");
+      const threadId = ThreadId.make("thread:thread-management:wait-promoted");
+      const activeId = RunId.make("run:thread-management:wait-promoted:active");
+      const originalId = RunId.make("run:thread-management:wait-promoted:original");
+      const retryId = RunId.make("run:thread-management:wait-promoted:retry");
+      const messageId = MessageId.make("message:thread-management:wait-promoted");
+      const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1_000);
+      const makeRun = (input: {
+        readonly id: RunId;
+        readonly ordinal: number;
+        readonly status: OrchestrationV2Run["status"];
+        readonly userMessageId: MessageId;
+        readonly startedAt: DateTime.Utc | null;
+        readonly completedAt: DateTime.Utc | null;
+      }) => ({ ...input }) as unknown as OrchestrationV2Run;
+      let runs = [
+        makeRun({
+          id: activeId,
+          ordinal: 1,
+          status: "running",
+          userMessageId: MessageId.make("message:thread-management:wait-promoted:active"),
+          startedAt: at(0),
+          completedAt: null,
+        }),
+        makeRun({
+          id: originalId,
+          ordinal: 2,
+          status: "cancelled",
+          userMessageId: messageId,
+          startedAt: null,
+          completedAt: at(0),
+        }),
+      ];
+      let messages = [
+        {
+          id: messageId,
+          runId: activeId,
+          role: "user" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          text: "Promoted queued message",
+          streaming: false,
+          attachments: [],
+          createdAt: at(0),
+          updatedAt: at(0),
+        },
+      ];
+      const runEvents = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+      const initialRead = yield* Deferred.make<void>();
+      const sawRequeuedRead = yield* Deferred.make<void>();
+      const stored = (sequence: number, payload: OrchestrationV2Run) =>
+        ({
+          sequence,
+          event: { threadId, type: "run.updated", payload },
+        }) as unknown as OrchestrationV2StoredEvent;
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            restartContinuationPending: () => Effect.succeed(false),
+            delegatedTaskResultPending: () => Effect.succeed(false),
+            streamStoredEventsFrom: (input) =>
+              input?.eventType === "run.updated" ? Stream.fromQueue(runEvents) : Stream.never,
+            hasUnreadSteer: () => Effect.succeed(false),
+            getThreadRecords: (_id, fields, filter) =>
+              Effect.gen(function* () {
+                const requestedRunIds = filter?.runIds;
+                const requestedMessageIds = filter?.messageIds;
+                const requestedMessageRunIds = filter?.messageRunIds;
+                if (
+                  (fields as ReadonlyArray<string>).includes("messages") &&
+                  requestedMessageIds?.includes(messageId)
+                ) {
+                  if (messages[0]?.runId === activeId)
+                    yield* Deferred.succeed(initialRead, undefined);
+                  if (messages[0]?.runId === retryId)
+                    yield* Deferred.succeed(sawRequeuedRead, undefined);
+                }
+                return {
+                  thread: { id: threadId, projectId, deletedAt: null },
+                  runs: (fields as ReadonlyArray<string>).includes("runs")
+                    ? requestedRunIds === undefined
+                      ? runs
+                      : runs.filter((candidate) => requestedRunIds.includes(candidate.id))
+                    : [],
+                  messages: (fields as ReadonlyArray<string>).includes("messages")
+                    ? messages.filter(
+                        (candidate) =>
+                          (requestedMessageIds === undefined ||
+                            requestedMessageIds.includes(candidate.id)) &&
+                          (requestedMessageRunIds === undefined ||
+                            requestedMessageRunIds.includes(candidate.runId)),
+                      )
+                    : [],
+                  subagents: [],
+                  providerThreads: [],
+                } as unknown as OrchestrationV2ThreadProjection;
+              }),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(layerTest),
+      );
+      const waiter = yield* service
+        .waitForThread({
+          projectId,
+          threadId,
+          runId: originalId,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 15_000,
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(initialRead);
+
+      const activeDone = makeRun({
+        id: activeId,
+        ordinal: 1,
+        status: "completed",
+        userMessageId: MessageId.make("message:thread-management:wait-promoted:active"),
+        startedAt: at(0),
+        completedAt: at(1),
+      });
+      // Send now requeued the promoted message to its own queued retry.
+      runs = [
+        activeDone,
+        runs[1]!,
+        makeRun({
+          id: retryId,
+          ordinal: 3,
+          status: "queued",
+          userMessageId: messageId,
+          startedAt: null,
+          completedAt: null,
+        }),
+      ];
+      messages = [{ ...messages[0]!, runId: retryId }];
+      yield* Queue.offer(runEvents, stored(1, activeDone));
+      const progressed = yield* Effect.raceFirst(
+        Deferred.await(sawRequeuedRead).pipe(Effect.as("read" as const)),
+        Fiber.await(waiter).pipe(Effect.as("settled" as const)),
+      );
+      expect(progressed).toBe("read");
+      for (let tick = 0; tick < 5; tick++) yield* Effect.yieldNow;
+      expect(waiter.pollUnsafe()).toBeUndefined();
+
+      const retryDone = makeRun({
+        id: retryId,
+        ordinal: 3,
+        status: "completed",
+        userMessageId: messageId,
+        startedAt: at(2),
+        completedAt: at(2),
+      });
+      runs = [runs[0]!, runs[1]!, retryDone];
+      yield* Queue.offer(runEvents, stored(2, retryDone));
+      const waited = yield* Fiber.join(waiter);
+      expect(waited.run?.id).toBe(retryId);
+      expect(waited.resultRun?.id).toBe(retryId);
+    }),
+);
+
+// regression: #62553 Stop discards an unread steer and releases the remote follow-up wait
+it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:wait-unread-steer");
+    const threadId = ThreadId.make("thread:thread-management:wait-unread-steer");
+    const activeId = RunId.make("run:thread-management:wait-unread-steer:active");
+    const originalId = RunId.make("run:thread-management:wait-unread-steer:original");
+    const messageId = MessageId.make("message:thread-management:wait-unread-steer");
+    const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1_000);
+    const makeRun = (input: {
+      readonly id: RunId;
+      readonly ordinal: number;
+      readonly status: OrchestrationV2Run["status"];
+      readonly userMessageId: MessageId;
+      readonly startedAt: DateTime.Utc | null;
+      readonly completedAt: DateTime.Utc | null;
+    }) => ({ ...input }) as unknown as OrchestrationV2Run;
+    let runs = [
+      makeRun({
+        id: activeId,
+        ordinal: 1,
+        status: "running",
+        userMessageId: MessageId.make("message:thread-management:wait-unread-steer:active"),
+        startedAt: at(0),
+        completedAt: null,
+      }),
+      makeRun({
+        id: originalId,
+        ordinal: 2,
+        status: "cancelled",
+        userMessageId: messageId,
+        startedAt: null,
+        completedAt: at(0),
+      }),
+    ];
+    const messages = [
+      {
+        id: messageId,
+        runId: activeId,
+        role: "user" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        text: "Promoted queued message",
+        streaming: false,
+        attachments: [],
+        createdAt: at(0),
+        updatedAt: at(0),
+      },
+    ];
+    let steer = {
+      id: "turn-item:wait-unread-steer",
+      type: "user_message" as const,
+      threadId,
+      runId: activeId,
+      messageId,
+      inputIntent: "promoted_queued_to_steer",
+      status: "pending" as "pending" | "cancelled",
+      completedAt: null as DateTime.Utc | null,
+    };
+    let turnItems: Array<unknown> = [steer];
+    const runEvents = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    const turnItemEvents = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    const initialRead = yield* Deferred.make<void>();
+    const sawUnread = yield* Deferred.make<void>();
+    const stored = (sequence: number, event: object) =>
+      ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadEventSequence: () => Effect.succeed(0),
+          restartContinuationPending: () => Effect.succeed(false),
+          delegatedTaskResultPending: () => Effect.succeed(false),
+          awaitActiveSteerDelivery: () => Effect.never,
+          streamStoredEventsFrom: (input) =>
+            input?.eventType === "run.updated"
+              ? Stream.fromQueue(runEvents)
+              : input?.eventType === "turn-item.updated"
+                ? Stream.fromQueue(turnItemEvents)
+                : Stream.never,
+          hasUnreadSteer: (_id, candidateMessageId) =>
+            Effect.sync(() =>
+              turnItems.some((item) => {
+                const value = item as typeof steer;
+                return (
+                  value.messageId === candidateMessageId &&
+                  value.status === "pending" &&
+                  (value.inputIntent === "steer" ||
+                    value.inputIntent === "promoted_queued_to_steer")
+                );
+              }),
+            ).pipe(
+              Effect.tap((unread) =>
+                unread ? Deferred.succeed(sawUnread, undefined) : Effect.void,
+              ),
+            ),
+          getThreadRecords: (_id, fields, filter) =>
+            Effect.gen(function* () {
+              const requestedRunIds = filter?.runIds;
+              const requestedMessageIds = filter?.messageIds;
+              const requestedMessageRunIds = filter?.messageRunIds;
+              if (
+                (fields as ReadonlyArray<string>).includes("messages") &&
+                requestedMessageIds?.includes(messageId)
+              ) {
+                if (messages[0]?.runId === activeId)
+                  yield* Deferred.succeed(initialRead, undefined);
+              }
+              return {
+                thread: { id: threadId, projectId, deletedAt: null },
+                runs: (fields as ReadonlyArray<string>).includes("runs")
+                  ? requestedRunIds === undefined
+                    ? runs
+                    : runs.filter((candidate) => requestedRunIds.includes(candidate.id))
+                  : [],
+                messages: (fields as ReadonlyArray<string>).includes("messages")
+                  ? messages.filter(
+                      (candidate) =>
+                        (requestedMessageIds === undefined ||
+                          requestedMessageIds.includes(candidate.id)) &&
+                        (requestedMessageRunIds === undefined ||
+                          requestedMessageRunIds.includes(candidate.runId)),
+                    )
+                  : [],
+                turnItems: (fields as ReadonlyArray<string>).includes("turnItems") ? turnItems : [],
+                subagents: [],
+                providerThreads: [],
+              } as unknown as OrchestrationV2ThreadProjection;
+            }),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const waiter = yield* service
+      .waitForThread({
+        projectId,
+        threadId,
+        runId: originalId,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(initialRead);
+
+    const activeInterrupted = makeRun({
+      id: activeId,
+      ordinal: 1,
+      status: "interrupted",
+      userMessageId: MessageId.make("message:thread-management:wait-unread-steer:active"),
+      startedAt: at(0),
+      completedAt: at(1),
+    });
+    runs = [activeInterrupted, runs[1]!];
+    yield* Queue.offer(runEvents, stored(1, { type: "run.updated", payload: activeInterrupted }));
+    yield* Deferred.await(sawUnread);
+    for (let tick = 0; tick < 5; tick++) yield* Effect.yieldNow;
+    expect(waiter.pollUnsafe()).toBeUndefined();
+
+    steer = { ...steer, status: "cancelled", completedAt: at(2) };
+    turnItems = [steer];
+    yield* Queue.offer(
+      turnItemEvents,
+      stored(2, {
+        type: "turn-item.updated",
+        payload: {
+          id: steer.id,
+          type: "user_message",
+          threadId,
+          runId: steer.runId,
+          messageId: steer.messageId,
+          status: "cancelled",
+          completedAt: at(2),
+        },
+      }),
+    );
+    const waited = yield* Fiber.join(waiter);
+    expect(waited).toMatchObject({ timedOut: false, resultRun: { id: activeId } });
+  }),
+);
+
 it.effect.each([
   "live",
   "no-match",
@@ -1994,6 +2348,28 @@ it.effect.each([
             Effect.sync(() => {
               if (followUp === "replayed-notification" && sequenceReads++ === 2) sequence = 1;
               return sequence;
+            }),
+          settleThreadIfUnchanged: (input) =>
+            Effect.gen(function* () {
+              if (followUp !== "none" && !raced) {
+                raced = true;
+                rejectedCommandId = input.commandId;
+                return yield* new Orchestrator.OrchestratorDispatchError({
+                  commandId: input.commandId,
+                  commandType: "thread.settle",
+                  cause: "Thread is still running",
+                });
+              }
+              if (followUp === "replayed-notification" && input.commandId === rejectedCommandId) {
+                yield* Deferred.succeed(replayRejected, undefined);
+                return yield* new Orchestrator.OrchestratorCommandPreviouslyRejectedError({
+                  commandId: input.commandId,
+                  commandType: "thread.settle",
+                  detail: "Thread is still running",
+                });
+              }
+              dispatched.push("thread.settle");
+              return "settled" as const;
             }),
           restartContinuationPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>

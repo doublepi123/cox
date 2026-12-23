@@ -263,7 +263,7 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.asVoid),
     };
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
+      Stream.runForEach(engine.streamReactorEvents("lifecycle"), (event) =>
         parentOf(event).pipe(
           Effect.flatMap((parentThreadId) =>
             parentThreadId === null

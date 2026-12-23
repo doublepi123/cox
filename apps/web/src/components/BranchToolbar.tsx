@@ -336,11 +336,17 @@ const RunContextSelector = memo(function RunContextSelector({
       render={<span className="inline-flex shrink-0" />}
       label={
         <>
-          {isPanel
-            ? forceNewWorktree
-              ? t("Each model starts in its own worktree.")
-              : (workspacePath ?? workspaceLabel)
-            : workspaceLabel}
+          {isPanel ? (
+            forceNewWorktree ? (
+              t("Each model starts in its own worktree.")
+            ) : workspacePath ? (
+              <bdi dir="ltr">{workspacePath}</bdi>
+            ) : (
+              workspaceLabel
+            )
+          ) : (
+            workspaceLabel
+          )}
         </>
       }
     >

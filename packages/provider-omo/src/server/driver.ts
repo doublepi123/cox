@@ -30,7 +30,12 @@ import { makePiInstallation, makePiTextGeneration } from "@t3tools/provider-pi/s
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { OmoSettings } from "../settings.ts";
 import { OMO_DRIVER, OmoAdapterDriver, type OmoAdapterEnv } from "./adapter.ts";
-import { prepareOmoConfiguration, OMO_INSTALL_SPEC, OMO_MINIMUM_VERSION } from "./configuration.ts";
+import {
+  makeOmoRuntimeConfiguration,
+  OMO_INSTALL_SPEC,
+  OMO_MINIMUM_VERSION,
+  type OmoRuntimeConfiguration,
+} from "./configuration.ts";
 import { initialOmoSnapshot, checkOmoStatus } from "./status.ts";
 import { buildOmoLaunch, materializeOmoExtension } from "./extension.ts";
 import { makeOmoRpcConnection } from "./runtime.ts";
@@ -61,12 +66,19 @@ export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const http = yield* HttpClient.HttpClient;
       const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+      let runtimeConfiguration: OmoRuntimeConfiguration | undefined;
       const installation = yield* makePiInstallation({
         instanceId: input.instanceId,
         baseDir: host.paths.baseDir,
         binaryPath: input.config.binaryPath,
         environment: yield* mergeProviderInstanceEnvironment(input.environment),
-        onChanged: Effect.suspend((): Effect.Effect<void> => snapshot.refresh.pipe(Effect.asVoid)),
+        onChanged: Effect.suspend((): Effect.Effect<void> => {
+          const refreshed =
+            runtimeConfiguration === undefined
+              ? Effect.void
+              : runtimeConfiguration.refresh().pipe(Effect.asVoid, Effect.ignore);
+          return refreshed.pipe(Effect.andThen(snapshot.refresh), Effect.asVoid);
+        }),
         runtime: {
           driver: "omo",
           command: "omo",
@@ -76,14 +88,15 @@ export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
           minimumVersion: OMO_MINIMUM_VERSION,
         },
       });
-      const prepared = yield* prepareOmoConfiguration(
-        { ...input.config, enabled: input.enabled },
-        installation.environment,
-        host.paths.baseDir,
-        input.instanceId,
-      );
-      const config = prepared.settings;
-      const environment = prepared.environment;
+      const configuration = yield* makeOmoRuntimeConfiguration({
+        settings: { ...input.config, enabled: input.enabled },
+        environment: installation.environment,
+        baseDir: host.paths.baseDir,
+        instanceId: input.instanceId,
+      });
+      runtimeConfiguration = configuration;
+      const config = configuration.settings;
+      const environment = configuration.environment;
       const extensionPath = config.enabled
         ? yield* materializeOmoExtension(host.paths.providerStatusCacheDir)
         : undefined;
@@ -118,7 +131,15 @@ export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
         initialSnapshot: (settings) =>
           initialOmoSnapshot(settings.provider).pipe(Effect.map(stamp)),
         checkUsageLimits: Ref.get(liveLimits),
-        checkProvider: checkOmoStatus(config, environment, host.paths.cwd, extensionPath).pipe(
+        checkProvider: Effect.suspend(() =>
+          checkOmoStatus(
+            configuration.settings,
+            configuration.environment,
+            host.paths.cwd,
+            extensionPath,
+            configuration,
+          ),
+        ).pipe(
           Effect.flatMap((draft) =>
             Ref.get(liveLimits).pipe(
               Effect.map((limits) =>
@@ -145,6 +166,7 @@ export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
         {
           ...input,
           config,
+          runtimeConfiguration: configuration,
           environment: [
             ...input.environment,
             {
@@ -188,9 +210,15 @@ export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
             ? snapshot.getSnapshot
             : Effect.all([
                 snapshot.getSnapshot,
-                checkOmoStatus(config, environment, cwd, extensionPath).pipe(
-                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                ),
+                Effect.suspend(() =>
+                  checkOmoStatus(
+                    configuration.settings,
+                    configuration.environment,
+                    cwd,
+                    extensionPath,
+                    configuration,
+                  ),
+                ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
               ]).pipe(
                 Effect.map(([current, workspace]) => ({
                   ...current,

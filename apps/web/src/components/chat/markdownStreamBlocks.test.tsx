@@ -7,7 +7,7 @@ import ReactMarkdown from "react-markdown";
 import { describe, expect, it } from "vite-plus/test";
 
 import { rehypeHeadingIds } from "./markdownFragments";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import { splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const html = (source: string) =>

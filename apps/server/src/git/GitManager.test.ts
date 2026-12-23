@@ -108,6 +108,8 @@ interface FakeProviderScenario {
   failAfterCalls?: number;
   /** Check out the pull request head from its pull ref: fast-forward only unless forced. */
   syncCheckoutWithPullHead?: boolean;
+  /** Whether the host's create call honors `draft`. */
+  createsDraftChangeRequests?: boolean;
   /**
    * The host's `headBranchProbe`. By default the fake probes bare branch names, a hundred at a
    * time, or only the owner-qualified default branch, as GitHub does, so tests see GitManager
@@ -463,6 +465,9 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
     service: {
       kind,
       ...headBranchProbe,
+      ...(scenario.createsDraftChangeRequests === undefined
+        ? {}
+        : { createsDraftChangeRequests: scenario.createsDraftChangeRequests }),
       listChangeRequests: (input) =>
         record(input.cwd, {
           operation: "listChangeRequests",
@@ -4184,6 +4189,73 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect.each([
+    { initialBranch: "main", expectedBranch: "feature/initial-commit" },
+    { initialBranch: "feature/initial-commit", expectedBranch: "feature/initial-commit-2" },
+  ])(
+    "creates a feature branch and initial commit from unborn $initialBranch",
+    ({ initialBranch, expectedBranch }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* runGit(repoDir, ["init", "-b", initialBranch]);
+        yield* runGit(repoDir, ["config", "user.name", "Test User"]);
+        yield* runGit(repoDir, ["config", "user.email", "test@example.com"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "staged.txt"), "staged\n");
+        yield* runGit(repoDir, ["add", "staged.txt"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello unborn\n");
+
+        const { manager } = yield* makeManager();
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          featureBranch: true,
+          commitMessage: "Initial commit",
+        });
+
+        expect(result.branch).toEqual({ status: "created", name: expectedBranch });
+        expect(result.commit.status).toBe("created");
+        expect((yield* runGit(repoDir, ["symbolic-ref", "--short", "HEAD"])).stdout.trim()).toBe(
+          expectedBranch,
+        );
+        expect((yield* runGit(repoDir, ["log", "-1", "--format=%s"])).stdout.trim()).toBe(
+          "Initial commit",
+        );
+        expect((yield* runGit(repoDir, ["branch", "--list", initialBranch])).stdout.trim()).toBe(
+          "",
+        );
+        expect((yield* runGit(repoDir, ["status", "--porcelain"])).stdout.trim()).toBe("");
+      }),
+  );
+
+  it.effect("does not create a feature branch when an unborn repository gains a commit first", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* runGit(cwd, ["init", "-b", "main"]);
+      yield* runGit(cwd, ["config", "user.name", "Test User"]);
+      yield* runGit(cwd, ["config", "user.email", "test@example.com"]);
+      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "pending change\n");
+      const { manager } = yield* makeManager();
+
+      const error = yield* runStackedAction(
+        manager,
+        { cwd, action: "commit", featureBranch: true, commitMessage: "Initial commit" },
+        {
+          beforeCheckout: Effect.sync(() => {
+            NodeChildProcess.execFileSync(
+              "git",
+              ["commit", "--allow-empty", "-m", "External initial commit"],
+              { cwd, stdio: "ignore" },
+            );
+          }),
+        },
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain(`main is no longer checked out at ${cwd}`);
+      expect((yield* runGit(cwd, ["branch", "--list", "feature/*"])).stdout.trim()).toBe("");
+      expect((yield* runGit(cwd, ["symbolic-ref", "--short", "HEAD"])).stdout.trim()).toBe("main");
+    }),
+  );
+
+  it.effect.each([
     {
       name: "a branch switch",
       start: ["switch", "main"],
@@ -5022,6 +5094,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }),
       ).toMatchObject({ status: "created", number: 8, baseBranch: "develop" });
       expect(created(otherBase.providerCalls)).toMatchObject([{ baseRefName: "develop" }]);
+      // With a base given, only the pre-push guard asks the host for a default branch.
+      expect(
+        otherBase.providerCalls.filter((call) => call.operation === "getDefaultBranch"),
+      ).toHaveLength(1);
       expect(otherBase.providerCalls).toContainEqual({
         operation: "listChangeRequests",
         headSelector: open.headRefName,
@@ -5041,7 +5117,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       // A host with no draft conversion returns the PR it opened and why it is not a draft,
       // instead of failing after the PR exists.
       const noDrafts = yield* makeManager({
-        providerScenario: { prListSequence: [[], [open]] },
+        providerScenario: { prListSequence: [[], [open]], createsDraftChangeRequests: false },
         pullRequests: {
           summary: () => Effect.succeed(summary(false)),
           runAction: () =>
@@ -5060,6 +5136,49 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         notDrafted: expect.stringContaining("This host cannot draft a change request."),
       });
       expect(created(noDrafts.providerCalls)).toHaveLength(1);
+
+      // A host claiming draft creation that still opens a non-draft PR falls through to draftOpened
+      // and surfaces notDrafted instead of staying silent.
+      const nonDraftCreated = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [{ ...open, isDraft: false }]],
+          createsDraftChangeRequests: true,
+        },
+        pullRequests: {
+          summary: () => Effect.succeed(summary(false)),
+          runAction: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "runAction",
+                detail: "This Forgejo server does not treat the WIP title prefix as a draft.",
+              }),
+            ),
+        },
+      });
+      expect(yield* draft(nonDraftCreated)).toMatchObject({
+        status: "created",
+        number: 7,
+        url: open.url,
+        isDraft: false,
+        notDrafted: expect.stringContaining("does not treat the WIP title prefix as a draft"),
+      });
+
+      const repairedDraft = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [{ ...open, isDraft: false }]],
+          createsDraftChangeRequests: true,
+        },
+        pullRequests: {
+          summary: () => Effect.succeed(summary(false)),
+          runAction: () => Effect.undefined,
+        },
+      });
+      expect(yield* draft(repairedDraft)).toMatchObject({
+        status: "created",
+        number: 7,
+        url: open.url,
+        isDraft: true,
+      });
 
       // One that is not a draft yet is made one; one that already is stays as it is.
       const drafted: Array<string | undefined> = [];
@@ -6061,9 +6180,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
         const preview = yield* driver.getReviewDiffPreview({ cwd: worktreePath });
         const changes = preview.sources.find((source) => source.kind === "branch-range")!;
-        expect
-          .soft(changes.files)
-          .toEqual([{ path: "feature.txt", previousPath: null, additions: 1, deletions: 0 }]);
+        expect.soft(changes.files).toEqual([
+          {
+            path: "feature.txt",
+            previousPath: null,
+            changeType: "new",
+            additions: 1,
+            deletions: 0,
+          },
+        ]);
         yield* runGit(worktreePath, ["push", "-u", "origin", "feature/remote-base"]);
 
         const generatedInputs: TextGeneration.PrContentGenerationInput[] = [];

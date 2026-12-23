@@ -1981,6 +1981,135 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
+  "restores a staged %s addition present before the turn",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
+      yield* git(["worktree", "add", "-b", "task", cwd]);
+      const file = path.join(cwd, "fixture.json");
+      if (kind === "ignored beside a large import") {
+        // Quoted as octal, each set of paths lists more than the 16 MiB output cap: one is
+        // committed and later ignored, the other a staged import.
+        const deep = path.join(...Array.from({ length: 12 }, () => "記事資料集目録".repeat(12)));
+        for (const folder of ["committed", "imported"]) {
+          yield* fs.makeDirectory(path.join(cwd, folder, deep), { recursive: true });
+          for (let index = 0; index < 1500; index++) {
+            yield* fs.writeFileString(path.join(cwd, folder, deep, `${index}.txt`), "x\n");
+          }
+          yield* git(["-C", cwd, "add", "--", folder]);
+          if (folder === "committed") yield* git(["-C", cwd, "commit", "-qm", "committed"]);
+        }
+      }
+      if (kind !== "ordinary") {
+        yield* fs.writeFileString(
+          path.join(root, ".git", "info", "exclude"),
+          "fixture.json\ncommitted/\n",
+        );
+      }
+      yield* fs.writeFileString(file, "[]\n");
+      yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
+      assert.equal((yield* git(["-C", cwd, "show", ":fixture.json"])).stdout, "[]\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      assert.isTrue(yield* fs.exists(file));
+      assert.equal(yield* fs.readFileString(file), "[]\n");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each([
+  {
+    name: "times out",
+    expected: "VcsProcessTimeoutError",
+    skipHash: false,
+    fail: (input: VcsProcess.VcsProcessInput, cwd: string): VcsError =>
+      new VcsProcessTimeoutError({
+        operation: input.operation,
+        command: "git",
+        cwd,
+        timeoutMs: 30_000,
+      }),
+  },
+  {
+    name: "fails to read the listing",
+    expected: "VcsProcessExitError",
+    skipHash: false,
+    fail: (input: VcsProcess.VcsProcessInput, cwd: string): VcsError =>
+      new VcsProcessExitError({
+        operation: input.operation,
+        command: "git",
+        cwd,
+        exitCode: 128,
+        detail: "fatal: read failure",
+      }),
+  },
+  {
+    name: "fails to read the listing with an index written by index.skipHash",
+    expected: "VcsProcessExitError",
+    skipHash: true,
+    fail: (input: VcsProcess.VcsProcessInput, cwd: string): VcsError =>
+      new VcsProcessExitError({
+        operation: input.operation,
+        command: "git",
+        cwd,
+        exitCode: 128,
+        detail: "fatal: read failure",
+      }),
+  },
+])(
+  "checkpoint capture aborts instead of publishing a partial checkpoint when ignored path listing $name",
+  ({ expected, fail, skipHash }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-ignored-list-" });
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const file = path.join(cwd, "fixture.json");
+      yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), "fixture.json\n");
+      yield* fs.writeFileString(file, "keep\n");
+      yield* git(
+        skipHash
+          ? ["-c", "index.skipHash=true", "add", "-f", "fixture.json"]
+          : ["add", "-f", "fixture.json"],
+      );
+      assert.equal((yield* git(["show", ":fixture.json"])).stdout, "keep\n");
+      const indexPath = path.join(cwd, ".git", "index");
+      const originalIndex = yield* fs.readFile(indexPath);
+      if (skipHash) {
+        assert.isTrue(originalIndex.subarray(-20).every((byte) => byte === 0));
+      }
+      const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            input.args.includes("ls-files") &&
+            input.args.includes("--cached") &&
+            input.args.includes("--ignored")
+              ? Effect.fail(fail(input, cwd))
+              : liveProcess.run(input),
+        }),
+      );
+
+      const result = yield* Effect.result(
+        captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef }),
+      );
+
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") assert.strictEqual(result.failure._tag, expected);
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
+      assert.strictEqual(yield* fs.readFileString(file), "keep\n");
+      assert.deepEqual(yield* fs.readFile(indexPath), originalIndex);
+      assert.equal((yield* git(["show", ":fixture.json"])).stdout, "keep\n");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("restores empty checkpoints without changing paths outside the workspace", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -2684,6 +2813,23 @@ it.effect.each([
     setup: makeNestedRepository,
     change: ({ fs, path, cwd }: CaptureIndexChange) =>
       fs.remove(path.join(cwd, "nested/.git"), { recursive: true }),
+  },
+  {
+    name: "an unpopulated submodule was bumped in HEAD",
+    reuses: true,
+    setup: ({ fs, path, cwd, git }: CaptureIndexChange) =>
+      fs
+        .makeDirectory(path.join(cwd, "sub"))
+        .pipe(
+          Effect.andThen(
+            git(["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`]),
+          ),
+          Effect.andThen(git(["commit", "--quiet", "-m", "add unpopulated submodule"])),
+        ),
+    change: ({ git }: CaptureIndexChange) =>
+      git(["update-index", "--cacheinfo", `160000,${"2".repeat(40)},sub`]).pipe(
+        Effect.andThen(git(["commit", "--quiet", "-m", "bump unpopulated submodule"])),
+      ),
   },
   {
     name: "an untracked repository switched to an unborn branch",

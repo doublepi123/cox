@@ -1,5 +1,6 @@
 import { stripInlineContextReferences } from "./lib/composerContextReferences";
 import { composerFileAttachmentMimeType } from "./components/chat/composerAttachmentFiles";
+import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import {
   clearComposerDraftHistory,
   clearComposerDraftHistoryWhere,
@@ -2936,6 +2937,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 previousThreadKeyForLogicalProject,
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
+              countPreparingComposerImages(previousThreadKeyForLogicalProject) === 0 &&
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&

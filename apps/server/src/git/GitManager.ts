@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -96,7 +97,7 @@ import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Semaphore from "effect/Semaphore";
-import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { GitManagerServiceError } from "@t3tools/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isAliasOfUpstreamHead } from "../vcs/GitVcsDriverCore.ts";
@@ -166,6 +167,7 @@ export interface GitCreatePullRequestResult {
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly title: string;
+  readonly isDraft?: boolean;
   /** False when labels were asked for and could not be added; the pull request is open anyway. */
   readonly labelsAdded?: boolean;
   /** Why an open pull request asked for as a draft was not made one. */
@@ -187,6 +189,7 @@ export class GitManager extends Context.Service<
     readonly status: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
+    readonly readNonDefaultBranch: GitVcsDriver.GitVcsDriver["Service"]["readNonDefaultBranch"];
     readonly localStatus: (
       input: VcsStatusInput,
       options?: { readonly includeBranchChanges?: boolean },
@@ -566,7 +569,7 @@ function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
     headRefName: summary.headRefName,
     ...(summary.headSha !== undefined ? { headSha: summary.headSha } : {}),
     state: summary.state ?? "open",
-    ...(summary.isDraft === true ? { isDraft: true } : {}),
+    ...(summary.isDraft !== undefined ? { isDraft: summary.isDraft } : {}),
     closedAt: summary.closedAt ?? null,
     mergedAt: summary.mergedAt ?? null,
     updatedAt: summary.updatedAt,
@@ -919,21 +922,18 @@ export const make = Effect.gen(function* () {
   const readThreadContext = Effect.fnUntraced(
     function* (threadId: ThreadId | undefined) {
       if (threadId === undefined) return NO_THREAD_CONTEXT;
-      const { thread, runs, visibleTurnItems } = yield* threads.getThreadProjection(threadId);
+      const { thread, runs, visibleItems, history } =
+        yield* threads.getPullRequestThreadContext(threadId);
       const selected = selectHistory({
-        messages: visibleTurnItems.flatMap(
-          ({ item }) => historicalMessage(limitCommandOutput(item)) ?? [],
-        ),
+        messages: history.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []),
         coverage: "Digest of the thread that made this change, oldest first.",
         budget: PR_THREAD_CONTEXT_BYTES,
       });
       // A thread can switch models mid-way, and a fork inherits its ancestors' history; credit
       // every model behind a turn still visible here. Ancestor runs are best-effort.
-      const visibleRunIds = new Set(visibleTurnItems.flatMap(({ item }) => item.runId ?? []));
+      const visibleRunIds = new Set(visibleItems.flatMap((item) => item.runId ?? []));
       const ancestorRuns = yield* Effect.forEach(
-        new Set(
-          visibleTurnItems.flatMap(({ item }) => (item.threadId === threadId ? [] : item.threadId)),
-        ),
+        new Set(visibleItems.flatMap((item) => (item.threadId === threadId ? [] : item.threadId))),
         (ancestorId) =>
           threads.getThreadRecords(ancestorId, ["runs"]).pipe(
             Effect.map((records) => records.runs),
@@ -2060,6 +2060,23 @@ export const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         );
 
+  // A short tracking ref that still starts with "refs/remotes/" does not show where the remote's
+  // name ends, so the branch's own configuration names the remote branch.
+  const readUpstreamBranchName = Effect.fn("readUpstreamBranchName")(function* (
+    cwd: string,
+    branch: string,
+    upstreamRef: string,
+    remoteName: string | null,
+  ) {
+    const mergeRef = upstreamRef.startsWith("refs/remotes/")
+      ? yield* readConfigValueNullable(cwd, `branch.${branch}.merge`)
+      : null;
+    return mergeRef?.startsWith("refs/heads/")
+      ? mergeRef.slice("refs/heads/".length)
+      : extractBranchNameFromRemoteRef(upstreamRef, { remoteName });
+  });
+
+  // An explicit `remoteName` comes with an `upstreamRef` built as `${remoteName}/${branchName}`.
   const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext")(function* (
     cwd: string,
     details: { branch: string; upstreamRef: string | null; remoteName?: string },
@@ -2070,7 +2087,9 @@ export const make = Effect.gen(function* () {
     const remoteName = publishedRemoteName(branchRemote);
     const headBranchFromUpstream =
       details.upstreamRef && branchRemote !== "."
-        ? extractBranchNameFromRemoteRef(details.upstreamRef, { remoteName })
+        ? details.remoteName
+          ? details.upstreamRef.slice(details.remoteName.length + 1)
+          : yield* readUpstreamBranchName(cwd, details.branch, details.upstreamRef, remoteName)
         : "";
     const headBranch = headBranchFromUpstream.length > 0 ? headBranchFromUpstream : details.branch;
     const shouldProbeLocalBranchSelector =
@@ -2653,9 +2672,12 @@ export const make = Effect.gen(function* () {
     }
 
     if (upstreamRef && !headContext.isCrossRepository) {
-      const upstreamBranch = extractBranchNameFromRemoteRef(upstreamRef, {
-        remoteName: headContext.remoteName,
-      });
+      const upstreamBranch = yield* readUpstreamBranchName(
+        cwd,
+        branch,
+        upstreamRef,
+        headContext.remoteName,
+      );
       if (upstreamBranch.length > 0 && upstreamBranch !== branch) {
         return { baseBranch: upstreamBranch, baseRef: upstreamBranch };
       }
@@ -2993,9 +3015,15 @@ export const make = Effect.gen(function* () {
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
     expectedBranch?: string,
   ) {
-    const provider = yield* sourceControlProvider(cwd);
+    // The caller pushed or refreshed the upstream just before this, so the local refs are current.
+    const [provider, details] = yield* Effect.all(
+      [
+        sourceControlProvider(cwd),
+        gitCore.statusDetailsRemote(cwd, { refreshUpstream: false, includeAheadOfDefault: false }),
+      ],
+      { concurrency: "unbounded" },
+    );
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
-    const details = yield* gitCore.statusDetails(cwd, { includeNumstat: false });
     yield* requireHeadBranch({ cwd, headBranch: expectedBranch }, details.branch);
     const branch = details.branch;
     if (!branch) {
@@ -3017,6 +3045,16 @@ export const make = Effect.gen(function* () {
       upstreamRef: details.upstreamRef,
       ...headRef,
     });
+
+    // Returning an existing PR needs no base lookup. Cancel the speculative read on early return.
+    const resolveBase =
+      requestedBase === undefined
+        ? yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext).pipe(
+            Effect.forkScoped,
+            Effect.map(Fiber.join),
+          )
+        : Effect.succeed({ baseBranch: requestedBase, baseRef: requestedBase });
+    // A head can have open PRs into several bases; only one into the requested base is this PR.
     const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase);
     if (existing) {
       return {
@@ -3037,12 +3075,11 @@ export const make = Effect.gen(function* () {
         detail: `The branch has ${details.aheadCount} unpushed commit${details.aheadCount === 1 ? "" : "s"}. Push before opening the PR.`,
       });
     }
-    const resolved = yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext);
-    const baseBranch = requestedBase ?? resolved.baseBranch;
+    const { baseBranch, baseRef } = yield* resolveBase;
     const generated = yield* content({
       provider,
       baseBranch,
-      baseRef: requestedBase ?? resolved.baseRef,
+      baseRef,
       headBranch: headContext.headBranch,
     });
 
@@ -3066,7 +3103,7 @@ export const make = Effect.gen(function* () {
       phase: "pr",
       label: `Creating ${terms.singular}...`,
     });
-    yield* gitCore.readCurrentBranch(cwd).pipe(
+    const answered = yield* gitCore.readCurrentBranch(cwd).pipe(
       Effect.flatMap((checkedOut) =>
         requireHeadBranch({ cwd, headBranch: expectedBranch }, checkedOut),
       ),
@@ -3094,14 +3131,17 @@ export const make = Effect.gen(function* () {
     );
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("GitManager.openPrFromBranch lookup after create failed", {
-          provider: provider.kind,
-          errorTag: error._tag,
-        }).pipe(Effect.as(null)),
-      ),
-    );
+    const created =
+      answered === undefined
+        ? yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("GitManager.openPrFromBranch lookup after create failed", {
+                provider: provider.kind,
+                errorTag: error._tag,
+              }).pipe(Effect.as(null)),
+            ),
+          )
+        : answered;
     if (!created) {
       return {
         status: "created" as const,
@@ -3118,8 +3158,9 @@ export const make = Effect.gen(function* () {
       baseBranch: created.baseRefName,
       headBranch: created.headRefName,
       title: created.title,
+      ...(created.isDraft === undefined ? {} : { isDraft: created.isDraft }),
     };
-  });
+  }, Effect.scoped);
 
   const runPrStep = Effect.fn("runPrStep")(function* (
     settings: SourceControlTextGenerationSettings,
@@ -3142,15 +3183,21 @@ export const make = Effect.gen(function* () {
             label: `Generating ${terms.shortLabel} content...`,
           });
           const baseRangeRef = yield* resolveBaseRangeRef(cwd, baseRef);
-          const rangeContext = yield* gitCore.readRangeContext(cwd, baseRangeRef);
-          const policy = yield* resolveStylePolicy(cwd, settings);
-          const changeRequestTemplate =
-            settings.style.followChangeRequestTemplates && provider.readChangeRequestTemplate
-              ? Option.getOrUndefined(
-                  yield* provider.readChangeRequestTemplate({ cwd, treeish: baseRangeRef }),
-                )
-              : undefined;
-          const { history: threadContext, producedBy } = yield* readThreadContext(threadId);
+          const { rangeContext, policy, changeRequestTemplate, thread } = yield* Effect.all(
+            {
+              rangeContext: gitCore.readRangeContext(cwd, baseRangeRef),
+              policy: resolveStylePolicy(cwd, settings),
+              changeRequestTemplate:
+                settings.style.followChangeRequestTemplates && provider.readChangeRequestTemplate
+                  ? provider
+                      .readChangeRequestTemplate({ cwd, treeish: baseRangeRef })
+                      .pipe(Effect.map(Option.getOrUndefined))
+                  : Effect.undefined,
+              thread: readThreadContext(threadId),
+            },
+            { concurrency: "unbounded" },
+          );
+          const { history: threadContext, producedBy } = thread;
 
           return yield* textGeneration.generatePrContent({
             cwd,
@@ -3302,10 +3349,19 @@ export const make = Effect.gen(function* () {
         ? request
         : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
     const opened = yield* pushAndOpenPullRequest(input);
+    const openedAsDraft =
+      opened.status === "created" && "isDraft" in opened && opened.isDraft === true;
     // The pull request is open either way, so a draft that could not be made is reported with it.
     const notDrafted =
-      input.draft === true ? yield* draftOpened(pullRequests, input, opened) : undefined;
-    const result = notDrafted === undefined ? opened : { ...opened, notDrafted };
+      input.draft === true && !openedAsDraft
+        ? yield* draftOpened(pullRequests, input, opened)
+        : undefined;
+    const result =
+      notDrafted !== undefined
+        ? { ...opened, notDrafted }
+        : input.draft === true && "isDraft" in opened && opened.isDraft === false
+          ? { ...opened, isDraft: true }
+          : opened;
     if (input.labels === undefined) return result;
     const key = createdPullRequestKey({ pr: result }, yield* projectIdentity(input.projectId));
     const labelsAdded =
@@ -3331,7 +3387,7 @@ export const make = Effect.gen(function* () {
 
   /**
    * Makes the pull request a draft, and answers why when it is not one. A host with no draft
-   * conversion, such as Forgejo or Bitbucket, always answers why.
+   * conversion always answers why.
    */
   const draftOpened = Effect.fn("GitManager.draftOpened")(
     function* (
@@ -4303,11 +4359,12 @@ export const make = Effect.gen(function* () {
     const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
       checkedOutBranch: string | null,
     ) {
-      if (checkedOutBranch !== null) return `refs/heads/${checkedOutBranch}`;
-      return yield* gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
+      const headCommit = yield* gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
         Effect.map((resolved): string | null => resolved.commitSha),
         Effect.orElseSucceed(() => null),
       );
+      if (headCommit === null) return null;
+      return checkedOutBranch !== null ? `refs/heads/${checkedOutBranch}` : headCommit;
     });
     const startPoint = yield* readStartPoint(branch);
     const suggestion = yield* resolveCommitAndBranchSuggestion({
@@ -4328,7 +4385,12 @@ export const make = Effect.gen(function* () {
 
     const preferredBranch = suggestion.branch ?? sanitizeFeatureBranchName(suggestion.subject);
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
-    const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
+    const resolvedBranch = resolveAutoFeatureBranchName(
+      startPoint === null && branch !== null
+        ? [...existingBranchNames, branch]
+        : existingBranchNames,
+      preferredBranch,
+    );
 
     yield* beforeCheckout;
     // Another checkout can switch HEAD while the branch name is generated.
@@ -4340,12 +4402,25 @@ export const make = Effect.gen(function* () {
         detail: `${branch ?? "The starting commit"} is no longer checked out at ${cwd}. Nothing was changed.`,
       });
     }
-    yield* gitCore.createRef({
-      cwd,
-      refName: resolvedBranch,
-      ...(startPoint !== null ? { startPoint } : {}),
-    });
-    yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
+    if (startPoint !== null) {
+      yield* gitCore.createRef({
+        cwd,
+        refName: resolvedBranch,
+        startPoint,
+      });
+    }
+    const checkout =
+      startPoint === null
+        ? gitCore
+            .execute({
+              operation: "GitManager.runFeatureBranchStep.unbornCheckout",
+              cwd,
+              args: ["checkout", "-b", resolvedBranch, "--"],
+              timeoutMs: null,
+            })
+            .pipe(Effect.asVoid)
+        : Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(Effect.asVoid);
+    yield* checkout.pipe(
       Effect.tap(() => recordCheckout(resolvedBranch)),
       // A failing post-checkout hook can leave HEAD on the new branch.
       Effect.tapError(() =>
@@ -4627,6 +4702,7 @@ export const make = Effect.gen(function* () {
   return GitManager.of({
     createWorktree,
     updateWorktreeSubmodules,
+    readNonDefaultBranch: gitCore.readNonDefaultBranch,
     localStatus,
     remoteStatus,
     status,

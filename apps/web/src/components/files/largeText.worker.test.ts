@@ -13,6 +13,7 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   let rejectPage = (_error: Error) => {};
   let pageIndex = 0;
   let complete = false;
+  let columns = 0;
   let resolveLoaded = () => {};
   let rejectLoaded = (_error: Error) => {};
   const loaded = new Promise<void>((resolve, reject) => {
@@ -28,7 +29,10 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
           rejectLoaded(error);
           rejectPage(error);
         }
-        if (result.type === "meta") complete = result.complete;
+        if (result.type === "meta") {
+          complete = result.complete;
+          columns = result.columns;
+        }
         if (result.type === "page") {
           if (complete) resolveLoaded();
           if (result.index === pageIndex) resolvePage(result.rows);
@@ -40,13 +44,16 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   await import("./largeText.worker");
   worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", ...input } }));
   await loaded;
-  return (index: number) =>
-    new Promise<string[][]>((resolve, reject) => {
-      pageIndex = index;
-      resolvePage = resolve;
-      rejectPage = reject;
-      worker.dispatchEvent(new MessageEvent("message", { data: { type: "page", index } }));
-    });
+  return Object.assign(
+    (index: number) =>
+      new Promise<string[][]>((resolve, reject) => {
+        pageIndex = index;
+        resolvePage = resolve;
+        rejectPage = reject;
+        worker.dispatchEvent(new MessageEvent("message", { data: { type: "page", index } }));
+      }),
+    { columns },
+  );
 }
 
 it.each([
@@ -91,6 +98,24 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
       ['Pri"nce', 'Writer\r\nand "artist"'],
       [""],
     ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("honors a sep=; directive after leading blank lines in a streamed CSV", async () => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      for (const part of ["\uFEFF\r\n", "\nsep=;\na,b,c\n1,2,3\n"])
+        controller.enqueue(encoder.encode(part));
+      controller.close();
+    },
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    const page = await openWorker({ src: "/sep.csv", delimiter: "," });
+    expect(await page(0)).toEqual([["sep=", ""], ["a,b,c"], ["1,2,3"]]);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -289,6 +314,110 @@ it("replaces a page sent as UTF-8 once a later chunk shows the file is GBK", asy
     expect(pageOne.at(-1)?.[0]).toEqual([
       new TextDecoder("gb18030").decode(new Uint8Array([0xc2, 0xa9])),
     ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("indexes quoted CSV transitions across split chunks and keeps NUL vs length precedence", async () => {
+  const encoder = new TextEncoder();
+  const stream = (parts: Uint8Array[]) =>
+    new ReadableStream({
+      start: (controller) => {
+        for (const part of parts) controller.enqueue(part);
+        controller.close();
+      },
+    });
+  try {
+    const parts = [
+      `"${"h".repeat(512)}"\n`,
+      '"a"',
+      '"b","c"',
+      ',"d""',
+      '""","e,f"\n',
+      '"line',
+      '\n2",',
+      '"end"\n',
+    ];
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response(stream(parts.map((part) => encoder.encode(part)))),
+    );
+    const page = await openWorker({ src: "/q.csv", delimiter: "," });
+    expect(page.columns).toBe(4);
+    expect(await page(0)).toEqual([
+      ["h".repeat(512)],
+      ['a"b', "c", 'd""', "e,f"],
+      ["line\n2", "end"],
+    ]);
+    for (const [offset, code] of [
+      [10, "text-line-too-long"],
+      [1, "text-binary"],
+    ] as const) {
+      const body = encoder.encode(`"${"x".repeat(1024 * 1024 + offset - 1)}\0"\n`);
+      vi.stubGlobal("fetch", async () => new Response(stream([body])));
+      const failure = await openWorker({ src: "/l.csv", delimiter: "," }).catch(
+        (cause: unknown) => cause,
+      );
+      expect(failure).toMatchObject({ code });
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("indexes unquoted delimited separator runs across chunks and keeps NUL vs length precedence", async () => {
+  const encoder = new TextEncoder();
+  const stream = (parts: Uint8Array[]) =>
+    new ReadableStream({
+      start: (controller) => {
+        for (const part of parts) controller.enqueue(part);
+        controller.close();
+      },
+    });
+  try {
+    const csvParts = ["\uFEFF\n\na,b,c", ",d\r\n", 'e"f,g', ',"h,i",', "j\n,,\n"];
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response(stream(csvParts.map((part) => encoder.encode(part)))),
+    );
+    const csv = await openWorker({ src: "/u.csv", delimiter: "," });
+    expect(csv.columns).toBe(4);
+    expect(await csv(0)).toEqual([
+      ["a", "b", "c", "d"],
+      ['e"f', "g", "h,i", "j"],
+      ["", "", ""],
+    ]);
+
+    const tsvParts = ["\uFEFFa\tb", "\t\tc\n", "\t\t", 'd\t"e\tf"\n', 'x"y\tz\n'];
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response(stream(tsvParts.map((part) => encoder.encode(part)))),
+    );
+    const tsv = await openWorker({ src: "/u.tsv", delimiter: "\t" });
+    expect(tsv.columns).toBe(4);
+    expect(await tsv(0)).toEqual([
+      ["a", "b", "", "c"],
+      ["", "", "d", "e\tf"],
+      ['x"y', "z"],
+    ]);
+
+    for (const [delimiter, sep] of [
+      [",", ","],
+      ["\t", "\t"],
+    ] as const) {
+      for (const [offset, code] of [
+        [2, "text-line-too-long"],
+        [1, "text-binary"],
+      ] as const) {
+        const body = encoder.encode(`${"x".repeat(1024 * 1024 + offset - 1)}${sep}\0\n`);
+        vi.stubGlobal("fetch", async () => new Response(stream([body])));
+        const failure = await openWorker({ src: "/u-limit", delimiter }).catch(
+          (cause: unknown) => cause,
+        );
+        expect(failure).toMatchObject({ code });
+      }
+    }
   } finally {
     vi.unstubAllGlobals();
   }

@@ -33,6 +33,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { applyShellStreamEvent, type ShellStreamEvent } from "./shellReducer.ts";
 import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
@@ -578,6 +579,55 @@ describe("createOlderSettledThreadAtoms", () => {
       // Collapsing stops the pending read: nothing is left to run again on a reconnect.
       releaseTwo();
       yield* Deferred.await(second.stopped);
+    }),
+  );
+
+  it.effect("re-reads counts when a single-row patch moves a thread into the older set", () =>
+    Effect.gen(function* () {
+      const { atoms, registry, setShell, requests } = yield* makeAtoms();
+      const liveSnapshot = (threads: ReadonlyArray<OrchestrationV2ThreadShell>, sequence = 3) =>
+        ({
+          schemaVersion: 1,
+          snapshotSequence: sequence,
+          projects: [],
+          threads,
+          archivedThreads: [],
+          olderSettled: { before, asOfSequence: 3, counts: [{ projectId: project, count: 30 }] },
+        }) as unknown as OrchestrationV2ShellSnapshot;
+      const patched = (
+        threadId: string,
+        sequence: number,
+        patch: Record<string, unknown>,
+      ): ShellStreamEvent =>
+        ({
+          kind: "thread.patched",
+          sequence,
+          location: "active",
+          threadId: ThreadId.make(threadId),
+          patch,
+        }) as unknown as ShellStreamEvent;
+      let snapshot = liveSnapshot([
+        row("running", { createdDay: 60 }),
+        row("pre-cut", { createdDay: 10 }),
+      ]);
+      const patch = (threadId: string, sequence: number, fields: Record<string, unknown>) => {
+        snapshot = applyShellStreamEvent(snapshot, patched(threadId, sequence, fields));
+        setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      };
+      setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      const olderSettled = atoms.olderSettledAtom(environmentId);
+      registry.mount(olderSettled);
+      const fromSnapshot = registry.get(olderSettled);
+
+      patch("running", 4, { itemCount: 1 });
+      patch("pre-cut", 5, { itemCount: 1 });
+      yield* TestClock.adjust("500 millis");
+      expect(registry.get(olderSettled)).toBe(fromSnapshot);
+      expect(requests).toHaveLength(0);
+
+      patch("pre-cut", 6, { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) });
+      yield* TestClock.adjust("500 millis");
+      expect(requests).toHaveLength(1);
     }),
   );
 });

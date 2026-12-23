@@ -9,6 +9,7 @@ import { ExternalLinkIcon, LinkIcon } from "lucide-react";
 
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { cn } from "../../lib/utils";
+import { textDirection } from "../../textDirection";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
@@ -66,7 +67,11 @@ export function WorkflowReferenceChip({
     >
       <WorkflowReferenceMark reference={reference} />
       <span className="shrink-0 text-muted-foreground">{label}</span>
-      {small || title === "" ? null : <span className="min-w-0 truncate">{title}</span>}
+      {small || title === "" ? null : (
+        <span dir={textDirection(title)} className="min-w-0 truncate">
+          {title}
+        </span>
+      )}
     </button>
   );
 }

@@ -75,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        omp-version: ["18.20.2", "19.8.6"]
+        omp-version: ["18.20.2", "19.8.9"]
         target:
           - { name: linux-x64, runner: ubuntu-24.04, bun: "@oven/bun-linux-x64@1.4.4" }
           - { name: linux-arm64, runner: ubuntu-24.04-arm, bun: "@oven/bun-linux-aarch64@1.4.4" }

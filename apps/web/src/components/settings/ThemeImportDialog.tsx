@@ -114,7 +114,10 @@ function ThemeJsonEditor({
   const { t } = useTranslation();
   const highlightRef = useRef<HTMLPreElement>(null);
   const isPlainText = value.length > MAX_HIGHLIGHTED_JSON_LENGTH;
-  const highlightedJson = isPlainText ? "" : highlightJson(value);
+  // Browsers collapse one trailing newline in <pre><code>, whereas <textarea> renders a blank line box;
+  // a lone trailing \r needs two \n so HTML doesn't fold \r\n into a single newline.
+  const trailingNewline = value.endsWith("\r") ? "\n\n" : value.endsWith("\n") ? "\n" : "";
+  const highlightedJson = isPlainText ? "" : `${highlightJson(value)}${trailingNewline}`;
   const syncScroll = (event: UIEvent<HTMLTextAreaElement>) => {
     const highlightElement = highlightRef.current;
     if (!highlightElement) return;
@@ -292,7 +295,8 @@ function ThemeImportBody({
     if (!isCurrentRequest(requestId)) return;
     const installed: ThemeDefinition[] = [];
     const conflicting: ThemeDefinition[] = [];
-    for (const parsedTheme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+    const paired = pairVsCodeThemes(resolveThemeLabelCollisions(parsed));
+    for (const parsedTheme of resolveThemeLabelCollisions(paired.map((theme) => ({ theme })))) {
       const theme = withInstalledThemeId(parsedTheme, getCustomThemes());
       if (getCustomThemes().some((existing) => existing.id === theme.id)) {
         conflicting.push(theme);
@@ -529,7 +533,7 @@ function ThemeImportBody({
             >
               <div className="min-w-0">
                 <p className="text-sm font-medium">{t("Theme file")}</p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p dir="ltr" className="truncate text-xs text-muted-foreground">
                   {fileName ?? t("Drop Cox or VS Code .json files")}
                 </p>
               </div>

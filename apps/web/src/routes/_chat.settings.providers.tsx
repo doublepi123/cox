@@ -4,6 +4,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";
+import {
+  SettingsLoadingNotice,
+  SettingsPageContainer,
+} from "../components/settings/settingsLayout";
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
 import { useTranslation } from "../i18n";
 
@@ -12,8 +16,15 @@ const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 
 function SettingsProvidersRoute() {
   const target = Route.useSearch();
-  const { environment, scope } = useSettingsScope();
+  const { environment, scope, configPending } = useSettingsScope();
   const { t } = useTranslation();
+  if (!environment && configPending) {
+    return (
+      <SettingsPageContainer>
+        <SettingsLoadingNotice />
+      </SettingsPageContainer>
+    );
+  }
   if (!environment) {
     return (
       <p className="p-8 text-sm text-muted-foreground">

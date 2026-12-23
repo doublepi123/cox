@@ -124,7 +124,7 @@ export function ProjectFaviconPickerDialog(props: {
                 </CommandFooterAction>
               ) : null
             }
-            inputProps={{ placeholder: t("Search image files…") }}
+            inputProps={{ dir: "ltr", placeholder: t("Search image files…") }}
             mode="none"
             items={items.map((item) => item.value)}
             onItemHighlighted={(value) => {

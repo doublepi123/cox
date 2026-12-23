@@ -3,6 +3,7 @@ import { PiRpcError, PiRpcTimeoutError } from "@t3tools/provider-pi/server";
 import * as Schema from "effect/Schema";
 import { OmoSettings } from "../settings.ts";
 import { omoModelRoutingRows, omoProbeFailureMessage } from "./status.ts";
+import { configuredOmoRoutingRows } from "./routing.ts";
 import { omoProfileModelName } from "./statusModels.ts";
 
 const settings = Schema.decodeSync(OmoSettings);
@@ -51,6 +52,39 @@ it("reads versioned OMO routing rows without turning RPC errors into assignments
   expect(
     omoModelRoutingRows({ kind: "error", code: "config_invalid", message: "invalid" }),
   ).toBeUndefined();
+});
+
+it("falls back to the configured role routing for the detected runtime version", () => {
+  const configured = settings({
+    provider: "cox",
+    model: "main",
+    categoryModels: { ultrabrain: "cox/u" },
+  });
+  const current = configuredOmoRoutingRows(configured, "5.1.180");
+  expect(current.filter((row) => row.kind === "agent").map((row) => row.name)).toEqual([
+    "explore",
+    "plan-consultant",
+    "plan-reviewer",
+  ]);
+  expect(current.filter((row) => row.kind === "category").map((row) => row.name)).toEqual([
+    "visual-engineering",
+    "architect",
+    "deep",
+    "quick",
+    "unspecified-low",
+    "unspecified-high",
+  ]);
+  expect(current.find((row) => row.kind === "category" && row.name === "deep")).toMatchObject({
+    effective: "cox/u",
+    source: "override",
+  });
+  const previous = configuredOmoRoutingRows(configured, "5.1.164");
+  expect(previous.filter((row) => row.kind === "agent").map((row) => row.name)).toContain(
+    "librarian",
+  );
+  expect(
+    previous.find((row) => row.kind === "category" && row.name === "ultrabrain"),
+  ).toMatchObject({ effective: "cox/u", source: "override" });
 });
 
 describe("OMO status probe failures", () => {

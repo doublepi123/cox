@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { applyAppearanceContrast } from "./appearanceContrast";
@@ -162,9 +163,9 @@ function startDocumentTitle(router: AppRouter): void {
       primaryServerVersion:
         appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
     });
-    const projectTitle = project?.isScratch
-      ? translateCurrent("No project")
-      : (project?.title ?? null);
+    const projectTitle = project
+      ? (scratchProjectDefaultLabel(project, translateCurrent) ?? project.title)
+      : null;
     const parts = [thread?.title, projectTitle, appTitle].filter(
       (part): part is string => part !== null && part !== undefined && part.length > 0,
     );

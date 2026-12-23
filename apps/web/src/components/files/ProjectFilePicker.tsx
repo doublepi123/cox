@@ -151,7 +151,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
           </span>
         ) : null
       }
-      inputProps={{ placeholder: t("Search files…") }}
+      inputProps={{ dir: "ltr", placeholder: t("Search files…") }}
       items={items.map((item) => item.value)}
       mode="none"
       onItemHighlighted={(value) => {

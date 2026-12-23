@@ -94,6 +94,11 @@ import {
 } from "./instance-title.ts";
 import { clearStaleGpuCaches } from "./gpu-cache.ts";
 import { relaunchMacApplication } from "./mac-relaunch.ts";
+import {
+  makeWindowStateReader,
+  returnToDisplayAfterRestore,
+  type WindowBounds,
+} from "./window-display.ts";
 
 if (process.versions.electron) process.stderr.write("cox: boot\n");
 
@@ -423,7 +428,11 @@ function syncWindowControls(target = window) {
   if (process.platform === "darwin" && !fullscreen)
     target.setWindowButtonPosition({ x: 16, y: Math.max(0, Math.round(26 * zoomFactor - 7)) });
   if (readyWindows.has(target.webContents.id))
-    target.webContents.send("cox:window-state", { fullscreen, zoomFactor });
+    target.webContents.send("cox:window-state", {
+      fullscreen,
+      zoomFactor,
+      hidden: target.isMinimized() || !target.isVisible(),
+    });
 }
 
 function accessForWindow(target: BrowserWindow): WindowAccess | undefined {
@@ -459,6 +468,14 @@ function closeOwnerPages(owner: BrowserWindow) {
 function accessForContents(contents: Electron.WebContents | null): WindowAccess | undefined {
   const target = contents && BrowserWindow.fromWebContents(contents);
   return target ? accessForWindow(target) : undefined;
+}
+
+function readDisplayBounds(): readonly WindowBounds[] {
+  try {
+    return screen.getAllDisplays().map((display) => display.bounds);
+  } catch {
+    return [];
+  }
 }
 
 function createDesktopWindow(
@@ -505,6 +522,15 @@ function createDesktopWindow(
       ],
     },
   });
+  if (process.platform === "win32") {
+    const readWindowState = makeWindowStateReader(target, null, readDisplayBounds);
+    readWindowState();
+    target.on("resize", readWindowState);
+    target.on("move", readWindowState);
+    target.on("maximize", readWindowState);
+    target.on("unmaximize", readWindowState);
+    returnToDisplayAfterRestore(target, readWindowState, readDisplayBounds);
+  }
   if (process.platform !== "darwin") {
     const windowSession = target.webContents.session;
     const languages = resolveSpellCheckerLanguages(
@@ -514,6 +540,10 @@ function createDesktopWindow(
     );
     if (languages) windowSession.setSpellCheckerLanguages(languages);
   }
+  target.on("minimize", () => syncWindowControls(target));
+  target.on("restore", () => syncWindowControls(target));
+  target.on("hide", () => syncWindowControls(target));
+  target.on("show", () => syncWindowControls(target));
   target.webContents.on("context-menu", (_event, { linkURL }) => {
     const link = URL.parse(linkURL);
     if (link?.protocol !== "mailto:" || link.pathname === "") return;

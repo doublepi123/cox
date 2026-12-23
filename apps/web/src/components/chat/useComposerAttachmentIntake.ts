@@ -32,9 +32,10 @@ import {
   normalizeComposerImageFileMimeType,
 } from "./composerAttachmentFiles";
 import {
-  fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
+import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import {
@@ -77,6 +78,7 @@ export function useComposerAttachmentIntake(input: {
   readonly attachmentTargetKey: string;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
+  readonly indirectUploadRoute: IndirectUploadRoute | null;
   /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
   readonly existingAttachmentNames?: ReadonlyArray<string> | undefined;
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -116,6 +118,7 @@ export function useComposerAttachmentIntake(input: {
     attachmentTargetKey,
     attachmentDraftTarget,
     fileStagingLimit,
+    indirectUploadRoute,
     existingAttachmentNames,
     promptRef,
     composerImagesRef,
@@ -233,7 +236,11 @@ export function useComposerAttachmentIntake(input: {
           continue;
         }
         if (file.size > fileStagingLimit) {
-          error = fileAttachmentTooLargeMessage(file.name, fileStagingLimit);
+          error = uploadTooLargeMessage(
+            { name: file.name, sizeBytes: file.size },
+            fileStagingLimit,
+            indirectUploadRoute,
+          );
           continue;
         }
         const attachmentFile =
@@ -258,8 +265,12 @@ export function useComposerAttachmentIntake(input: {
     let insertedAny = false;
     let staged = 0;
     if (acceptedFiles.length > 0) {
+      const heldFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
+      const heldDedupKeys = new Set(heldFiles.map(composerFileDedupKey));
       const storedIds = new Set(addComposerFilesToDraft(acceptedFiles).committedIds);
-      const repeatedFiles = acceptedFiles.filter((file) => !storedIds.has(file.id));
+      const repeatedFiles = acceptedFiles.filter(
+        (file) => !storedIds.has(file.id) && heldDedupKeys.has(composerFileDedupKey(file)),
+      );
       if (repeatedFiles.length > 0 && !questionAttachmentTarget) {
         pendingDraftWork.begin(attachmentTargetKey);
         const keepDistinctRepeatedFiles = async () => {
@@ -272,12 +283,12 @@ export function useComposerAttachmentIntake(input: {
                   composerFileDedupKey(held) === composerFileDedupKey(file),
               );
             let held = nextHeld();
-            let drop = held === undefined;
+            let drop = false;
             while (held && !drop) {
               compared.add(held.id);
               drop =
-                !held.file ||
-                !file.file ||
+                held.file !== null &&
+                file.file !== null &&
                 (await composerFilesHaveSameBytes(held.file, file.file));
               held = nextHeld();
             }

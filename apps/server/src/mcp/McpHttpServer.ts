@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { requestUrl } from "../requestUrl.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -316,12 +317,8 @@ const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
-const cutText = (text: string, max: number) => {
-  if (text.length <= max) return text;
-  const last = text.charCodeAt(max - 1);
-  const end = last >= 0xd800 && last <= 0xdbff ? max - 1 : max;
-  return `${text.slice(0, end)}…`;
-};
+const cutText = (text: string, max: number) =>
+  text.length <= max ? text : `${graphemePrefix(text, max)}…`;
 
 const cutEntryStrings = <A>(entry: A): A =>
   typeof entry === "object" && entry !== null

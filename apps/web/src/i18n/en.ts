@@ -3211,7 +3211,11 @@ export const en = {
   "Saved and running": "Saved and running",
   "The file changed on disk while you were editing. Saving replaces that change.":
     "The file changed on disk while you were editing. Saving replaces that change.",
+  "{path} changed on disk while you were editing. Open it again to choose which version to keep.":
+    "{path} changed on disk while you were editing. Open it again to choose which version to keep.",
   "Load the file and drop my changes": "Load the file and drop my changes",
+  "[blob: {count} byte]": "[blob: {count} byte]",
+  "[blob: {count} bytes]": "[blob: {count} bytes]",
   "The file on disk does not load. The last version that did keeps running.":
     "The file on disk does not load. The last version that did keeps running.",
   "Saved, but it does not run yet.": "Saved, but it does not run yet.",
@@ -5451,6 +5455,7 @@ export const en = {
   "Deletes the project entry and its threads. Files on disk are not touched.":
     "Deletes the project entry and its threads. Files on disk are not touched.",
   "Show all environments": "Show all environments",
+  "No threads in the selected environments": "No threads in the selected environments",
   Change: "Change",
   "Could not open the provider link.": "Could not open the provider link.",
   "Could not load the sign-in terminal. Cancel and retry sign-in.":
@@ -6998,6 +7003,9 @@ export const en = {
   "Sign in": "Sign in",
   "Select a project": "Select a project",
   "Use the project checkout": "Use the project checkout",
+  "Only when a thread needs you": "Only when a thread needs you",
+  "Approvals, questions and failures. Finished turns stay quiet.":
+    "Approvals, questions and failures. Finished turns stay quiet.",
   "In-app notifications": "In-app notifications",
   "New projects": "New projects",
   "Add project base directory": "Add project base directory",
@@ -7623,6 +7631,7 @@ export const en = {
     "Pair this client again with permission to run terminal commands.",
   "{count} changed file": "{count} changed file",
   "{count} changed files": "{count} changed files",
+  "{count}+ files": "{count}+ files",
   "Show in thread details": "Show in thread details",
   "Environment and worktree": "Environment and worktree",
   "Branch and pull request": "Branch and pull request",
@@ -8932,4 +8941,29 @@ export const en = {
   "Session settings": "Session settings",
   "Context used": "Context used",
   "Prompt cache": "Prompt cache",
+  "Forget this send attempt?": "Forget this send attempt?",
+  "Delivery is unconfirmed. The original message may still arrive.":
+    "Delivery is unconfirmed. The original message may still arrive.",
+  "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.":
+    "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
+  "Could not start a side chat.": "Could not start a side chat.",
+  "The side chat was created, but it did not reach this client.":
+    "The side chat was created, but it did not reach this client.",
+  "The side chat is no longer available.": "The side chat is no longer available.",
+  "Could not send the side chat message.": "Could not send the side chat message.",
+  "Link opening is unavailable.": "Link opening is unavailable.",
+  "localhost:{port} runs on another machine, and port forwarding isn't available for it right now.":
+    "localhost:{port} runs on another machine, and port forwarding isn't available for it right now.",
+  "{amount} (partial)": "{amount} (partial)",
+  "Unpin {count} thread?": "Unpin {count} thread?",
+  "Unpin {count} threads?": "Unpin {count} threads?",
+  "This will move these threads out of your pinned section.":
+    "This will move these threads out of your pinned section.",
+  "This line is too long for screen readers. Disable line wrapping to read it.":
+    "This line is too long for screen readers. Disable line wrapping to read it.",
+  "Untrusted certificate": "Untrusted certificate",
+  "The connection dropped before this finished.": "The connection dropped before this finished.",
+  "Could not mark thread unread": "Could not mark thread unread",
+  "Cox couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Cox server.":
+    "Cox couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Cox server.",
 } as const;

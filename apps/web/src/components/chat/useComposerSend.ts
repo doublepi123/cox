@@ -1,4 +1,4 @@
-import { environmentFileAttachmentBytes } from "./composerAttachmentFiles";
+import { environmentFileUploadLimit } from "./composerAttachmentFiles";
 import { workflowForProvider } from "@t3tools/shared/composerContextReferences";
 import { readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
@@ -467,6 +467,17 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
+  const writeToEditor = (
+    prompt: string,
+    cursorState?: { readonly cursor: number; readonly detectTrigger: boolean },
+  ) => {
+    const composer = composerRef.current;
+    if (composer?.getAttachmentTargetKey() !== composerTargetKey(composerDraftTarget)) return false;
+    promptRef.current = prompt;
+    composer.resetCursorState({ prompt, ...cursorState });
+    return true;
+  };
+
   const onSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
@@ -915,9 +926,8 @@ export function useComposerSend(input: ComposerSendInput) {
           createdAt: new Date().toISOString(),
         },
         clearDraft: () => {
-          promptRef.current = "";
           clearComposerDraftContent(composerDraftTarget);
-          composerRef.current?.resetCursorState();
+          writeToEditor("");
         },
         onUpdate: (submission) => {
           setFeedbackSubmissionsByThreadKey((current) => {
@@ -952,9 +962,8 @@ export function useComposerSend(input: ComposerSendInput) {
       composerEnvironmentContexts.length === 0;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
-      promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
-      composerRef.current?.resetCursorState();
+      writeToEditor("");
       return;
     }
     const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;
@@ -987,9 +996,8 @@ export function useComposerSend(input: ComposerSendInput) {
       const followUpPreviewAnnotations = [...composerPreviewAnnotations];
       const followUpThreadContexts = [...composerThreadContexts];
       const followUpEnvironmentContexts = [...composerEnvironmentContexts];
-      promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
-      composerRef.current?.resetCursorState();
+      writeToEditor("");
       const followUpSent = await submitPlanFollowUp({
         text: followUp.text,
         context: buildMessageContext({
@@ -1054,9 +1062,8 @@ export function useComposerSend(input: ComposerSendInput) {
         : null;
     if (standaloneSlashCommand && multipleModelSelections === null) {
       handleInteractionModeChange(standaloneSlashCommand);
-      promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
-      composerRef.current?.resetCursorState();
+      writeToEditor("");
       return;
     }
     if (!hasSendableContent) {
@@ -1249,7 +1256,7 @@ export function useComposerSend(input: ComposerSendInput) {
           environmentId,
           attachmentUploadsCapabilityKnown: config !== null,
           supportsAttachmentUploads: liveSupportsAttachmentUploads,
-          maxFileAttachmentBytes: environmentFileAttachmentBytes(
+          ...environmentFileUploadLimit(
             config?.environment.capabilities.fileAttachments,
             readPreparedConnection(environmentId),
           ),
@@ -1430,9 +1437,8 @@ export function useComposerSend(input: ComposerSendInput) {
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) ===
             draftBeforeDecline
         ) {
-          promptRef.current = "";
           clearComposerDraftContent(composerDraftTarget);
-          composerRef.current?.resetCursorState();
+          writeToEditor("");
         }
         return;
       }
@@ -1568,12 +1574,15 @@ export function useComposerSend(input: ComposerSendInput) {
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
-    clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: turnAttachmentsPromise });
-    // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
-    if (currentRouteThreadKeyRef.current === routeThreadKey) {
-      promptRef.current = "";
-      composerRef.current?.resetCursorState();
-    }
+    const messageSent = (() => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    })();
+    clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent.promise });
+    writeToEditor("");
 
     const title = deriveComposerSendTitle(sendSnapshot);
     const threadCreateModelSelection = createModelSelection(
@@ -1626,6 +1635,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,
           interactionMode: sendInteractionMode,
+          waitForSession: true,
         },
       });
       if (compactResult._tag === "Failure") {
@@ -1710,6 +1720,8 @@ export function useComposerSend(input: ComposerSendInput) {
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
+          waitForSession: true,
+          onSent: messageSent.resolve,
         },
       });
       const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
@@ -1752,7 +1764,7 @@ export function useComposerSend(input: ComposerSendInput) {
             },
           });
         }
-        setKeepFullHistory(routeThreadKey, false);
+        if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
         clearUsageLimitsFor(routeThreadKey);
         if (turnUsesAttachmentUploads) {
@@ -1793,7 +1805,8 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
-    if (failure !== null) {
+    const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
+    if (failure !== null && !serverRemoved) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(
@@ -1897,16 +1910,14 @@ export function useComposerSend(input: ComposerSendInput) {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (nativeWorkflow)
           useComposerDraftStore.getState().setNativeWorkflow(composerDraftTarget, nativeWorkflow);
-        if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          promptRef.current = messageTextForSend;
+        const cursor = collapseExpandedComposerCursor(
+          messageTextForSend,
+          messageTextForSend.length,
+        );
+        if (writeToEditor(messageTextForSend, { cursor, detectTrigger: true })) {
           composerImagesRef.current = retryComposerImages;
           composerFilesRef.current = composerFilesSnapshot;
           composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
-          composerRef.current?.resetCursorState({
-            cursor: collapseExpandedComposerCursor(messageTextForSend, messageTextForSend.length),
-            prompt: messageTextForSend,
-            detectTrigger: true,
-          });
         }
       }
       if (!isAtomCommandInterrupted(failure)) {
@@ -1938,6 +1949,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
       }
     }
+    messageSent.resolve();
     sendInFlightRef.current = false;
     setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
     if (!turnStartSucceeded) {

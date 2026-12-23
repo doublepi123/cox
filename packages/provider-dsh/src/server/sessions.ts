@@ -8,7 +8,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { makeDshAcpRuntime, type DshRuntimeLaunch } from "./acpSupport.ts";
+import {
+  dshSupportsSessionListMetadata,
+  makeDshAcpRuntime,
+  type DshRuntimeLaunch,
+} from "./acpSupport.ts";
 
 const LIST_TIMEOUT = Duration.seconds(60);
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/;
@@ -69,6 +73,7 @@ export const listDshSessions = Effect.fn("listDshSessions")(
     readonly environment: NodeJS.ProcessEnv;
     readonly cwd: string;
     readonly cursor?: string;
+    readonly version?: string | null | undefined;
   }) {
     const runtime = yield* makeDshAcpRuntime({
       launch: input.launch,
@@ -79,6 +84,7 @@ export const listDshSessions = Effect.fn("listDshSessions")(
     const initialized = yield* runtime.initialize();
     const listed = yield* runtime.listSessions(input.cursor);
     const home = yield* dshHomeDirectory(input.environment);
+    const usesListMetadata = dshSupportsSessionListMetadata(input.version);
     const sessions = yield* Effect.forEach(
       listed.sessions
         .slice(0, 256)
@@ -89,8 +95,12 @@ export const listDshSessions = Effect.fn("listDshSessions")(
             sessionId: session.sessionId,
             cwd: session.cwd,
             additionalDirectories: (session.additionalDirectories ?? []).slice(0, 32),
-            title: session.title?.trim().slice(0, 1_024) || projection.title,
-            updatedAt: session.updatedAt?.trim().slice(0, 128) || projection.updatedAt,
+            title:
+              (usesListMetadata ? session.title?.trim().slice(0, 1_024) : undefined) ||
+              projection.title,
+            updatedAt:
+              (usesListMetadata ? session.updatedAt?.trim().slice(0, 128) : undefined) ||
+              projection.updatedAt,
             importedThreadId: null,
           })),
         ),

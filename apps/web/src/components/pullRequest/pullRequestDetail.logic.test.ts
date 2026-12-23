@@ -1,4 +1,5 @@
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import {
   pullRequestLinkedCommentExcerpt,
   samePullRequestReadExceptStamps,
@@ -39,7 +40,6 @@ import {
   buildPullRequestCommentContext,
   buildPullRequestReferenceContext,
   buildFixFindingHandoff,
-  canDeletePullRequestBranch,
   buildFixFindingsHandoff,
   groupPullRequestTimelineConversations,
   filterPullRequestConversationItems,
@@ -369,6 +369,19 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
+  it("puts the later-listed event first at equal instants with different UTC offsets", () => {
+    const commit = TIMELINE_SOURCE.commits[0]!;
+    const events = buildPullRequestTimeline({
+      ...TIMELINE_SOURCE,
+      comments: [],
+      commits: [
+        { ...commit, oid: "a", committedDate: "2026-07-02T03:00:00+03:00" },
+        { ...commit, oid: "b", committedDate: "2026-07-02T00:00:00Z" },
+        { ...commit, oid: "c", committedDate: "2026-07-02T00:01:00Z" },
+      ],
+    });
+    expect(events.map((e) => e.id)).toEqual(["c", "b", "a", "created"]);
+  });
   it("orders host timestamps by instant across offsets and fractional seconds", () => {
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
@@ -1473,11 +1486,21 @@ describe("how the branch stands against its base", () => {
   const detail = (overrides: Record<string, unknown> = {}) =>
     ({
       state: "open",
+      isDraft: false,
       mergeability: "mergeable",
+      autoMergeEnabled: false,
       baseComparison: "behind",
       behindBy: 12,
-      capabilities: { updateMethods: ["merge", "rebase"] },
-      viewerPermissions: { updateMethods: ["merge", "rebase"] },
+      capabilities: {
+        actions: ["update-branch", "merge"],
+        mergeMethods: ["squash"],
+        updateMethods: ["merge", "rebase"],
+      },
+      viewerPermissions: {
+        actions: ["update-branch", "merge"],
+        updateMethods: ["merge", "rebase"],
+      },
+      mergeCapabilities: { merge: false, squash: true, rebase: false },
       ...overrides,
     }) as Parameters<typeof resolveBaseFreshness>[0];
 
@@ -1488,7 +1511,11 @@ describe("how the branch stands against its base", () => {
 
   it("narrows to what this reader may actually take", () => {
     expect(
-      resolveBaseFreshness(detail({ viewerPermissions: { updateMethods: ["merge"] } }))?.methods,
+      resolveBaseFreshness(
+        detail({
+          viewerPermissions: { actions: ["update-branch"], updateMethods: ["merge"] },
+        }),
+      )?.methods,
     ).toEqual(["merge"]);
   });
 });
@@ -1696,26 +1723,60 @@ describe("pull request panel context beside a thread", () => {
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
   });
+
+  it("keeps task list markers in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const excerpt = pullRequestLinkedCommentExcerpt("issuecomment-5", {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] Ran the tests\n- [ ] Update the docs",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+    });
+    expect(excerpt).toBe("[x] Ran the tests [ ] Update the docs");
+  });
 });
 
 describe("when the source branch can be deleted", () => {
   const branchDetail = (
     state: PullRequestState,
     overrides: { deleteBranch?: boolean; allowed?: boolean } = {},
-  ) => ({
-    state,
-    capabilities: {
-      deleteBranch: overrides.deleteBranch ?? true,
-      actions: ["delete-branch" as const],
-    },
-    viewerPermissions: {
-      actions: overrides.allowed === false ? [] : (["delete-branch"] as const),
-    },
-  });
+  ) =>
+    ({
+      state,
+      isDraft: false,
+      mergeability: "mergeable",
+      autoMergeEnabled: false,
+      capabilities: {
+        deleteBranch: overrides.deleteBranch ?? true,
+        actions: ["delete-branch" as const],
+        mergeMethods: [],
+        updateMethods: [],
+      },
+      viewerPermissions: {
+        actions: overrides.allowed === false ? [] : (["delete-branch"] as const),
+        updateMethods: [],
+      },
+      mergeCapabilities: { merge: false, squash: false, rebase: false },
+    }) as Parameters<typeof canPerformPullRequestAction>[0];
 
   it("needs both the host capability and the viewer's permission", () => {
-    expect(canDeletePullRequestBranch(branchDetail("merged", { deleteBranch: false }))).toBe(false);
-    expect(canDeletePullRequestBranch(branchDetail("merged", { allowed: false }))).toBe(false);
+    expect(
+      canPerformPullRequestAction(branchDetail("merged", { deleteBranch: false }), "delete-branch"),
+    ).toBe(false);
+    expect(
+      canPerformPullRequestAction(branchDetail("merged", { allowed: false }), "delete-branch"),
+    ).toBe(false);
+    expect(canPerformPullRequestAction(branchDetail("open"), "delete-branch")).toBe(false);
+    expect(canPerformPullRequestAction(branchDetail("merged"), "delete-branch")).toBe(true);
   });
 });
 

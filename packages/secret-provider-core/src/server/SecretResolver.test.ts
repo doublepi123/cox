@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -200,5 +201,39 @@ describe("SecretResolver", () => {
       assert.deepStrictEqual(values, [undefined, undefined, undefined, undefined]);
       assert.strictEqual(reads.length, 0);
     }).pipe(Effect.provide(resolverLayer(driver, () => providers)));
+  });
+
+  it.effect("recomputes secret provider plans inside the semaphore", () => {
+    const started = Deferred.makeUnsafe<void>();
+    const unlock = Deferred.makeUnsafe<void>();
+    const secondSnapshot = Deferred.makeUnsafe<void>();
+    let providerReads = 0;
+    let providers: ServerSettings["secretProviders"] = { [personal]: fake("a") };
+    const { driver } = fakeDriver(
+      (account, reference) => `${account}:${reference}`,
+      (references) =>
+        references.includes("fake://slow")
+          ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(unlock)))
+          : Effect.void,
+    );
+    return Effect.gen(function* () {
+      const resolver = yield* SecretResolver.SecretResolver;
+      const slow = yield* Effect.forkChild(resolver.read([ref("fake://slow")]));
+      yield* Deferred.await(started);
+      const second = yield* Effect.forkChild(resolver.read([ref("fake://other")]));
+      yield* Deferred.await(secondSnapshot);
+      providers = { [personal]: fake("b") };
+      yield* Deferred.succeed(unlock, undefined);
+      assert.deepStrictEqual(yield* Fiber.join(slow), ["a:fake://slow"]);
+      assert.deepStrictEqual(yield* Fiber.join(second), ["b:fake://other"]);
+    }).pipe(
+      Effect.provide(
+        resolverLayer(driver, () => {
+          providerReads += 1;
+          if (providerReads === 2) Deferred.doneUnsafe(secondSnapshot, Exit.void);
+          return providers;
+        }),
+      ),
+    );
   });
 });

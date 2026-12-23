@@ -5,6 +5,7 @@ import type { DesktopComputerBridge } from "./desktopComputer.ts";
 export interface DesktopWindowState {
   readonly fullscreen: boolean;
   readonly zoomFactor: number;
+  readonly hidden?: boolean;
 }
 
 export interface DesktopClientUpdateState {

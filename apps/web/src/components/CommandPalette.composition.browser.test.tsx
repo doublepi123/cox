@@ -110,6 +110,7 @@ vi.mock("../state/entities", async (original) => ({
   usePaletteThreadShells: () => [],
   readThreadShells: () => [],
   useServerConfigs: () => new Map(),
+  useProjectOrganizationEnvironmentIds: () => new Set(),
   waitForProject: async () => undefined,
 }));
 vi.mock("../state/queries", async (original) => ({

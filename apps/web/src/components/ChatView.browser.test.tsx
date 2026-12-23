@@ -1229,6 +1229,58 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   ).toBe("");
 });
 
+it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {
+  await using _viewport = await withTestViewport(1400, 900);
+  using _drafts = isolateComposerDrafts();
+  acceptAttachmentUploads.enabled = true;
+  useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+  using _uploads = {
+    [Symbol.dispose]: () => {
+      acceptAttachmentUploads.enabled = false;
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    },
+  };
+  returningUserSettings();
+  const history = threadWithHistory("fork-attachments", 1);
+  using _environment = installFakeEnvironment([history]);
+  await using _app = await mountThread(history.id);
+  await expect.element(page.getByText(`Answer 0 for ${history.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const png = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    ),
+    (character) => character.charCodeAt(0),
+  );
+  const pasted = new DataTransfer();
+  pasted.items.add(new File([png], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }),
+    );
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await userEvent.type(editor, "/fork");
+  await expect.element(page.getByRole("option", { name: /^\/fork/ })).toBeVisible();
+  await userEvent.click(page.getByRole("option", { name: /^\/fork/ }));
+
+  await expect
+    .poll(
+      () =>
+        dispatchedCommands().filter(
+          (command) =>
+            typeof command === "object" &&
+            command !== null &&
+            "type" in command &&
+            command.type === "thread.fork",
+        ),
+      { timeout: 1_000 },
+    )
+    .toHaveLength(0);
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+});
+
 it.each([
   { driver: "omp", buttons: ["Orchestrate", "Workflowz"], workflow: "omp-both" },
   { driver: "omo", buttons: ["Start a parallel workflow"], workflow: "omo-parallel" },
@@ -1439,6 +1491,55 @@ it("sends /computer only to a new isolated side chat", async () => {
         attachments: [],
       }),
     ]);
+  });
+});
+
+it("bare /side opens a new side chat without sending a message", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const history = threadWithHistory("side-bare", 1);
+  using _environment = installFakeEnvironment([history]);
+  await using _app = await mountThread(history.id);
+
+  await expect.element(page.getByText(`Answer 0 for ${history.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.type(editor, "/side");
+  await expect.element(page.getByRole("option", { name: /^\/side/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => {
+    const fork = dispatchedCommands().find(
+      (command) =>
+        typeof command === "object" &&
+        command !== null &&
+        "type" in command &&
+        command.type === "thread.fork" &&
+        "sourceThreadId" in command &&
+        command.sourceThreadId === history.id,
+    );
+    expect(fork).toEqual(expect.objectContaining({ sourceThreadId: history.id, sideChat: true }));
+    if (!fork || typeof fork !== "object" || !("targetThreadId" in fork)) {
+      throw new Error("Expected a side-chat target thread");
+    }
+    const targetThreadId = String(fork.targetThreadId);
+    expect(
+      dispatchedCommands().filter(
+        (command) =>
+          typeof command === "object" &&
+          command !== null &&
+          "type" in command &&
+          command.type === "message.dispatch",
+      ),
+    ).toEqual([]);
+    expect(document.querySelector(`[data-side-chat-pane="${targetThreadId}"]`)).not.toBeNull();
+    const unconfirmed = Array.from({ length: sessionStorage.length }, (_, index) => {
+      const key = sessionStorage.key(index) ?? "";
+      return key.startsWith("t3code.side-chat-unconfirmed-fork.")
+        ? (sessionStorage.getItem(key) ?? "")
+        : "";
+    }).filter(Boolean);
+    expect(unconfirmed).not.toContainEqual(expect.stringContaining("messageId"));
   });
 });
 
@@ -1836,6 +1937,69 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   expect(focusedKeys).toEqual([]);
 });
 
+it("a confirmed sidebar rename shows the new title while the server is saving it", async () => {
+  await using _viewport = await withTestViewport(1400, 900);
+  const thread = threadWithHistory("rename-pending", 1);
+  using _environment = installFakeEnvironment([thread], {
+    holdCommand: (command) => command.type === "thread.metadata.update",
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const row = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>(
+      `[role="button"][data-sidebar-row="${threadKey}"]`,
+    );
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await userEvent.click(page.elementLocator(row));
+  await userEvent.keyboard("{F2}");
+  const input = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLInputElement>(
+      `[data-sidebar-row="${threadKey}"] input`,
+    );
+    expect(element).not.toBeNull();
+    expect(document.activeElement).toBe(element);
+    return element!;
+  });
+  await userEvent.fill(page.elementLocator(input), "Deployment tasks");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().some(
+        (command) =>
+          typeof command === "object" &&
+          command !== null &&
+          "type" in command &&
+          command.type === "thread.metadata.update",
+      ),
+    ).toBe(true),
+  );
+
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-sidebar-row="${threadKey}"] input`)).toBeNull(),
+  );
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).toContain(
+      "Deployment tasks",
+    ),
+  );
+  expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).not.toContain(
+    thread.title,
+  );
+});
+
 it("keeps a control tabbed to from outside the page focused when the window regains focus", async () => {
   await using _viewport = await withTestViewport(1400, 900);
   const thread = threadWithHistory("window-focus-tab-in", 1);
@@ -2040,4 +2204,50 @@ it("sends a picked base branch without waiting for the default branch", async ()
   expect(worktreeBranchRefs.launches[0]).toMatchObject({
     workspaceStrategy: { type: "worktree", baseRef: "chosen" },
   });
+});
+
+it("a failed send leaves an open queued-message edit alone", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  rejectSend.enabled = true;
+  try {
+    const name = "queued-edit-send";
+    const history = threadWithHistory(name, 2);
+    const queued = {
+      ...history.runs[1]!,
+      status: "queued" as const,
+      startedAt: null,
+      completedAt: null,
+    };
+    const thread = {
+      ...history,
+      runs: [{ ...history.runs[0]!, status: "running" as const, completedAt: null }, queued],
+      items: history.items.filter((item) => item.id !== `${name}-assistant-1`),
+    };
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await mountThread(thread.id);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    await userEvent.keyboard("Failed prompt{Enter}");
+    await vi.waitFor(() => expect(rejectSend.pending).not.toBeNull());
+    await page.getByRole("button", { name: "Edit queued message" }).first().click();
+    await expect.element(editor).toHaveTextContent("Queued message");
+    rejectSend.pending?.();
+    await expect.element(page.getByText("The server rejected this send.")).toBeVisible();
+    await expect.element(editor).toHaveTextContent("Queued message");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({
+          type: "queued-run.edit",
+          runId: queued.id,
+          text: "Queued message",
+        }),
+      ),
+    );
+  } finally {
+    rejectSend.enabled = false;
+    rejectSend.pending = null;
+  }
 });

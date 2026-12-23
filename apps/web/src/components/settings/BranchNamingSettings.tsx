@@ -101,6 +101,7 @@ export function BranchNamingSettings() {
           }
           control={
             <Input
+              dir="ltr"
               key={`${scopeKey}:${prefixMixed}:${settings.branchNamePrefix}`}
               aria-label={t("Branch prefix")}
               autoCapitalize="none"
@@ -140,7 +141,6 @@ export function BranchNamingSettings() {
           <div className="mt-3 max-w-2xl pb-3.5">
             <Textarea
               key={`${scopeKey}:${instructionsMixed}:${settings.branchNameInstructions}`}
-              dir="auto"
               aria-label={t("Branch naming instructions")}
               onChange={() => {
                 instructionsEdited.current = true;

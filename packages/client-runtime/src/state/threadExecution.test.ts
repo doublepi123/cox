@@ -866,6 +866,22 @@ describe("presentProviderGoal", () => {
     ).toBe("Completed in 2分5秒");
   });
 
+  it("formats million-token goals with the app's decimal separator", () => {
+    expect(
+      presentProviderGoal(
+        {
+          objective: "Ship the feature",
+          status: "active",
+          tokensUsed: 1_500_000,
+          tokenBudget: 2_000_000,
+        },
+        true,
+        translateJapanese,
+        "de-DE",
+      ).usage,
+    ).toBe("1,5m / 2m tokens");
+  });
+
   it("rolls token counts that round to 1000k over to 1m", () => {
     const usage = (tokensUsed: number) =>
       presentProviderGoal(

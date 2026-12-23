@@ -7,7 +7,7 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createHmac or timingSafeEqual.
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
@@ -185,18 +185,32 @@ function isTailnetAddress(address: string) {
   return family !== 0 && tailnetRanges.check(address, family === 6 ? "ipv6" : "ipv4");
 }
 
-/**
- * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
- * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
- */
-export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
-  if (request.headers["cf-ray"] !== undefined) return false;
+// A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
+function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
   const peer = readRemoteAddressFromSource(request.source);
-  if (peer === undefined || request.headers.forwarded !== undefined) return false;
-  const forwarded = request.headers["x-forwarded-for"];
-  const address =
-    forwarded === undefined || !isLocalLoopbackHost(peer) ? peer : normalizeIpAddress(forwarded);
-  return address !== undefined && (isLocalLoopbackHost(address) || isTailnetAddress(address));
+  if (!peer || !isLoopbackAddress(peer)) {
+    return peer;
+  }
+  const forwarded = normalizeIpAddress(request.headers["x-forwarded-for"]?.split(",").at(-1));
+  return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
+}
+
+function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
+  return (
+    request.headers["x-forwarded-for"] !== undefined || request.headers["forwarded"] !== undefined
+  );
+}
+
+export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  // Cloudflare tunnels can look like loopback even with no forwarded address.
+  if (request.headers["cf-ray"] !== undefined) return false;
+  const address = resolveClientIpAddress(request);
+  if (address === undefined || NodeNet.isIP(address) === 0) return false;
+  // A proxy can carry public traffic even on loopback. Tailscale Serve forwards a tailnet IP.
+  if (isForwarded(request)) {
+    return isTailnetAddress(address);
+  }
+  return isPrivateNetworkHost(address);
 }
 
 /**
@@ -205,12 +219,7 @@ export function isDirectRouteRequest(request: HttpServerRequest.HttpServerReques
  */
 export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequest): boolean {
   const peer = readRemoteAddressFromSource(request.source);
-  return (
-    peer !== undefined &&
-    isTailnetAddress(peer) &&
-    request.headers["x-forwarded-for"] === undefined &&
-    request.headers["forwarded"] === undefined
-  );
+  return peer !== undefined && isTailnetAddress(peer) && !isForwarded(request);
 }
 
 export function deriveAuthClientMetadata(input: {

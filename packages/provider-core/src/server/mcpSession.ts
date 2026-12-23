@@ -1,6 +1,7 @@
 import type * as Effect from "effect/Effect";
 import type {
   EnvironmentId,
+  OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
   ResolvedMcpServer,
@@ -48,6 +49,10 @@ export interface McpProviderSessionConfig {
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   readonly hasPendingWake?: Effect.Effect<boolean>;
+  /** Recheck gateway routes before deciding whether a live process can serve this turn. */
+  readonly refreshGatewayTools?: (
+    thread: OrchestrationV2AppThread,
+  ) => Effect.Effect<McpProviderSessionConfig | undefined>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
   readonly mcpProject?:

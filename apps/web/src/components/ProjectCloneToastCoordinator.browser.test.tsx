@@ -14,7 +14,7 @@ let clones: ReadonlyArray<ProjectCloneSnapshot> = [];
 vi.mock("../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
 vi.mock("../hooks/useRemoveClonedProject", () => ({ useRemoveClonedProject: () => vi.fn() }));
 vi.mock("../state/environments", () => ({
-  useEnvironments: () => ({ environments: [{ environmentId: ENVIRONMENT_ID }] }),
+  useEnvironmentIdentities: () => [{ environmentId: ENVIRONMENT_ID, label: "Local" }],
 }));
 vi.mock(import("../state/projectClones"), async (original) => ({
   ...(await original()),

@@ -92,6 +92,28 @@ describe("resolveOmpAutoRoles", () => {
     });
   });
 
+  it("matches the 19.8.9 claude-opus-5-6 entries before older opus slow models", () => {
+    const models = catalog([
+      {
+        slug: "cox/opus-5-5",
+        provider: "cox",
+        modelId: "claude-opus-5-5",
+        serviceId: "primary",
+        serviceName: "Primary",
+      },
+      {
+        slug: "cox/opus-5-6",
+        provider: "cox",
+        modelId: "claude-opus-5.6",
+        serviceId: "primary",
+        serviceName: "Primary",
+      },
+    ]);
+    expect(resolveOmpAutoRoles(models)).toEqual({
+      slow: { selector: "cox/opus-5-6", serviceName: "Primary" },
+    });
+  });
+
   it("skips user-set roles and returns no picks when automatic roles are disabled", () => {
     const models = catalog([
       {

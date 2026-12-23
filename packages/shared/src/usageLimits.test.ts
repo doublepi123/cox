@@ -204,6 +204,25 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(usesFallback ? fallback : defaultSelection);
   });
+
+  it("honors Cursor totalPercentUsed for named models when a per-pool window is missing", () => {
+    const defaultSelection = { ...selection, model: "claude-opus-5-5" };
+    const cursor = provider({
+      driver: ProviderDriverKind.make("cursor"),
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, id: "totalPercentUsed", usedPercent: 100 }],
+      },
+    });
+    expect(exhaustedUsageWindow(cursor, now, defaultSelection.model)).toBeDefined();
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        defaultSelection,
+        providers: [cursor, available],
+      }).selection,
+    ).toEqual(fallback);
+  });
 });
 
 describe("limitsNotice", () => {
@@ -287,6 +306,7 @@ describe("pools", () => {
     const native = provider({
       driver: claude,
       instanceId: ProviderInstanceId.make("claude"),
+      displayName: "Claude",
       auth: { status: "authenticated", email: "Same@example.com" },
       usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 40 }] },
     });
@@ -300,6 +320,7 @@ describe("pools", () => {
             providers: [
               {
                 ...native,
+                displayName: "Work",
                 usageLimits: {
                   checkedAt: "2026-09-03T11:30:00.000Z",
                   windows: [{ ...window, usedPercent: 55 }],
@@ -328,6 +349,7 @@ describe("pools", () => {
     expect(accounts).toHaveLength(1);
     expect(accounts[0]).toMatchObject({
       key: "env-a:claude",
+      displayName: "Work",
       sourceLabel: null,
       redeem: { environmentId: "env-b", input: { instanceId: "claude" } },
       environments: [

@@ -27,16 +27,18 @@ export function resolveProviderInstanceDisplayName(
   return trimmedSnapshotName || kindLabel;
 }
 
+// Stripping punctuation from "#️⃣ Work" leaves marks that cannot supply an initial.
+const hasVisibleGlyph = (text: string) => /[^\p{M}\u200d]/u.test(text);
+
 /** Whole user-perceived characters: a flag, a joined or skin-toned emoji, or a letter with its marks. */
 export function providerInstanceGlyphs(text: string): string[] {
   const characters = Array.from(text);
   const ends = [...characters.keys(), characters.length].filter(
     (end) => end > 0 && (end === characters.length || graphemeCutIndex(characters, end) === end),
   );
-  // Marks left behind by stripped punctuation, as in "#️⃣ Work", have no letter to show.
   return ends
     .map((end, index) => characters.slice(ends[index - 1] ?? 0, end).join(""))
-    .filter((glyph) => !/^[\p{M}\u200d]+$/u.test(glyph));
+    .filter(hasVisibleGlyph);
 }
 
 function providerInstanceWords(label: string): string[] {
@@ -48,7 +50,7 @@ function providerInstanceWords(label: string): string[] {
     text
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
-      .filter(Boolean);
+      .filter(hasVisibleGlyph);
   let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   return words;
@@ -185,4 +187,19 @@ export function shouldShowInstanceBadge(
     if (isBadgeSibling(entry, candidate) && ++sharedProviderCount > 1) return true;
   }
   return false;
+}
+
+type ProviderReadinessSnapshot = Pick<ServerProvider, "status" | "installed" | "auth" | "models">;
+
+/** A warning still offers models that came from an earlier check. */
+export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): boolean {
+  return snapshot.status === "ready";
+}
+
+/**
+ * Whether pickers offer the models of an enabled, available provider. Cox snapshots have no
+ * sub-provider or retained-model flags, so only a ready check counts.
+ */
+export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapshot): boolean {
+  return isProviderSnapshotHealthy(snapshot);
 }

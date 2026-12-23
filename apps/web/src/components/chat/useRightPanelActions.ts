@@ -31,12 +31,8 @@ import { BrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
 import { subscribePreviewAction } from "../preview/previewActionBus";
-import { getClientSettings } from "../../hooks/useSettings";
-import {
-  dockFloatingPreviewInPanel,
-  floatPanelSurfaceOnClose,
-  panelBrowserTabId,
-} from "../preview/agentOpenedPreviews";
+import { closeRightPanel } from "../../lib/closeRightPanel";
+import { dockFloatingPreviewInPanel, panelBrowserTabId } from "../preview/agentOpenedPreviews";
 import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { previewEnvironment } from "../../state/preview";
@@ -180,21 +176,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const keepFileSurfaceStable = useStableCallback(keepFileSurface);
   const closePreviewPanel = (floatPreview = true) => {
-    if (activeThreadRef) {
-      if (
-        floatPreview &&
-        activeRightPanelSurface?.kind === "preview" &&
-        activeRightPanelSurface.resourceId
-      ) {
-        floatPanelSurfaceOnClose(
-          activeThreadRef,
-          activeRightPanelSurface.resourceId,
-          getClientSettings().browserAutoShowFloatingPreview,
-        );
-      }
-      useRightPanelStore.getState().setMaximized(activeThreadRef, false);
-      useRightPanelStore.getState().close(activeThreadRef);
-    }
+    if (activeThreadRef) closeRightPanel(activeThreadRef, activeRightPanelSurface, floatPreview);
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
   const closePreviewPanelWithoutFloating = () => closePreviewPanel(false);

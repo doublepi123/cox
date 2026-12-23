@@ -86,13 +86,21 @@ export function resolveTranscriptCommit(
     return { kind: "empty" };
   }
 
-  const isEmptySelection = captured.selection.start === captured.selection.end;
+  // A select-all is usually left over from copying the draft, not a request to replace it.
+  const coversDraft =
+    captured.text.length > 0 &&
+    captured.selection.start === 0 &&
+    captured.selection.end === captured.text.length;
+  const selection = coversDraft
+    ? { start: captured.text.length, end: captured.text.length }
+    : captured.selection;
+  const isEmptySelection = selection.start === selection.end;
   const normalizedLocale = locale.replaceAll("_", "-").toLowerCase();
   const auto = normalizedLocale === "auto";
   const usesEnglishSpacing = normalizedLocale === "en" || normalizedLocale.startsWith("en-");
   let insertion = replacement;
   if (isEmptySelection && (auto || usesEnglishSpacing)) {
-    const { start } = captured.selection;
+    const { start } = selection;
     const { text } = captured;
     let leftBase = start;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
@@ -123,12 +131,7 @@ export function resolveTranscriptCommit(
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
-  const result = replaceTextRange(
-    captured.text,
-    captured.selection.start,
-    captured.selection.end,
-    insertion,
-  );
+  const result = replaceTextRange(captured.text, selection.start, selection.end, insertion);
   return {
     kind: "commit",
     text: result.text,

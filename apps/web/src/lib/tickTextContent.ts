@@ -1,9 +1,10 @@
 import { type ClockStore, durationClock, secondTick } from "@t3tools/client-runtime/clock";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatLiveDuration } from "@t3tools/shared/orchestrationTiming";
+import { visibleClock } from "./visibleClock";
 
-export function tickLiveDuration(startedAtMs: number) {
+export function tickLiveDuration(startedAtMs: number, locale?: string | undefined) {
   return tickTextContent(
-    (nowMs) => formatDuration(Math.max(0, nowMs - startedAtMs)),
+    (nowMs) => formatLiveDuration(Math.max(0, nowMs - startedAtMs), locale),
     true,
     durationClock(startedAtMs),
   );
@@ -21,6 +22,9 @@ export function tickTextContent(
       if (node.textContent !== text) node.textContent = text;
     };
     write();
-    return live ? (clock ?? secondTick).subscribe(write) : undefined;
+    if (!live) return undefined;
+    return visibleClock(clock ?? secondTick, node.ownerDocument.defaultView ?? window).subscribe(
+      write,
+    );
   };
 }

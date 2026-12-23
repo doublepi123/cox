@@ -27,6 +27,7 @@ export class EnvironmentRpcUnavailableError extends Schema.TaggedError<Environme
   {
     environmentId: Schema.String,
     message: Schema.String,
+    outcomeUnknown: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}
 
@@ -138,7 +139,7 @@ export type EnvironmentRpcStreamFailure<TTag extends EnvironmentStreamRpcTag> =
     ? E
     : never;
 
-const currentSession = Effect.fn("EnvironmentRpc.currentSession", {
+export const currentSession = Effect.fn("EnvironmentRpc.currentSession", {
   attributes: routineSpan,
 })(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -198,14 +199,17 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
   yield* guard.authorize(supervisor.target.environmentId, method, input);
 });
 
-export const requestGuarded = Effect.fn("EnvironmentRpc.request", { attributes: routineSpan })(
-  function* <TTag extends EnvironmentUnaryRpcTag>(tag: TTag, input: EnvironmentRpcInput<TTag>) {
+export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes: routineSpan })(
+  function* <TTag extends EnvironmentUnaryRpcTag>(
+    session: RpcSession,
+    tag: TTag,
+    input: EnvironmentRpcInput<TTag>,
+  ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     yield* Effect.annotateCurrentSpan({
       "environment.id": supervisor.target.environmentId,
       "rpc.method": tag,
     });
-    const session = yield* currentSession();
     yield* authorizeRequest(tag, input);
     const observer = yield* EnvironmentRpcRequestObserver;
     const method = session.client[tag] as (
@@ -219,6 +223,14 @@ export const requestGuarded = Effect.fn("EnvironmentRpc.request", { attributes: 
     return yield* method(input).pipe(Effect.ensuring(completeObservation));
   },
 );
+
+// The session-bound request owns the existing EnvironmentRpc.request span.
+export const requestGuarded = Effect.fnUntraced(function* <TTag extends EnvironmentUnaryRpcTag>(
+  tag: TTag,
+  input: EnvironmentRpcInput<TTag>,
+) {
+  return yield* requestInSession(yield* currentSession(), tag, input);
+});
 
 export function runStreamGuarded<TTag extends EnvironmentStreamCommandRpcTag>(
   tag: TTag,

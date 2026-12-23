@@ -32,6 +32,22 @@ describe("resolveEffortGlyph", () => {
     expect(resolveEffortGlyph(reported, "low")).toMatchObject({ count: 4, filled: 1 });
   });
 
+  it("names Auto instead of filling a bar for it", () => {
+    const fx = descriptor(["auto", "low", "medium", "high", "xhigh", "max"]);
+    expect(resolveEffortGlyph(fx, "xhigh")).toEqual({
+      count: 4,
+      filled: 4,
+      special: null,
+      label: "Xhigh",
+    });
+    expect(resolveEffortGlyph(fx, "auto")).toEqual({
+      count: 4,
+      filled: 4,
+      special: "Auto",
+      label: "Auto",
+    });
+  });
+
   it("keeps OpenCode's Default variant off the bar scale", () => {
     const opencode = descriptor(["t3:default", "low", "medium", "high"]);
     expect(resolveEffortGlyph(opencode, "low")).toMatchObject({ count: 3, filled: 1 });

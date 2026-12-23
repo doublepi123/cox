@@ -4279,6 +4279,83 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("starts each user MCP server disabled and connects it after listing", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* mcp.set({
+        environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+        threadId,
+        providerSessionId: "mcp:opencode2-adapter",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:4773/mcp",
+        authorizationHeader: "Bearer thread-credential",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: "docs",
+              transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "docs",
+        },
+      });
+      const server = "coxu-c26f2f1f-docs";
+      const permissions = [
+        ...t3Rules.slice(0, 5),
+        { action: `${server}_*`, resource: "*", effect: "allow" },
+      ];
+      const runtime = yield* openCode2ReplayRuntime(
+        [
+          ...opening,
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo()),
+          ...noOpenRequests,
+          out("session.update", { sessionID: SESSION, permissions }),
+          reply("session.update", null),
+          out("mcp.add", {
+            server,
+            "location[directory]": WORK,
+            config: { type: "remote", url: "https://docs.example/mcp", disabled: true },
+          }),
+          reply("mcp.add", null),
+          out("mcp.list", { "location[directory]": WORK }),
+          reply("mcp.list", {
+            location: { directory: WORK },
+            data: [{ name: server, status: { status: "disabled" } }],
+          }),
+          out("mcp.connect", { server, "location[directory]": WORK }),
+          reply("mcp.connect", null),
+          out("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          reply("session.instructions.entry.put", null),
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          out("mcp.remove", { server, "location[directory]": WORK }),
+          reply("mcp.remove", null),
+        ],
+        { external: true },
+      );
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const starting = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      yield* Fiber.join(starting);
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("sends a $skill named in a message that steers the running turn", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];

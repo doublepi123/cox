@@ -52,6 +52,14 @@
       "types": "./src/delimitedPreview.ts",
       "import": "./src/delimitedPreview.ts"
     },
+    "./rtf": {
+      "types": "./src/rtf.ts",
+      "import": "./src/rtf.ts"
+    },
+    "./rtfFormField": {
+      "types": "./src/rtfFormField.ts",
+      "import": "./src/rtfFormField.ts"
+    },
     "./composerPullRequestMatches": {
       "types": "./src/composerPullRequestMatches.ts",
       "import": "./src/composerPullRequestMatches.ts"
@@ -195,6 +203,10 @@
     "./backgroundActivitySettings": {
       "types": "./src/backgroundActivitySettings.ts",
       "import": "./src/backgroundActivitySettings.ts"
+    },
+    "./graphemes": {
+      "types": "./src/graphemes.ts",
+      "import": "./src/graphemes.ts"
     },
     "./String": {
       "types": "./src/String.ts",
@@ -564,6 +576,10 @@
       "types": "./src/markdownChunks.ts",
       "import": "./src/markdownChunks.ts"
     },
+    "./markdownStreamBlocks": {
+      "types": "./src/markdownStreamBlocks.ts",
+      "import": "./src/markdownStreamBlocks.ts"
+    },
     "./markdownHast": {
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
@@ -759,6 +775,14 @@
     "./routineSpan": {
       "types": "./src/routineSpan.ts",
       "import": "./src/routineSpan.ts"
+    },
+    "./scriptNumber": {
+      "types": "./src/scriptNumber.ts",
+      "import": "./src/scriptNumber.ts"
+    },
+    "./fileContentRevision": {
+      "types": "./src/fileContentRevision.ts",
+      "import": "./src/fileContentRevision.ts"
     }
   },
   "scripts": {

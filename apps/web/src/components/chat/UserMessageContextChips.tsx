@@ -256,7 +256,9 @@ function UserMessagePreviewAnnotationDetails(props: {
         ) : null}
         <div className="mt-1 flex items-center gap-2 text-secondary-label text-3xs">
           {props.record.targetSummary ? (
-            <span className="truncate">{props.record.targetSummary}</span>
+            <span dir="auto" className="truncate">
+              {props.record.targetSummary}
+            </span>
           ) : null}
           {(props.record.styleChanges?.length ?? 0) > 0 ? (
             <span className="inline-flex shrink-0 items-center gap-1">

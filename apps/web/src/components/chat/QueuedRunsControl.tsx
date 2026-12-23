@@ -15,6 +15,7 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -60,6 +61,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
+import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 
@@ -113,6 +115,7 @@ export function QueuedRunsControl({
     Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
   >;
   readonly editingRunId: RunId | null;
+  readonly isSavingEdit?: boolean;
   readonly workspaceMissing?: boolean;
   /** Set while something else holds the composer, such as an open question. */
   readonly editBlockedReason: string | null;
@@ -268,6 +271,7 @@ export function QueuedRunsControl({
         !latest ||
         latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
+        props.isSavingEdit === true ||
         props.editBlockedReason !== null ||
         busyRunId !== null
       ) {
@@ -458,6 +462,7 @@ export function QueuedRunsControl({
                       size="xs"
                       variant="ghost"
                       aria-label={t("Cancel editing queued message")}
+                      disabled={props.isSavingEdit === true}
                       onClick={props.onCancelEdit}
                     >
                       {t("Cancel")}
@@ -526,6 +531,7 @@ export function QueuedRunsControl({
                           item.runId === null ||
                           !item.editable ||
                           busyRunId !== null ||
+                          props.isSavingEdit === true ||
                           props.editBlockedReason !== null
                         }
                         onClick={() => {
@@ -592,15 +598,36 @@ export function QueuedRunsControl({
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
-function QueuedMessageText({ text }: { readonly text: string }) {
+function QueuedMessageText(props: {
+  readonly text: string;
+  readonly environmentId: EnvironmentId;
+}) {
+  const { text } = props;
+  const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
+  for (const { citation, start, end } of collectAssistantCitations(text)) {
+    chips.push({ start, end, node: <AssistantCitationChip key={start} citation={citation} /> });
+  }
+  for (const mention of collectComposerModelMentions(text)) {
+    chips.push({
+      start: mention.start,
+      end: mention.end,
+      node: (
+        <ModelMentionChip
+          key={mention.start}
+          environmentId={props.environmentId}
+          instanceId={mention.instanceId}
+          model={mention.model}
+          source={mention.source}
+        />
+      ),
+    });
+  }
   const parts: ReactNode[] = [];
   let cursor = 0;
-  for (const { citation, start, end } of collectAssistantCitations(text)) {
-    parts.push(
-      text.slice(cursor, start),
-      <AssistantCitationChip key={start} citation={citation} />,
-    );
-    cursor = end;
+  for (const chip of chips.toSorted((left, right) => left.start - right.start)) {
+    if (chip.start < cursor) continue;
+    parts.push(text.slice(cursor, chip.start), chip.node);
+    cursor = chip.end;
   }
   parts.push(text.slice(cursor));
   const prose = parts.filter((part) => typeof part === "string").join(" ");
@@ -715,7 +742,9 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+            {props.previewText ? (
+              <QueuedMessageText text={props.previewText} environmentId={props.environmentId} />
+            ) : null}
           </div>
         ) : null}
       </div>

@@ -24,7 +24,6 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/shared/threadPullRequests";
 import {
-  resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ProjectId,
   type PullRequestSummary,
@@ -34,7 +33,11 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { TerminalIcon } from "lucide-react";
-import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useEnvironmentLabel,
+  useEnvironmentMachineKind,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
@@ -48,7 +51,9 @@ import { useRender } from "@base-ui/react/use-render";
 import { type AnimationEvent, type MouseEvent, type ReactElement } from "react";
 import { cn } from "../lib/utils";
 import { textDirection } from "../textDirection";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
+import { readRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
 
 import { useEnvironmentQuery } from "../state/query";
@@ -735,6 +740,7 @@ export function ThreadTerminalStatusButton({
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
 }) {
   const { t } = useTranslation();
+  const view = useOwnerWindow();
   const terminalId = terminalIds[0];
   if (terminalId === undefined) return null;
   const status = terminalStatusFromRunningIds(terminalIds);
@@ -762,7 +768,9 @@ export function ThreadTerminalStatusButton({
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            revealThreadTerminal(threadRef, terminalId);
+            revealThreadTerminal(threadRef, terminalId, {
+              sheetLayout: readRightPanelSheetLayout(view),
+            });
             onThreadActivate(threadRef);
           }}
         />
@@ -942,12 +950,11 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
-  const environment = useEnvironment(thread.environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
-  const remoteEnvLabel = environment?.label ?? null;
+  const remoteEnvLabel = useEnvironmentLabel(isRemoteThread ? thread.environmentId : null);
   const threadEnvironmentLabel = isRemoteThread ? (remoteEnvLabel ?? t("Remote")) : null;
-  const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
+  const remoteMachine = useEnvironmentMachineKind(isRemoteThread ? thread.environmentId : null);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds);
   const terminalStatusLabel = terminalStatus === null ? null : t(terminalStatus.label);
 

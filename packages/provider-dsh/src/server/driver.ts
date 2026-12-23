@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -9,7 +10,9 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
@@ -35,7 +38,7 @@ import {
   DSH_VERSION,
   withDshModelServicePatch,
 } from "./acpSupport.ts";
-import { DshAdapterV2Driver, type DshAdapterV2DriverEnv } from "./adapter.ts";
+import { makeDshAdapterV2, type DshAdapterV2DriverEnv } from "./adapter.ts";
 import { makeDshInstallation } from "./installation.ts";
 import { buildInitialDshProviderSnapshot, checkDshProviderStatus } from "./status.ts";
 import { makeDshTextGeneration } from "./textGeneration.ts";
@@ -120,13 +123,23 @@ export const DshDriver: ProviderDriver<DshSettings, DshDriverEnv, Path.Path> = {
           documentationUrl: DSH_DOCUMENTATION_URL,
         },
       });
-    const orchestrationAdapter = yield* DshAdapterV2Driver.create({
+    const launch = withDshModelServicePatch(installation.launch, effectiveConfig);
+    const selfInvocation = yield* resolveSelfInvocation();
+    const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
+    const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+    const orchestrationAdapter = yield* makeDshAdapterV2({
       instanceId,
-      displayName,
-      accentColor,
-      environment,
-      enabled,
-      config: effectiveConfig,
+      settings: effectiveConfig,
+      environment: processEnv,
+      launch,
+      selfInvocation,
+      version: () => installation.installedVersion,
+      nativeLogging: (threadId) =>
+        makeNativeLogger({
+          nativeEventLogger: providerEventLoggers.native,
+          provider: DSH_DRIVER_KIND,
+          threadId,
+        }),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -138,7 +151,6 @@ export const DshDriver: ProviderDriver<DshSettings, DshDriverEnv, Path.Path> = {
           }),
       ),
     );
-    const launch = withDshModelServicePatch(installation.launch, effectiveConfig);
     const textGeneration = yield* makeDshTextGeneration(launch, processEnv);
     const checkProvider = checkDshProviderStatus({
       settings: effectiveConfig,
@@ -207,12 +219,16 @@ export const DshDriver: ProviderDriver<DshSettings, DshDriverEnv, Path.Path> = {
       installation,
       acpSessionManagement: {
         listSessions: ({ cwd, cursor }) =>
-          listDshSessions({
-            launch,
-            environment: processEnv,
-            cwd,
-            ...(cursor === undefined ? {} : { cursor }),
-          }).pipe(
+          installation.installedVersion.pipe(
+            Effect.flatMap((version) =>
+              listDshSessions({
+                launch,
+                environment: processEnv,
+                cwd,
+                version,
+                ...(cursor === undefined ? {} : { cursor }),
+              }),
+            ),
             Effect.provideService(SecureRandom.SecureRandom, random),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provideService(FileSystem.FileSystem, fileSystem),

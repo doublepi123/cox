@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -29,9 +30,23 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     requested.current.add(directoryPath);
     stale.current.delete(directoryPath);
     const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
+    let readAgain = false;
     const request = (async () => {
       if (running.current >= 4) await new Promise<void>((resolve) => waiting.current.push(resolve));
       else running.current++;
+      // A first read joins a listing already in flight, as one a closed explorer left behind,
+      // which may predate the latest workspace mutation, so one fresh read follows it. A refresh
+      // that joins one reads what another reader fetched for the same mutation.
+      readAgain =
+        !refresh &&
+        active.current &&
+        Option.exists(
+          appAtomRegistry
+            .getNodes()
+            .get(atom.initialValueTarget ?? atom)
+            ?.valueOption() ?? Option.none(),
+          (result) => result.waiting,
+        );
       const result = active.current
         ? await executeAtomQuery(appAtomRegistry, atom, {
             refresh: true,
@@ -46,6 +61,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     })()
       .then((result) => {
         if (!active.current || !result) return;
+        // Queued while this request is registered, so it shares a refresh already waiting on it.
+        if (readAgain) void load(directoryPath, true);
         if (result._tag === "Success") {
           const children = result.value.entries.filter(
             (entry) =>

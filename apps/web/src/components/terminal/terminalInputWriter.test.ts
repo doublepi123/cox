@@ -1,8 +1,10 @@
 import { TerminalWriteInput } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createTerminalInputWriter } from "./terminalInputWriter";
+import { createTerminalInputWriter, isLegacyPlainWriteAbort } from "./terminalInputWriter";
 
 const isWriteInput = Schema.is(TerminalWriteInput);
 const fitsWrite = (data: string) => isWriteInput({ threadId: "t", terminalId: "default", data });
@@ -177,5 +179,38 @@ describe("createTerminalInputWriter", () => {
     expect(recover).toHaveBeenCalledTimes(1);
     expect(recover).toHaveBeenCalledWith(false);
     await sends(1);
+  });
+
+  it("retries a failed plain split-write abort before later input", async () => {
+    const write = createTerminalInputWriter();
+    const sent: Array<{ chunk: string; framing?: Pick<TerminalWriteInput, "plainWrite"> }> = [];
+    const send = async (
+      chunk: string,
+      framing?: Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">,
+    ) => {
+      sent.push({ chunk, ...(framing ? { framing } : {}) });
+      return framing?.plainWrite !== "start";
+    };
+    const recover = vi.fn(async () => true).mockResolvedValueOnce(false);
+    const interrupted = vi.fn();
+
+    await write("p".repeat(70_000), send, recover, interrupted);
+    expect(recover).toHaveBeenCalledTimes(1);
+    await write("x", send, recover, interrupted);
+    expect(recover).toHaveBeenCalledTimes(2);
+    expect(sent.at(-1)?.chunk).toBe("x");
+  });
+});
+
+describe("isLegacyPlainWriteAbort", () => {
+  it("recognizes the legacy server's empty plain abort rejection", () => {
+    expect(
+      isLegacyPlainWriteAbort(
+        AsyncResult.failure(
+          Cause.die('Expected a value with a length of at least 1\n  at ["data"]'),
+        ),
+      ),
+    ).toBe(true);
+    expect(isLegacyPlainWriteAbort(AsyncResult.failure(Cause.die("other")))).toBe(false);
   });
 });

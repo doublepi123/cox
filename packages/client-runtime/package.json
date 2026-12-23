@@ -36,6 +36,10 @@
       "types": "./src/assemblyHighlighting.ts",
       "default": "./src/assemblyHighlighting.ts"
     },
+    "./xml-document": {
+      "types": "./src/xmlDocument.ts",
+      "default": "./src/xmlDocument.ts"
+    },
     "./zip/bounded-zip": {
       "types": "./src/zip/boundedZip.ts",
       "default": "./src/zip/boundedZip.ts"
@@ -43,6 +47,14 @@
     "./zip/directory": {
       "types": "./src/zip/zipDirectory.ts",
       "default": "./src/zip/zipDirectory.ts"
+    },
+    "./icon-search": {
+      "types": "./src/iconSearch.ts",
+      "default": "./src/iconSearch.ts"
+    },
+    "./project-entry-path": {
+      "types": "./src/projectEntryPath.ts",
+      "default": "./src/projectEntryPath.ts"
     },
     "./workspace-basename-lookup": {
       "types": "./src/workspaceBasenameLookup.ts",
@@ -91,6 +103,14 @@
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
+    },
+    "./scheduled-task-model": {
+      "types": "./src/scheduledTaskModel.ts",
+      "default": "./src/scheduledTaskModel.ts"
+    },
+    "./scheduled-task-templates": {
+      "types": "./src/scheduledTaskTemplates.ts",
+      "default": "./src/scheduledTaskTemplates.ts"
     },
     "./scheduled-task-time-zone": {
       "types": "./src/scheduledTaskTimeZone.ts",
@@ -184,9 +204,17 @@
       "types": "./src/hostPressureDismissals.ts",
       "default": "./src/hostPressureDismissals.ts"
     },
+    "./host-storage": {
+      "types": "./src/hostStorage.ts",
+      "default": "./src/hostStorage.ts"
+    },
     "./clock": {
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"
+    },
+    "./time-order": {
+      "types": "./src/timeOrder.ts",
+      "default": "./src/timeOrder.ts"
     },
     "./delayed-status": {
       "types": "./src/delayedStatus.ts",
@@ -219,6 +247,10 @@
     "./state/models": {
       "types": "./src/state/models.ts",
       "default": "./src/state/models.ts"
+    },
+    "./state/new-thread-project": {
+      "types": "./src/state/newThreadProject.ts",
+      "default": "./src/state/newThreadProject.ts"
     },
     "./state/orchestration": {
       "types": "./src/state/orchestration.ts",
@@ -267,6 +299,10 @@
     "./state/project-grouping": {
       "types": "./src/state/projectGrouping.ts",
       "default": "./src/state/projectGrouping.ts"
+    },
+    "./state/scratch-project-title": {
+      "types": "./src/state/scratchProjectTitle.ts",
+      "default": "./src/state/scratchProjectTitle.ts"
     },
     "./state/review": {
       "types": "./src/state/review.ts",
@@ -388,6 +424,10 @@
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"
     },
+    "./state/thread-alert-kinds": {
+      "types": "./src/state/threadAlertKinds.ts",
+      "default": "./src/state/threadAlertKinds.ts"
+    },
     "./state/thread-search": {
       "types": "./src/state/threadSearch.ts",
       "default": "./src/state/threadSearch.ts"
@@ -487,6 +527,14 @@
     "./pull-request-checks": {
       "types": "./src/pullRequestChecks.ts",
       "default": "./src/pullRequestChecks.ts"
+    },
+    "./pull-request-actions": {
+      "types": "./src/pullRequestActions.ts",
+      "default": "./src/pullRequestActions.ts"
+    },
+    "./checkout-branch": {
+      "types": "./src/checkoutBranch.ts",
+      "default": "./src/checkoutBranch.ts"
     },
     "./pull-request-editing": {
       "types": "./src/pullRequestEditing.ts",
@@ -743,6 +791,7 @@
     "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
+    "entities": "8.1.0",
     "gt-i18n": "2.0.0-samsara.15",
     "jszip": "3.10.1",
     "three": "0.180.0",

@@ -190,12 +190,26 @@ export function CommandPaletteTitleIcon(props: { children: ReactNode }) {
   return <span className="flex h-5 shrink-0 items-center self-start pt-0.5">{props.children}</span>;
 }
 
+function PrefixedTitle({ prefix, name }: { prefix: string; name: string }) {
+  return (
+    <span className="flex min-w-0" dir={textDirection(prefix)}>
+      <span className="max-w-full shrink-0 truncate whitespace-pre">{prefix}</span>
+      <bdi className="truncate" dir={textDirection(name)}>
+        {name}
+      </bdi>
+    </span>
+  );
+}
+
 function CommandPaletteTitle({
   item,
 }: {
-  item: Pick<CommandPaletteActionItem | CommandPaletteSubmenuItem, "title">;
+  item: Pick<CommandPaletteActionItem | CommandPaletteSubmenuItem, "title" | "titlePrefix">;
 }) {
   const { title } = item;
+  if (typeof title === "string" && item.titlePrefix) {
+    return <PrefixedTitle prefix={item.titlePrefix} name={title.slice(item.titlePrefix.length)} />;
+  }
   return (
     <span className="truncate" dir={typeof title === "string" ? textDirection(title) : undefined}>
       {title}
@@ -219,11 +233,17 @@ function ThreadRowContext({
     { key: "environment", label: item.threadSearch.environmentLabel },
   ].flatMap(({ key, label }) => (label && label !== item.matchHint?.text ? [{ key, label }] : []));
   return parts.length > 0 ? (
-    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+    <span className="flex max-w-[45%] shrink-0 gap-1 overflow-hidden text-muted-foreground/70 text-xs">
       {parts.map(({ key, label }, index) => (
         <Fragment key={key}>
-          {index > 0 ? " · " : null}
-          <bdi dir={textDirection(label)}>{label}</bdi>
+          {index > 0 ? <span>·</span> : null}
+          {/* The environment shrinks first, so the project name stays readable. */}
+          <bdi
+            className={cn("truncate", index === 0 && "max-w-full shrink-0")}
+            dir={textDirection(label)}
+          >
+            {label}
+          </bdi>
         </Fragment>
       ))}
     </span>
@@ -248,7 +268,14 @@ function DisabledCommandPaletteResultRow(props: {
           ) : props.item.matchHint ? (
             <SearchMatchHintLine hint={props.item.matchHint} />
           ) : props.item.description ? (
-            <span className="min-w-0 text-muted-foreground/70 text-xs">
+            <span
+              className="min-w-0 text-muted-foreground/70 text-xs"
+              dir={
+                typeof props.item.description === "string"
+                  ? textDirection(props.item.description)
+                  : undefined
+              }
+            >
               {props.item.description}
             </span>
           ) : null}
@@ -317,7 +344,14 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
           ) : props.item.matchHint ? (
             <SearchMatchHintLine hint={props.item.matchHint} />
           ) : props.item.description ? (
-            <span className="min-w-0 text-muted-foreground/70 text-xs">
+            <span
+              className="min-w-0 text-muted-foreground/70 text-xs"
+              dir={
+                typeof props.item.description === "string"
+                  ? textDirection(props.item.description)
+                  : undefined
+              }
+            >
               {props.item.description}
             </span>
           ) : null}

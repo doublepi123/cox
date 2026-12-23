@@ -19,21 +19,32 @@ describe("TimelineMinimap pointer visibility", () => {
       />,
     );
 
+  const hitClass = (html: string) =>
+    html.match(/class="([^"]*)"\s+data-testid="timeline-minimap"/)![1]!;
+  const overlayClass = (html: string) =>
+    html.match(/class="([^"]*top-\[calc\(-1\*var\(--chat-header-height,0px\)\)\][^"]*)"/)?.[1] ??
+    "";
+
   it("leaves the navigation rail visible for all pointers when a gutter is reserved", () => {
     const html = markup(true);
-    const className = html.match(/class="([^"]*group\/minimap[^"]*)"/)![1]!;
-    expect(className.split(" ")).not.toContain("hidden");
-    expect(className).not.toContain("pointer:fine");
-    expect(className).toContain("opacity-100");
+    const hit = hitClass(html);
+    expect(hit.split(" ")).not.toContain("hidden");
+    expect(hit).not.toContain("pointer:fine");
+    const overlay = overlayClass(html);
+    expect(overlay).not.toContain("hidden");
+    expect(overlay).not.toContain("opacity-0");
     expect(html).toContain('data-persistent-gutter="true"');
   });
 
   it("restricts the overlapping hover rail to fine pointers without a gutter", () => {
     const html = markup(false);
-    const className = html.match(/class="([^"]*group\/minimap[^"]*)"/)![1]!;
-    expect(className.split(" ")).toContain("hidden");
-    expect(className).toContain("[@media(pointer:fine)]:block");
-    expect(className).toContain("opacity-0");
+    const hit = hitClass(html);
+    expect(hit.split(" ")).toContain("hidden");
+    expect(hit).toContain("[@media(pointer:fine)]:block");
+    const overlay = overlayClass(html);
+    expect(overlay).toContain("hidden");
+    expect(overlay).toContain("[@media(pointer:fine)]:block");
+    expect(overlay).toContain("opacity-0");
     expect(html).toContain('data-persistent-gutter="false"');
   });
 

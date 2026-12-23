@@ -204,6 +204,8 @@ function layerProjectionStore(
       getUnreadableThreadIds: () => Effect.die("unused getUnreadableThreadIds"),
       getThreadSnapshot: () => Effect.die("unused getThreadSnapshot"),
       getThreadSnapshotWindow: () => Effect.die("unused getThreadSnapshotWindow"),
+      getPullRequestThreadContext: () => Effect.die("unused getPullRequestThreadContext"),
+      getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
     }),
   );
 }
@@ -404,6 +406,8 @@ it.effect(
           getUnreadableThreadIds: () => Effect.die("unused getUnreadableThreadIds"),
           getThreadSnapshot: () => Effect.die("unused getThreadSnapshot"),
           getThreadSnapshotWindow: () => Effect.die("unused getThreadSnapshotWindow"),
+          getPullRequestThreadContext: () => Effect.die("unused getPullRequestThreadContext"),
+          getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
         }),
       );
       const layerSessionManager = Layer.succeed(

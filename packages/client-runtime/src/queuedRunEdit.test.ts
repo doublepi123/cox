@@ -115,49 +115,46 @@ describe("makeQueuedRunEditStore", () => {
     expect(registry.get(store.savingAtom)).toEqual({});
   });
 
-  it("leaves an edit begun again during a save to that edit", () => {
-    const { registry, runs, store, exits, begin } = setup();
-    begin();
-    const finishStale = store.startSave("env:thread");
-    begin();
-    store.update("env:thread", (edit) => ({ ...edit, text: "newer" }));
-
-    expect(finishStale?.(true)).toBe(false);
-    expect(finishStale?.(false)).toBe(false);
-    expect(store.get("env:thread")).toEqual({ runId: RUN, text: "newer" });
-    registry.set(runs, []);
-    expect(exits).toEqual([{ threadKey: "env:thread", text: "newer" }]);
-  });
-
-  // The server orders saves by arrival, not by edit age, so a second save could
-  // land before the first and then be overwritten by it.
-  it("keeps the save claimed until it settles, even when the edit is begun again or ended", () => {
-    const { registry, store, begin } = setup();
-    begin();
-    const finishStale = store.startSave("env:thread");
-    begin();
-    expect(registry.get(store.savingAtom)).toEqual({ "env:thread": true });
-    expect(store.startSave("env:thread")).toBeNull();
-    store.end("env:thread");
-    begin();
-    expect(store.startSave("env:thread")).toBeNull();
-
-    expect(finishStale?.(true)).toBe(false);
-    expect(registry.get(store.savingAtom)).toEqual({});
-    expect(finishStale?.(false)).toBe(false);
-    const finishNewer = store.startSave("env:thread");
-    expect(finishNewer?.(true)).toBe(true);
-    expect(store.get("env:thread")).toBeNull();
-  });
-
-  it("does not revive a cancelled edit when its save fails", () => {
+  it("refuses to replace an edit while its save is in flight", () => {
     const { registry, runs, store, exits, begin } = setup();
     begin();
     const finishSave = store.startSave("env:thread");
-    store.end("env:thread");
-    expect(finishSave?.(false)).toBe(false);
+    expect(
+      store.begin(
+        "env:thread",
+        { runId: RUN, text: "newer" },
+        { runs, onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }) },
+      ),
+    ).toBe(false);
+    store.update("env:thread", (edit) => ({ ...edit, text: "newer" }));
+
+    expect(store.get("env:thread")).toEqual({ runId: RUN, text: "newer" });
+    expect(finishSave?.(true)).toBe(true);
+    expect(store.get("env:thread")).toBeNull();
     registry.set(runs, []);
     expect(exits).toEqual([]);
+  });
+
+  it("refuses to end an edit while its save is in flight", () => {
+    const { registry, store, begin } = setup();
+    begin();
+    const finishSave = store.startSave("env:thread");
+    expect(store.end("env:thread")).toBe(false);
+    expect(registry.get(store.savingAtom)).toEqual({ "env:thread": true });
+    expect(store.startSave("env:thread")).toBeNull();
+
+    expect(finishSave?.(true)).toBe(true);
+    expect(registry.get(store.savingAtom)).toEqual({});
+    expect(store.get("env:thread")).toBeNull();
+  });
+
+  it("keeps the edit when its save fails after an ignored end", () => {
+    const { registry, store, begin } = setup();
+    begin();
+    const finishSave = store.startSave("env:thread");
+    expect(store.end("env:thread")).toBe(false);
+    expect(finishSave?.(false)).toBe(true);
+    expect(store.get("env:thread")).toEqual({ runId: RUN, text: "draft" });
     expect(registry.get(store.savingAtom)).toEqual({});
   });
 

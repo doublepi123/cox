@@ -9,7 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
+import { quoteColonPlainScalars, quoteSpecialValues } from "./skillFrontmatter.ts";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
@@ -80,7 +80,11 @@ function parseSkillFrontmatter(
     try {
       parsed = parseYamlDocument(repaired);
     } catch {
-      return { kind: "malformed" };
+      try {
+        parsed = parseYamlDocument(quoteSpecialValues(repaired));
+      } catch {
+        return { kind: "malformed" };
+      }
     }
   }
   if (typeof parsed !== "object" || parsed === null) {

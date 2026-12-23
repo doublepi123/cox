@@ -1,10 +1,21 @@
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
+import {
+  allowedPullRequestUpdateMethods,
+  canPerformPullRequestAction,
+  type PullRequestActionSubject,
+} from "@t3tools/client-runtime/pull-request-actions";
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
-import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import {
+  isEscapedAlertQuote,
+  isMarkdownHardBreak,
+  markdownHtmlComments,
+  markdownTree,
+} from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { scriptNumber } from "~/markdown/markdownText";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import {
   pullRequestAnchorMatchesUrl,
   resolvePullRequestReviewAnchor,
@@ -24,7 +35,6 @@ import {
   type PullRequestAction,
   type PullRequestActivity,
   type PullRequestActor,
-  type PullRequestBaseComparison,
   type PullRequestCheck,
   type PullRequestChecksState as ContractPullRequestChecksState,
   type PullRequestComment,
@@ -72,6 +82,13 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
     if (node.type === "text") {
       words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
     }
+    if (
+      node.type === "element" &&
+      node.tagName === "input" &&
+      node.properties.type === "checkbox"
+    ) {
+      words.push(node.properties.checked ? "[x]" : "[ ]");
+    }
     const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
     if (block || (node.type === "element" && node.tagName === "img")) words.push(" ");
     if (node.type === "element" && node.tagName === "pre") continue;
@@ -103,6 +120,7 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
         if (
           marker &&
+          !isEscapedAlertQuote(node) &&
           (/[\r\n]$/.test(marker[0]) ||
             paragraph?.children.length === 1 ||
             isMarkdownHardBreak(paragraph?.children[1]))
@@ -149,7 +167,8 @@ export function pullRequestLinkedCommentExcerpt(
     : markdownExcerpt(
         comment.body,
         comment.url !== null &&
-          sourceControlClients.parseChangeRequestUrl(comment.url)?.definition.kind === "github",
+          (sourceControlClients.parseChangeRequestUrl(comment.url)?.definition.githubEmoji ??
+            false),
       );
 }
 
@@ -379,32 +398,8 @@ export function isStackedPullRequestBase(
   return defaultBranch !== baseBranch;
 }
 
-type PullRequestActionableDetail = Pick<
-  PullRequestDetail,
-  "state" | "isDraft" | "mergeability" | "capabilities" | "viewerPermissions" | "mergeCapabilities"
->;
-
-export function allowedPullRequestMergeMethods(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "mergeCapabilities"> | null,
-): ReadonlyArray<PullRequestMergeMethod> {
-  return detail === null
-    ? []
-    : detail.capabilities.mergeMethods.filter((method) => detail.mergeCapabilities[method]);
-}
-
-function canPerformPullRequestAction(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "viewerPermissions"> | null,
-  action: PullRequestAction,
-): boolean {
-  return (
-    detail !== null &&
-    detail.capabilities.actions.includes(action) &&
-    detail.viewerPermissions.actions.includes(action)
-  );
-}
-
 export function isPullRequestConflicting(
-  detail: Pick<PullRequestActionableDetail, "state" | "mergeability"> | null,
+  detail: Pick<PullRequestDetail, "state" | "mergeability"> | null,
 ): boolean {
   return detail?.state === "open" && detail.mergeability === "conflicting";
 }
@@ -457,7 +452,7 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
 type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks">) | null,
+  detail: (PullRequestActionSubject & Pick<PullRequestDetail, "checks">) | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
@@ -467,10 +462,7 @@ export function resolveThreadPanelPullRequestAction(
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
   if (checks === "pending") return null;
-  return canPerformPullRequestAction(detail, "merge") &&
-    allowedPullRequestMergeMethods(detail).length > 0
-    ? "merge"
-    : null;
+  return canPerformPullRequestAction(detail, "merge") ? "merge" : null;
 }
 
 export function orderPullRequestComments<T extends { readonly createdAt: string }>(
@@ -813,7 +805,7 @@ export function buildPullRequestTimeline(
     Partial<Pick<PullRequestDetailView, "reviewThreads">>,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = sourceControlClients.get(detail.provider).changeRequest.singular;
-  return [
+  const events = [
     {
       id: "created",
       at: detail.createdAt,
@@ -902,7 +894,8 @@ export function buildPullRequestTimeline(
           },
         ]
       : []),
-  ].toSorted((left, right) => (instant(right.at) || 0) - (instant(left.at) || 0));
+  ];
+  return orderByTime(events, (event) => event.at, true);
 }
 
 const FINDING_LIMIT = 20;
@@ -1477,28 +1470,19 @@ export function checkoutFailureDescription(failure: unknown): string {
   );
 }
 
-export function resolveBaseFreshness(detail: {
-  readonly state: PullRequestState;
-  readonly mergeability: PullRequestMergeability;
-  readonly baseComparison?: PullRequestBaseComparison | undefined;
-  readonly behindBy?: number | undefined;
-  readonly capabilities: {
-    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
-  };
-  readonly viewerPermissions: {
-    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
-  };
-}): {
+export function resolveBaseFreshness(
+  detail: PullRequestActionSubject & Pick<PullRequestDetail, "behindBy">,
+): {
   readonly behindBy: number | null;
   readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
 } | null {
   if (detail.state !== "open" || detail.baseComparison !== "behind") return null;
   if (detail.mergeability !== "mergeable") return null;
-  const offered = detail.capabilities.updateMethods ?? [];
-  const allowed = detail.viewerPermissions.updateMethods ?? [];
   return {
     behindBy: detail.behindBy ?? null,
-    methods: offered.filter((method) => allowed.includes(method)),
+    methods: canPerformPullRequestAction(detail, "update-branch")
+      ? allowedPullRequestUpdateMethods(detail)
+      : [],
   };
 }
 
@@ -1518,20 +1502,6 @@ const ACTION_NEEDS_HOST_REFRESH: Record<PullRequestAction, boolean> = {
 
 export function pullRequestActionNeedsHostRefresh(action: PullRequestAction): boolean {
   return ACTION_NEEDS_HOST_REFRESH[action];
-}
-
-export function canDeletePullRequestBranch(
-  detail: Pick<PullRequestDetail, "state"> & {
-    readonly capabilities: Pick<PullRequestDetail["capabilities"], "actions" | "deleteBranch">;
-    readonly viewerPermissions: Pick<PullRequestDetail["viewerPermissions"], "actions">;
-  },
-): boolean {
-  return (
-    detail.state !== "open" &&
-    detail.capabilities.deleteBranch === true &&
-    detail.capabilities.actions.includes("delete-branch") &&
-    detail.viewerPermissions.actions.includes("delete-branch")
-  );
 }
 
 type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;

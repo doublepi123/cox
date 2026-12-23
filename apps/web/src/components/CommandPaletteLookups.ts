@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 
 import { useTranslation } from "../i18n";
 import { useClientSettings } from "../hooks/useSettings";
@@ -12,34 +13,77 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
-import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { environmentPresentations } from "../state/presentation";
 import { projectIconFallbacksByKeyAtom } from "../state/projects";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
 import { orderItemsByPreferredIds, sortLogicalProjectsByRanks } from "./Sidebar.logic";
 
+interface EnvironmentLocationSource {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly isPrimary: boolean;
+  readonly machine: ReturnType<typeof resolveEnvironmentMachineKind>;
+}
+
+function sameLocationSources(
+  left: ReadonlyArray<EnvironmentLocationSource>,
+  right: ReadonlyArray<EnvironmentLocationSource>,
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((source, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        other.environmentId === source.environmentId &&
+        other.label === source.label &&
+        other.isPrimary === source.isPrimary &&
+        other.machine === source.machine
+      );
+    })
+  );
+}
+
+// Only what the palette shows of each environment, so a settings or keybindings push does not
+// rebuild every palette row.
+const environmentLocationSourcesAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsAtom)].map(
+    ([environmentId, presentation]): EnvironmentLocationSource => ({
+      environmentId,
+      label: presentation.entry.target.label,
+      isPrimary: presentation.entry.target._tag === "PrimaryConnectionTarget",
+      machine: resolveEnvironmentMachineKind(presentation.serverConfig),
+    }),
+  ),
+).pipe(
+  Atom.withEquality(sameLocationSources),
+  Atom.withLabel("command-palette:environment-locations"),
+);
+
 // Each helper reads its own source hook so the compiler caches the derived value on that
 // source. Taking the source as an argument instead leaves the helper hook-free, and the
 // compiler then treats it as a plain function and caches nothing.
 export function useEnvironmentLookups() {
   const { t } = useTranslation();
-  const { environments } = useEnvironments();
+  const sources = useAtomValue(environmentLocationSourcesAtom);
   const environmentLabelById = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
+    sources.map((source) => [source.environmentId, source.label] as const),
   );
   const projectEnvironmentLocationById = new Map(
-    environments.map((environment) => {
-      const isPrimary = environment.entry.target._tag === "PrimaryConnectionTarget";
-      return [
-        environment.environmentId,
-        {
-          kind: isPrimary ? "local" : "remote",
-          label: isPrimary ? t("Local") : environment.label,
-          machine: resolveEnvironmentMachineKind(environment.serverConfig),
-        },
-      ] as const;
-    }),
+    sources.map(
+      (source) =>
+        [
+          source.environmentId,
+          {
+            kind: source.isPrimary ? "local" : "remote",
+            label: source.isPrimary ? t("Local") : source.label,
+            machine: source.machine,
+          },
+        ] as const,
+    ),
   );
   return { environmentLabelById, projectEnvironmentLocationById };
 }

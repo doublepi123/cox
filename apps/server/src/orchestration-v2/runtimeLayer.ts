@@ -413,6 +413,7 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 );
 
 export const layerProduction = Layer.mergeAll(
+  layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
   layerProviderContinuationWorker,

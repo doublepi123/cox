@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { subagentUsageAmount } from "@t3tools/client-runtime/state/thread-usage";
+import { LegendList } from "@legendapp/list/react";
 import {
   resolveSideThreadOpenTarget,
   sideThreadOpenIntentOf,
@@ -62,6 +63,7 @@ import { formatSubagentActivityEntry, presentSubagentActivity } from "./subagent
 import { hasThreadUsageAmount, ThreadUsageAmountView } from "./ThreadUsageAmount";
 
 const EMPTY_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+const VIRTUALIZED_AGENT_THRESHOLD = 24;
 
 function SubagentDuration({
   startedAt,
@@ -253,7 +255,11 @@ function SubagentInstanceRow({
     (candidate) => candidate.instanceId === agent.providerInstanceId,
   );
   const provider = providers.find((candidate) => candidate.instanceId === agent.providerInstanceId);
-  const { modelLabel } = resolveSubagentMetadata({ model: agent.model, provider });
+  const { modelLabel } = resolveSubagentMetadata({
+    model: agent.model,
+    modelSelection: agent.modelSelection,
+    provider,
+  });
   const title = formatSubagentDisplayTitle(agent.title) || t("Untitled subagent");
   const running = agent.status === "running";
   const waiting = agent.status === "waiting";
@@ -347,6 +353,7 @@ function SubagentInstanceRow({
         <div className="flex min-w-0 items-center gap-2 ps-5.5 text-2xs text-muted-foreground">
           <span
             id={`${detailsId}-model`}
+            dir="auto"
             className="min-w-0 flex-1 truncate"
             title={entry?.displayName ?? agent.driver}
           >
@@ -380,6 +387,7 @@ function SubagentInstanceRow({
         {activityText || (!terminal && agent.completionPercent !== undefined) ? (
           <div className="flex min-w-0 items-baseline gap-2 ps-5.5 text-2xs text-muted-foreground">
             <span
+              dir="auto"
               className={cn("min-w-0 flex-1 truncate", activity?.isError && "text-destructive")}
               title={activityText ?? undefined}
             >
@@ -395,7 +403,7 @@ function SubagentInstanceRow({
     </>
   );
   return (
-    <li data-subagent-id={agent.id}>
+    <div role="listitem" data-subagent-id={agent.id}>
       {agent.childThreadId ? (
         <Link
           to="/$environmentId/$threadId"
@@ -439,7 +447,7 @@ function SubagentInstanceRow({
       ) : (
         <div className={className}>{content}</div>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -521,19 +529,47 @@ function ThreadSubagentsPanelContent(props: ThreadSubagentsPanelProps) {
         <span className="font-semibold text-foreground">{title}</span>
       </CollapsibleSectionHeader>
       {groupExpanded ? (
-        <ul className="max-h-64 min-w-0 overflow-y-auto overscroll-contain">
-          {visibleAgents.map((agent) => (
-            <SubagentInstanceRow
-              key={agent.id}
-              agent={agent}
-              environmentId={environmentId}
-              projection={thread?.projection ?? null}
-              providers={providers}
-              settings={settings}
-              threadId={threadId}
-            />
-          ))}
-        </ul>
+        visibleAgents.length > VIRTUALIZED_AGENT_THRESHOLD ? (
+          <LegendList<VisibleSubagentInstance>
+            role="list"
+            aria-label={t("Subagents")}
+            data={visibleAgents}
+            keyExtractor={(agent) => agent.id}
+            renderItem={({ item: agent }) => (
+              <SubagentInstanceRow
+                agent={agent}
+                environmentId={environmentId}
+                projection={thread?.projection ?? null}
+                providers={providers}
+                settings={settings}
+                threadId={threadId}
+              />
+            )}
+            estimatedItemSize={56}
+            estimatedListSize={{ height: 256, width: 400 }}
+            drawDistance={400}
+            style={{ height: 256 }}
+            className="min-w-0 overflow-y-auto overscroll-contain"
+          />
+        ) : (
+          <div
+            role="list"
+            aria-label={t("Subagents")}
+            className="max-h-64 min-w-0 overflow-y-auto overscroll-contain"
+          >
+            {visibleAgents.map((agent) => (
+              <SubagentInstanceRow
+                key={agent.id}
+                agent={agent}
+                environmentId={environmentId}
+                projection={thread?.projection ?? null}
+                providers={providers}
+                settings={settings}
+                threadId={threadId}
+              />
+            ))}
+          </div>
+        )
       ) : null}
       {groupExpanded && canCollapseCompleted ? (
         <button

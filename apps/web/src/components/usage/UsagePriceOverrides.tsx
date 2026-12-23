@@ -31,6 +31,7 @@ import {
   isEmptyUsagePriceDraft,
   usageAliasCell,
   usagePriceCell,
+  usagePriceIssueMessage,
   usagePriceTableChanges,
   usagePriceTableErrors,
   type UsagePriceDraft,
@@ -127,6 +128,7 @@ export function UsagePriceOverrides({
   );
   const [pending, setPending] = useState(false);
   const [attempt, setAttempt] = useState<SaveAttempt | null>(null);
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const focusRowRef = useRef<string | null>(null);
   const nextRowId = useRef(0);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
@@ -174,15 +176,22 @@ export function UsagePriceOverrides({
         Object.values(draft.values).some((value) => value.trim() !== "")),
   );
   const errors = usagePriceTableErrors(selected, stagedDrafts);
+  // New rows still block Save, but show a price error only once a price or mapping is typed.
+  const awaitingPrice = new Set<string>();
   for (const draft of stagedDrafts) {
     if (!draft.isNew) continue;
-    if (draft.model.trim() === "") errors.set(draft.id, t("Enter a model ID."));
+    if (draft.model.trim() === "")
+      errors.set(draft.id, { message: t("Enter a model ID."), incomplete: false });
     else if (
       attempt === null &&
       (customModels.includes(draft.model.trim()) ||
         drafts.some((other) => other.id !== draft.id && other.model.trim() === draft.model.trim()))
     )
-      errors.set(draft.id, t("This model already has a row. Edit its prices there."));
+      errors.set(draft.id, {
+        message: t("This model already has a row. Edit its prices there."),
+        incomplete: false,
+      });
+    else if (isModelOnlyDraft(draft)) awaitingPrice.add(draft.id);
   }
   const failedDestinations =
     attempt?.destinations.filter(
@@ -272,11 +281,14 @@ export function UsagePriceOverrides({
     }));
     let failed = false;
     await writeUsagePrices({
-      targets: targets.map((target) => ({
-        ...target,
-        unavailable:
-          target.unavailable ?? [...changes.get(target.environmentId)!.errors.values()][0] ?? null,
-      })),
+      targets: targets.map((target) => {
+        const [issue] = changes.get(target.environmentId)!.errors.values();
+        return {
+          ...target,
+          unavailable:
+            target.unavailable ?? (issue ? usagePriceIssueMessage(issue, [target.label]) : null),
+        };
+      }),
       changes: new Map([...changes].map(([id, plan]) => [id, plan.changes])),
       write: async (input) =>
         readEnvironmentScope(input.environmentId, AuthSettingsWriteScope)
@@ -352,7 +364,9 @@ export function UsagePriceOverrides({
                       }}
                     >
                       <span className="flex min-w-0 items-center gap-3">
-                        <span className="min-w-0 flex-1 truncate">{environment.label}</span>
+                        <span dir="auto" className="min-w-0 flex-1 truncate">
+                          {environment.label}
+                        </span>
                         {environment.unavailable ? (
                           <span className="text-xs text-muted-foreground sm:flex-1">
                             {t(environment.unavailable)}
@@ -423,8 +437,23 @@ export function UsagePriceOverrides({
                       rows.map((row) => {
                         const aliasCell = usageAliasCell(selected, row.model);
                         const alias = (row.alias ?? aliasCell.value).trim();
+                        const rowError = errors.get(row.id);
+                        // A missing price waits until focus leaves the row, so Input → Output is not flagged.
+                        const error =
+                          awaitingPrice.has(row.id) ||
+                          (rowError?.incomplete && editingRowId === row.id)
+                            ? undefined
+                            : rowError?.message;
                         return (
-                          <TableRow key={row.id} data-row-id={row.id}>
+                          <TableRow
+                            key={row.id}
+                            data-row-id={row.id}
+                            onFocus={() => setEditingRowId(row.id)}
+                            onBlur={(event) => {
+                              if (!event.currentTarget.contains(event.relatedTarget))
+                                setEditingRowId(null);
+                            }}
+                          >
                             <TableCell wrap>
                               {row.isNew ? (
                                 <Input
@@ -437,7 +466,7 @@ export function UsagePriceOverrides({
                                     }
                                   }}
                                   aria-label={t("New model ID")}
-                                  aria-invalid={errors.has(row.id) || undefined}
+                                  aria-invalid={Boolean(error) || undefined}
                                   list="usage-price-models"
                                   placeholder={t("Model ID")}
                                   autoComplete="off"
@@ -457,9 +486,9 @@ export function UsagePriceOverrides({
                                   {row.model}
                                 </span>
                               )}
-                              {errors.has(row.id) ? (
+                              {error ? (
                                 <p role="alert" className="mt-1 text-xs text-destructive">
-                                  {errors.get(row.id)}
+                                  {error}
                                 </p>
                               ) : null}
                             </TableCell>
@@ -606,7 +635,9 @@ export function UsagePriceOverrides({
                 const result = attempt.results.get(destination.environmentId);
                 return (
                   <div key={destination.environmentId} className="flex justify-between gap-3">
-                    <span className="truncate text-muted-foreground">{destination.label}</span>
+                    <span dir="auto" className="truncate text-muted-foreground">
+                      {destination.label}
+                    </span>
                     <span
                       className={
                         result?.status === "failed"

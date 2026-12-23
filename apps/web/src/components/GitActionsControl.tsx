@@ -423,11 +423,14 @@ function GitActionProgressButtonContent({ progress }: { progress: GitActionProgr
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p
+                dir="ltr"
+                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+              />
             }
             side="bottom"
             width="wide"
-            label={<>{progress.output}</>}
+            label={<bdi dir="ltr">{progress.output}</bdi>}
           >
             {progress.output}
           </SharedTooltipTrigger>
@@ -447,7 +450,7 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
       role="status"
     >
       <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-      <p className={cn("min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+      <p dir="auto" className={cn("min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
         {success.title}
       </p>
       <div
@@ -459,7 +462,10 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p
+                dir="auto"
+                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+              />
             }
             side="bottom"
             width="wide"
@@ -868,6 +874,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   <label className="space-y-1.5" htmlFor="publish-remote-name">
                     <span className="text-xs font-medium text-foreground">{t("Remote")}</span>
                     <Input
+                      dir="ltr"
                       id="publish-remote-name"
                       value={publishRemoteName}
                       onChange={(event) => setPublishRemoteName(event.target.value)}
@@ -1763,14 +1770,13 @@ function CheckoutGitActionsControl({
             {changesBaseLabel ? (
               <SharedTooltipTrigger
                 render={
-                  <span className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground" />
+                  <span
+                    dir="ltr"
+                    className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground"
+                  />
                 }
                 side="top"
-                label={
-                  <>
-                    <span className="block max-w-96 break-words">{changesBaseLabel}</span>
-                  </>
-                }
+                label={<bdi dir="ltr">{changesBaseLabel}</bdi>}
               >
                 {changesBaseLabel}
               </SharedTooltipTrigger>
@@ -1829,7 +1835,9 @@ function CheckoutGitActionsControl({
             <div className="space-y-3 rounded-xl bg-zinc-25 p-3 text-sm ring-1 ring-black/5 dark:bg-white/[0.035] dark:ring-white/5">
               <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
                 <span className="text-muted-foreground">{t("Folder")}</span>
-                <span className="min-w-0 truncate font-medium">{target?.name}</span>
+                <span dir="ltr" className="min-w-0 truncate font-medium">
+                  {target?.name}
+                </span>
                 <span className="text-muted-foreground">{t("Branch")}</span>
                 <span className="flex min-w-0 items-center justify-between gap-2">
                   <span className="min-w-0 font-medium wrap-anywhere">
@@ -1918,6 +1926,7 @@ function CheckoutGitActionsControl({
                                       ? t("Include {path}", { path: file.path })
                                       : t("Open {path} in editor", { path: file.path })
                                   }
+                                  aria-pressed={isEditingFiles ? !isExcluded : undefined}
                                   aria-description={
                                     isExcluded
                                       ? undefined
@@ -1984,7 +1993,6 @@ function CheckoutGitActionsControl({
             <div className="space-y-1">
               <p className="text-sm font-medium">{t("Commit message (optional)")}</p>
               <Textarea
-                dir="auto"
                 value={dialogCommitMessage}
                 onChange={(event) => setDialogCommitMessage(event.target.value)}
                 placeholder={t("Leave empty to auto-generate")}

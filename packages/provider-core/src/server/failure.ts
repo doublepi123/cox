@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "./graphemes.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   GoogleAccountVerificationUrl,
   type NodeId,
@@ -285,13 +285,7 @@ function redactProviderFailureText(value: string): string {
 function boundedText(value: string, maxLength: number): string {
   const redacted = redactProviderFailureText(value);
   if (redacted.length <= maxLength) return redacted;
-  const limit = Math.max(0, maxLength - 1);
-  let prefix = "";
-  for (const { segment } of graphemeSegmenter().segment(redacted)) {
-    if (prefix.length + segment.length > limit) break;
-    prefix += segment;
-  }
-  return `${prefix}…`;
+  return `${graphemePrefix(redacted, maxLength - 1)}…`;
 }
 
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);

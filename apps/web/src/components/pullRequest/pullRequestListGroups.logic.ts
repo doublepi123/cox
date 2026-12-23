@@ -7,7 +7,7 @@ import type {
 import type { PullRequestTabStatusSeed } from "~/components/RightPanelTabs";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import {
-  comparePullRequestsByRecency,
+  sortPullRequestsByRecency,
   filterPullRequestsByInvolvement,
   groupPullRequestsByInvolvement,
   matchesPullRequestFilters,
@@ -66,7 +66,7 @@ export function pullRequestGroups({
         )
       : involvementEntries;
     if (text.length === 0) {
-      return narrowedEntries.toSorted(comparePullRequestsByRecency);
+      return sortPullRequestsByRecency(narrowedEntries);
     }
     return narrowedEntries.filter(
       (entry) =>

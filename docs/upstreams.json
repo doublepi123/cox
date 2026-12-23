@@ -7,7 +7,7 @@
       "repo": "pingdotgg/t3code",
       "license": "MIT",
       "commitPrefix": "port(t3)",
-      "lastChecked": "2026-12-19",
+      "lastChecked": "2026-12-22",
       "record": "docs/upstream-sync.json"
     },
     {
@@ -17,7 +17,7 @@
       "repo": "code-yeongyu/oh-my-openagent",
       "license": "LicenseRef-SUL-1.0",
       "commitPrefix": "sync(omo)",
-      "lastChecked": "2026-12-19",
+      "lastChecked": "2026-12-22",
       "sources": [
         {
           "type": "npm",
@@ -25,7 +25,8 @@
         },
         {
           "type": "git-tags",
-          "repo": "code-yeongyu/oh-my-openagent"
+          "repo": "code-yeongyu/oh-my-openagent",
+          "reviewedThrough": "5.1.180"
         }
       ],
       "pins": [
@@ -66,10 +67,10 @@
           "value": "5.1.69"
         }
       ],
-      "reviewedThrough": "5.1.160",
+      "reviewedThrough": "5.1.164",
       "latestSeen": {
-        "npm omo-ai": "5.1.160",
-        "tags code-yeongyu/oh-my-openagent": "v5.1.161"
+        "npm omo-ai": "5.1.164",
+        "tags code-yeongyu/oh-my-openagent": "v5.1.180"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omo test",
@@ -81,7 +82,11 @@
       "open": [
         {
           "id": "omo-computer-engine-pin",
-          "summary": "The desktop computer engine stays at v5.1.81. v5.1.141 keeps the senpi-desktop/1 ABI, protocol 1 and the asset names, but a bump needs a rebuilt patched macOS engine and pnpm desktop:test on macOS and Windows, which this Linux round could not run."
+          "summary": "The desktop computer engine stays at v5.1.81. The 2026-12-22 review through v5.1.180 kept the senpi-desktop/1 ABI, protocol 1 and the asset names unchanged, but a bump needs a rebuilt patched macOS engine and pnpm desktop:test on macOS and Windows, which this Linux round could not run."
+        },
+        {
+          "id": "omo-role-catalog-native",
+          "summary": "npm omo-ai latest is 5.1.164 while tags reached v5.1.180. The v5.1.168 role and category catalog, legacy category mappings and librarian retirement are version-gated and covered by unit, browser and fixture tests, but no published 5.1.168 or newer npm package exists yet for the native-omo job. Recheck when npm publishes and run native-omo against it."
         }
       ]
     },
@@ -93,10 +98,10 @@
       "file": "packages/shared/src/omoRoles.ts",
       "from": "export const OMO_NATIVE_AGENT_ROLES",
       "to": "export function omoRoleInfo",
-      "sha256": "234d670226d1ee35e35bc2ac30dffa7209bb6b9dc53f5951f64755d2263a9c43",
-      "upstreamRef": "v5.1.141 030e71316e7c84f9dee6dd5c6be772ef5d71129c packages/senpi-task/src/agents/builtin/fallback-chains.ts, packages/senpi-task/src/category/fallback-chains.ts, packages/model-core/src/latest-models.ts, packages/omo-senpi/src/components/model-profile/builtin-profiles.ts (daily-normal)",
+      "sha256": "012e0b77efcee4078cfc6e509bddd2a491257333343e15971c38ab0e2593f7e7",
+      "upstreamRef": "v5.1.180 2e0e11e6601566df14fd3cb0c1a064624ceb01bb packages/senpi-task/src/agents/builtin/fallback-chains.ts, packages/senpi-task/src/category/fallback-chains.ts, packages/model-core/src/latest-models.ts, packages/omo-senpi/src/components/model-profile/builtin-profiles.ts (daily-normal); retired librarian, ultrabrain, artistry and writing chains kept for runtimes before 5.1.168 from v5.1.164 47bb0e9d769837029f81b6f54f094d7c3ff85bdd packages/senpi-task/src/agents/builtin/fallback-chains.ts, packages/senpi-task/src/category/fallback-chains.ts",
       "claimedRef": null,
-      "syncedOn": "2026-12-18",
+      "syncedOn": "2026-12-22",
       "lastCoxChange": "12adb126930903e8e04b17f93b1a4b69c745522d",
       "test": "packages/shared/src/omoRoles.test.ts",
       "open": []
@@ -138,7 +143,7 @@
       "repo": "can1357/oh-my-pi",
       "license": "MIT",
       "commitPrefix": "sync(omp)",
-      "lastChecked": "2026-12-21",
+      "lastChecked": "2026-12-22",
       "sources": [
         {
           "type": "npm",
@@ -178,7 +183,7 @@
           "name": "ci-tested",
           "file": ".github/workflows/ci.yml",
           "pattern": "omp-version: \\[\"[^\"]+\", \"([^\"]+)\"\\]",
-          "value": "19.8.6"
+          "value": "19.8.9"
         },
         {
           "name": "ci-bun",
@@ -187,24 +192,40 @@
           "value": "1.4.4"
         }
       ],
-      "reviewedThrough": "19.8.6",
+      "reviewedThrough": "19.8.9",
       "latestSeen": {
-        "npm @oh-my-pi/pi-coding-agent": "19.8.6",
-        "tags can1357/oh-my-pi": "v19.8.6"
+        "npm @oh-my-pi/pi-coding-agent": "19.8.9",
+        "tags can1357/oh-my-pi": "v19.8.9"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omp test",
         "cd packages/provider-omp && pnpm test --fileParallelism=false --maxWorkers=1 src/server/*.native.test.ts (native-omp, both matrix versions; Linux x64/arm64, macOS arm64, Windows x64 and standalone musl x64/arm64)",
-        "pnpm --filter @t3tools/shared exec vp test run --config ../../vite.config.ts src/ompRoles.test.ts"
+        "pnpm --filter @t3tools/shared exec vp test run --config ../../vite.config.ts src/ompRoles.test.ts src/ompAutoRoles.test.ts"
       ],
       "open": [
         {
           "id": "omp-ask-form-notes-images",
-          "summary": "19.8.6 RPC validates named form data only. Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
+          "summary": "19.8.9 RPC validates named form data only. Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
         },
         {
           "id": "omp-native-platforms",
           "summary": "The expanded native-omp matrix covers Linux, macOS, Windows and standalone musl. Confirm hosted runner results before claiming cross-platform verification. Authenticated model turns remain outside the offline fixtures."
+        },
+        {
+          "id": "omp-rpc-loop",
+          "summary": "19.8.7 adds RPC /loop (prompt and compact modes with iteration or duration limits and --while/--until conditions; reset is unsupported), get_state.loop/LoopState and loop_updated frames; abort pauses and session switches end it. Cox has no loop status or control UI."
+        },
+        {
+          "id": "omp-rpc-goal",
+          "summary": "19.8.7 lets RPC run /goal <objective> with set/show/pause/resume/drop/budget operations and /guided-goal, returning the first prompt. Cox has no goal editor or budget controls."
+        },
+        {
+          "id": "omp-setting-thinking-titles",
+          "summary": "19.8.9 adds thinkingTitles (boolean, default false) for live short Claude thinking titles. Add a version-gated OMP setting on 19.8.9+ if wanted."
+        },
+        {
+          "id": "omp-setting-task-cap-effort-at-parent",
+          "summary": "19.8.7 adds task.capEffortAtParent (boolean, default true) to cap subagent thinking effort at the parent. Cox inherits the default; decide whether to expose a disable switch."
         }
       ]
     },
@@ -216,11 +237,11 @@
       "file": "packages/shared/src/ompRoles.ts",
       "from": "export const OMP_OFFICIAL_ROLE_CHAINS",
       "to": "export const OMP_ROLE_CHAIN_ALIASES",
-      "sha256": "634e60bb3d679d893dd120bbc25691605eca665f3f9711fd7d29724a00378bfd",
-      "upstreamRef": "19.8.6 (release 8bc21414-6d75-40d0-8bb7-a1b9e7c1bcde) @oh-my-pi/pi-catalog/src/compat/rules/runtime/behavior.kdl role-defaults smol/slow/image/web/judge, @oh-my-pi/pi-coding-agent/src/config/model-resolver.ts ROLE_PRIORITY_ALIAS (advisor→slow, memory/tiny/widget→smol) and matchExactModel/matchPartialModel, @oh-my-pi/pi-catalog/src/identity/priority.ts DEFAULT_MODEL_PROVIDER_ORDER; 18.20.2 (release 2664ad00-9a42-476e-9b4b-3ce3c7cb2343) differs: smol starts claude-haiku-5-5 with google-antigravity/gemini-3.8-flash and no stencil deepseek or google-ai-ultra entry; slow lacks stencil gpt-6.3-astra and zai glm-5.4; image uses gemini-3-pro-image and factory-droid gpt-image-2.5 entries; speech/dictation differ (kokoro, parakeet); judge lacks stencil jev-1.16.0, opencode-go/jev-1.13-free, opencode-zen/jev-1.13-free, openrouter/typesafe/jev-1.16 and opencode-zen/jev-1.14; provider priority lacks kimi-code-global and coralbricks-subscription and includes google-gemini-cli and google-antigravity",
+      "sha256": "712cc0d7cb253135ae321b1a032ab09a73f074270676f966a76e415379901c62",
+      "upstreamRef": "19.8.9 (tag c6884ae630a67e6ab7d59ebdab70db0f51e171da) packages/catalog/src/compat/rules.json behavior.roleDefaults and packages/catalog/src/compat/rules/runtime/behavior.kdl role-defaults smol/slow/image/web/judge, packages/coding-agent/src/config/model-resolver.ts ROLE_PRIORITY_ALIAS (advisor→slow, memory/tiny/widget→smol) and matchExactModel/matchPartialModel, packages/catalog/src/identity/priority.ts DEFAULT_MODEL_PROVIDER_ORDER; 19.8.9 adds slow anthropic/claude-opus-5-6, claude-opus-5-6, claude-opus-5.6, opus-5-6, opus-5.6 and image stencil/xai/grok-imagine-image-2.0; 18.20.2 (release 2664ad00-9a42-476e-9b4b-3ce3c7cb2343) differs: smol starts claude-haiku-5-5 with google-antigravity/gemini-3.8-flash and no stencil deepseek or google-ai-ultra entry; slow lacks stencil gpt-6.3-astra and zai glm-5.4; image uses gemini-3-pro-image and factory-droid gpt-image-2.5 entries; speech/dictation differ (kokoro, parakeet); judge lacks stencil jev-1.16.0, opencode-go/jev-1.13-free, opencode-zen/jev-1.13-free, openrouter/typesafe/jev-1.16 and opencode-zen/jev-1.14; provider priority lacks kimi-code-global and coralbricks-subscription and includes google-gemini-cli and google-antigravity",
       "claimedRef": null,
-      "syncedOn": "2026-12-20",
-      "lastCoxChange": "627d3b000e1c0ea7cfc39d286a4871276142f02a",
+      "syncedOn": "2026-12-22",
+      "lastCoxChange": "e9c9aa643579862fbeb74f9fbe8e148bcdbc5a1f",
       "test": "packages/shared/src/ompRoles.test.ts",
       "open": []
     },
@@ -231,7 +252,7 @@
       "repo": "earendil-works/pi",
       "license": "MIT",
       "commitPrefix": "sync(pi)",
-      "lastChecked": "2026-12-18",
+      "lastChecked": "2026-12-22",
       "sources": [
         {
           "type": "npm",
@@ -256,10 +277,10 @@
           "value": "0.84.1"
         }
       ],
-      "reviewedThrough": "1.10.0",
+      "reviewedThrough": "1.11.0",
       "latestSeen": {
-        "npm @earendil-works/pi-coding-agent": "1.10.0",
-        "tags earendil-works/pi": "v1.10.0"
+        "npm @earendil-works/pi-coding-agent": "1.11.0",
+        "tags earendil-works/pi": "v1.11.0"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-pi test",
@@ -268,7 +289,7 @@
       "open": [
         {
           "id": "pi-native-ci",
-          "summary": "No CI job installs Pi. Native RPC checks ran locally on Linux x64 against Pi 0.80.5 and 1.10.0; macOS, Windows and authenticated model turns were not run."
+          "summary": "No CI job installs Pi. Native RPC checks ran locally on Linux x64 against Pi 0.80.5 and 1.10.0; 1.11.0 load and path-approval RPC probes ran locally against the generated extension. macOS, Windows and authenticated model turns were not run."
         }
       ]
     },
@@ -279,7 +300,7 @@
       "repo": "anomalyco/opencode",
       "license": "MIT",
       "commitPrefix": "sync(opencode)",
-      "lastChecked": "2026-12-18",
+      "lastChecked": "2026-12-22",
       "sources": [
         {
           "type": "npm",
@@ -289,7 +310,7 @@
           "type": "npm",
           "package": "@opencode/cli",
           "basePin": "v2-client",
-          "reviewedThrough": "2.6.4"
+          "reviewedThrough": "2.6.6"
         },
         {
           "type": "npm",
@@ -299,12 +320,12 @@
           "type": "npm",
           "package": "@opencode/client",
           "basePin": "v2-client",
-          "reviewedThrough": "2.6.4"
+          "reviewedThrough": "2.6.6"
         },
         {
           "type": "git-tags",
           "repo": "anomalyco/opencode",
-          "reviewedThrough": "2.6.4"
+          "reviewedThrough": "2.6.6"
         }
       ],
       "pins": [
@@ -336,46 +357,46 @@
           "name": "v2-client",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/client\": \"([^\"]+)\"",
-          "value": "2.6.4"
+          "value": "2.6.6"
         },
         {
           "name": "v2-protocol",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/protocol\": \"([^\"]+)\"",
-          "value": "2.6.4"
+          "value": "2.6.6"
         },
         {
           "name": "v2-schema",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/schema\": \"([^\"]+)\"",
-          "value": "2.6.4"
+          "value": "2.6.6"
         },
         {
           "name": "v2-client-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/client@([^\"]+)\"",
-          "value": "2.6.4"
+          "value": "2.6.6"
         },
         {
           "name": "v2-protocol-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/protocol@([^\"]+)\"",
-          "value": "2.6.4"
+          "value": "2.6.6"
         },
         {
           "name": "v2-schema-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/schema@([^\"]+)\"",
-          "value": "2.6.4"
+          "value": "2.6.6"
         }
       ],
       "reviewedThrough": "1.19.6",
       "latestSeen": {
         "npm opencode-ai": "1.19.6",
-        "npm @opencode/cli": "2.6.4",
+        "npm @opencode/cli": "2.6.6",
         "npm @opencode-ai/sdk": "1.19.6",
-        "npm @opencode/client": "2.6.4",
-        "tags anomalyco/opencode": "v2.6.4"
+        "npm @opencode/client": "2.6.6",
+        "tags anomalyco/opencode": "v2.6.6"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-opencode test",
@@ -386,11 +407,11 @@
       "open": [
         {
           "id": "opencode-native-ci",
-          "summary": "No CI job installs OpenCode. The native check (src/server/opencode.native.test.ts) ran locally on Linux x64 against opencode-ai 1.14.19 and 1.19.6 (original single-session path) and @opencode/cli 2.0.28, 2.2.6, 2.4.6, 2.6.3 and 2.6.4 (two consecutive session.created SSE events on one stream, not model streaming deltas); macOS, Windows and model turns (subagents, compaction, usage rows) were not run. The 2.6.4 held-child inbox recheck passed the upstream TestLLM test and a synthetic Cox event-order replay, not a live Cox model turn."
+          "summary": "No CI job installs OpenCode. The native check (src/server/opencode.native.test.ts) ran locally on Linux x64 against opencode-ai 1.14.19 and 1.19.6 (original single-session path) and @opencode/cli 2.0.28, 2.2.6, 2.4.6, 2.6.3, 2.6.4 and 2.6.6 (two consecutive session.created SSE events on one stream, not model streaming deltas); macOS, Windows and model turns (subagents, compaction, usage rows) were not run. The 2.6.4 held-child inbox recheck passed the upstream TestLLM test and a synthetic Cox event-order replay, not a live Cox model turn."
         },
         {
           "id": "opencode-v2-before-2.0.6",
-          "summary": "@opencode/cli 2.0.0 to 2.0.5 have no /api/info, so Cox cannot verify their server and shows an HTTP 404 error. This predates the 2.6.4 client; no v2 minimum is enforced. Decide whether to add one."
+          "summary": "@opencode/cli 2.0.0 to 2.0.5 have no /api/info, so Cox cannot verify their server and shows an HTTP 404 error. This predates the current 2.6.6 client; no v2 minimum is enforced. Decide whether to add one."
         },
         {
           "id": "opencode-v2-nested-subagents",
@@ -413,7 +434,7 @@
       "repo": "router-for-me/CLIProxyAPI",
       "license": "MIT",
       "commitPrefix": "sync(cliproxyapi)",
-      "lastChecked": "2026-12-18",
+      "lastChecked": "2026-12-22",
       "sources": [
         {
           "type": "go",
@@ -429,19 +450,19 @@
           "name": "go-module",
           "file": "native/protocol-bridge/go.mod",
           "pattern": "github\\.com/router-for-me/CLIProxyAPI/v\\d+ (v\\S+)",
-          "value": "v8.1.31"
+          "value": "v8.1.35"
         },
         {
           "name": "license-notice",
           "file": "third-party-licenses.config.json",
           "pattern": "router-for-me/CLIProxyAPI/tree/(v[^\"]+)\"",
-          "value": "v8.1.31"
+          "value": "v8.1.35"
         }
       ],
-      "reviewedThrough": "v8.1.31",
+      "reviewedThrough": "v8.1.35",
       "latestSeen": {
-        "go github.com/router-for-me/CLIProxyAPI/v8": "v8.1.31",
-        "tags router-for-me/CLIProxyAPI": "v8.1.31"
+        "go github.com/router-for-me/CLIProxyAPI/v8": "v8.1.35",
+        "tags router-for-me/CLIProxyAPI": "v8.1.35"
       },
       "checks": [
         "pnpm test:protocol-bridge",
@@ -457,18 +478,20 @@
       "repo": "deepseek-ai/deepseek-harness",
       "license": "MIT",
       "commitPrefix": "sync(dsh)",
-      "lastChecked": "2026-12-19",
+      "lastChecked": "2026-12-22",
       "sources": [
         {
           "type": "npm",
           "package": "@deepseek-ai/dsh",
           "basePin": "version",
-          "includePrerelease": true
+          "includePrerelease": true,
+          "reviewedThrough": "0.3.0-rc.4"
         },
         {
           "type": "git-head",
           "repo": "AndPuQing/dsh-acp-plus",
-          "basePin": "acp-plus-commit"
+          "basePin": "acp-plus-commit",
+          "reviewedThrough": "92bbd0e788f63d15e854df91063cd0648a34115d"
         }
       ],
       "pins": [
@@ -476,7 +499,7 @@
           "name": "version",
           "file": "packages/provider-dsh/src/server/acpSupport.ts",
           "constant": "DSH_VERSION",
-          "value": "0.2.2-rc.5"
+          "value": "0.3.0-rc.4"
         },
         {
           "name": "package",
@@ -494,7 +517,7 @@
           "name": "acp-plus-commit",
           "file": "packages/provider-dsh/src/server/acpSupport.ts",
           "constant": "DSH_ACP_PLUS_COMMIT",
-          "value": "d595dae88948b14484c09a72eab71fcbf6fcb4e2"
+          "value": "92bbd0e788f63d15e854df91063cd0648a34115d"
         },
         {
           "name": "acp-plus-tarball",
@@ -506,18 +529,24 @@
       "reviewedThrough": null,
       "latestSeen": {
         "npm @deepseek-ai/dsh": "0.3.0-rc.4",
-        "head AndPuQing/dsh-acp-plus": "6f5e0411c500488f692f64770a6d469fe9d2409a"
+        "head AndPuQing/dsh-acp-plus": "92bbd0e788f63d15e854df91063cd0648a34115d"
       },
       "checks": [
         "node scripts/upstream-port.ts verify --upstream dsh",
         "node scripts/upstream-port.ts status --upstream dsh",
         "pnpm --filter @t3tools/provider-dsh test",
-        "pnpm --filter @t3tools/provider-dsh typecheck"
+        "pnpm --filter @t3tools/provider-dsh typecheck",
+        "pnpm --filter @t3tools/provider-acp test",
+        "pnpm build"
       ],
       "open": [
         {
-          "id": "dsh-compatibility-baseline",
-          "summary": "Tracked only, not upgraded. Checked on 2026-12-19: @deepseek-ai/dsh dist-tags latest=next=0.3.0-rc.4 with no stable release and package engines.node ^24.22.3 || >=26.13.1, which excluded Cox's Node 26.12.1 at the time; Cox moved to Node 26.15.1 on 2026-12-21, so the Node engine condition is now met; AndPuQing/dsh-acp-plus default branch main is 3 commits ahead of pinned d595dae88948b14484c09a72eab71fcbf6fcb4e2 at 6f5e0411c500488f692f64770a6d469fe9d2409a (GitHub compare verified base/target verified, ahead 3, behind 0) and its package peerDependencies require ^0.3.0-rc.4. Both are MIT; dsh-acp-plus carries DeepSeek Harness attribution and must stay pinned to the fixed-commit tarball. The pinned pair (DSH_VERSION 0.2.2-rc.5 with acp-plus peer ^0.2.2-rc.4) remains unchanged. Unverified: compatibility of the 0.3.0-rc.4 + 6f5e0411 pair with provider-dsh ACP handshake, overlay, sessions, skills, usage, subagents, elicitation and model services; no native or authenticated model turns ran. Upgrade pins only after both the pair and Node engine compatibility are confirmed in a later round; never raise Cox's Node engine or bypass peer requirements automatically. Default-branch SHA changes, rollbacks, divergences or unavailable compare are wait-only and never upgrade targets."
+          "id": "dsh-authenticated-turns",
+          "summary": "No authenticated or paid model turn ran in the 2026-12-22 round. Real DeepSeek API and Cox model service generations, end-to-end live permission behavior with model output and resumed live turns remain unverified; no credentials were used. Fake-bridge tests cover fail-closed permission verification (including unoffered live presets on new and resumed sessions and same-session retries after invalid receipts) and reused-turn rechecks, including config_option_update privilege increases and no-prompt failures; these are fixture results, not live model turns."
+        },
+        {
+          "id": "dsh-title-generation",
+          "summary": "session_info_update handling is version-gated in the DSH adapter and covered by fake-bridge adapter projection tests (supported versions project thread metadata; old, unknown and null versions ignore it), but native session/title generation needs a real model turn. No model-generated title update was triggered without an authenticated paid turn."
         }
       ]
     }

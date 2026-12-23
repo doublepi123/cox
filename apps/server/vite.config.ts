@@ -1,4 +1,6 @@
 import "vite-plus/test/config";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The server bundle embeds Pi's extension as source text.
+import * as NodeFS from "node:fs";
 import { defineConfig, mergeConfig } from "vite-plus";
 import baseConfig from "../../vite.config.ts";
 import {
@@ -46,6 +48,12 @@ export default mergeConfig(
       },
       banner: { js: "#!/usr/bin/env node\n" },
       define: {
+        __T3CODE_PI_MCP_EXTENSION__: JSON.stringify(
+          NodeFS.readFileSync(
+            new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
+            "utf8",
+          ),
+        ),
         __T3CODE_BUILD_CHANNEL__: JSON.stringify("dev"),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify("dev"),
       },

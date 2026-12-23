@@ -143,16 +143,25 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
       readError: state.readError,
       isNotFile: false,
       isFile: true,
+      changedOnDisk: false,
+      isOverwriting: false,
       refresh: state.fileRefresh,
     };
   },
   getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
+  getUnsavedProjectFile: () =>
+    state.optimistic && {
+      saved: false,
+      data: state.optimistic,
+      replaces: [],
+      changedOnDisk: false,
+    },
   setProjectFileQueryData: (
     _environmentId: EnvironmentId,
     _cwd: string,
     relativePath: string,
     contents: string,
+    _shown: string,
   ) => {
     state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
     for (const listener of state.optimisticListeners) listener();
@@ -1632,6 +1641,7 @@ describe("rendered Markdown task saves", () => {
         cwd: "/workspace",
         relativePath: "tasks.md",
         contents: "- [x] Keep the rest of this file\n",
+        ifRevisions: [],
       },
     });
   });

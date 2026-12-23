@@ -7,6 +7,7 @@ import {
   type ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -239,7 +240,12 @@ const make = Effect.gen(function* () {
 
   let watchCall = 0;
   const activeWatchCalls = new Set<number>();
-  const watchStops = new Map<string, { readonly call: number; readonly through: number }>();
+  const stopCalls = new Map<string, number>();
+  const lastStops = new Map<
+    string,
+    { readonly call: number; readonly through: number; readonly endedStartedAt: string }
+  >();
+  const dispatchLocks = yield* KeyedLock.make<string>();
 
   const commandId = (tag: string, threadId: ThreadId) =>
     random.uuidV4().pipe(
@@ -308,17 +314,12 @@ const make = Effect.gen(function* () {
   ) {
     const call = ++watchCall;
     activeWatchCalls.add(call);
-    let stopping: string | undefined;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         activeWatchCalls.delete(call);
-        if (stopping !== undefined && watchStops.get(stopping)?.call === call) {
-          watchStops.set(stopping, { call, through: watchCall });
-        }
         const oldest = activeWatchCalls.values().next().value ?? Infinity;
-        for (const [key, stop] of watchStops) {
-          if (stop.through < oldest) watchStops.delete(key);
-        }
+        for (const [key, stop] of stopCalls) if (stop < oldest) stopCalls.delete(key);
+        for (const [key, stop] of lastStops) if (stop.through < oldest) lastStops.delete(key);
       }),
     );
     const thread = yield* requireThread(PullRequestWatchFailedError, input.threadId);
@@ -334,7 +335,7 @@ const make = Effect.gen(function* () {
         return named !== undefined && threadPullRequestKeysEqual(named, target);
       });
     const identity = before ?? target;
-    const watchedLink = (shell: OrchestrationV2ThreadShell) =>
+    const watchedLink = (shell: Parameters<typeof threadPullRequestsOf>[0]) =>
       threadPullRequestsOf(shell).find(
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, identity),
       );
@@ -367,34 +368,56 @@ const make = Effect.gen(function* () {
     }
     const id = yield* commandId("mcp-pr-watch", thread.id);
     const key = `${thread.id}\u0000${threadPullRequestKeyOf(identity)}`;
-    const stop = watchStops.get(key);
-    if (watching && stop !== undefined && stop.call > call) {
+    const stopCall = stopCalls.get(key);
+    if (watching && (stopCall ?? 0) > call) {
       const after = yield* requireThread(PullRequestWatchFailedError, thread.id);
       return { ...target, watching: watchedLink(after)?.watch !== undefined, wasWatching };
     }
+    const stop = lastStops.get(key);
     const expectedEndedWatch =
-      before?.watch !== undefined && stop !== undefined && stop.call < call && stop.through >= call
+      before?.watch !== undefined &&
+      stop !== undefined &&
+      stop.call < call &&
+      stop.through >= call &&
+      stop.endedStartedAt === before.watch.startedAt
         ? before.watch.startedAt
         : (before?.endedWatch?.startedAt ?? null);
-    if (!watching && (stop === undefined || call > stop.call)) {
-      stopping = key;
-      watchStops.set(key, { call, through: Infinity });
-    }
-    yield* engine
-      .dispatch({
-        type: "thread.pull-request.watch",
-        commandId: id,
-        threadId: thread.id,
-        host: identity.host,
-        repository: identity.repository,
-        number: identity.number,
-        watching,
-        ...(watching
-          ? { link: { url: target.url, source: "agent" as const }, expectedEndedWatch }
-          : {}),
-      })
-      .pipe(Effect.catchCause(dispatchFailure(PullRequestWatchFailedError)));
-    const after = yield* requireThread(PullRequestWatchFailedError, thread.id);
+    if (!watching) stopCalls.set(key, Math.max(stopCalls.get(key) ?? 0, call));
+    const update = Effect.gen(function* () {
+      if (watching && (stopCalls.get(key) ?? 0) > call) return;
+      const result = yield* engine
+        .dispatch({
+          type: "thread.pull-request.watch",
+          commandId: id,
+          threadId: thread.id,
+          host: identity.host,
+          repository: identity.repository,
+          number: identity.number,
+          watching,
+          ...(watching
+            ? { link: { url: target.url, source: "agent" as const }, expectedEndedWatch }
+            : {}),
+        })
+        .pipe(Effect.catchCause(dispatchFailure(PullRequestWatchFailedError)));
+      if (watching || result.replayed) return;
+      for (const { event } of result.storedEvents) {
+        if (event.type !== "thread.pull-request-synced") continue;
+        const link = watchedLink(event.payload);
+        if (link?.watch === undefined && link?.endedWatch) {
+          lastStops.set(key, {
+            call,
+            through: watchCall,
+            endedStartedAt: link.endedWatch.startedAt,
+          });
+        }
+      }
+    });
+    const after = yield* dispatchLocks.withLock(
+      key,
+      (watching ? update : Effect.uninterruptible(update)).pipe(
+        Effect.andThen(requireThread(PullRequestWatchFailedError, thread.id)),
+      ),
+    );
     return {
       host: target.host,
       repository: target.repository,

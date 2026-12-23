@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -102,7 +103,9 @@ vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
 vi.mock(import("../browser/browserTargetResolver"), async (original) => ({
   ...(await original()),
   resolveReachableExternalServerUrl: (_environmentId, rawUrl) =>
-    rawUrl.replace("http://localhost:", "http://192.168.1.25:"),
+    rawUrl
+      .replace("http://localhost:", "http://192.168.1.25:")
+      .replace("http://[::1]:", "http://192.168.1.25:"),
 }));
 vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
 vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original) => ({
@@ -338,6 +341,23 @@ it("opens a remote environment's localhost link on the environment address", asy
   await vi.waitFor(() =>
     expect(state.openExternal).toHaveBeenCalledWith("http://192.168.1.25:3000/docs?x=1#top"),
   );
+});
+
+it("opens an IPv6 loopback link in the system browser through a forward", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[Preview](http://[::1]:5173/docs?x=1#top)");
+  expect(screen.anchor().getAttribute("href")).toBe("http://[::1]:5173/docs?x=1#top");
+  const stopNavigation = (event: Event) => event.preventDefault();
+  window.addEventListener("click", stopNavigation);
+  try {
+    await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
+  } finally {
+    window.removeEventListener("click", stopNavigation);
+  }
+  await vi.waitFor(() =>
+    expect(state.openExternal).toHaveBeenCalledWith("http://192.168.1.25:5173/docs?x=1#top"),
+  );
+  expect(state.openExternal).not.toHaveBeenCalledWith("http://[::1]:5173/docs?x=1#top");
 });
 
 it("copies a file link path over plain http, which has no async clipboard", async () => {

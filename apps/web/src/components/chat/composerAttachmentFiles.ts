@@ -1,4 +1,6 @@
 import {
+  indirectUploadRoute,
+  type IndirectUploadRoute,
   isDirectUploadConnection,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
@@ -10,33 +12,42 @@ import {
 } from "@t3tools/contracts";
 import {
   directFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
+import { GENERIC_MIME_TYPES, imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 
-export function environmentFileAttachmentBytes(
+export function environmentFileUploadLimit(
   advertised: ServerConfig["environment"]["capabilities"]["fileAttachments"],
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
-): number | null {
-  return advertised === undefined
-    ? null
-    : directFileAttachmentUploadBytes(
-        advertised.maxUploadBytes,
-        isDirectUploadConnection(connection, advertised.tailscalePeer),
-      );
+): {
+  readonly maxFileAttachmentBytes: number | null;
+  readonly indirectRoute: IndirectUploadRoute | null;
+} {
+  return {
+    maxFileAttachmentBytes:
+      advertised === undefined
+        ? null
+        : directFileAttachmentUploadBytes(
+            advertised.maxUploadBytes,
+            isDirectUploadConnection(connection, advertised.tailscalePeer),
+          ),
+    indirectRoute: indirectUploadRoute(connection, advertised?.tailscalePeer),
+  };
 }
 
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
+  /** From `environmentFileUploadLimit`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
+  readonly indirectRoute: IndirectUploadRoute | null;
 }
 
 /**
@@ -45,7 +56,7 @@ interface FileAttachmentCapabilityState {
  */
 function composerImageMimeTypeOverride(file: Pick<File, "name" | "type">): string | null {
   const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (mimeType !== "" && mimeType !== "application/octet-stream" && mimeType !== "image/jpg") {
+  if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType) && mimeType !== "image/jpg") {
     return null;
   }
   return imageMimeType({ name: file.name, mimeType });
@@ -193,7 +204,11 @@ export function fileAttachmentCapabilityBlockReason(
     (file) => !fileFitsUploadLimit(file, maxFileAttachmentBytes, input.environmentId),
   );
   if (oversizedFile) {
-    return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes);
+    return uploadTooLargeMessage(
+      { name: oversizedFile.name, sizeBytes: oversizedFile.sizeBytes },
+      maxFileAttachmentBytes,
+      input.indirectRoute,
+    );
   }
   return null;
 }

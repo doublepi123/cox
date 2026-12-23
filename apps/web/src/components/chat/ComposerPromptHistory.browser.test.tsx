@@ -67,6 +67,7 @@ function PromptHistoryFixture({ store }: { readonly store: { current: HistorySto
       supportsAttachmentUploads={false}
       supportsQuestionAttachments={false}
       maxFileAttachmentBytes={null}
+      indirectUploadRoute={null}
       routeKind="server"
       routeThreadRef={threadRef}
       draftId={null}

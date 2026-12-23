@@ -1,6 +1,6 @@
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { CommandId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
@@ -12,9 +12,12 @@ import {
 import {
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
+  sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
+import { translateCurrent } from "../../i18n";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -41,12 +44,19 @@ export function useSideChat(input: {
   readonly onError: (message: string) => void;
 }) {
   const pendingRef = useRef(false);
-  const unconfirmedFork = useRef<{
-    threadRef: ScopedThreadRef;
-    targetThreadId: ThreadId;
-    commandId: CommandId;
-    isolated: boolean;
-  } | null>(null);
+  const isolatedForks = useRef(
+    new Map<
+      string,
+      {
+        targetThreadId: ThreadId;
+        commandId: CommandId;
+        messageId?: MessageId;
+      }
+    >(),
+  );
+  const confirmSideChatTurn = useAtomCommand(threadEnvironment.confirmSideChatTurn, {
+    reportFailure: false,
+  });
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
@@ -67,25 +77,90 @@ export function useSideChat(input: {
     reuseUnconfirmed = true,
     leaveUnsent = false,
   ): Promise<boolean> => {
-    const previous = unconfirmedFork.current;
-    const inMemory =
-      reuseUnconfirmed &&
-      previous?.threadRef.environmentId === threadRef.environmentId &&
-      previous.threadRef.threadId === threadRef.threadId &&
-      previous.isolated === isolated
-        ? previous
-        : null;
-    const persisted =
-      reuseUnconfirmed && !isolated && inMemory === null
-        ? unconfirmedForks.readReusable(threadRef, (targetThreadId) =>
-            readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId)),
-          )
-        : null;
-    const reused = inMemory ?? persisted;
+    const readShell = (targetThreadId: ThreadId) =>
+      readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
+    const isolatedKey = (key: string | undefined) =>
+      `${threadRef.environmentId}:${threadRef.threadId}:${key === undefined ? "" : `turn:${key}`}`;
+    const readIsolated = (key: string | undefined) => {
+      if (key !== undefined) {
+        const turn = isolatedForks.current.get(isolatedKey(key));
+        if (turn?.messageId !== undefined) return turn;
+      }
+      const forkKey = isolatedKey(undefined);
+      const stored = isolatedForks.current.get(forkKey);
+      if (stored === undefined) return null;
+      const shell = readShell(stored.targetThreadId);
+      if (shell === null || !sideChatHasStarted(shell)) return stored;
+      isolatedForks.current.delete(forkKey);
+      return null;
+    };
+    const writeIsolated = (
+      record: { targetThreadId: ThreadId; commandId: CommandId; messageId?: MessageId } | null,
+      key: string | undefined,
+    ) => {
+      const mapKey = isolatedKey(key);
+      if (record === null) isolatedForks.current.delete(mapKey);
+      else isolatedForks.current.set(mapKey, record);
+    };
+    const clearIsolated = (recordCommandId: CommandId, key: string | undefined) => {
+      const mapKey = isolatedKey(key);
+      if (isolatedForks.current.get(mapKey)?.commandId === recordCommandId)
+        isolatedForks.current.delete(mapKey);
+    };
+    const trimmedPrompt = prompt?.trim();
+    const promptText = trimmedPrompt ? trimmedPrompt : undefined;
+    const turnKey =
+      promptText === undefined
+        ? undefined
+        : sideChatTurnKey({
+            text: promptText,
+            attachments: [],
+            draftAttachments: [],
+          });
+    const reused = !reuseUnconfirmed
+      ? null
+      : isolated
+        ? readIsolated(turnKey)
+        : unconfirmedForks.readReusable(threadRef, readShell, turnKey);
     const { targetThreadId, commandId } = reused ?? {
       targetThreadId: newThreadId(),
       commandId: CommandId.make(randomUUID()),
     };
+    const targetRef = scopeThreadRef(threadRef.environmentId, targetThreadId);
+    const clearRecord = (recordCommandId: CommandId, key: string | undefined) => {
+      if (!isolated) unconfirmedForks.clear(threadRef, recordCommandId, key);
+      else clearIsolated(recordCommandId, key);
+    };
+    if (reused?.messageId !== undefined) {
+      const confirmed = await confirmSideChatTurn({
+        environmentId: threadRef.environmentId,
+        input: { threadId: targetThreadId, messageId: reused.messageId },
+      });
+      if (isAtomCommandInterrupted(confirmed)) return false;
+      if (confirmed._tag === "Failure" || !confirmed.value) {
+        const failure =
+          confirmed._tag === "Failure" ? squashAtomCommandFailure(confirmed) : undefined;
+        const warning = [
+          translateCurrent("Delivery is unconfirmed. The original message may still arrive."),
+          translateCurrent(
+            "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
+          ),
+          failure instanceof Error ? failure.message : undefined,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        const question = `${translateCurrent("Forget this send attempt?")}\n${warning}`;
+        const confirmation = requestConfirmDialog(question, { variant: "destructive" });
+        if (!confirmation) input.onError(warning);
+        void confirmation?.then((forget) => {
+          if (forget) clearRecord(commandId, turnKey);
+        });
+        return false;
+      }
+      clearRecord(commandId, turnKey);
+      useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
+      return true;
+    }
     if (!isolated) unconfirmedForks.write(threadRef, { targetThreadId, commandId });
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
@@ -97,60 +172,76 @@ export function useSideChat(input: {
         ...(isolated ? { isolated } : {}),
       },
     });
-    const outcomeUnknown =
-      fork._tag === "Failure" &&
-      (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-    if (!outcomeUnknown && !isolated) unconfirmedForks.write(threadRef, null);
-    unconfirmedFork.current = outcomeUnknown
-      ? { threadRef, targetThreadId, commandId, isolated }
-      : null;
     if (fork._tag === "Failure") {
-      const existing =
-        reused && !isolated
-          ? readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId))
-          : null;
-      if (existing !== null && sideChatHasStarted(existing)) {
-        return start(threadRef, prompt, isolated, false, leaveUnsent);
+      if (!isAtomCommandOutcomeUnknown(fork)) {
+        clearRecord(commandId, undefined);
+      } else if (isolated) {
+        writeIsolated({ targetThreadId, commandId }, undefined);
       }
-      reportFailure(fork, "Could not start a side chat.");
+      reportFailure(fork, translateCurrent("Could not start a side chat."));
       return false;
     }
-    // Drops the empty side chat a failed start leaves behind; one that got its message stays.
-    const discard = () =>
+    if (!(await waitForThreadShell(targetRef))) {
+      if (reused !== null) clearRecord(commandId, undefined);
+      input.onError(
+        translateCurrent("The side chat was created, but it did not reach this client."),
+      );
+      return false;
+    }
+    clearRecord(commandId, undefined);
+    const sideChat = readShell(targetThreadId);
+    if (sideChat === null || sideChat.archivedAt !== null) {
+      input.onError(translateCurrent("The side chat is no longer available."));
+      return false;
+    }
+    if (reused !== null && sideChatHasStarted(sideChat)) {
+      return start(threadRef, prompt, isolated, false, leaveUnsent);
+    }
+    const discard = () => {
+      if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;
       void deleteThread({
         environmentId: threadRef.environmentId,
         input: { threadId: targetThreadId, onlyIfUnused: true },
       });
-    if (!(await waitForThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId)))) {
-      input.onError("The side chat was created, but it did not reach this client.");
-      discard();
-      return false;
-    }
-    const text = prompt?.trim();
+    };
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
-    if (text && !leaveUnsent) {
-      // The server asks before edits on a side chat's first turn whatever mode is sent.
+    if (promptText !== undefined && !leaveUnsent) {
+      const turnId = CommandId.make(randomUUID());
+      const messageId = newMessageId();
+      if (!isolated) {
+        unconfirmedForks.write(
+          threadRef,
+          { targetThreadId, commandId: turnId, messageId },
+          turnKey,
+        );
+      } else {
+        writeIsolated({ targetThreadId, commandId: turnId, messageId }, turnKey);
+      }
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
+          commandId: turnId,
           threadId: targetThreadId,
-          message: { messageId: newMessageId(), role: "user", text, attachments: [] },
-          titleSeed: deriveThreadTitleSeed({ text, attachments: [] }),
+          message: { messageId, role: "user", text: promptText, attachments: [] },
+          titleSeed: deriveThreadTitleSeed({ text: promptText, attachments: [] }),
           runtimeMode: "approval-required",
           interactionMode: "default",
           createdAt: new Date().toISOString(),
+          resendAfterSocketLoss: false,
         },
       });
       if (turn._tag === "Failure") {
-        reportFailure(turn, "Could not send the side chat message.");
-        discard();
+        if (!isAtomCommandOutcomeUnknown(turn)) {
+          clearRecord(turnId, turnKey);
+          discard();
+        }
+        reportFailure(turn, translateCurrent("Could not send the side chat message."));
         return false;
       }
+      clearRecord(turnId, turnKey);
+    } else if (leaveUnsent && promptText !== undefined) {
+      useComposerDraftStore.getState().setPrompt(targetRef, promptText);
     }
-    if (leaveUnsent && text)
-      useComposerDraftStore
-        .getState()
-        .setPrompt(scopeThreadRef(threadRef.environmentId, targetThreadId), text);
     useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
     return true;
   };

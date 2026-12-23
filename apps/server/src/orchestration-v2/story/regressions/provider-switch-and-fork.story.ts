@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -79,6 +79,12 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         // Retry on Claude still receives the Codex handoff context.
         Story.when(Thread.send(t1, "retry fix xyz")),
         Story.turnStarts(t1, /ROOT_CAUSE_XYZ[\s\S]*retry fix xyz/, { provider: claude }),
+        // Delivery is the first write of a retry handoff, so it must carry the body.
+        Story.projection(t1, ({ contextHandoffs }) => {
+          assert.equal(contextHandoffs.at(-1)?.delivery?.status, "inline");
+          assert.isNotEmpty(contextHandoffs.at(-1)?.history?.messages ?? []);
+          assert.isUndefined(contextHandoffs.at(-1)?.bodyOmitted);
+        }),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "failed", "completed"]),
       );

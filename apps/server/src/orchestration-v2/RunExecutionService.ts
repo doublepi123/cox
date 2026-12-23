@@ -32,7 +32,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -803,21 +803,30 @@ export const layer: Layer.Layer<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
-    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
-      readMessageMediaSizes(markdown, workspaceRoot).pipe(
+    const readWithinDeadline = <A, E>(
+      read: Effect.Effect<
+        A,
+        E,
+        Path.Path | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+      >,
+    ) =>
+      read.pipe(
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         // Detached: a stuck file open finishes uninterruptibly, so the deadline waits on the join.
         Effect.forkDetach,
-        Effect.flatMap((read) =>
-          Fiber.join(read).pipe(
+        Effect.flatMap((fiber) =>
+          Fiber.join(fiber).pipe(
             Effect.timeoutOption("2 seconds"),
-            Effect.tap((sizes) =>
-              Option.isNone(sizes) ? Effect.forkDetach(Fiber.interrupt(read)) : Effect.void,
+            Effect.tap((value) =>
+              Option.isNone(value) ? Effect.forkDetach(Fiber.interrupt(fiber)) : Effect.void,
             ),
           ),
         ),
+      );
+    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
+      readWithinDeadline(readMessageMediaSizes(markdown, workspaceRoot)).pipe(
         Effect.map(Option.getOrUndefined),
       );
 
@@ -1775,6 +1784,20 @@ export const layer: Layer.Layer<
             return mediaSizes === undefined
               ? event
               : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.status === "completed" &&
+            event.turnItem.viewedImagePath !== undefined &&
+            event.turnItem.viewedImageDimensions === undefined
+          ) {
+            const viewedImageDimensions = yield* readWithinDeadline(
+              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+            ).pipe(Effect.map(Option.getOrUndefined));
+            return viewedImageDimensions
+              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
+              : event;
           }
           return event;
         });

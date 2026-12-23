@@ -34,7 +34,10 @@ const decodeOmpControlAction = Schema.decodeUnknownOption(OmpControlAction);
 
 export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* (
   options: PiRpcSpawnOptions,
-  runtime?: { readonly btwInjectSupported?: Effect.Effect<boolean, never> },
+  runtime?: {
+    readonly btwInjectSupported?: Effect.Effect<boolean, never>;
+    readonly todoUpdatedSupported?: Effect.Effect<boolean, never>;
+  },
 ) {
   const scope = yield* Effect.scope;
   const decoder = new OmpFrameDecoder();
@@ -61,6 +64,7 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
   let canContinueOmoHistory = false;
   let localHandoffSupported: boolean | undefined;
   let btwInjectSupportedValue: boolean | undefined;
+  let todoUpdatedSupportedValue: boolean | undefined;
   const btwInjectSupported = Effect.gen(function* () {
     if (btwInjectSupportedValue !== undefined) return btwInjectSupportedValue;
     const supported =
@@ -68,6 +72,15 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
         ? false
         : yield* runtime.btwInjectSupported.pipe(Effect.orElseSucceed(() => false));
     btwInjectSupportedValue = supported;
+    return supported;
+  });
+  const todoUpdatedSupported = Effect.gen(function* () {
+    if (todoUpdatedSupportedValue !== undefined) return todoUpdatedSupportedValue;
+    const supported =
+      runtime?.todoUpdatedSupported === undefined
+        ? true
+        : yield* runtime.todoUpdatedSupported.pipe(Effect.orElseSucceed(() => false));
+    todoUpdatedSupportedValue = supported;
     return supported;
   });
   const reset = (options?: { readonly sessionChanged?: boolean }) => {
@@ -613,6 +626,12 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
         }
         case "tool_execution_end":
           if (event.toolName === "todo" && event.isError !== true) yield* refreshTodos();
+          break;
+        case "todo_updated":
+          if (yield* todoUpdatedSupported) {
+            yield* refreshTodos();
+            continue;
+          }
           break;
       }
       if (workflowChanged && typeof todos.nativeThreadId === "string")

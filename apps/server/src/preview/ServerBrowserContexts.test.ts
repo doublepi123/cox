@@ -4,7 +4,7 @@ import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { grantPreviewPermissions, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
 const launches = vi.hoisted(() => ({
   launch: vi.fn<BrowserType["launch"]>(),
@@ -77,6 +77,45 @@ beforeEach(() => {
 });
 
 describe("ServerBrowserContexts", () => {
+  const makeGrantContext = () => {
+    const events = new NodeEvents.EventEmitter();
+    const pageSession = {
+      send: vi.fn(async () => ({ targetInfo: { browserContextId: "ctx-1" } })),
+      detach: vi.fn(async () => {}),
+    };
+    const browserSession = { send: vi.fn(async () => {}), detach: vi.fn(async () => {}) };
+    const browser = { newBrowserCDPSession: vi.fn(async () => browserSession) };
+    const context = {
+      once: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
+      browser: () => browser,
+      newCDPSession: vi.fn(async () => pageSession),
+    };
+    return { context, page: {}, browserSession, pageSession, browser };
+  };
+
+  it("grants clipboard and loopback network permissions once per context", async () => {
+    const { context, page, browserSession, pageSession } = makeGrantContext();
+    await grantPreviewPermissions(context as never, page as never);
+    await grantPreviewPermissions(context as never, page as never);
+    expect(pageSession.send).toHaveBeenCalledWith("Target.getTargetInfo");
+    expect(browserSession.send).toHaveBeenCalledTimes(1);
+    expect(browserSession.send).toHaveBeenCalledWith("Browser.grantPermissions", {
+      browserContextId: "ctx-1",
+      permissions: ["clipboardSanitizedWrite", "loopbackNetwork"],
+    });
+  });
+
+  it("retries a permission grant after a failure", async () => {
+    const { context, page, browserSession, browser } = makeGrantContext();
+    browserSession.send.mockRejectedValueOnce(new Error("detached"));
+    await expect(grantPreviewPermissions(context as never, page as never)).rejects.toThrow(
+      "detached",
+    );
+    await grantPreviewPermissions(context as never, page as never);
+    expect(browser.newBrowserCDPSession).toHaveBeenCalledTimes(2);
+    expect(browserSession.send).toHaveBeenCalledTimes(2);
+  });
+
   it("closes the shared browser only after it holds no context for the idle period", async () => {
     vi.useFakeTimers();
     try {

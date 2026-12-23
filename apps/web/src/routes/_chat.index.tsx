@@ -1,4 +1,5 @@
 import { useTranslation } from "../i18n";
+import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
@@ -7,10 +8,10 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { NoProjectsHero } from "../components/NoProjectsHero";
-import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
+import { pickHomeProject } from "../homeDraft";
 
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -49,18 +50,13 @@ function IndexDraftLanding() {
     !bootstrapped && !primaryHasSnapshot && (starting || phase === "connected");
   const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
 
-  const recentProjects = sortScopedProjectsForSidebar(
-    projects.filter((project) => project.archivedAt == null),
+  const homeProject = pickHomeProject({
+    projects,
     threads,
-    "updated_at",
-  );
-  const availableProject = recentProjects.find(
-    (project) =>
-      connected.includes(project.environmentId) ||
-      (starting && project.environmentId === primary?.environmentId),
-  );
-  const mostRecentProject =
-    waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
+    connectedEnvironmentIds: connected,
+    primary,
+  });
+  const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
   const attempt = startState.retryRequest;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {
@@ -73,7 +69,7 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
-    void handleNewThread(projectRef, { replace: true })
+    void handleNewThread(readNewThreadProjectRef(projectRef), { replace: true })
       .then((opened) => {
         if (opened === null) {
           setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));

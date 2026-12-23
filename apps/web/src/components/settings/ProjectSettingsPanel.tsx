@@ -1,4 +1,4 @@
-import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/project-grouping";
+import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/scratch-project-title";
 import { useTranslation } from "../../i18n";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -379,7 +379,7 @@ function ProjectDetail({
                 ) : null}
                 {!hasMultiple ? (
                   <SharedTooltipTrigger
-                    render={<span className="block truncate" />}
+                    render={<span dir="ltr" className="block truncate" />}
                     label={<TooltipPath>{firstMember.workspaceRoot}</TooltipPath>}
                   >
                     {firstMember.workspaceRoot}
@@ -398,7 +398,10 @@ function ProjectDetail({
                   >
                     <SharedTooltipTrigger
                       render={
-                        <span className="min-w-0 truncate text-xs text-muted-foreground/80" />
+                        <span
+                          dir="ltr"
+                          className="min-w-0 truncate text-xs text-muted-foreground/80"
+                        />
                       }
                       label={<TooltipPath>{member.workspaceRoot}</TooltipPath>}
                     >
@@ -457,7 +460,6 @@ function ProjectDetail({
                 <Input
                   key={`${group.projectKey}:${group.displayName}`}
                   size="sm"
-                  dir="auto"
                   aria-label={t("Project name")}
                   disabled={!canEditGroup}
                   defaultValue={group.displayName}
@@ -471,6 +473,12 @@ function ProjectDetail({
                   }}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key === "Escape" && projectNameEditedRef.current) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      projectNameEditedRef.current = false;
+                      event.currentTarget.value = group.displayName;
+                    }
                     if (event.key === "Enter") event.currentTarget.blur();
                   }}
                 />

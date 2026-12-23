@@ -57,6 +57,7 @@ export interface RuntimeSubagent extends Pick<
   readonly role: string | null;
   readonly objective?: string | null;
   readonly model: string | null;
+  readonly modelSelection?: OrchestrationV2Subagent["modelSelection"];
   readonly effort: string | null;
   readonly speed?: string | undefined;
   readonly status: RuntimeSubagentStatus;
@@ -312,6 +313,7 @@ type ProjectedSubagentInput = {
   readonly objective?: string | null | undefined;
   readonly prompt: string;
   readonly model: string | null;
+  readonly modelSelection?: OrchestrationV2Subagent["modelSelection"];
   readonly status: OrchestrationV2Subagent["status"];
   readonly progress?: string | undefined;
   readonly execution?: OrchestrationV2SubagentExecution | undefined;
@@ -367,6 +369,7 @@ export function projectSubagentAt(
     role,
     objective: resolvedTaskObjective(subagent.objective, subagent.prompt),
     model: subagent.model,
+    ...(subagent.modelSelection === undefined ? {} : { modelSelection: subagent.modelSelection }),
     effort: execution?.thinkingLevel ?? null,
     status: subagent.status,
     activationCount: 1,
@@ -429,6 +432,9 @@ function visibleInstanceFromRuntime(
   return {
     ...agent,
     model: agent.model ?? source.model,
+    ...(agent.modelSelection === undefined && source.modelSelection !== undefined
+      ? { modelSelection: source.modelSelection }
+      : {}),
     driver: source.driver,
     providerInstanceId: source.providerInstanceId,
     origin: source.origin,

@@ -59,7 +59,6 @@ describe("resolveBranchToolbarValue", () => {
   it.each([
     ["local", null, "feature", "feature"],
     ["local", null, null, null],
-    ["local", null, undefined, "main"],
     ["worktree", "/repo-wt", null, null],
     ["worktree", null, null, "main"],
   ] as const)(

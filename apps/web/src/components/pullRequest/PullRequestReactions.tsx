@@ -17,19 +17,16 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import {
   applyPendingPullRequestReactions,
-  type PendingPullRequestReaction,
+  EMPTY_PENDING_REACTIONS,
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
-  pullRequestReactionsSignature,
   retainPendingPullRequestReactions,
+  togglePullRequestReaction,
 } from "@t3tools/client-runtime/pull-request-reactions";
 
 const PILL_CLASS =
   "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
-
-const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
-  new Map();
 
 function reactionTooltipLabel(
   reaction: PullRequestReaction,
@@ -58,7 +55,6 @@ function reactionTooltipLabel(
     reaction: t(pullRequestReactionName(reaction.content)),
   });
 }
-
 export function PullRequestReactionBar({
   reactions,
   canReact,
@@ -79,50 +75,42 @@ export function PullRequestReactionBar({
 }) {
   const { t, language } = useTranslation();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pending, setPending] = useState<{
-    readonly signature: string;
-    readonly values: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
-  }>({ signature: "", values: EMPTY_PENDING });
+  const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
   const setReaction = useAtomCommand(pullRequestEnvironment.setReaction, {
     reportFailure: false,
   });
 
-  const signature = pullRequestReactionsSignature(reactions);
-  let values = pending.values;
-  if (pending.signature !== signature && values.size > 0) {
-    values = retainPendingPullRequestReactions(reactions, values);
-    setPending({ signature, values });
-  }
+  const values = retainPendingPullRequestReactions(reactions, pending);
+  if (values.size !== pending.size) setPending(values);
   const shown = applyPendingPullRequestReactions(reactions, values);
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    const entry: PendingPullRequestReaction = { reacted };
-    setPending({ signature, values: new Map([...values, [content, entry]]) });
-    const result = await setReaction({
-      environmentId,
-      input: {
-        ...reference,
-        ...(subjectId === undefined ? {} : { subjectId }),
-        content,
-        reacted,
+    const saved = await togglePullRequestReaction(
+      content,
+      reacted,
+      reactions,
+      async (reaction, nextReacted) => {
+        const result = await setReaction({
+          environmentId,
+          input: {
+            ...reference,
+            ...(subjectId === undefined ? {} : { subjectId }),
+            content: reaction,
+            reacted: nextReacted,
+          },
+        });
+        if (result._tag === "Failure") return false;
+        onRefresh();
+        return true;
       },
-    });
-    const saved = result._tag === "Success";
-    setPending((current) => {
-      if (current.values.get(content) !== entry) return current;
-      const next = new Map(current.values);
-      if (saved) next.set(content, { ...entry, saved });
-      else next.delete(content);
-      return { signature: current.signature, values: next };
-    });
-    if (result._tag === "Failure") {
+      setPending,
+    );
+    if (!saved) {
       toastManager.add({
         type: "error",
         title: translateCurrent("The reaction could not be saved"),
       });
-      return;
     }
-    onRefresh();
   };
 
   if (shown.length === 0 && !canReact) return null;

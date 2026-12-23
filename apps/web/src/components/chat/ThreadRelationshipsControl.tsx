@@ -65,7 +65,7 @@ import {
   SquareIcon,
   UnplugIcon,
 } from "lucide-react";
-import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -77,7 +77,11 @@ import {
   useThreadProjection,
   useThreadRelationshipShells,
 } from "../../state/entities";
-import { useEnvironment, useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
+import {
+  useEnvironmentConnected,
+  useEnvironmentLabel,
+  useEnvironmentProvidersIgnoringCheckedAt,
+} from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
@@ -312,12 +316,12 @@ function RemoteSubagentRow(props: {
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const environment = useEnvironment(props.agent.remoteChild.environmentId);
+  const connected = useEnvironmentConnected(props.agent.remoteChild.environmentId);
   const { remoteChild } = props.agent;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
   const titles = useEnvironmentQuery(
-    environment?.connection.phase === "connected" && childTitle === null
+    connected && childTitle === null
       ? orchestrationEnvironment.threadLinkMetadata({
           environmentId: childRef.environmentId,
           input: { threadIds: [childRef.threadId] },
@@ -354,7 +358,7 @@ function RemoteSubagentRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              disabled={environment === null}
+              disabled={!connected}
               onClick={() =>
                 void navigate({
                   to: "/$environmentId/$threadId",
@@ -393,7 +397,7 @@ function RemoteSubagentRow(props: {
           </span>
         </TooltipTrigger>
         <TooltipPopup side="left">
-          {environment === null
+          {!connected
             ? t("Runs on {environment}. Connect to it to open the thread there.", {
                 environment: remoteChild.label,
               })
@@ -408,18 +412,18 @@ function RemoteSubagentRow(props: {
  * The thread on a linked environment whose agent delegated this one. It opens
  * there when this client is connected to that environment.
  */
-function DelegatedFromRow(props: {
+const DelegatedFromRow = memo(function DelegatedFromRow(props: {
   readonly delegatedFrom: OrchestrationV2DelegatedFrom;
   readonly fallbackLabel: string | undefined;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { delegatedFrom } = props;
-  const environment = useEnvironment(delegatedFrom.environmentId);
+  const environmentLabel = useEnvironmentLabel(delegatedFrom.environmentId);
   const parentRef = scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const parentTitle = useQuietThreadShellSelector(parentRef, selectShellTitle);
-  const label = environment?.label ?? props.fallbackLabel;
+  const label = environmentLabel ?? props.fallbackLabel;
   const title = parentTitle ?? delegatedFrom.title;
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
@@ -431,7 +435,7 @@ function DelegatedFromRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              disabled={environment === null}
+              disabled={environmentLabel === null}
               onClick={() =>
                 void navigate({
                   to: "/$environmentId/$threadId",
@@ -457,7 +461,7 @@ function DelegatedFromRow(props: {
           ) : null}
         </TooltipTrigger>
         <TooltipPopup side="left">
-          {environment === null
+          {environmentLabel === null
             ? t("Delegated from {environment}. Connect to it to open the parent thread.", {
                 environment: label ?? t("a linked environment"),
               })
@@ -466,7 +470,7 @@ function DelegatedFromRow(props: {
       </Tooltip>
     </li>
   );
-}
+});
 
 export function ThreadRelationshipsPanel(props: {
   readonly environmentId: EnvironmentId;

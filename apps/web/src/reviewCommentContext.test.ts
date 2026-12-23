@@ -530,6 +530,14 @@ it("relocates a patch comment onto CRLF working-tree lines", () => {
     text: "fix",
   })!;
   const refreshed = parsePatchFiles(patchAt(7), "review-crlf-hydrated")[0]!.files[0]!;
+  const beforeHydration = relocateDiffReviewComment(refreshed, comment);
+  expect(beforeHydration?.startIndex).toBe(2);
+  expect(relocateDiffReviewComment({ ...refreshed }, comment)).toBe(beforeHydration);
+  const edited = {
+    ...refreshed,
+    additionLines: refreshed.additionLines.map((line) => line.replace("LINE 5", "LINE five")),
+  };
+  expect(relocateDiffReviewComment(edited, comment)).toBeNull();
   const file = (line5: string) =>
     ["new a", "new b", "line 1", "line 2", "line 3", "line 4", line5, "line 6", ""].join("\r\n");
   hydratePartialDiff("merge", refreshed, {
@@ -545,6 +553,7 @@ it("relocates a patch comment onto CRLF working-tree lines", () => {
     end: 7,
     endSide: "additions",
   });
+  expect(relocated?.startIndex).toBe(7);
   expect(relocated?.diff).not.toContain("\r");
 });
 

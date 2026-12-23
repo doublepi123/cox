@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { messageMatcher } from "@t3tools/shared/paletteSearch";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -156,6 +157,18 @@ describe("findForMessageMatch", () => {
     expect(findForMessageMatch({ snippet: "cafe opening; Café open" }, '"cafe open"')).toEqual({
       query: "Café open",
     });
+  });
+
+  it("keeps touching hits of an unquoted query apart, so find keeps the query as typed", () => {
+    for (const [snippet, query, occurrences] of [
+      ["errorerror, then error.", "error", 3],
+      ["waiting...... done...", "...", 3],
+    ] as const) {
+      const match = messageMatcher(query)(snippet)!;
+      const find = findForMessageMatch({ snippet, quality: match.quality }, query);
+      expect(find.query).toBe(query);
+      expect(countThreadSearchOccurrences(snippet, find.query)).toBe(occurrences);
+    }
   });
 });
 

@@ -429,6 +429,10 @@ export function filterKeybindingRows(
   const normalizedQuery = foldSearchText(query.trim());
   if (normalizedQuery.length === 0) return rows;
   if (normalizedQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
+  const unassignedLabel = foldSearchText(translateMessage?.("Unassigned") ?? "Unassigned");
+  const matchesAlways = foldSearchText(translateMessage?.("Always") ?? "Always").includes(
+    normalizedQuery,
+  );
   const shortcutTokens = normalizedQuery
     .replace(/[⌘⌃⌥⇧]/g, " $& ")
     .split(/[+\s]+/)
@@ -443,8 +447,10 @@ export function filterKeybindingRows(
       (row.binding !== null &&
         shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, navigator.platform)) ||
       row.key.toLowerCase().includes(normalizedQuery) ||
+      (row.binding === null && unassignedLabel.includes(normalizedQuery)) ||
       row.previewLabels.some((label) => label.toLowerCase().includes(normalizedQuery)) ||
       row.when.toLowerCase().includes(normalizedQuery) ||
+      (row.binding !== null && !row.when && matchesAlways) ||
       foldSearchText(row.source).includes(normalizedQuery) ||
       (row.source !== "Default" &&
         foldSearchText(translateMessage?.(row.source) ?? "").includes(normalizedQuery))

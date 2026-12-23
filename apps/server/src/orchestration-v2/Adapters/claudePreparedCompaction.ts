@@ -459,6 +459,23 @@ export function claudeCompactionCutPoint(entries: Entries): string | undefined {
  * understands. `lines` re-chains each appended entry after the copy's newest entry and records
  * the source entry it came from, as Claude's own fork does; `size` is how many ids it takes.
  */
+// Claude sizes a resumed session by its last recorded usage. The source's usage still counts what
+// the summary replaced, so Claude would compact the copy again. Its next response records the real size.
+function withoutTokenUsage(message: unknown) {
+  const usage = field(message, "usage");
+  if (typeof usage !== "object" || usage === null) return message;
+  return {
+    ...(message as object),
+    usage: {
+      ...usage,
+      input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 0,
+    },
+  };
+}
+
 export function claudePreparedCompactionTail(input: {
   readonly source: Entries;
   readonly settledCursor?: string | null | undefined;
@@ -532,6 +549,7 @@ export function claudePreparedCompactionTail(input: {
       const {
         logicalParentUuid: _logicalParent,
         sourceToolAssistantUUID,
+        message,
         ...rest
       } = entry as Record<string, unknown>;
       const toolAssistant =
@@ -541,6 +559,7 @@ export function claudePreparedCompactionTail(input: {
       rendered.push(
         JSON.stringify({
           ...rest,
+          message: withoutTokenUsage(message),
           uuid,
           parentUuid,
           sessionId: input.copySessionId,

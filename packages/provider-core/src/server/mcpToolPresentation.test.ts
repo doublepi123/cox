@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { mcpToolPresentation } from "./mcpToolPresentation.ts";
+import { extractStreamedToolField, mcpToolPresentation } from "./mcpToolPresentation.ts";
 
 describe("mcpToolPresentation", () => {
   it.each([
@@ -19,5 +19,16 @@ describe("mcpToolPresentation", () => {
       title: "get weather",
       toolSource: { key: "mcp:weather", name: "weather", kind: "integration" },
     });
+  });
+});
+
+describe("extractStreamedToolField", () => {
+  it("reads a top-level string field while a tool call is still arriving", () => {
+    expect(extractStreamedToolField('{"file_path":"/repo/src/a.ts"')).toEqual({
+      file_path: "/repo/src/a.ts",
+    });
+    expect(extractStreamedToolField('{"nested":{"file_path":"/other"}}')).toBeNull();
+    expect(extractStreamedToolField('{"command":"echo \\')).toBeNull();
+    expect(extractStreamedToolField('{"command":"echo hi"')).toEqual({ command: "echo hi" });
   });
 });

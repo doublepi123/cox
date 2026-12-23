@@ -229,6 +229,7 @@ function startWithMissingWorktree(
           runForThread: () => Effect.succeed({ status: "no-script" }),
         }),
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
           pruneWorktrees,
           createWorktree,
           listLocalBranchNames,
@@ -443,6 +444,7 @@ const layerRestoreLeaseTest = () =>
         } as never),
         layerWorktreeLocation(),
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
           pruneWorktrees: () => Effect.void,
           createWorktree: restoreLeaseCreateWorktree,
           listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -602,6 +604,7 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               createWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -679,6 +682,7 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               createWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -731,7 +735,9 @@ it.each([
               worktreesDir: managedWorktreesDir,
             } as ServerConfig.ServerConfig["Service"]),
             ServerSettings.layerTest(),
-            Layer.mock(GitWorkflow.GitWorkflowService)({}),
+            Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
+            }),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
                 Effect.succeedSome({
@@ -1669,6 +1675,7 @@ function makeLocalCommandHarness(input: {
           : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
@@ -2922,7 +2929,10 @@ effectIt.effect.each([
     const entered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const gate = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)));
-    const harness = makeLocalCommandHarness({ text: "Continue" });
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      workspaceRoot: "/tmp/native-account-command",
+    });
     const projection = harness.projection();
     const providerThread = projection.providerThreads[0]!;
     const ensureThread = vi.fn(() => Effect.succeed(providerThread));

@@ -3,7 +3,12 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { advanceWorkspaceVisit, workspaceRevisionOf } from "../hooks/useWorkspaceRevision";
-import { revisionedQuery } from "./revisionedQuery";
+import { type VcsStatusResult } from "@t3tools/contracts";
+import {
+  branchChangesStatusRevision,
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "./revisionedQuery";
 
 // A stand-in query that counts its fetches.
 function setup() {
@@ -230,5 +235,31 @@ describe("revisionedQuery", () => {
     await read("mutation-1");
     await read("mutation-2");
     expect(fetches).toBe(2);
+  });
+});
+
+describe("Git status revisions", () => {
+  const status = (headSha: string) =>
+    ({
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "dev",
+      headSha,
+      hasWorkingTreeChanges: false,
+      workingTree: { rootPath: "/repo", files: [], insertions: 0, deletions: 0 },
+      branchChanges: { baseRef: "main", insertions: 0, deletions: 0 },
+      hasUpstream: true,
+      aheadCount: 0,
+      behindCount: 0,
+      pr: null,
+    }) as VcsStatusResult;
+  it("includes HEAD so a pull or reset with the same totals refetches", () => {
+    expect(workingTreeStatusRevision(status("sha-a"))).not.toBe(
+      workingTreeStatusRevision(status("sha-b")),
+    );
+    expect(branchChangesStatusRevision(status("sha-a"))).not.toBe(
+      branchChangesStatusRevision(status("sha-b")),
+    );
   });
 });

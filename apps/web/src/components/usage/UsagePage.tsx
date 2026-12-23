@@ -871,7 +871,15 @@ function UsageOverview({
           <Metric
             loading={loadingPartial}
             label={t("Cache savings")}
-            value={formatUsd(merged.costQuality.cacheSavingsUsd)}
+            value={
+              merged.costQuality.cacheSavingsStatus === "unavailable"
+                ? t("Unavailable")
+                : merged.costQuality.cacheSavingsStatus === "partial"
+                  ? t("{amount} (partial)", {
+                      amount: formatUsd(merged.costQuality.cacheSavingsUsd),
+                    })
+                  : formatUsd(merged.costQuality.cacheSavingsUsd)
+            }
           />
         </dl>
       </section>
@@ -1302,7 +1310,9 @@ function UsageEnvironmentFilter({
               }}
             >
               <span className="flex min-w-0 items-center gap-3">
-                <span className="min-w-0 flex-1 truncate">{environment.label}</span>
+                <span dir="auto" className="min-w-0 flex-1 truncate">
+                  {environment.label}
+                </span>
                 {showUsageStatus ? (
                   <span
                     className={cn(

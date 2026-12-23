@@ -1,5 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { environmentFileAttachmentBytes } from "./composerAttachmentFiles";
+import { environmentFileUploadLimit } from "./composerAttachmentFiles";
 import {
   EnvironmentId,
   getProviderAttachmentLimitError,
@@ -135,6 +135,14 @@ describe("composer attachment files", () => {
     ).toBe(false);
   });
 
+  it("sends images with any generic MIME type as images typed by their extension", () => {
+    for (const type of ["binary/octet-stream", "application/unknown"]) {
+      const file = new File(["png"], "screenshot.png", { type });
+      expect(classifyComposerAttachmentFile(file)).toBe("image");
+      expect(normalizeComposerImageFileMimeType(file).type).toBe("image/png");
+    }
+  });
+
   it("sends a JPEG labelled image/jpg as image/jpeg", () => {
     const file = new File(["jpeg"], "photo.jpg", { type: "image/jpg" });
     expect(classifyComposerAttachmentFile(file)).toBe("image");
@@ -212,6 +220,7 @@ describe("composer attachment files", () => {
         attachmentUploadsCapabilityKnown: true,
         supportsAttachmentUploads: true,
         maxFileAttachmentBytes: 50,
+        indirectRoute: null,
       });
 
     expect(reason(stored)).toBeNull();
@@ -257,6 +266,7 @@ describe("composer attachment files", () => {
         attachmentUploadsCapabilityKnown: false,
         supportsAttachmentUploads: false,
         maxFileAttachmentBytes: null,
+        indirectRoute: null,
       }),
     ).toBe(PROVIDER_SEND_TURN_MAX_FILE_BYTES);
     expect(
@@ -266,6 +276,7 @@ describe("composer attachment files", () => {
         attachmentUploadsCapabilityKnown: false,
         supportsAttachmentUploads: false,
         maxFileAttachmentBytes: null,
+        indirectRoute: null,
       }),
     ).toBe("Waiting for the server before file attachments can send");
   });
@@ -329,10 +340,35 @@ it("negotiates up to 2 GiB only on a direct route", () => {
     }),
   });
   const caps = { maxUploadBytes: bytes };
-  expect(environmentFileAttachmentBytes(caps, route("http://127.0.0.1"))).toBe(bytes);
-  expect(environmentFileAttachmentBytes(caps, route("https://host.ts.net"))).toBe(bytes);
-  expect(environmentFileAttachmentBytes(caps, route("https://remote.example"))).toBe(
-    PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  );
-  expect(environmentFileAttachmentBytes(undefined, route("http://127.0.0.1"))).toBeNull();
+  expect(environmentFileUploadLimit(caps, route("http://127.0.0.1"))).toEqual({
+    maxFileAttachmentBytes: bytes,
+    indirectRoute: null,
+  });
+  expect(environmentFileUploadLimit(caps, route("https://host.ts.net"))).toEqual({
+    maxFileAttachmentBytes: bytes,
+    indirectRoute: null,
+  });
+  expect(environmentFileUploadLimit(caps, route("https://remote.example"))).toEqual({
+    maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    indirectRoute: "other",
+  });
+  expect(environmentFileUploadLimit(undefined, route("http://127.0.0.1"))).toEqual({
+    maxFileAttachmentBytes: null,
+    indirectRoute: null,
+  });
+});
+
+it("tells a remote connection about the direct upload limit", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const file = { name: "big.zip", sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1 };
+  const reason = fileAttachmentCapabilityBlockReason({
+    files: [file],
+    environmentId,
+    attachmentUploadsCapabilityKnown: true,
+    supportsAttachmentUploads: true,
+    maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    indirectRoute: "other",
+  });
+  expect(reason).toContain("50 MB");
+  expect(reason).toContain("2 GB");
 });

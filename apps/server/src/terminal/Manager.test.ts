@@ -1973,6 +1973,35 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("closes only a terminal whose pid still matches expectedPid", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const opened = yield* manager.open(openInput());
+      const pid = opened.pid;
+      if (pid === null) return yield* Effect.die("Expected a running terminal");
+      const wrongPid = pid + 1000;
+      yield* manager.close({
+        threadId: "thread-1",
+        terminalId: DEFAULT_TERMINAL_ID,
+        expectedPid: wrongPid,
+      });
+      expect(ptyAdapter.processes[0]!.killed).toBe(false);
+      yield* manager.closeIdle({
+        threadId: "thread-1",
+        terminalId: DEFAULT_TERMINAL_ID,
+        expectedPid: wrongPid,
+      });
+      expect(ptyAdapter.processes[0]!.killed).toBe(false);
+      yield* manager.closeIdle({
+        threadId: "thread-1",
+        terminalId: DEFAULT_TERMINAL_ID,
+        expectedPid: pid,
+      });
+      expect(ptyAdapter.processes[0]!.killed).toBe(true);
+      yield* manager.close({ threadId: "thread-1" });
+    }),
+  );
+
   it.effect("keeps terminals that get input or output while closeIdle checks them", () =>
     Effect.gen(function* () {
       const ptyAdapter = new FakePtyAdapter();
@@ -3831,6 +3860,20 @@ it.layer(
 
       yield* manager.open(openInput({ threadId: "new-thread" }));
       expect(yield* Ref.get(leakedLiveEvents)).toBe(0);
+    }),
+  );
+
+  it.effect("starts zsh as a login shell on macOS so ~/.zprofile is read", () =>
+    Effect.gen(function* () {
+      for (const shell of ["/bin/zsh", "/opt/homebrew/bin/zsh"]) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellResolver: () => shell,
+        }).pipe(Effect.provide(layerWithHostPlatform("darwin")));
+        yield* manager.open(openInput());
+        const args = ptyAdapter.spawnInputs[0]?.args ?? [];
+        expect.soft(args, shell).toContain("-l");
+        expect.soft(args, shell).toEqual(expect.arrayContaining(["-o", "nopromptsp"]));
+      }
     }),
   );
 

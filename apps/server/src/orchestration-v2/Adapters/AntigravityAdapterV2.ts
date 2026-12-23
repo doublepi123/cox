@@ -2,8 +2,10 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ModelSelection,
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -26,6 +28,7 @@ import {
   applyAntigravityAcpModelSelection,
   antigravitySteersWithPrompt,
   buildAntigravityPrompt,
+  legacyAntigravityFamily,
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
@@ -113,6 +116,29 @@ export type AntigravityAdapterV2RuntimeInput = Omit<
   readonly profileMcpLogFile?: string;
 };
 
+// A child transcript can still encode the thinking level in the model ID.
+function subagentModelSelection(
+  instanceId: ProviderInstanceId,
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string,
+): ModelSelection | undefined {
+  const listed = models.map(({ slug }) => slug);
+  if (listed.includes(model)) return;
+  const family = legacyAntigravityFamily(listed, model);
+  if (!family) return;
+  const level = model.slice(family.length + 1);
+  const thinking = models
+    .find(({ slug }) => slug === family)
+    ?.capabilities?.optionDescriptors?.find(
+      (option) =>
+        option.type === "select" &&
+        option.role === "reasoning" &&
+        option.options.some(({ id }) => id === level),
+    );
+  if (!thinking) return;
+  return { instanceId, model: family, options: [{ id: thinking.id, value: level }] };
+}
+
 export interface AntigravityAdapterV2Options {
   readonly profileDirectory?: string;
   readonly instanceId: ProviderInstanceId;
@@ -126,6 +152,7 @@ export interface AntigravityAdapterV2Options {
   >;
   readonly withProcess: AntigravityAuth["withProcess"];
   readonly defaultModel: Effect.Effect<string | undefined>;
+  readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd: string,
@@ -476,15 +503,24 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
-          readSubagentTranscript: ({
-            sessionId,
-            ...input
-          }: Parameters<NonNullable<AcpAdapterV2Flavor["readSubagentTranscript"]>>[0]) =>
-            readAntigravitySubagentTranscript({
-              ...input,
-              profileDirectory,
-              rootSessionId: sessionId,
-            }),
+          readSubagentTranscript: Effect.fn("AntigravityAdapterV2.readSubagentTranscript")(
+            function* ({ sessionId, ...input }) {
+              const transcript = yield* readAntigravitySubagentTranscript({
+                ...input,
+                profileDirectory,
+                rootSessionId: sessionId,
+              });
+              if (!transcript.model || !options.models) return transcript;
+              return {
+                ...transcript,
+                modelSelection: subagentModelSelection(
+                  options.instanceId,
+                  yield* options.models,
+                  transcript.model,
+                ),
+              };
+            },
+          ),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,

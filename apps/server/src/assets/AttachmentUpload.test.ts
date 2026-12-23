@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { base64UrlEncode, signPayload } from "../auth/utils.ts";
@@ -93,15 +94,11 @@ describe("AttachmentUpload", () => {
                 : fileSystem,
             ),
           );
-        const bytes = new TextEncoder().encode(
-          JSON.stringify({
-            cells: [{ cell_type: "markdown", source: ["# Cargo\n", "Violet crates: 19"] }],
-          }),
-        );
+        const bytes = docxFixture(docxParagraph("Violet crates: 19"));
         const issued = yield* issueAttachmentUploadUrl({
           type: "file",
-          name: "cargo.ipynb",
-          mimeType: "application/x-ipynb+json",
+          name: "cargo.docx",
+          mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
           sizeBytes: bytes.length,
         });
         const claims = yield* validateAttachmentUploadToken(
@@ -110,12 +107,10 @@ describe("AttachmentUpload", () => {
         if (!claims) throw new Error("Expected upload claims");
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
-        const path = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
+        const path = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.docx`);
         const sidecar = extractedTextPath(path);
         expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Violet crates: 19");
-        const replacement = new TextEncoder().encode(
-          new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
-        );
+        const replacement = docxFixture(docxParagraph("Violet crates: 28"));
         expect(yield* store(claims, replacement)).toMatchObject({
           ok: false,
           status: 409,
@@ -365,12 +360,13 @@ describe("AttachmentUpload", () => {
         return claims;
       });
       const disk = yield* Effect.promise(() => NodeFSP.statfs(config.attachmentsDir));
+      const freeDiskBytes = sizeBytes * 4 + 1024 ** 3 - 1;
       // One byte short of two uploads: each needs its size twice, on top of the 1 GiB reserve.
-      yield* Effect.acquireRelease(
+      const statfsSpy = yield* Effect.acquireRelease(
         Effect.sync(() =>
           vi
             .spyOn(NodeFSP, "statfs")
-            .mockResolvedValue({ ...disk, bavail: sizeBytes * 4 + 1024 ** 3 - 1, bsize: 1 }),
+            .mockResolvedValue({ ...disk, bavail: freeDiskBytes, bsize: 1 }),
         ),
         (statfs) => Effect.sync(() => statfs.mockRestore()),
       );
@@ -400,6 +396,33 @@ describe("AttachmentUpload", () => {
         ok: false,
         status: 400,
       });
+
+      // An upload finishing while free disk space is sampled still counts against the sample.
+      let resolveSample: ((value: Awaited<ReturnType<typeof NodeFSP.statfs>>) => void) | undefined;
+      let sampledResolve: (() => void) | undefined;
+      const sampled = new Promise<void>((resolve) => {
+        sampledResolve = resolve;
+      });
+      statfsSpy.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSample = resolve;
+            sampledResolve?.();
+          }),
+      );
+      const paused = yield* storeAttachmentUpload(
+        yield* largeClaims("paused.mp4"),
+        Stream.die("A refused upload must not be read."),
+      ).pipe(Effect.forkChild);
+      yield* Effect.promise(() => sampled);
+      expect(
+        yield* storeAttachmentUpload(
+          yield* largeClaims("racing.mp4"),
+          Stream.make(new Uint8Array(1)),
+        ),
+      ).toMatchObject({ ok: false, status: 400 });
+      resolveSample?.({ ...disk, bavail: freeDiskBytes, bsize: 1 });
+      expect(yield* Fiber.join(paused)).toMatchObject({ ok: false, status: 507 });
       expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );

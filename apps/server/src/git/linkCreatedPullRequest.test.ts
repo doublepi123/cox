@@ -154,6 +154,24 @@ describe("createdPullRequestKey", () => {
       ),
     ).toBeNull();
   });
+
+  it("keeps a non-default port in the created pull request's host", () => {
+    expect(
+      createdPullRequestKey(
+        prResult({
+          status: "created",
+          number: 7,
+          url: "http://forge.example:3000/acme/web/pulls/7",
+        }),
+        null,
+      ),
+    ).toEqual({
+      host: "forge.example:3000",
+      repository: "acme/web",
+      number: 7,
+      url: "http://forge.example:3000/acme/web/pulls/7",
+    });
+  });
 });
 
 describe("linkCreatedPullRequest", () => {
@@ -192,6 +210,73 @@ describe("linkCreatedPullRequest", () => {
           url: "https://github.com/t3tools/t3code/pull/42",
           source: "created",
         },
+      ]);
+    }),
+  );
+
+  it.effect("resolves a repository identity only when the URL cannot key the pull request", () =>
+    Effect.gen(function* () {
+      const { commands, dispatch } = yield* recordingDispatch();
+      const lookups = { thread: 0, identity: 0, project: 0 };
+      const trackedIdentity = {
+        ...project.repositoryIdentity!,
+        canonicalKey: "github.acme.test/platform/tracked",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "git@github.acme.test:Platform/Tracked.git",
+        },
+        displayName: "Platform/Tracked",
+        name: "Tracked",
+      };
+      const layer = Layer.mergeAll(
+        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+          resolve: (cwd) => {
+            lookups.identity += 1;
+            return Effect.succeed(cwd === "/work/tracked" ? trackedIdentity : null);
+          },
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getShell: () => {
+            lookups.project += 1;
+            return Effect.succeedSome(project);
+          },
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadShell: () => {
+            lookups.thread += 1;
+            return Effect.succeed(v2PullRequestThread(thread));
+          },
+          dispatch,
+        }),
+      );
+      const link = (pr: GitRunStackedActionResult["pr"], cwd: string) =>
+        linkCreatedPullRequest({
+          threadId: THREAD_ID,
+          result: prResult(pr),
+          cwd,
+          commandId: Effect.succeed(CommandId.make(`server:pr-created-link:${pr.number}`)),
+        }).pipe(Effect.provide(layer));
+
+      yield* link({ status: "skipped_not_requested" }, "/work/tracked");
+      expect(lookups).toEqual({ thread: 0, identity: 0, project: 0 });
+
+      yield* link(
+        { status: "created", number: 42, url: "https://github.com/t3tools/t3code/pull/42" },
+        "/work/tracked",
+      );
+      expect(lookups).toEqual({ thread: 1, identity: 0, project: 0 });
+
+      yield* link(
+        { status: "created", number: 7, url: "https://ghe.internal/x/7" },
+        "/work/tracked",
+      );
+      expect(lookups).toEqual({ thread: 2, identity: 1, project: 0 });
+
+      const linked = yield* Ref.get(commands);
+      expect(linked.map((command) => "repository" in command && command.repository)).toEqual([
+        "t3tools/t3code",
+        "platform/tracked",
       ]);
     }),
   );

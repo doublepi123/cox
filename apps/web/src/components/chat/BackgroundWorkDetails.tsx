@@ -156,7 +156,11 @@ function BackgroundWorkDetailsContent(
                   <div className="flex items-baseline gap-2">
                     <h3 className="font-medium text-muted-foreground wrap-anywhere">{title}</h3>
                     <span className="shrink-0 text-muted-foreground/70">
-                      {t(backgroundWorkHoldsCompletion([task]) ? "Waiting" : "Running")}
+                      {t(
+                        item?.status === "waiting" || backgroundWorkHoldsCompletion([task])
+                          ? "Waiting"
+                          : "Running",
+                      )}
                     </span>
                     {openThreadId ? (
                       <InlineButton

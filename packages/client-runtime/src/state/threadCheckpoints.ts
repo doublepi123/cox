@@ -9,10 +9,13 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { needsWorkspaceBasenameLookup } from "../workspaceBasenameLookup.ts";
 import {
   repositoryCheckpointScopeIds,
   changedFileTotals,
   deriveTurnRepositoryChanges,
+  isRelativePathInsideFolder,
+  repositoryFilePath,
   type TurnRepositoryChanges,
 } from "./threadRepositories.ts";
 
@@ -123,6 +126,78 @@ export function deriveThreadCheckpointSummaries(
       },
     ];
   });
+}
+
+interface ChangedPaths {
+  readonly paths: ReadonlySet<string>;
+  /** A turn that lists only some of its files can hide another file with the same name. */
+  readonly truncated: boolean;
+}
+
+const changedPathsBySummary = new WeakMap<object, ChangedPaths>();
+
+function changedPathsOf(
+  summary: Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
+    readonly repositories?: ReadonlyArray<
+      Pick<TurnRepositoryChanges, "cwd" | "relativePath" | "files" | "filesTotal">
+    >;
+  },
+): ChangedPaths {
+  const cached = changedPathsBySummary.get(summary);
+  if (cached !== undefined) return cached;
+  const repositories = (summary.repositories ?? []).filter(
+    (repository): repository is typeof repository & { readonly relativePath: string } =>
+      repository.relativePath !== undefined &&
+      isRelativePathInsideFolder(repository.relativePath, repository.cwd),
+  );
+  const changed: ChangedPaths = {
+    paths: new Set([
+      ...summary.files.map((file) => file.path),
+      ...repositories.flatMap(({ relativePath, files }) =>
+        files.map((file) => repositoryFilePath(relativePath, file.path)),
+      ),
+    ]),
+    truncated:
+      summary.filesTotal !== undefined ||
+      repositories.some((repository) => repository.filesTotal !== undefined),
+  };
+  changedPathsBySummary.set(summary, changed);
+  return changed;
+}
+/**
+ * The latest turn that changed a chat file link's path, and that file's path in its diff. A bare
+ * name (`user.ts`) can mean a file anywhere in the tree, as the files viewer reads it, so it counts
+ * when exactly one changed file ends with it; a path must match exactly, less any leading `./`.
+ */
+export function findLatestTurnChangingFile<
+  Summary extends Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
+    readonly repositories?: ReadonlyArray<
+      Pick<TurnRepositoryChanges, "cwd" | "relativePath" | "files" | "filesTotal">
+    >;
+  },
+>(
+  summaries: ReadonlyArray<Summary>,
+  writtenPath: string,
+): { readonly summary: Summary; readonly path: string } | null {
+  const linkPath = writtenPath.replace(/^(?:\.\/)+/, "");
+  for (let index = summaries.length - 1; index >= 0; index--) {
+    const summary = summaries[index]!;
+    const { paths, truncated } = changedPathsOf(summary);
+    let found: ReadonlyArray<string> = [];
+    if (paths.has(linkPath)) found = [linkPath];
+    else if (needsWorkspaceBasenameLookup(linkPath)) {
+      const suffix = `/${linkPath}`;
+      const matches: Array<string> = [];
+      for (const changed of paths) if (changed.endsWith(suffix)) matches.push(changed);
+      found = matches;
+    }
+    const [path] = found;
+    if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
+      return { summary, path };
+    }
+    if (found.length > 0 || truncated) return null;
+  }
+  return null;
 }
 
 /** The thread folder's own totals; `turnChanges` adds the repositories. */

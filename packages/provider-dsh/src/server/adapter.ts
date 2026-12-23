@@ -9,7 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -39,14 +39,19 @@ import {
 } from "@t3tools/provider-cursor/server/skills";
 import {
   DSH_DRIVER_KIND,
+  DSH_PERMISSION_PRESET_CONFIG_OPTION_ID,
   DSH_STEERING_METHOD,
   dshSteeringInjected,
   dshPermissionMode,
+  dshPermissionPresetRank,
   dshProposedPlanMarkdown,
   dshRuntimeLaunch,
+  dshSupportsPermissionPresetConfigOption,
+  dshSupportsSessionInfoUpdate,
   withDshModelServicePatch,
   makeDshAcpRuntime,
   resolveDshModelValue,
+  type DshPermissionPreset,
   type DshRuntimeLaunch,
 } from "./acpSupport.ts";
 
@@ -83,6 +88,7 @@ export interface DshAdapterV2Options {
   readonly environment: NodeJS.ProcessEnv;
   readonly launch: DshRuntimeLaunch;
   readonly selfInvocation: SelfInvocation;
+  readonly version?: string | null | (() => Effect.Effect<string | null>);
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly makeRuntime?: (
     input: AcpAdapterV2RuntimeInput,
@@ -91,6 +97,12 @@ export interface DshAdapterV2Options {
     EffectAcpErrors.AcpError,
     ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
   >;
+}
+
+function resolveDshAdapterVersion(
+  version: DshAdapterV2Options["version"],
+): Effect.Effect<string | null> {
+  return typeof version === "function" ? version() : Effect.succeed(version ?? null);
 }
 
 export function makeDshAcpAdapterFlavor(
@@ -133,6 +145,137 @@ export function makeDshAcpAdapterFlavor(
     extractSubagentUpdate: extractDshSubagentUpdate,
     supportsCompaction: true,
     subagentsIdleOnTurnCompletion: true,
+    resolveConfigOptionValue: ({ option, value }) =>
+      Effect.sync(() => (option.id === DSH_PERMISSION_PRESET_CONFIG_OPTION_ID ? undefined : value)),
+    enforceConfigPolicy: Effect.fn("DshAdapterV2.enforceConfigPolicy")(function* ({
+      runtime,
+      configOptions,
+      requested,
+      policy,
+    }) {
+      const version = yield* resolveDshAdapterVersion(options.version);
+      const requestedSelection = requested.find(
+        (selection) => selection.id === DSH_PERMISSION_PRESET_CONFIG_OPTION_ID,
+      );
+      const ceiling = dshPermissionMode(policy);
+      const ceilingRank = dshPermissionPresetRank(ceiling)!;
+      const requestedRank =
+        requestedSelection === undefined
+          ? undefined
+          : dshPermissionPresetRank(requestedSelection.value);
+      if (requestedSelection !== undefined && requestedRank === undefined) {
+        return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+          `DeepSeek Harness permission preset "${String(requestedSelection.value)}" is not supported by Cox policy enforcement.`,
+        );
+      }
+      const restrictionRequested =
+        ceiling !== "danger-full-access" || requestedSelection !== undefined;
+      const cannotVerify = (detail: string) =>
+        EffectAcpErrors.AcpRequestError.invalidParams(
+          `${detail}; Cox cannot verify the required permission policy.`,
+        );
+      if (!dshSupportsPermissionPresetConfigOption(version)) {
+        if (!restrictionRequested) return;
+        return yield* cannotVerify(
+          `DeepSeek Harness version ${version ?? "unknown"} does not support the permission_preset config option`,
+        );
+      }
+      const readPermissionOption = (configOptionsValue: ReadonlyArray<unknown> | undefined) => {
+        const option = configOptionsValue?.find(
+          (
+            candidate,
+          ): candidate is {
+            readonly id: string;
+            readonly type: string;
+            readonly currentValue?: unknown;
+            readonly options?: unknown;
+          } =>
+            typeof candidate === "object" &&
+            candidate !== null &&
+            "id" in candidate &&
+            candidate.id === DSH_PERMISSION_PRESET_CONFIG_OPTION_ID &&
+            "type" in candidate &&
+            candidate.type === "select",
+        );
+        if (option?.type !== "select" || !Array.isArray(option.options)) return undefined;
+        const values: Array<string> = [];
+        for (const entry of option.options) {
+          if (typeof entry !== "object" || entry === null) return undefined;
+          if ("value" in entry) {
+            if (typeof entry.value !== "string") return undefined;
+            values.push(entry.value);
+            continue;
+          }
+          if (!("options" in entry) || !Array.isArray(entry.options)) return undefined;
+          for (const choice of entry.options) {
+            if (typeof choice !== "object" || choice === null || typeof choice.value !== "string")
+              return undefined;
+            values.push(choice.value);
+          }
+        }
+        if (values.length === 0) return undefined;
+        return { currentValue: option.currentValue, offered: values };
+      };
+      const parsedOption = readPermissionOption(configOptions);
+      if (parsedOption === undefined) {
+        if (!restrictionRequested) return;
+        return yield* cannotVerify(
+          `DeepSeek Harness did not advertise a valid ${DSH_PERMISSION_PRESET_CONFIG_OPTION_ID} select option`,
+        );
+      }
+      const option = parsedOption;
+      const offered = option.offered;
+      const target: DshPermissionPreset =
+        requestedRank !== undefined && requestedRank <= ceilingRank
+          ? (requestedSelection!.value as DshPermissionPreset)
+          : ceiling;
+      const targetRank = dshPermissionPresetRank(target)!;
+      const currentRank = dshPermissionPresetRank(option.currentValue);
+      const currentOffered =
+        typeof option.currentValue === "string" && offered.includes(option.currentValue);
+      if (!offered.includes(target)) {
+        if (requestedRank !== undefined && requestedRank <= ceilingRank) {
+          return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+            `DeepSeek Harness does not offer the required permission preset "${target}".`,
+          );
+        }
+        if (currentRank === undefined || !currentOffered || currentRank > targetRank) {
+          return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+            `DeepSeek Harness permission preset "${String(option.currentValue)}" is not a verified offered preset within Cox policy ceiling "${target}" and the safe preset is unavailable.`,
+          );
+        }
+        return;
+      }
+      const shouldApply =
+        requestedSelection !== undefined
+          ? option.currentValue !== target
+          : currentRank === undefined || !currentOffered || currentRank > targetRank;
+      if (!shouldApply) return;
+      const response = yield* runtime.setConfigOption(
+        DSH_PERMISSION_PRESET_CONFIG_OPTION_ID,
+        target,
+      );
+      const effectiveOption = readPermissionOption(response.configOptions);
+      const effective = effectiveOption?.currentValue;
+      const effectiveRank = dshPermissionPresetRank(effective);
+      if (
+        effectiveOption === undefined ||
+        effectiveRank === undefined ||
+        !effectiveOption.offered.includes(String(effective)) ||
+        effectiveRank > targetRank ||
+        (requestedSelection !== undefined && effective !== target)
+      ) {
+        return yield* EffectAcpErrors.AcpRequestError.internalError(
+          `DeepSeek Harness did not apply the required permission preset "${target}" (effective "${String(effective)}").`,
+        );
+      }
+    }),
+    acceptsSessionUpdate: (notification) =>
+      notification.update.sessionUpdate === "session_info_update"
+        ? resolveDshAdapterVersion(options.version).pipe(
+            Effect.map((version) => dshSupportsSessionInfoUpdate(version)),
+          )
+        : Effect.succeed(true),
     steerActiveTurn: ({ runtime, sessionId, text }) =>
       runtime
         .request(DSH_STEERING_METHOD, { sessionId, prompt: [{ type: "text", text }] })

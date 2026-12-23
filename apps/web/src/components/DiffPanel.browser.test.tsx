@@ -100,6 +100,7 @@ vi.mock("~/state/entities", () => ({
   useThreadCheckpointSummaries: () => state.checkpoints,
   useQuietThreadVisibleTurnItems: () => [],
   useQuietThreadProjection: () => null,
+  useEnvironmentSupportsReviewFileGroups: () => false,
 }));
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
@@ -243,7 +244,7 @@ function preview(): ReviewDiffPreviewResult {
   };
 }
 
-function setup(failedBaseRef: string | null) {
+function setup(failedBaseRef: string | null, threadId = "thread") {
   const reset = () => {
     useDiffPanelStore.setState({
       byThreadKey: {},
@@ -285,7 +286,7 @@ function setup(failedBaseRef: string | null) {
   state.patch = patch;
   state.threadRef = {
     environmentId: EnvironmentId.make("environment"),
-    threadId: ThreadId.make("thread"),
+    threadId: ThreadId.make(threadId),
   };
   state.thread = makeThreadFixture({
     ...state.threadRef,
@@ -583,8 +584,8 @@ it("keeps a file that appears later collapsed after another one was expanded", a
     .toHaveAttribute("aria-expanded", "false");
 });
 
-function setupFiles(paths: string[]) {
-  const context = setup("origin/orphan");
+function setupFiles(paths: string[], threadId = "thread") {
+  const context = setup("origin/orphan", threadId);
   const metadata = preview();
   const source = {
     ...metadata.sources[0]!,
@@ -622,6 +623,59 @@ async function viewportScope(width: number, height: number) {
   await page.viewport(width, height);
   return {
     [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+  };
+}
+
+function controlledIntersectionObserver() {
+  const targets = new Map<Element, ControlledIntersectionObserver>();
+  class ControlledIntersectionObserver {
+    readonly root: Element | Document | null;
+    readonly rootMargin: string;
+    readonly thresholds: ReadonlyArray<number>;
+    constructor(
+      readonly callback: IntersectionObserverCallback,
+      options: IntersectionObserverInit = {},
+    ) {
+      this.root = options.root ?? null;
+      this.rootMargin = options.rootMargin ?? "0px";
+      const threshold = options.threshold ?? 0;
+      this.thresholds = Array.isArray(threshold) ? threshold : [threshold];
+    }
+    observe(target: Element) {
+      targets.set(target, this);
+    }
+    unobserve(target: Element) {
+      if (targets.get(target) === this) targets.delete(target);
+    }
+    disconnect() {
+      for (const [target, owner] of targets) {
+        if (owner === this) targets.delete(target);
+      }
+    }
+    takeRecords() {
+      return [];
+    }
+    intersect(target: Element, isIntersecting: boolean) {
+      if (targets.get(target) !== this) throw new Error("Target is not observed.");
+      this.callback(
+        [{ target, isIntersecting } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver,
+      );
+    }
+  }
+  const stub = stubGlobal("IntersectionObserver", ControlledIntersectionObserver);
+  return {
+    intersect(target: Element, isIntersecting: boolean) {
+      const observer = targets.get(target);
+      if (!observer) throw new Error("Target is not observed.");
+      observer.intersect(target, isIntersecting);
+    },
+    isObserved(target: Element) {
+      return targets.has(target);
+    },
+    [Symbol.dispose]() {
+      stub[Symbol.dispose]();
+    },
   };
 }
 
@@ -857,9 +911,10 @@ it("refreshes Uncommitted when Git status replaces a file at the same totals", a
     .toBeVisible();
 });
 
-it("loads deferred patches in batches when the footer is reached", async () => {
+it("loads deferred patches visible near the viewport and clears the footer", async () => {
+  await using _viewport = await viewportScope(1280, 800);
   const paths = Array.from({ length: 9 }, (_, index) => `file-${index + 1}.txt`);
-  using context = setupFiles(paths);
+  using context = setupFiles(paths, "near-viewport-thread");
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
@@ -868,20 +923,59 @@ it("loads deferred patches in batches when the footer is reached", async () => {
     </RegistryContext.Provider>,
   );
   expect([...state.requestedPaths]).toEqual(paths.slice(0, 4));
-  for (const path of paths.slice(0, 4)) await context.load(path, 80);
+  await vi.waitFor(() => expect([...state.requestedPaths].toSorted()).toEqual(paths.toSorted()));
+  for (const path of paths) await context.load(path, 80);
   await expect
     .element(screen.getByRole("button", { name: "Collapse file-1.txt", exact: true }))
     .toHaveAttribute("aria-expanded", "true");
-  expect([...state.requestedPaths]).toEqual(paths.slice(0, 4));
-  const footer = screen.getByRole("status", { name: "Loading diff…" });
-  footer.element().scrollIntoView({ block: "end" });
-  await vi.waitFor(() => expect([...state.requestedPaths]).toEqual(paths.slice(0, 8)));
-  for (const path of paths.slice(4, 8)) await context.load(path);
-  footer.element().scrollIntoView({ block: "end" });
-  await vi.waitFor(() => expect([...state.requestedPaths]).toEqual(paths));
-  await context.load(paths[8]!);
-  await expect.element(footer).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("status", { name: "Loading diff…" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Show file tree", exact: true }));
+  await userEvent.click(screen.getByRole("treeitem", { name: paths[8]!, exact: true }));
+  await expect
+    .element(screen.getByRole("button", { name: `Collapse ${paths[8]}`, exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+  await context.load(paths[8]!, 1);
   await expect.element(screen.getByText("after-file-9.txt-0", { exact: true })).toBeVisible();
+});
+
+it("requests far deferred patches only after the loading boundary reaches the viewport", async () => {
+  await using _viewport = await viewportScope(1280, 800);
+  const paths = Array.from({ length: 12 }, (_, index) => `remote-${index + 1}.txt`);
+  using context = setupFiles(paths, "far-viewport-thread");
+  using observer = controlledIntersectionObserver();
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  expect([...state.requestedPaths]).toEqual(paths.slice(0, 4));
+  await expect.element(screen.getByRole("status", { name: "Loading diff…" })).toBeInTheDocument();
+  const footer = screen.getByRole("status", { name: "Loading diff…" });
+  expect(observer.isObserved(footer.element())).toBe(true);
+  for (const path of paths.slice(0, 4)) await context.load(path, 80);
+  expect([...state.requestedPaths]).toEqual(paths.slice(0, 4));
+  expect(state.requestedPaths.has(paths[11]!)).toBe(false);
+  await act(() => observer.intersect(footer.element(), true));
+  await vi.waitFor(() => expect([...state.requestedPaths]).toEqual(paths.slice(0, 8)));
+  expect(state.requestedPaths.has(paths[11]!)).toBe(false);
+  for (const path of paths.slice(4, 8)) await context.load(path, 80);
+  await vi.waitFor(() => expect([...state.requestedPaths].toSorted()).toEqual(paths.toSorted()));
+  expect(state.requestedPaths.has(paths[11]!)).toBe(true);
+  for (const path of paths.slice(8)) await context.load(path, 80);
+  await expect
+    .element(screen.getByRole("status", { name: "Loading diff…" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Show file tree", exact: true }));
+  await userEvent.click(screen.getByRole("treeitem", { name: paths[11]!, exact: true }));
+  await expect
+    .element(screen.getByRole("button", { name: `Collapse ${paths[11]}`, exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+  await context.load(paths[11]!, 1);
+  await expect.element(screen.getByText(`after-${paths[11]}-0`, { exact: true })).toBeVisible();
 });
 
 it("selects an unloaded file by path from the tree without requesting the intervening files", async () => {
@@ -1224,7 +1318,7 @@ it.each([
   { repository: `${cwd}/api`, surface: "file:api/report.txt:12" },
   { repository: `${cwd}/~`, surface: null },
   { repository: `${cwd}/api\\..`, surface: null },
-  { repository: `${cwd}/a:repo`, surface: null },
+  { repository: `${cwd}/a:repo`, surface: "file:a:repo/report.txt:12" },
   { repository: "/elsewhere/api", surface: null },
 ])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
   await using _viewport = await viewportScope(1280, 800);
@@ -1604,6 +1698,65 @@ it("shows the checked-out branch changes when Changes becomes visible", async ()
     .toBeInTheDocument();
 });
 
+it("refreshes branch changes when HEAD moves with the same totals", async () => {
+  using context = setup("origin/orphan");
+  const base = preview();
+  let head = "sha-a";
+  const status = () =>
+    AsyncResult.success({
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "dev",
+      headSha: head,
+      hasWorkingTreeChanges: false,
+      workingTree: { rootPath: cwd, files: [], insertions: 0, deletions: 0 },
+      hasUpstream: true,
+      aheadCount: 0,
+      behindCount: 0,
+      pr: null,
+    });
+  const statusAtom = Atom.make(status());
+  state.status = statusAtom;
+  state.previews.set(
+    "main",
+    Atom.readable(() =>
+      AsyncResult.success({
+        ...base,
+        sources: [
+          {
+            ...base.sources[0]!,
+            files: [{ path: head + ".txt", previousPath: null, additions: 1, deletions: 0 }],
+          },
+        ],
+      }),
+    ),
+  );
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  const renderPanel = (visible: boolean) => (
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible={visible}
+        />
+      </div>
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(renderPanel(true));
+  await expect
+    .element(screen.getByRole("option", { name: "sha-a.txt", exact: true }))
+    .toBeInTheDocument();
+  await screen.rerender(renderPanel(false));
+  head = "sha-b";
+  await act(() => context.registry.set(statusAtom, status()));
+  await screen.rerender(renderPanel(true));
+  await expect
+    .element(screen.getByRole("option", { name: "sha-b.txt", exact: true }))
+    .toBeInTheDocument();
+});
+
 it("keeps a selected commit in its repository when Diff is remounted", async () => {
   using context = setup("origin/orphan");
   const repository = cwd + "/api";
@@ -1685,7 +1838,7 @@ it("hides the Turn submenu in the diff scope menu until a turn completes", async
     .toBeVisible();
   await expect
     .element(page.getByRole("menuitemradio", { name: "Latest turn", exact: true }))
-    .toBeVisible();
+    .not.toBeInTheDocument();
   await expect
     .element(page.getByRole("menuitem", { name: "Turn", exact: true }))
     .not.toBeInTheDocument();
@@ -1709,6 +1862,9 @@ it("hides the Turn submenu in the diff scope menu until a turn completes", async
   );
 
   await userEvent.click(scopeButton);
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Latest turn", exact: true }))
+    .toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "Turn", exact: true })).toBeVisible();
 });
 it("skips diff, patch, status, checkpoint, and ref queries while hidden and loads them on show", async () => {

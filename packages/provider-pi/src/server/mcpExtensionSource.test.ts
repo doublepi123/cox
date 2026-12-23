@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
+import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 
@@ -10,10 +11,9 @@ import {
   PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
-  PI_T3_MCP_EXTENSION_SOURCE,
   PI_T3_PREPARED_COMPACTION_COMMAND,
 } from "./mcpExtensionSource.ts";
-import { loadMcpBridge } from "./mcpBridge.testkit.ts";
+import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
 import {
   OMO_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3CodeOrchestrationSections,
@@ -54,13 +54,7 @@ async function loadHooks(
   },
 ) {
   const handlers = new Map<string, unknown>();
-  const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-      "export default async function",
-      "async function",
-    ),
-  );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await mcpExtensionScript.runInNewContext({
     process: {
       env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
       argv,
@@ -69,7 +63,9 @@ async function loadHooks(
     },
     Buffer,
     NodeFSP: toolPolicy?.fs ?? NodeFSP,
+    NodeOS,
     NodePath,
+    NodeURL,
     stripFrontmatter: (content: string) => content,
     pi: {
       on: (name: string, handler: unknown) => handlers.set(name, handler),
@@ -234,19 +230,13 @@ describe("Pi MCP tool results", () => {
       readonly method: string;
       readonly params?: { readonly name: string; readonly arguments: Record<string, unknown> };
     }> = [];
-    const source = NodeModule.stripTypeScriptTypes(
-      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-        "export default async function",
-        "async function",
-      ),
-    );
     const bridge: {
       readonly callTool: (
         name: string,
         args: Record<string, unknown>,
         signal: AbortSignal,
       ) => Promise<unknown>;
-    } = await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    } = await mcpExtensionScript.runInNewContext({
       process: { env: { T3_MCP_URL: "http://fixture.invalid/mcp", T3_MCP_BEARER_TOKEN: "token" } },
       AbortSignal,
       NodePath,
@@ -750,7 +740,7 @@ describe("Pi tool discovery permissions", () => {
           throw missing();
         },
         lstat: async (path) => {
-          if (path === unresolved) return {};
+          if (path === existing || path === unresolved) return {};
           throw missing();
         },
         stat: async () => ({ isFile: () => true, nlink: 1, isDirectory: () => true }),
@@ -782,6 +772,177 @@ describe("Pi tool discovery permissions", () => {
     tools[0] = { name: "edit", sourceInfo: { source: "local", path: "replacement.ts" } };
     assert.isTrue((await hook({ toolName: "edit", input: { path: existing } }, ctx))?.block);
     assert.equal(confirmations, 4);
+  });
+
+  it("checks every legacy and current Pi edit and write destination before auto-accepting", async () => {
+    const cwd = NodePath.resolve("fixture-workspace");
+    const legacy = NodePath.join(cwd, "existing file.ts");
+    const literal = NodePath.join(cwd, "@existing\u00a0file.ts");
+    const unicodeLiteral = NodePath.join(cwd, "existing\u00a0file.ts");
+    const literalOnly = NodePath.join(cwd, "@literal\u00a0only.ts");
+    const outside = NodePath.resolve("fixture-outside", "file.ts");
+    const missing = () => Object.assign(new Error("Fixture path missing"), { code: "ENOENT" });
+    const tools = [
+      { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" } },
+      { name: "write", sourceInfo: { source: "builtin", path: "builtin:write" } },
+    ];
+    const safeExisting = new Set([cwd, legacy, literalOnly]);
+    const unsafeExisting = new Set([literal, unicodeLiteral]);
+    const handlers = await loadHooks([], [], {
+      mode: "auto-accept-edits",
+      cwd,
+      tools,
+      fs: {
+        realpath: async (path: string) => {
+          if (safeExisting.has(path)) return path;
+          if (unsafeExisting.has(path)) return outside;
+          throw missing();
+        },
+        lstat: async (path) => {
+          if (safeExisting.has(path) || unsafeExisting.has(path)) return {};
+          throw missing();
+        },
+        stat: async () => ({ isFile: () => true, nlink: 1, isDirectory: () => true }),
+      },
+    });
+    const hook = handlers.get("tool_call") as (
+      event: { toolName: string; input: unknown },
+      ctx: { cwd: string; ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    let confirmations = 0;
+    const ctx = {
+      cwd,
+      ui: {
+        confirm: async () => {
+          confirmations++;
+          return false;
+        },
+      },
+    };
+    assert.isTrue(
+      (await hook({ toolName: "edit", input: { path: "@existing\u00a0file.ts" } }, ctx))?.block,
+    );
+    assert.isTrue(
+      (await hook({ toolName: "write", input: { path: "@existing\u00a0file.ts" } }, ctx))?.block,
+    );
+    assert.isTrue(
+      (await hook({ toolName: "edit", input: { path: "existing\u00a0file.ts" } }, ctx))?.block,
+    );
+    assert.isTrue(
+      (await hook({ toolName: "write", input: { path: "existing\u00a0file.ts" } }, ctx))?.block,
+    );
+    assert.equal(confirmations, 4);
+    assert.isUndefined(
+      await hook({ toolName: "edit", input: { path: "@literal\u00a0only.ts" } }, ctx),
+    );
+    assert.equal(confirmations, 4);
+  });
+
+  it("auto-accepts safe file URLs and verifies every decoded edit candidate", async () => {
+    const cwd = NodePath.resolve("fixture-workspace");
+    const safe = NodePath.join(cwd, "existing file.ts");
+    const composed = NodePath.join(cwd, "caf\u00e9.ts");
+    const decomposed = NodePath.join(cwd, "cafe\u0301.ts");
+    const straight = NodePath.join(cwd, "user's.ts");
+    const curly = NodePath.join(cwd, "user\u2019s.ts");
+    const outside = NodePath.resolve("fixture-outside", "file.ts");
+    const missing = () => Object.assign(new Error("Fixture path missing"), { code: "ENOENT" });
+    const tools = [{ name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" } }];
+    const safeExisting = new Set([cwd, safe, composed, straight]);
+    const unsafeExisting = new Set([decomposed, curly]);
+    const handlers = await loadHooks([], [], {
+      mode: "auto-accept-edits",
+      cwd,
+      tools,
+      fs: {
+        realpath: async (path: string) => {
+          if (safeExisting.has(path)) return path;
+          if (unsafeExisting.has(path)) return outside;
+          throw missing();
+        },
+        lstat: async (path) => {
+          if (safeExisting.has(path) || unsafeExisting.has(path)) return {};
+          throw missing();
+        },
+        stat: async () => ({ isFile: () => true, nlink: 1, isDirectory: () => true }),
+      },
+    });
+    const hook = handlers.get("tool_call") as (
+      event: { toolName: string; input: unknown },
+      ctx: { cwd: string; ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    let confirmations = 0;
+    const ctx = {
+      cwd,
+      ui: {
+        confirm: async () => {
+          confirmations++;
+          return false;
+        },
+      },
+    };
+    assert.isUndefined(
+      await hook({ toolName: "edit", input: { path: NodeURL.pathToFileURL(safe).href } }, ctx),
+    );
+    assert.equal(confirmations, 0);
+    assert.isTrue(
+      (await hook({ toolName: "edit", input: { path: NodeURL.pathToFileURL(composed).href } }, ctx))
+        ?.block,
+    );
+    assert.equal(confirmations, 1);
+    assert.isTrue(
+      (await hook({ toolName: "edit", input: { path: NodeURL.pathToFileURL(straight).href } }, ctx))
+        ?.block,
+    );
+    assert.equal(confirmations, 2);
+  });
+
+  it("confirms NFD and curly-quote edit candidates that resolve outside the workspace", async () => {
+    const cwd = NodePath.resolve("fixture-workspace");
+    const composed = NodePath.join(cwd, "caf\u00e9.ts");
+    const decomposed = NodePath.join(cwd, "cafe\u0301.ts");
+    const straight = NodePath.join(cwd, "user's.ts");
+    const curly = NodePath.join(cwd, "user\u2019s.ts");
+    const outside = NodePath.resolve("fixture-outside", "file.ts");
+    const missing = () => Object.assign(new Error("Fixture path missing"), { code: "ENOENT" });
+    const tools = [{ name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" } }];
+    const safeExisting = new Set([cwd, composed, straight]);
+    const unsafeExisting = new Set([decomposed, curly]);
+    const handlers = await loadHooks([], [], {
+      mode: "auto-accept-edits",
+      cwd,
+      tools,
+      fs: {
+        realpath: async (path: string) => {
+          if (safeExisting.has(path)) return path;
+          if (unsafeExisting.has(path)) return outside;
+          throw missing();
+        },
+        lstat: async (path) => {
+          if (safeExisting.has(path) || unsafeExisting.has(path)) return {};
+          throw missing();
+        },
+        stat: async () => ({ isFile: () => true, nlink: 1, isDirectory: () => true }),
+      },
+    });
+    const hook = handlers.get("tool_call") as (
+      event: { toolName: string; input: unknown },
+      ctx: { cwd: string; ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    let confirmations = 0;
+    const ctx = {
+      cwd,
+      ui: {
+        confirm: async () => {
+          confirmations++;
+          return false;
+        },
+      },
+    };
+    assert.isTrue((await hook({ toolName: "edit", input: { path: "caf\u00e9.ts" } }, ctx))?.block);
+    assert.equal(confirmations, 1);
+    assert.isTrue((await hook({ toolName: "edit", input: { path: "user's.ts" } }, ctx))?.block);
+    assert.equal(confirmations, 2);
   });
 
   it.each(["approval-required", "auto-accept-edits", "auto"])(
@@ -845,13 +1006,7 @@ describe("Pi tool discovery permissions", () => {
     let toolCall: ToolCallHook | undefined;
     let searchPath = "builtin:tool-search";
     let searchSource = "builtin";
-    const source = NodeModule.stripTypeScriptTypes(
-      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-        "export default async function",
-        "async function",
-      ),
-    );
-    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    await mcpExtensionScript.runInNewContext({
       process: { env: { T3_PI_RUNTIME_MODE: "approval-required" } },
       pi: {
         on: (name: string, handler: ToolCallHook) => {
@@ -897,14 +1052,8 @@ describe("Pi tool discovery permissions", () => {
 
 async function loadRequestHook(serviceTier?: string): Promise<RequestHook> {
   const handlers = new Map<string, RequestHook>();
-  const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-      "export default async function",
-      "async function",
-    ),
-  );
   const commands = new Map<string, { readonly handler: (args: string) => Promise<void> }>();
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await mcpExtensionScript.runInNewContext({
     process: { env: {} },
     pi: {
       on: (name: string, handler: RequestHook) => handlers.set(name, handler),
@@ -926,13 +1075,7 @@ describe("Pi background compaction", () => {
   const load = async (settings?: Record<string, unknown>) => {
     const handlers = new Map<string, Handler>();
     const commands = new Map<string, CommandHandler>();
-    const source = NodeModule.stripTypeScriptTypes(
-      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-        "export default async function",
-        "async function",
-      ),
-    );
-    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    await mcpExtensionScript.runInNewContext({
       process: { env: {} },
       Buffer,
       pi: {

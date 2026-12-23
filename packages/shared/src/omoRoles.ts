@@ -1,4 +1,5 @@
 import { OMO_REASONING_LEVELS, type OmoReasoningLevel } from "@t3tools/contracts";
+import { compareSemverVersions, parseSemver } from "./semver.ts";
 
 export type OmoRoleKind = "agent" | "category";
 
@@ -30,27 +31,28 @@ const OMO_MODEL_ALIASES: Readonly<Partial<Record<string, ReadonlyArray<string>>>
   "deepseek-flash": ["deepseek-v4-1-flash", "deepseek-v4-flash"],
 };
 
+export const OMO_RETIRED_ROLES_VERSION = "5.1.168";
+export const OMO_RETIRED_AGENT_NAMES: ReadonlyArray<string> = ["librarian"];
+export const OMO_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
+  artistry: "visual-engineering",
+  "deep-low": "deep",
+  "deep-high": "deep",
+  git: "quick",
+  ultrabrain: "deep",
+  writing: "unspecified-low",
+};
+
+export function omoVersionHasCurrentRoleCatalog(version: string | null | undefined): boolean {
+  if (!version || parseSemver(version) === null) return false;
+  return compareSemverVersions(version, OMO_RETIRED_ROLES_VERSION) >= 0;
+}
+
 export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
   {
     name: "explore",
     kind: "agent",
     title: "Codebase search",
     summary: "Finds where things live in a codebase and which file holds a given behavior.",
-    officialChain: [
-      { model: "kimi-for-coding-highspeed", reasoning: "off" },
-      { model: "gpt-6-luna-fast", reasoning: "low" },
-      { model: "claude-haiku-5-5", reasoning: "medium" },
-      { model: "deepseek-flash", reasoning: "max" },
-      { model: "qwen3.7-plus" },
-      { model: "minimax-m2.7" },
-    ],
-  },
-  {
-    name: "librarian",
-    kind: "agent",
-    title: "External research",
-    summary:
-      "Researches multiple repositories, remote codebases, official documentation and implementation examples.",
     officialChain: [
       { model: "kimi-for-coding-highspeed", reasoning: "off" },
       { model: "gpt-6-luna-fast", reasoning: "low" },
@@ -117,16 +119,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     ],
   },
   {
-    name: "ultrabrain",
-    kind: "category",
-    title: "Hard logic tasks",
-    summary: "Used only for genuinely hard, logic-heavy tasks with clear goals.",
-    officialChain: [
-      { model: "gpt-6.3-astra", reasoning: "max" },
-      { model: "gpt-6.2-astra", reasoning: "max" },
-    ],
-  },
-  {
     name: "deep",
     kind: "category",
     title: "Deep work",
@@ -135,18 +127,6 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     officialChain: [
       { model: "gpt-6.3-astra", reasoning: "medium" },
       { model: "gpt-6.2-astra", reasoning: "medium" },
-    ],
-  },
-  {
-    name: "artistry",
-    kind: "category",
-    title: "Creative problem solving",
-    summary: "Handles unconventional, creative problem solving and design.",
-    officialChain: [
-      { model: "claude-fable-5-2", reasoning: "max" },
-      { model: "claude-fable-5-1", reasoning: "max" },
-      { model: "claude-opus-5-5", reasoning: "max" },
-      { model: "kimi-k3.1-pro", reasoning: "max" },
     ],
   },
   {
@@ -197,6 +177,49 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
       { model: "kimi-k3.1-pro", reasoning: "max" },
     ],
   },
+];
+
+export const OMO_RETIRED_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
+  {
+    name: "librarian",
+    kind: "agent",
+    title: "External research",
+    summary:
+      "Researches multiple repositories, remote codebases, official documentation and implementation examples.",
+    officialChain: [
+      { model: "kimi-for-coding-highspeed", reasoning: "off" },
+      { model: "gpt-6-luna-fast", reasoning: "low" },
+      { model: "claude-haiku-5-5", reasoning: "medium" },
+      { model: "deepseek-flash", reasoning: "max" },
+      { model: "qwen3.7-plus" },
+      { model: "minimax-m2.7" },
+    ],
+  },
+];
+
+export const OMO_RETIRED_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
+  {
+    name: "ultrabrain",
+    kind: "category",
+    title: "Hard logic tasks",
+    summary: "Used only for genuinely hard, logic-heavy tasks with clear goals.",
+    officialChain: [
+      { model: "gpt-6.3-astra", reasoning: "max" },
+      { model: "gpt-6.2-astra", reasoning: "max" },
+    ],
+  },
+  {
+    name: "artistry",
+    kind: "category",
+    title: "Creative problem solving",
+    summary: "Handles unconventional, creative problem solving and design.",
+    officialChain: [
+      { model: "claude-fable-5-2", reasoning: "max" },
+      { model: "claude-fable-5-1", reasoning: "max" },
+      { model: "claude-opus-5-5", reasoning: "max" },
+      { model: "kimi-k3.1-pro", reasoning: "max" },
+    ],
+  },
   {
     name: "writing",
     kind: "category",
@@ -229,22 +252,152 @@ export const OMO_LEGACY_AGENT_NAMES: ReadonlyArray<string> = [
 
 export const OMO_LEGACY_CATEGORY_NAMES: ReadonlyArray<string> = ["deep-low", "deep-high"];
 
-export function omoRoleInfo(kind: OmoRoleKind, name: string): OmoRoleInfo | undefined {
-  if (kind === "agent") return OMO_NATIVE_AGENT_ROLES.find((role) => role.name === name);
-  const canonicalName = OMO_LEGACY_CATEGORY_NAMES.includes(name) ? "deep" : name;
-  return OMO_NATIVE_CATEGORY_ROLES.find((role) => role.name === canonicalName);
+const OMO_RETIRED_AGENT_ORDER: ReadonlyArray<string> = [
+  "explore",
+  "librarian",
+  "plan-consultant",
+  "plan-reviewer",
+];
+const OMO_RETIRED_CATEGORY_ORDER: ReadonlyArray<string> = [
+  "visual-engineering",
+  "architect",
+  "ultrabrain",
+  "deep",
+  "artistry",
+  "quick",
+  "unspecified-low",
+  "unspecified-high",
+  "writing",
+];
+
+function orderedRoles(
+  order: ReadonlyArray<string>,
+  roles: ReadonlyArray<OmoRoleInfo>,
+): ReadonlyArray<OmoRoleInfo> {
+  const byName = new Map(roles.map((role) => [role.name, role]));
+  return order.flatMap((name) => {
+    const role = byName.get(name);
+    return role ? [role] : [];
+  });
+}
+
+export function omoNativeAgentRoles(
+  version: string | null | undefined,
+): ReadonlyArray<OmoRoleInfo> {
+  return omoVersionHasCurrentRoleCatalog(version)
+    ? OMO_NATIVE_AGENT_ROLES
+    : orderedRoles(OMO_RETIRED_AGENT_ORDER, [
+        ...OMO_NATIVE_AGENT_ROLES,
+        ...OMO_RETIRED_AGENT_ROLES,
+      ]);
+}
+
+export function omoNativeCategoryRoles(
+  version: string | null | undefined,
+): ReadonlyArray<OmoRoleInfo> {
+  return omoVersionHasCurrentRoleCatalog(version)
+    ? OMO_NATIVE_CATEGORY_ROLES
+    : orderedRoles(OMO_RETIRED_CATEGORY_ORDER, [
+        ...OMO_NATIVE_CATEGORY_ROLES,
+        ...OMO_RETIRED_CATEGORY_ROLES,
+      ]);
+}
+
+export function omoLegacyAgentNames(version: string | null | undefined): ReadonlyArray<string> {
+  return omoVersionHasCurrentRoleCatalog(version)
+    ? [...OMO_LEGACY_AGENT_NAMES, ...OMO_RETIRED_AGENT_NAMES]
+    : OMO_LEGACY_AGENT_NAMES;
+}
+
+export function omoLegacyCategoryNames(version: string | null | undefined): ReadonlyArray<string> {
+  return omoVersionHasCurrentRoleCatalog(version)
+    ? Object.keys(OMO_CATEGORY_ALIASES)
+    : OMO_LEGACY_CATEGORY_NAMES;
+}
+
+function categoryAliases(version: string | null | undefined): Readonly<Record<string, string>> {
+  if (omoVersionHasCurrentRoleCatalog(version)) return OMO_CATEGORY_ALIASES;
+  return { "deep-low": "deep", "deep-high": "deep" };
+}
+
+export function canonicalOmoCategoryName(name: string, version: string | null | undefined): string {
+  const aliases = categoryAliases(version);
+  return Object.hasOwn(aliases, name) ? aliases[name]! : name;
+}
+
+export function omoRoleInfo(
+  kind: OmoRoleKind,
+  name: string,
+  version: string | null | undefined = undefined,
+): OmoRoleInfo | undefined {
+  if (kind === "agent") return omoNativeAgentRoles(version).find((role) => role.name === name);
+  const canonicalName = canonicalOmoCategoryName(name, version);
+  return omoNativeCategoryRoles(version).find((role) => role.name === canonicalName);
 }
 
 export function canonicalOmoCategoryAssignments<Value>(
   value: Readonly<Record<string, Value>>,
+  version: string | null | undefined = undefined,
+): Record<string, Value> {
+  const entries = Object.entries(value);
+  const aliases = categoryAliases(version);
+  const result: Record<string, Value> = Object.fromEntries(
+    entries.filter(([name]) => !Object.hasOwn(aliases, name)),
+  );
+  for (const [name, assignment] of entries) {
+    if (!Object.hasOwn(aliases, name)) continue;
+    const target = aliases[name]!;
+    if (Object.hasOwn(result, target)) continue;
+    result[target] = assignment;
+  }
+  return result;
+}
+
+function canonicalCategoryField<Value>(
+  value: Readonly<Record<string, Value>>,
+  aliases: Readonly<Record<string, string>>,
+  suppressedAliases: ReadonlySet<string>,
 ): Record<string, Value> {
   const entries = Object.entries(value);
   const result: Record<string, Value> = Object.fromEntries(
-    entries.filter(([name]) => !OMO_LEGACY_CATEGORY_NAMES.includes(name)),
+    entries.filter(([name]) => !Object.hasOwn(aliases, name)),
   );
-  if (Object.hasOwn(result, "deep")) return result;
-  const legacy = entries.find(([name]) => OMO_LEGACY_CATEGORY_NAMES.includes(name));
-  return legacy ? { ...result, deep: legacy[1] } : result;
+  for (const [name, assignment] of entries) {
+    if (!Object.hasOwn(aliases, name) || suppressedAliases.has(name)) continue;
+    const target = aliases[name]!;
+    if (Object.hasOwn(result, target)) continue;
+    result[target] = assignment;
+  }
+  return result;
+}
+
+export function canonicalOmoCategoryRoleSettings<Model, Reasoning, Fallback>(
+  settings: {
+    readonly models: Readonly<Record<string, Model>>;
+    readonly reasoning: Readonly<Record<string, Reasoning>>;
+    readonly fallbacks: Readonly<Record<string, Fallback>>;
+  },
+  version: string | null | undefined = undefined,
+): {
+  models: Record<string, Model>;
+  reasoning: Record<string, Reasoning>;
+  fallbacks: Record<string, Fallback>;
+} {
+  const aliases = categoryAliases(version);
+  const currentNames = new Set<string>();
+  for (const field of [settings.models, settings.reasoning, settings.fallbacks]) {
+    for (const name of Object.keys(field)) {
+      if (!Object.hasOwn(aliases, name)) currentNames.add(name);
+    }
+  }
+  const suppressedAliases = new Set(
+    Object.entries(aliases).flatMap(([alias, target]) => (currentNames.has(target) ? [alias] : [])),
+  );
+  return {
+    models: canonicalCategoryField(settings.models, aliases, suppressedAliases),
+    reasoning: canonicalCategoryField(settings.reasoning, aliases, suppressedAliases),
+    fallbacks: canonicalCategoryField(settings.fallbacks, aliases, suppressedAliases),
+  };
 }
 
 function normalizeOmoModelId(id: string): string {

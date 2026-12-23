@@ -5,12 +5,15 @@ import * as Schema from "effect/Schema";
 import {
   ForgejoComment,
   ForgejoCommit,
+  ForgejoPullRequest,
+  forgejoChangeRequest,
   forgejoCommit,
   forgejoComment,
 } from "./forgejoPullRequestJson.ts";
 
 const decodeForgejoComment = Schema.decodeSync(ForgejoComment);
 const decodeCommit = Schema.decodeUnknownEffect(ForgejoCommit);
+const decodePullRequest = Schema.decodeUnknownEffect(ForgejoPullRequest);
 
 it.effect("keeps the Git author of a commit with no linked Forgejo account", () =>
   Effect.gen(function* () {
@@ -60,3 +63,27 @@ describe("forgejoComment", () => {
     assert.strictEqual(mapped.editedAt, "2026-10-10T20:04:50.000Z");
   });
 });
+
+it.effect("ignores null entries in requested_reviewers", () =>
+  Effect.gen(function* () {
+    const pr = yield* decodePullRequest({
+      number: 209,
+      title: "WIP: example",
+      body: "",
+      html_url: "https://forge.example/owner/repo/pulls/209",
+      user: { login: "alice" },
+      state: "open",
+      merged: false,
+      head: { ref: "feat", sha: "head-sha", repo: null },
+      base: { ref: "main", sha: "base-sha", repo: null },
+      created_at: "2026-12-16T00:00:00Z",
+      updated_at: "2026-12-16T23:45:07Z",
+      closed_at: null,
+      merged_at: null,
+      labels: [],
+      requested_reviewers: [null, { login: "bob" }],
+    });
+
+    expect(forgejoChangeRequest(pr).reviewRequestLogins).toEqual(["bob"]);
+  }),
+);

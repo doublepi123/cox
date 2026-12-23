@@ -7,6 +7,9 @@ never into settings.json. You can also edit the environment's `<cox-home>/userda
 (`~/.cox/userdata/settings.json` by default) yourself. Cox reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
+The mobile app's Settings → Tools shows the same servers and sign-ins, since it loads the same
+server's Web UI.
+
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build,
 Antigravity and fx load from their own config files on that environment. **Add to Cox** copies one
 into Cox's list, so every agent gets it. `${NAME}` references come along; keys and other values

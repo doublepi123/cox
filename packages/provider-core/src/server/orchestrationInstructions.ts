@@ -31,7 +31,7 @@ Ordinary coding tasks need no Cox tools. Cox controls this local machine only; r
 - Moving a conversation to another project: \`cox_thread_move\` preserves its ID and history and changes the workspace. Do not use launch, fork, or context transfer. When moving yourself, call it last; the agent restarts in the target workspace. Pass \`continuationPrompt\` for work to resume, and reuse \`clientRequestId\` if retrying.
 - In your reply, mention a thread by its \`link\`, verbatim. Never a plain title or bare id.
 - Only for entries returned by project knowledge tools, link the saved item as \`[name](cox:knowledge/<entry UUID>)\` using its returned UUID.
-- A secret, including a sudo password: call \`request_secret\` yourself. Pass its \`secretRef\` to a Cox tool, or use \`delivery: "file"\` for a shell command. If \`sudo -n <cmd>\` requires a password, run \`sudo -S -p '' <cmd> < "$file"\`; give other input as a file argument because the password takes stdin. Never ask in chat or invent one. When asked only to schedule, \`schedule_task\` without running its prompt.
+- A secret, including a sudo password: call \`request_secret\` yourself. Pass its \`secretRef\` to a Cox tool, or use \`delivery: "file"\` for a shell command. If \`sudo -n <cmd>\` requires a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. Run \`sudo -S -p '' <cmd> < "$file"\`; give other input as a file argument because the password takes stdin. Never ask in chat or invent one. When asked only to schedule, \`schedule_task\` without running its prompt.
 - Adding or changing an MCP server for Cox's agents: \`cox_mcp_server_update\`, never settings.json.
 - When asked to arrange Cox sidebar thread rows, read cox_environment_read, then set the complete defaultSidebarRowLayout with cox_environment_preferences_update; {} restores the stock layout. This applies to Cox web clients; device-only changes are in Settings → Appearance. Other apps' sidebars belong to their project.
 - Cox tools may load late. Try the name once before you call it absent.`,
@@ -91,8 +91,6 @@ export function t3AcpPromptWithInstructions(input: {
   readonly state: T3AcpInstructionState;
   readonly previousState?: T3AcpInstructionState;
 }): string {
-  // Native slash commands must remain at the start of the prompt.
-  if (input.prompt.trimStart().startsWith("/")) return input.prompt;
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
@@ -121,20 +119,56 @@ export function t3AcpPromptWithInstructions(input: {
   return `<cox_instructions>\n${instructions.join("\n\n")}\n</cox_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
+const T3_PROMPT_START = /^<(?:cox|t3_code)(?:_orchestration)?_instructions>/;
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<(?:cox|t3_code)(?:_orchestration)?_instructions>[\s\S]*?<\/(?:cox|t3_code)(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
-const T3_RUNTIME_INSTRUCTIONS =
-  /^\s*<runtime_info>In case you're asked: you are running in (?:Cox|T3 Code) through/;
+const T3_RUNTIME_START = "<runtime_info>In case you're asked: you are running in Cox through";
 
+/** Skips an optional `open...close` section; indexOf keeps the scan linear. */
+const skipSection = (text: string, open: string, close: string): string | null => {
+  if (!text.startsWith(open)) return text;
+  const end = text.indexOf(close, open.length);
+  return end === -1 ? null : text.slice(end + close.length).trimStart();
+};
+
+/** Whether `text` is exactly a buildRuntimeInstructions block; a quoted one with more text after is not. */
+function isT3RuntimeBlock(text: string): boolean {
+  const infoEnd = text.indexOf("</runtime_info>");
+  if (infoEnd === -1 || /[\r\n]/.test(text.slice(0, infoEnd))) return false;
+  const rest = skipSection(
+    text.slice(infoEnd + "</runtime_info>".length).trimStart(),
+    "<pull_request_linking>",
+    "</pull_request_linking>",
+  );
+  if (rest === null) return false;
+  return skipSection(rest.trimStart(), "<workspace_folders>", "</workspace_folders>") === "";
+}
+
+/** Whether text opens like T3's prompt envelope, before its end has been seen. */
 export function startsWithT3PromptInstructions(text: string): boolean {
-  return /^<(?:cox|t3_code)(?:_orchestration)?_instructions>/.test(text);
+  return T3_PROMPT_START.test(text);
+}
+
+/** The display cut can split the envelope or a trailing runtime block. */
+export function mayContainT3PromptInstructions(text: string): boolean {
+  return T3_PROMPT_START.test(text) || text.includes(T3_RUNTIME_START);
+}
+
+/** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
+export function t3RuntimeSuffixStart(text: string): number {
+  const start = text.lastIndexOf(T3_RUNTIME_START);
+  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return -1;
+  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length;
 }
 
 export function stripT3PromptInstructions(text: string): string {
-  if (T3_RUNTIME_INSTRUCTIONS.test(text)) return "";
-  const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
-  if (match === null) return text;
-  return match[1] ?? match[2] ?? "";
+  if (T3_PROMPT_START.test(text)) {
+    const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
+    return match?.[1] ?? match?.[2] ?? text;
+  }
+  // ACP can append changed runtime instructions to a plain follow-up without a separator.
+  const end = t3RuntimeSuffixStart(text);
+  return end === -1 ? text : text.slice(0, end);
 }
 
 function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {

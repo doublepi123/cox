@@ -94,6 +94,8 @@ export class ProviderRegistry extends Context.Service<
       /** Directory the driver scans; the snapshot stays keyed by `cwd`. Defaults to `cwd`. */
       readonly scanCwd?: string;
       readonly fresh?: boolean;
+      /** Skip providers whose scan finds only skills and commands. */
+      readonly modelsOnly?: boolean;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     readonly rescanWorkspace: (cwd: string) => Effect.Effect<void>;
@@ -1240,6 +1242,7 @@ export const layer = Layer.effect(
       readonly cwd: string;
       readonly scanCwd?: string;
       readonly fresh?: boolean;
+      readonly modelsOnly?: boolean;
     }
     const scanWorkspaceSnapshot = (
       input: WorkspaceSnapshotRefresh,
@@ -1280,6 +1283,7 @@ export const layer = Layer.effect(
       // Use scan start for TTL, not checkedAt inherited from the machine health check.
       const scannedAt = DateTime.formatIso(now);
       const instance = yield* instanceRegistry.getInstance(input.instanceId);
+      if (input.modelsOnly && !instance?.listsWorkspaceModels) return providers;
       if (!instance?.snapshotForCwd) return providers;
       const token = yield* Deferred.make<void>();
       const refreshMachineSnapshot = input.fresh

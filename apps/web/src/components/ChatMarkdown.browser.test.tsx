@@ -18,6 +18,9 @@ import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskList";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
 } from "../markdown-clipboard";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
@@ -35,10 +38,33 @@ vi.mock(import("../state/filesystem"), async (original) => {
   };
 });
 
+const modelMentionScans = vi.hoisted(() => ({ count: 0 }));
+vi.mock(import("@t3tools/client-runtime/composer-model-mentions"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    collectComposerModelMentions: (text) => {
+      modelMentionScans.count += 1;
+      return actual.collectComposerModelMentions(text);
+    },
+  };
+});
+
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
   filesystemMetadata: vi.fn(),
 }));
+const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
+vi.mock(import("../localApi"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    readLocalApi: (() =>
+      contextMenuChoice.value === null
+        ? actual.readLocalApi()
+        : { contextMenu: { show: async () => contextMenuChoice.value } }) as never,
+  };
+});
 const threadWorktrees = vi.hoisted(() => new Map<ThreadId, string>());
 const threadProjects = vi.hoisted(() => new Map<ThreadId, ProjectId>());
 const openKnowledge = vi.hoisted(() => vi.fn());
@@ -237,6 +263,7 @@ function setup() {
   renderDiagram.mockReset();
   threadWorktrees.clear();
   threadProjects.clear();
+  contextMenuChoice.value = null;
   openKnowledge.mockReset();
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
@@ -291,6 +318,26 @@ it("shows unavailable audio when a workspace embed has no thread", async () => {
   expect(screen.container.textContent).toContain("Audio unavailable");
   expect(screen.container.textContent).not.toContain("Loading audio");
   expect(screen.container.querySelector("audio")).toBeNull();
+});
+
+it("names a linked audio file by its decoded filename and plays the escaped URL", async () => {
+  setup();
+  // These URLs don't serve audio; a load error would swap each player for its failed chip.
+  const stopLoadError = (event: Event) => event.stopPropagation();
+  document.addEventListener("error", stopLoadError, true);
+  onTestFinished(() => document.removeEventListener("error", stopLoadError, true));
+  await using screen = await renderText(
+    "![](https://example.com/My%20Song.mp3?v=1)\n\n![](https://example.com/bad%E0%A4%A.mp3)",
+  );
+
+  await vi.waitFor(() => {
+    const audio = [...screen.container.querySelectorAll("audio")];
+    expect(audio.map((element) => element.getAttribute("aria-label"))).toEqual([
+      "My Song.mp3",
+      "bad%E0%A4%A.mp3",
+    ]);
+    expect(audio[0]!.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
+  });
 });
 
 it("loads a host image through the page's own route when there is no environment", async () => {
@@ -1005,18 +1052,33 @@ describe("ChatMarkdown workspace file opens", () => {
     setup();
     const parentThread = { ...threadRef, threadId: ThreadId.make("parent-thread") };
     const sideThread = { ...threadRef, threadId: ThreadId.make("side-thread") };
-    threadWorktrees.set(parentThread.threadId, "/repo-parent");
+    threadWorktrees.set(parentThread.threadId, "/scratch/side");
     threadWorktrees.set(sideThread.threadId, "/scratch/side");
     using _hosted = { [Symbol.dispose]: hostRightPanel(sideThread, parentThread) };
+    await using screen = await renderText(
+      "[example](/scratch/side/example.txt:10)\n\n![shot](shot.png)",
+      {
+        cwd: "/scratch/side",
+        threadRef: sideThread,
+      },
+    );
+    // Move the parent after mounting so memoized media rows must resolve the host root on click.
+    threadWorktrees.set(parentThread.threadId, "/repo-parent");
     using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
-    await using screen = await renderText("[example](/scratch/side/example.txt:10)", {
-      cwd: "/scratch/side",
-      threadRef: sideThread,
-    });
     await act(async () => screen.container.querySelector("a")!.click());
 
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/example.txt", 10]);
+
+    contextMenuChoice.value = "open-file";
+    await act(async () =>
+      screen.container
+        .querySelector('[data-markdown-copy="![shot](shot.png)"]')!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+    );
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(2));
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/shot.png"]);
   });
 
   it("opens a path from Markdown rendered in another checkout under that checkout", async () => {
@@ -1246,6 +1308,29 @@ describe("ChatMarkdown model mentions", () => {
     expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
+  });
+
+  it("reclassifies chips only when the skills change, not on every renderer update", async () => {
+    setup();
+    const text = "Plain words.\n\n- Use $design here.\n  - Nested item.";
+    const noSkills: ReadonlyArray<{ name: string; displayName: string }> = [];
+    const message = (skills = noSkills) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} skills={skills} onRunShellCommand={() => {}} />
+    );
+    await using screen = await render(message());
+    const item = () => screen.container.querySelector("li")!;
+    expect(item().textContent).toContain("$design");
+
+    modelMentionScans.count = 0;
+    await screen.rerender(message());
+    expect(modelMentionScans.count).toBe(0);
+
+    const skills = [{ name: "design", displayName: "Design" }];
+    await screen.rerender(message(skills));
+    expect(item().textContent).not.toContain("$design");
+    expect(item().textContent).toContain("Design");
+    await screen.rerender(message());
+    expect(item().textContent).toContain("$design");
   });
 });
 
@@ -2047,6 +2132,69 @@ describe("ChatMarkdown copy of a details block", () => {
 
     expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
       "<summary>Rate 10⁶ of H₂O</summary>",
+    );
+  });
+
+  it("keeps the line break in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Build logs<br>12 files changed</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Build logs<br>12 files changed</summary>",
+    );
+  });
+
+  it("keeps its summary when a table holding it is copied as CSV, HTML or for chat", async () => {
+    setup();
+    await using screen = await renderText(
+      "<table><tr><th>Step</th><th>Output</th></tr><tr><td>Build</td><td><details><summary>Logs</summary>\n\nHidden body\n\n</details></td></tr></table>",
+    );
+    const table = screen.container.querySelector("table")!;
+
+    expect(serializeTableElementToCsv(table)).toBe("Step,Output\nBuild,Logs");
+    expect(serializeTableElementForChat(table).text).toContain("Build  Logs");
+    expect(serializeTableElementToHtml(table)).toContain(">Logs</td>");
+  });
+
+  it("keeps the numbers of an ordered list when a table holding it is copied", async () => {
+    setup();
+    await using screen = await renderText(
+      '<table><tr><th>Steps</th></tr><tr><td><ol start="3"><li>Install</li><li><input type="checkbox">Verify</li><li><p>Run</p><ol><li>Check</li></ol></li></ol></td></tr></table>',
+    );
+    const table = screen.container.querySelector("table")!;
+
+    expect(serializeTableElementToCsv(table)).toBe("Steps\n3. Install [ ]Verify 5. Run Check");
+    expect(serializeTableElementForChat(table).text).toContain("3. Install [ ]Verify 5. Run Check");
+    expect(serializeTableElementToHtml(table)).toContain(
+      ">3. Install<br>[ ]Verify<br>5. Run<br>Check</td>",
+    );
+  });
+
+  it.each([false, true])("keeps its summary in the rich text copy (open: %s)", async (open) => {
+    setup();
+    await using screen = await renderText(
+      "Before\n\n<details><summary>Build logs</summary>\n\nHidden body\n\n</details>\n\nAfter",
+    );
+    if (open) {
+      await userEvent.click(screen.getByRole("button", { name: "Build logs" }));
+      await expect.element(screen.getByText("Hidden body")).toBeVisible();
+    }
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    const html = chatMarkdownClipboardPayload(window.getSelection()!)?.html ?? "";
+    const pasted = document.createElement("div");
+    pasted.innerHTML = html;
+    expect(pasted.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      open ? "Before Build logs Hidden body After" : "Before Build logs After",
     );
   });
 });

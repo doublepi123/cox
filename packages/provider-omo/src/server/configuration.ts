@@ -2,15 +2,24 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { parseSemver } from "@t3tools/shared/semver";
 import { omoModelReasoningLevels } from "@t3tools/shared/omoRecommendations";
 import {
-  canonicalOmoCategoryAssignments,
-  OMO_NATIVE_AGENT_ROLES,
-  OMO_NATIVE_CATEGORY_ROLES,
-  officialOmoAssignment,
+  canonicalOmoCategoryRoleSettings,
+  OMO_RETIRED_AGENT_NAMES,
+  omoNativeAgentRoles,
+  omoNativeCategoryRoles,
   omoRoleInfo,
+  omoVersionHasCurrentRoleCatalog,
+  officialOmoAssignment,
 } from "@t3tools/shared/omoRoles";
+import {
+  parseGenericCliVersion,
+  spawnAndCollect,
+} from "@t3tools/provider-core/server/snapshotProbe";
 import { piEnvironment } from "@t3tools/provider-pi/server";
 import { OmoReasoningLevel } from "@t3tools/contracts";
 import {
@@ -29,11 +38,23 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isOmoRoleName = Schema.is(OmoRoleName);
 const isOmoReasoningLevel = Schema.is(OmoReasoningLevel);
 const decodePackageManifest = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ name: Schema.optional(Schema.String) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.optional(Schema.String),
+      version: Schema.optional(Schema.String),
+    }),
+  ),
 );
 
-const agents = OMO_NATIVE_AGENT_ROLES.map((role) => role.name);
-const categories = OMO_NATIVE_CATEGORY_ROLES.map((role) => role.name);
+function withoutRetiredAgentAssignments<Value>(
+  values: Readonly<Record<string, Value>>,
+  version: string | null | undefined,
+): Readonly<Record<string, Value>> {
+  if (!omoVersionHasCurrentRoleCatalog(version)) return values;
+  return Object.fromEntries(
+    Object.entries(values).filter(([name]) => !OMO_RETIRED_AGENT_NAMES.includes(name)),
+  );
+}
 
 export function omoEnvironment(
   settings: OmoSettings,
@@ -88,11 +109,21 @@ export function omoEnvironment(
   return next;
 }
 
-export function omoTaskConfiguration(settings: OmoSettings, stateDir: string) {
-  return buildOmoTaskConfiguration(settings, stateDir).config;
+export function omoTaskConfiguration(
+  settings: OmoSettings,
+  stateDir: string,
+  version?: string | null,
+) {
+  return buildOmoTaskConfiguration(settings, stateDir, version).config;
 }
 
-export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: string) {
+export function buildOmoTaskConfiguration(
+  settings: OmoSettings,
+  stateDir: string,
+  version?: string | null,
+) {
+  const agents = omoNativeAgentRoles(version).map((role) => role.name);
+  const categories = omoNativeCategoryRoles(version).map((role) => role.name);
   const ignoredReasoning: Array<string> = [];
   const selected =
     settings.provider &&
@@ -121,7 +152,7 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
         },
   );
   const automatic = (kind: "agent" | "category", name: string) => {
-    const info = omoRoleInfo(kind, name);
+    const info = omoRoleInfo(kind, name, version);
     return info ? officialOmoAssignment(info, catalog) : undefined;
   };
   const fixedRoles = { agents: [] as string[], categories: [] as string[] };
@@ -236,12 +267,22 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
         ];
       }),
     );
-  const categoryModels = canonicalOmoCategoryAssignments(settings.categoryModels);
-  const categoryReasoning = canonicalOmoCategoryAssignments(settings.categoryReasoning);
-  const categoryFallbacks = canonicalOmoCategoryAssignments(settings.categoryFallbacks);
-  const agentFallbacks = settings.agentFallbacks;
+  const canonicalCategories = canonicalOmoCategoryRoleSettings(
+    {
+      models: settings.categoryModels,
+      reasoning: settings.categoryReasoning,
+      fallbacks: settings.categoryFallbacks,
+    },
+    version,
+  );
+  const categoryModels = canonicalCategories.models;
+  const categoryReasoning = canonicalCategories.reasoning;
+  const categoryFallbacks = canonicalCategories.fallbacks;
+  const agentModels = withoutRetiredAgentAssignments(settings.agentModels, version);
+  const agentReasoning = withoutRetiredAgentAssignments(settings.agentReasoning, version);
+  const agentFallbacks = withoutRetiredAgentAssignments(settings.agentFallbacks, version);
   const config = {
-    agents: assign("agent", agents, settings.agentModels, agentFallbacks, settings.agentReasoning),
+    agents: assign("agent", agents, agentModels, agentFallbacks, agentReasoning),
     categories: assign(
       "category",
       categories,
@@ -284,11 +325,36 @@ export function buildOmoTaskConfiguration(settings: OmoSettings, stateDir: strin
   return { config, ignoredReasoning, fixedRoles };
 }
 
+export interface OmoPreparedConfiguration {
+  readonly settings: OmoSettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly runtimeVersion: string | undefined;
+}
+
+export class OmoConfigurationRefreshError extends Schema.TaggedError<OmoConfigurationRefreshError>()(
+  "OmoConfigurationRefreshError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return `OMO runtime configuration refresh failed: ${this.detail}`;
+  }
+}
+
+export interface OmoRuntimeConfiguration {
+  readonly settings: OmoSettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly runtimeVersion: string | undefined;
+  readonly refresh: (
+    runtimeVersion?: string | null,
+  ) => Effect.Effect<OmoPreparedConfiguration, OmoConfigurationRefreshError>;
+}
+
 export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(function* (
   settings: OmoSettings,
   environment: NodeJS.ProcessEnv,
   baseDir: string,
   instanceId: string,
+  options?: { readonly runtimeVersion?: string | null },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -306,6 +372,7 @@ export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(func
   const env = omoEnvironment(configured, environment);
   env.COX_OMO_MEMORY_HOME = path.join(instanceDirectory, "memory");
   env.OMO_MEMORY_HOME = env.COX_OMO_MEMORY_HOME;
+  let runtimeVersion: string | undefined;
   const executable = yield* resolveCommandPath(configured.binaryPath!, { env });
   if (executable) {
     const resolved = yield* fs.realPath(executable).pipe(Effect.orElseSucceed(() => executable));
@@ -318,21 +385,58 @@ export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(func
       );
       if (manifest?.name === "omo-ai") {
         env.COX_OMO_PACKAGE_ROOT = directory;
+        if (manifest.version && parseSemver(manifest.version)) runtimeVersion = manifest.version;
+        break;
+      }
+      if (manifest?.name === "omo") {
+        if (manifest.version && parseSemver(manifest.version)) runtimeVersion = manifest.version;
         break;
       }
       const nested = path.join(directory, "node_modules", "omo-ai");
       if (yield* fs.exists(path.join(nested, "plugin", "extensions", "omo.js"))) {
         env.COX_OMO_PACKAGE_ROOT = nested;
+        const nestedManifest = yield* fs.readFileString(path.join(nested, "package.json")).pipe(
+          Effect.flatMap(decodePackageManifest),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (
+          nestedManifest?.name === "omo-ai" &&
+          nestedManifest.version &&
+          parseSemver(nestedManifest.version)
+        )
+          runtimeVersion = nestedManifest.version;
         break;
       }
       const parent = path.dirname(directory);
       if (parent === directory) break;
       directory = parent;
     }
+    if (!runtimeVersion && configured.enabled && options?.runtimeVersion === undefined) {
+      runtimeVersion =
+        (yield* Effect.gen(function* () {
+          const binary = configured.binaryPath!;
+          const spawn = yield* resolveSpawnCommand(binary, ["--version"], { env });
+          const output = yield* spawnAndCollect(
+            binary,
+            ChildProcess.make(spawn.command, spawn.args, {
+              env,
+              extendEnv: false,
+              shell: spawn.shell,
+            }),
+          );
+          return output.code === 0 ? parseGenericCliVersion(output.stdout) : null;
+        }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => null),
+        )) ?? undefined;
+    }
+  }
+  if (options?.runtimeVersion !== undefined) {
+    runtimeVersion = options.runtimeVersion ?? undefined;
   }
   const stateDir = path.join(agentDir, "tasks");
   const { config, ignoredReasoning, fixedRoles } = yield* Effect.try(() =>
-    buildOmoTaskConfiguration(configured, stateDir),
+    buildOmoTaskConfiguration(configured, stateDir, runtimeVersion),
   );
   const warning = [
     ...(configured.modelServiceWarning ? [configured.modelServiceWarning] : []),
@@ -355,5 +459,66 @@ export const prepareOmoConfiguration = Effect.fn("prepareOmoConfiguration")(func
   return {
     settings: warning ? { ...configured, modelServiceWarning: warning } : configured,
     environment: env,
+    runtimeVersion,
   };
 });
+
+function syncOmoEnvironment(target: NodeJS.ProcessEnv, source: NodeJS.ProcessEnv) {
+  for (const key of Object.keys(target)) {
+    if (!(key in source)) delete target[key];
+  }
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) delete target[key];
+    else target[key] = value;
+  }
+}
+
+export const makeOmoRuntimeConfiguration = Effect.fn("makeOmoRuntimeConfiguration")(
+  function* (input: {
+    readonly settings: OmoSettings;
+    readonly environment: NodeJS.ProcessEnv;
+    readonly baseDir: string;
+    readonly instanceId: string;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const environment: NodeJS.ProcessEnv = {};
+    let current: OmoPreparedConfiguration | undefined;
+    const refresh = Effect.fn("OmoRuntimeConfiguration.refresh")(function* (
+      runtimeVersion?: string | null,
+    ) {
+      const prepared = yield* prepareOmoConfiguration(
+        input.settings,
+        input.environment,
+        input.baseDir,
+        input.instanceId,
+        runtimeVersion === undefined ? undefined : { runtimeVersion },
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError(
+          (cause) =>
+            new OmoConfigurationRefreshError({
+              detail: cause instanceof Error ? cause.message : String(cause),
+            }),
+        ),
+      );
+      syncOmoEnvironment(environment, prepared.environment);
+      current = prepared;
+      return prepared;
+    });
+    yield* refresh();
+    return {
+      get settings() {
+        return current!.settings;
+      },
+      environment,
+      get runtimeVersion() {
+        return current!.runtimeVersion;
+      },
+      refresh,
+    } satisfies OmoRuntimeConfiguration;
+  },
+);

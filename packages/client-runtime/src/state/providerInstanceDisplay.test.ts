@@ -2,6 +2,8 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isProviderSnapshotHealthy,
+  isProviderSnapshotPickerReady,
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceInitials,
@@ -38,6 +40,11 @@ describe("providerInstanceInitials", () => {
   it("normalizes decomposed accents before extracting initials", () => {
     expect(providerInstanceInitials("E\u0301clair")).toBe("ÉC");
     expect(providerInstanceInitials("E\u0301clair Pro")).toBe("ÉP");
+  });
+
+  it("skips empty keycap marks when choosing initials", () => {
+    expect(providerInstanceInitials("#️⃣ Work")).toBe("WO");
+    expect(providerInstanceInitials("Work #️⃣")).toBe("WO");
   });
 });
 
@@ -90,5 +97,23 @@ describe("shouldShowInstanceBadge", () => {
     expect(shouldShowInstanceBadge(disabled, [enabled, disabled])).toBe(true);
     expect(shouldShowInstanceBadge(disabled, [disabled, { ...disabled }])).toBe(true);
     expect(shouldShowInstanceBadge(disabled, [disabled])).toBe(false);
+  });
+});
+
+describe("provider snapshot readiness", () => {
+  const snapshot = {
+    status: "ready" as const,
+    installed: true,
+    auth: { status: "authenticated" as const },
+    models: [{ slug: "one", name: "One", isCustom: false, capabilities: null }],
+  };
+
+  it("offers picker models only while the check is ready", () => {
+    expect(isProviderSnapshotHealthy(snapshot)).toBe(true);
+    expect(isProviderSnapshotPickerReady(snapshot)).toBe(true);
+    expect(isProviderSnapshotPickerReady({ ...snapshot, status: "warning", models: [] })).toBe(
+      false,
+    );
+    expect(isProviderSnapshotPickerReady({ ...snapshot, status: "warning" })).toBe(false);
   });
 });

@@ -119,7 +119,10 @@ function ScopeOptionLabel({ option }: { option: ScopeOption }) {
         }
         description={
           option.secondary ? (
-            <span className="min-w-0 max-w-full break-words text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+            <span
+              dir="ltr"
+              className="min-w-0 max-w-full break-words text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]"
+            >
               {option.secondary}
             </span>
           ) : null

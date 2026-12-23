@@ -13,9 +13,11 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
@@ -30,6 +32,7 @@ const running: ScopeState = {
   result: "success",
   oomKills: 0,
   populated: true,
+  controlGroup: "",
 };
 
 it("uses the resolved shell in the preview browser launcher shebang", () => {
@@ -63,6 +66,9 @@ const withFakeSystemd = <A, E>(
     readonly scope: Effect.Success<typeof make>;
     readonly units: Map<string, FakeUnit>;
     readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+    readonly failingVerbs: Set<string>;
+    /** Units the journal records as killed by systemd-oomd. */
+    readonly oomdKills: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
   }) => Effect.Effect<A, E>,
@@ -87,6 +93,8 @@ const withFakeSystemd = <A, E>(
     const cgroupRoot = NodePath.join(bin, "cgroup");
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
+    const failingVerbs = new Set<string>();
+    const oomdKills = new Set<string>();
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -98,18 +106,23 @@ const withFakeSystemd = <A, E>(
       stderrInvalidUtf8: false,
     });
     const runner = ProcessRunner.ProcessRunner.of({
-      run: ({ args }) =>
+      run: ({ command, args }) =>
         Effect.sync(() => {
           calls.push(args);
+          if (command === "journalctl") {
+            const unit = args.find((arg) => arg.startsWith("--user-unit="))?.slice(12) ?? "";
+            return output(oomdKills.has(unit) ? "killed\n" : "");
+          }
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
           }
           const [, verb, unit = ""] = args;
+          if (failingVerbs.has(verb!)) return output("", 1);
           if (stopFails && verb === "stop") {
             return {
               ...output(""),
               stderr: `Failed to stop ${args.at(-1)}: Unit not loaded.`,
-              code: ChildProcessSpawner.ExitCode(5),
+              code: ChildProcessSpawner.ExitCode(1),
             };
           }
           if (verb === "reset-failed") units.delete(unit);
@@ -137,16 +150,19 @@ const withFakeSystemd = <A, E>(
           noBinSh && target === "/bin/sh" ? Effect.succeed(false) : fileSystem.exists(target),
         readDirectory: (path, options) =>
           fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
-        readFileString: (path, encoding) =>
-          path === "/proc/meminfo"
-            ? Effect.succeed("SwapTotal: 1048576 kB\n")
-            : fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding),
+        // Synchronous, so TestClock.adjust runs a stop from its sleep to its next one.
+        readFileString: (path) =>
+          Effect.sync(() => {
+            if (path === "/proc/meminfo") return "SwapTotal: 1048576 kB\n";
+            const target = path.replace("/sys/fs/cgroup", cgroupRoot);
+            return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
+          }),
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
     const { stateDir } = yield* ServerConfig.ServerConfig;
-    return yield* body({ scope, units, calls, stateDir, cgroupRoot }).pipe(
+    return yield* body({ scope, units, calls, failingVerbs, oomdKills, stateDir, cgroupRoot }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(
@@ -172,13 +188,27 @@ const exitedAgent = (
   units: Map<string, FakeUnit>,
   cgroupRoot: string,
   unit: string,
-  { populated, oomKills }: { readonly populated: boolean; readonly oomKills: number | undefined },
+  {
+    populated,
+    oomKills,
+    oomPolicy = "stop",
+    procs = [],
+  }: {
+    readonly populated: boolean;
+    readonly oomKills: number | undefined;
+    readonly oomPolicy?: string;
+    readonly procs?: ReadonlyArray<number>;
+  },
 ) => {
   const controlGroup = `/${unit}`;
   NodeFS.mkdirSync(NodePath.join(cgroupRoot, controlGroup), { recursive: true });
   NodeFS.writeFileSync(
     NodePath.join(cgroupRoot, controlGroup, "cgroup.events"),
     `populated ${populated ? 1 : 0}\nfrozen 0\n`,
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(cgroupRoot, controlGroup, "cgroup.procs"),
+    procs.map((pid) => `${pid}\n`).join(""),
   );
   // An undefined count leaves memory.events unreadable.
   if (oomKills !== undefined) {
@@ -187,11 +217,22 @@ const exitedAgent = (
       `low 0\nhigh 0\nmax 0\noom ${oomKills}\noom_kill ${oomKills}\noom_group_kill 0\n`,
     );
   }
-  units.set(unit, { activeState: "active", result: "success", controlGroup });
+  units.set(unit, { activeState: "active", result: "success", controlGroup, oomPolicy });
 };
 
 const stopsOf = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter(([, verb]) => verb === "stop");
+
+/** Reports an exit no journal record explains, so stop() looks for one until it gives up. */
+const stopUnexplained = Effect.fnUntraced(function* (
+  scope: Effect.Success<typeof make>,
+  unit: string,
+) {
+  const stopping = yield* Effect.forkChild(scope.stop(unit, { sigkill: true }));
+  yield* TestClock.adjust("2 seconds");
+  yield* Fiber.join(stopping);
+});
+
 const launchCodex = (
   scope: Effect.Success<typeof make>,
   threadId: string,
@@ -256,7 +297,7 @@ describe("AgentScope service", () => {
       withFakeSystemd(({ scope, units, calls }) =>
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
-          expect(agent.args).toContain("--property=OOMPolicy=stop");
+          expect(agent.args).toContain("--property=OOMPolicy=continue");
           units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
@@ -491,6 +532,140 @@ describe("AgentScope service", () => {
     ),
   );
 
+  it.effect("labels a continuing scope only for the agent's own OOM kill", () =>
+    withFakeSystemd(({ scope, units, cgroupRoot }) =>
+      Effect.gen(function* () {
+        const agentPid = 100;
+        const launch = Effect.fnUntraced(function* (threadId: string) {
+          const unit = unitOf(
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId }),
+          );
+          yield* scope.hold(unit, agentPid);
+          const observe = (oomKills: number, procs: ReadonlyArray<number>) =>
+            exitedAgent(units, cgroupRoot, unit, {
+              populated: true,
+              oomPolicy: "continue",
+              oomKills,
+              procs,
+            });
+          return { unit, observe };
+        });
+
+        // A tool's kill was counted while the agent lived; only the next one is the agent's.
+        const own = yield* launch("own");
+        own.observe(1, [agentPid, 200]);
+        expect(yield* scope.oomKilled("own")).toBe(false);
+        own.observe(2, [200]);
+        yield* scope.stop(own.unit, { sigkill: true });
+        expect(yield* scope.oomKilled("own")).toBe(true);
+
+        const tool = yield* launch("tool");
+        tool.observe(1, [agentPid, 200]);
+        expect(yield* scope.oomKilled("tool")).toBe(false);
+        tool.observe(1, [200]);
+        yield* stopUnexplained(scope, tool.unit);
+        expect(yield* scope.oomKilled("tool")).toBe(false);
+
+        // The same count after an exit that no unexpected SIGKILL caused.
+        const exited = yield* launch("exited");
+        exited.observe(1, [200]);
+        yield* scope.stop(exited.unit, { sigkill: false });
+        expect(yield* scope.oomKilled("exited")).toBe(false);
+
+        const forced = yield* launch("forced");
+        forced.observe(1, [agentPid, 200]);
+        expect(yield* scope.kill("forced")).toBe(true);
+        forced.observe(1, [200]);
+        yield* scope.stop(forced.unit, { sigkill: true });
+        expect(yield* scope.oomKilled("forced")).toBe(false);
+
+        // Someone's kill -9 of the agent, with nothing OOM-killed.
+        const single = yield* launch("single");
+        single.observe(0, [200]);
+        yield* stopUnexplained(scope, single.unit);
+        expect(yield* scope.oomKilled("single")).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("labels a whole-scope kill only when the journal blames systemd-oomd", () =>
+    withFakeSystemd(({ scope, oomdKills }) =>
+      Effect.gen(function* () {
+        // Both units have unloaded as a success by the time the turn fails.
+        const killScope = Effect.fnUntraced(function* (threadId: string, byOomd: boolean) {
+          const unit = unitOf(
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId }),
+          );
+          yield* scope.hold(unit, 100);
+          const labeled = yield* Effect.forkChild(scope.oomKilled(threadId));
+          const stopping = yield* Effect.forkChild(scope.stop(unit, { sigkill: true }));
+          yield* TestClock.adjust("100 millis");
+          // The record follows the exit of the scope's last process.
+          if (byOomd) oomdKills.add(unit);
+          yield* TestClock.adjust("2 seconds");
+          yield* Fiber.join(stopping);
+          return yield* Fiber.join(labeled);
+        });
+        expect(yield* killScope("oomd", true)).toBe(true);
+        expect(yield* killScope("manual", false)).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("labels an OOM kill whose exit arrives late, before the delayed stop", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+      Effect.gen(function* () {
+        const unit = unitOf(
+          yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+        );
+        yield* scope.hold(unit, 100);
+        exitedAgent(units, cgroupRoot, unit, {
+          populated: true,
+          oomPolicy: "continue",
+          oomKills: 1,
+          procs: [200],
+        });
+        // The turn fails on the closed pipe before the exit reaches stop().
+        const labeled = yield* Effect.forkChild(scope.oomKilled("a"));
+        yield* TestClock.adjust("100 millis");
+        yield* Effect.forkChild(scope.stop(unit, { sigkill: true, stopDelay: "2 seconds" }));
+        yield* TestClock.adjust("100 millis");
+        expect(yield* Fiber.join(labeled)).toBe(true);
+        expect(stopsOf(calls)).toEqual([]);
+        yield* TestClock.adjust("2 seconds");
+        expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
+      }),
+    ),
+  );
+
+  it.effect("retries a stop systemctl failed, which would leave the holder running", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot, failingVerbs }) =>
+      Effect.gen(function* () {
+        const unit = unitOf(
+          yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+        );
+        exitedAgent(units, cgroupRoot, unit, {
+          populated: true,
+          oomPolicy: "continue",
+          oomKills: 0,
+          procs: [200],
+        });
+        failingVerbs.add("show");
+        yield* scope.stop(unit);
+        // The thread's next session does not end the retries.
+        yield* scope.clear("a");
+        failingVerbs.delete("show");
+        failingVerbs.add("stop");
+        yield* TestClock.adjust("5 seconds");
+        expect(stopsOf(calls)).toHaveLength(1);
+        failingVerbs.delete("stop");
+        yield* TestClock.adjust("5 seconds");
+        yield* TestClock.adjust("1 minute");
+        expect(stopsOf(calls)).toHaveLength(2);
+      }),
+    ),
+  );
+
   it.effect.each([true, false])(
     "cleans up an OOM exit without losing its diagnosis (OOMPolicy=%s)",
     (oomPolicy) =>
@@ -537,7 +712,7 @@ describe("AgentScope service", () => {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
           exitedAgent(units, cgroupRoot, unitOf(agent), { populated: true, oomKills: 0 });
           yield* scope.stop(unitOf(agent));
-          expect(warnings.flat()).toContain("Could not stop an exited agent's scope");
+          expect(warnings.flat()).toContain("Could not stop an exited agent's scope; retrying");
         }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false }))),
       { stopFails: true },
     );

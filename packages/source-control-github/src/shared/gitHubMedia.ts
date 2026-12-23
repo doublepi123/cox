@@ -31,15 +31,25 @@ function fileName(fetchUrl: string): string {
   return name.length > 0 ? name : "github-media";
 }
 
-function media(fetchUrl: string, kind?: "video" | "image" | "unknown"): SourceControlMediaUrl {
+function media(
+  fetchUrl: string,
+  kindOrOptions?:
+    | "video"
+    | "image"
+    | "unknown"
+    | { readonly kind?: "video" | "image" | "unknown"; readonly immutable?: boolean },
+): SourceControlMediaUrl {
+  const options =
+    typeof kindOrOptions === "string" ? { kind: kindOrOptions } : (kindOrOptions ?? {});
   const url = new URL(fetchUrl);
   const ref = url.pathname.split("/")[url.hostname === LFS_HOST ? 4 : 3] ?? "";
   const immutable =
-    (url.hostname === RAW_HOST || url.hostname === LFS_HOST) && /^[0-9a-f]{40}$/iu.test(ref);
+    options.immutable ??
+    ((url.hostname === RAW_HOST || url.hostname === LFS_HOST) && /^[0-9a-f]{40}$/iu.test(ref));
   return {
     fetchUrl,
     fileName: fileName(fetchUrl),
-    ...(kind ? { kind } : {}),
+    ...(options.kind ? { kind: options.kind } : {}),
     ...(immutable ? { immutable: true } : {}),
   };
 }
@@ -52,11 +62,11 @@ export function gitHubMediaUrl(url: URL): SourceControlMediaUrl | null {
   }
   if (!WEB_HOSTS.has(host)) return null;
   // GitHub links an uploaded video bare, with no extension, and an image as markdown.
-  if (ATTACHMENT_PATH_PATTERN.test(url.pathname)) {
-    return media(`https://github.com${url.pathname}`, "unknown");
-  }
-  if (LEGACY_ATTACHMENT_PATH_PATTERN.test(url.pathname)) {
-    return media(`https://github.com${url.pathname}`);
+  if (
+    ATTACHMENT_PATH_PATTERN.test(url.pathname) ||
+    LEGACY_ATTACHMENT_PATH_PATTERN.test(url.pathname)
+  ) {
+    return media(`https://github.com${url.pathname}`, { kind: "unknown", immutable: true });
   }
   const repositoryFile = REPOSITORY_FILE_PATTERN.exec(url.pathname);
   return repositoryFile

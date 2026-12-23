@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskUpsertInput, SecretRequestError } from "@t3tools/contracts";
+import { ScheduledTaskUpsertInput, SecretRequestError, ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1143,55 +1143,130 @@ it.effect("oversized coalesced windows stay within the suppression bucket's limi
   );
 });
 
-it.effect("dispatches an overdue window exactly once after its deadline passed while stopped", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const task = yield* withService(
-      ({ service, launches }) =>
-        Effect.gen(function* () {
-          const { task } = yield* service.upsert(
-            yield* webhookTaskInput({
-              schedule: {
-                type: "webhook",
-                dedupe: { coalesceKey: "{{body}}", coalesceWindowSeconds: 10 },
-              },
-            }),
-          );
-          yield* service.triggerWebhook(requestFor(task));
-          assert.equal(yield* Queue.size(launches), 0);
-          return task;
-        }),
-      { sql, workers: new Map() },
-    );
-    // The first service scope is closed before the deadline advances.
-    yield* TestClock.adjust("30 seconds");
-    const restartedWorkers = new Map<string, Effect.Effect<void>>();
-    yield* withService(
-      ({ service, launches }) =>
-        Effect.gen(function* () {
-          yield* drainPendingDispatch(restartedWorkers);
-          yield* Queue.take(launches);
-          for (let i = 0; i < 3; i++) yield* restartedWorkers.get("webhook-coalescing")!;
-          assert.equal(yield* Queue.size(launches), 0);
-          assert.equal((yield* service.list()).tasks[0]!.runCount, 1);
-          assert.equal((yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`).length, 0);
-        }),
-      { sql, workers: restartedWorkers },
-    );
-    const secondRestartWorkers = new Map<string, Effect.Effect<void>>();
-    yield* withService(
-      ({ service, launches }) =>
-        Effect.gen(function* () {
-          yield* secondRestartWorkers.get("webhook-coalescing")!;
-          assert.equal(yield* Queue.size(launches), 0);
-          assert.equal(
-            (yield* service.list()).tasks.find((entry) => entry.id === task.id)!.runCount,
-            1,
-          );
-        }),
-      { sql, workers: secondRestartWorkers },
-    );
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+it.effect("a running webhook delivery already accepted keeps its outcome after a restart", () => {
+  const workers = new Map<string, Effect.Effect<void>>();
+  return withService(
+    ({ sql }) =>
+      Effect.gen(function* () {
+        const now = "2026-09-09T12:00:00.000Z";
+        const taskId = "task:webhook-replay";
+        const threadId = ThreadId.make("thread:webhook-accepted");
+        const deliveryId = "delivery:accepted";
+        yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+          task_id: taskId,
+          title: "Review PRs",
+          prompt: "Review this PR",
+          enabled: 1,
+          schedule_json: '{"type":"webhook","signature":null,"maxDeliveryAgeMinutes":null}',
+          project_id: "project-webhook",
+          thread_id: threadId,
+          thread_mode: "continue",
+          workspace_strategy_json: '{"type":"root"}',
+          model_selection_json: '{"instanceId":"codex","model":"gpt-5"}',
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_by: "user",
+          creation_source: "web",
+          created_at: now,
+          updated_at: now,
+          next_run_at: null,
+          last_run_at: now,
+          last_run_status: "failed",
+          last_run_error: "Run was interrupted by a server restart.",
+          last_run_webhook_delivery_id: deliveryId,
+          run_count: 0,
+        })}`;
+        yield* sql`
+          INSERT INTO scheduled_task_webhook_pending (
+            delivery_id, task_id, coalesce_key, due_at, state, task_json, request_json,
+            delivery_ids_json
+          ) VALUES (
+            ${deliveryId}, ${taskId}, 'k', 0, 'running', '{}', '{}', '[]'
+          )
+        `;
+        yield* sql`
+          INSERT INTO scheduled_task_webhook_deliveries (
+            delivery_id, task_id, received_at, method, query, headers_json, body, body_bytes,
+            body_truncated, outcome, signature_verified, missing_fields_json, rendered_prompt,
+            error
+          ) VALUES (
+            ${deliveryId}, ${taskId}, ${now}, 'POST', '', '{}', '', 0, 0, 'dispatch_failed', 0, '[]',
+            null, 'Run was interrupted'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_command_receipts
+            (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence,
+              status, error)
+          VALUES (${`scheduled-task:${taskId}:webhook:${deliveryId}`}, 'thread', ${threadId},
+            'thread.create', ${now}, 1, 'accepted', NULL)
+        `;
+        yield* drainPendingDispatch(workers);
+        assert.equal((yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`).length, 0);
+        const [delivery] = yield* sql<{ outcome: string; error: string | null }>`
+          SELECT outcome, error FROM scheduled_task_webhook_deliveries WHERE delivery_id = ${deliveryId}
+        `;
+        assert.deepStrictEqual(delivery, { outcome: "accepted", error: null });
+        const [task] = yield* sql<{
+          run_count: number;
+          last_run_status: string;
+        }>`SELECT run_count, last_run_status FROM scheduled_tasks WHERE task_id = ${taskId}`;
+        assert.deepStrictEqual(task, { run_count: 1, last_run_status: "succeeded" });
+      }),
+    { workers },
+  );
+});
+
+it.effect(
+  "dispatching an overdue window exactly once after its deadline passed while stopped",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const task = yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            const { task } = yield* service.upsert(
+              yield* webhookTaskInput({
+                schedule: {
+                  type: "webhook",
+                  dedupe: { coalesceKey: "{{body}}", coalesceWindowSeconds: 10 },
+                },
+              }),
+            );
+            yield* service.triggerWebhook(requestFor(task));
+            assert.equal(yield* Queue.size(launches), 0);
+            return task;
+          }),
+        { sql, workers: new Map() },
+      );
+      yield* TestClock.adjust("30 seconds");
+      const restartedWorkers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            yield* drainPendingDispatch(restartedWorkers);
+            yield* Queue.take(launches);
+            for (let i = 0; i < 3; i++) yield* restartedWorkers.get("webhook-coalescing")!;
+            assert.equal(yield* Queue.size(launches), 0);
+            assert.equal((yield* service.list()).tasks[0]!.runCount, 1);
+            assert.equal((yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`).length, 0);
+          }),
+        { sql, workers: restartedWorkers },
+      );
+      const secondRestartWorkers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            yield* secondRestartWorkers.get("webhook-coalescing")!;
+            assert.equal(yield* Queue.size(launches), 0);
+            assert.equal(
+              (yield* service.list()).tasks.find((entry) => entry.id === task.id)!.runCount,
+              1,
+            );
+          }),
+        { sql, workers: secondRestartWorkers },
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect.each([false, true])(

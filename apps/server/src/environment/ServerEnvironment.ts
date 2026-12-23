@@ -224,6 +224,7 @@ export const make = Effect.gen(function* () {
       projectProviderInstanceOverrides: true,
       threadSnooze: true,
       threadForceStop: true,
+      reviewFileGroups: true,
       hostPressure: true,
       environmentThemes: true,
       htmlPreviewTheme: true,

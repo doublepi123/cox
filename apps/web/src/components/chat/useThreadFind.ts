@@ -11,6 +11,7 @@ import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { useTranslation } from "../../i18n";
 import {
   buildThreadFindInput,
   type ThreadFindMatch,
@@ -321,6 +322,8 @@ function useServerResults(
   progressive: boolean,
 ) {
   const theme = useRenderedAppearance();
+  const { t } = useTranslation();
+  const answerLabel = t("None selected");
   const skillLabels = serverSkills
     ? null
     : skills.map(({ name, displayName }) => ({ name, displayName }));
@@ -341,6 +344,7 @@ function useServerResults(
             skills: skillLabels ?? EMPTY_SKILLS,
             serverSkills,
             providerInstanceId,
+            noneSelectedLabel: answerLabel,
           }),
         }
       : null;

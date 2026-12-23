@@ -314,6 +314,46 @@ it.effect("reopens a stalled MCP registration before delivering the resumed prom
   ),
 );
 
+it.effect.each([{ applied: true }, { applied: false }])(
+  "delivers retried MCP servers at initialize and keeps applied ones out of setMcpServers",
+  ({ applied }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setServers = vi.fn(async () => ({ added: [], removed: [], errors: {} }));
+        const forget = vi.fn();
+        const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+          () =>
+            ({
+              initializationResult: async () => ({ mcp_servers_applied: applied }),
+              setMcpServers: setServers,
+              close: () => {},
+              [Symbol.asyncDispose]: async () => {},
+            }) as unknown as ClaudeSdk.Query,
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
+        const docs = { type: "stdio" as const, command: "docs", args: [], env: {} };
+        const cox = resumedMcpQueryInput.options.mcpServers.cox;
+        const runner = yield* ClaudeAgentSdkQueryRunner;
+        const session = yield* runner.open({
+          ...resumedMcpQueryInput,
+          forgetMcpTimeouts: forget,
+          retryMcpInBackground: (name) => name === "docs",
+          options: {
+            ...resumedMcpQueryInput.options,
+            mcpServers: { ...resumedMcpQueryInput.options.mcpServers, docs },
+          },
+        });
+        yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+        const call = querySpy.mock.calls[0]?.[0];
+        assert.deepEqual(call?.options?.mcpServers, { docs });
+        assert.equal(call?.options?.mcpServersDelivery, "initialize");
+        assert.deepEqual(session.retriedMcpServers, ["docs"]);
+        assert.deepEqual(setServers.mock.calls, [[applied ? { cox } : { cox, docs }]]);
+        assert.equal(forget.mock.calls.length, applied ? 0 : 1);
+      }).pipe(Effect.provide(realQueryRunner)),
+    ),
+);
+
 it.effect.each([
   { case: "a readable rule list", errors: undefined, readable: true },
   { case: "a settings file Claude skipped", errors: [{ file: "settings.json" }], readable: false },
@@ -668,6 +708,90 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
+  // regression: #62600 the next CLI of a conversation waits for the closed one to exit
+  it.effect("starts the next CLI of a session once the closed one has exited", () =>
+    Effect.gen(function* () {
+      const clis: Array<NodeEvents.EventEmitter & { pid: number | undefined }> = [];
+      let queryIndex = 0;
+      const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+        const { signal } = new AbortController();
+        options?.spawnClaudeCodeProcess?.({ command: "claude", args: [], env: {}, signal });
+        const init = { type: "system", subtype: "init", session_id: "cleared" };
+        const answer = Promise.withResolvers<void>();
+        answer.promise.catch(() => {});
+        queryIndex += 1;
+        if (queryIndex === 1) answer.reject(new Error("The first CLI rejects a Stop."));
+        return {
+          next: async () => ({ done: false, value: init }),
+          interrupt: () => answer.promise,
+          // The SDK rejects the interrupts that wait, and every later one.
+          close: () => answer.reject(new Error("Query closed before response received")),
+        } as unknown as ClaudeSdk.Query;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
+      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+      const spawnClaudeCodeProcess = () => {
+        const pid: number | undefined = Number.MAX_SAFE_INTEGER;
+        const cli = Object.assign(new NodeEvents.EventEmitter(), { exitCode: null, pid });
+        clis.push(cli);
+        return cli as unknown as ClaudeSdk.SpawnedProcess;
+      };
+      const open = (resume: string) =>
+        runner.open({
+          ...resumedMcpQueryInput,
+          options: { ...options, resume, spawnClaudeCodeProcess },
+        });
+
+      const closed = yield* open(FORK_SESSION_ID);
+      // After `/clear` it writes the transcript of another session.
+      yield* closed.messages.pipe(Stream.take(1), Stream.runDrain);
+      // It goes on after a Stop that it rejects, so that Stop does not count.
+      yield* Effect.flip(closed.interrupt);
+      yield* closed.close;
+      const next = yield* Effect.forkChild(open("cleared"));
+      clis[0]!.emit("error", new Error("An aborted CLI still runs."));
+      yield* TestClock.adjust("9 seconds");
+      assert.lengthOf(clis, 1);
+      clis[0]!.emit("exit", 0, null);
+      const stopped = yield* Fiber.join(next);
+
+      // From here on no CLI answers or exits. After a forced Stop the next one starts at once,
+      // both while the Stop still waits and after a second Stop.
+      const stop = yield* Effect.forkChild(Effect.flip(stopped.interrupt), {
+        startImmediately: true,
+      });
+      yield* stopped.close;
+      yield* Fiber.join(stop);
+      yield* stopped.close;
+      const stoppedTwice = yield* open("cleared");
+      const firstStop = yield* stoppedTwice.interrupt.pipe(
+        Effect.timeoutOption("10 seconds"),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(firstStop);
+      yield* stoppedTwice.close;
+      yield* Effect.flip(stoppedTwice.interrupt);
+      yield* stoppedTwice.close;
+      const hanging = yield* open("cleared");
+
+      yield* hanging.close;
+      const late = yield* Effect.forkChild(open("cleared"));
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(late);
+      // One wait is enough, for example when the open is retried or it is closed again.
+      yield* hanging.close;
+      const failed = yield* open("cleared");
+
+      clis[5]!.pid = undefined;
+      clis[5]!.emit("error", new Error("A CLI that never started emits no exit."));
+      yield* failed.close;
+      yield* open("cleared");
+      assert.lengthOf(clis, 7);
+    }).pipe(Effect.provide(realQueryRunner)),
+  );
+
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
@@ -746,6 +870,41 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       for (const pipe of child.stdio) pipe?.destroy();
       yield* Effect.promise(() => turnStopped);
       assert.isFalse(NodeFS.existsSync(NodePath.join(dir, "shadow-slept")));
+    }),
+  );
+
+  it.effect("reports a CLI's SIGKILL to its scope, but not the one that closes the session", () =>
+    Effect.gen(function* () {
+      const open = Effect.fnUntraced(function* (script: string) {
+        const cli = fakeClaudeCli(script);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
+        );
+        const stopped = yield* Deferred.make<boolean | undefined>();
+        const session = yield* openFakeCli(cli).pipe(
+          Effect.provide(
+            realQueryRunner.pipe(
+              Layer.provide(
+                Layer.succeed(AgentScope, {
+                  ...AgentScope.defaultValue(),
+                  wrap: ({ command, args }) =>
+                    Effect.succeed({ command, args, unit: "t3code-claude.scope" }),
+                  stop: (_unit, options) =>
+                    Deferred.succeed(stopped, options?.sigkill).pipe(Effect.asVoid),
+                }),
+              ),
+            ),
+          ),
+        );
+        return { session, stopped: Deferred.await(stopped) };
+      });
+
+      const killed = yield* open("kill -KILL $$");
+      assert.strictEqual(yield* killed.stopped, true);
+
+      const closed = yield* open("trap 'kill -KILL $$' TERM\ncat > /dev/null");
+      yield* closed.session.close;
+      assert.strictEqual(yield* closed.stopped, false);
     }),
   );
 

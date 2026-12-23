@@ -34,6 +34,7 @@ import {
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -705,105 +706,115 @@ export const make = Effect.gen(function* () {
     yield* readGroup(group, null);
   });
 
-  const checksPass = Effect.gen(function* () {
-    if (![...lastReads.values()].some((read) => read.pendingChecks !== undefined)) return;
-    const threads = yield* projections.getThreadsWithPullRequests();
-    const byPullRequest = new Map<string, Array<WatchTarget>>();
-    for (const thread of threads) {
-      for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
-        const watch = link.watch;
-        if (watch === undefined) continue;
-        const key = `${thread.projectId} ${threadPullRequestKeyOf(link)}`;
-        if (lastReads.get(key)?.pendingChecks === undefined) continue;
-        const target = { thread, link, watch };
+  const inBackgroundVcs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(VcsProcess.BackgroundForgeRead, true),
+      Effect.provideService(VcsProcess.BackgroundGitWork, true),
+    );
+
+  const checksPass = inBackgroundVcs(
+    Effect.gen(function* () {
+      if (![...lastReads.values()].some((read) => read.pendingChecks !== undefined)) return;
+      const threads = yield* projections.getThreadsWithPullRequests();
+      const byPullRequest = new Map<string, Array<WatchTarget>>();
+      for (const thread of threads) {
+        for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
+          const watch = link.watch;
+          if (watch === undefined) continue;
+          const key = `${thread.projectId} ${threadPullRequestKeyOf(link)}`;
+          if (lastReads.get(key)?.pendingChecks === undefined) continue;
+          const target = { thread, link, watch };
+          byPullRequest.set(key, [...(byPullRequest.get(key) ?? []), target]);
+        }
+      }
+      const groups = [...byPullRequest].map(([key, members]): WatchGroup => ({
+        key,
+        targets: members,
+        fingerprint: [...new Set(members.map(snapshotFingerprint))].toSorted().join("\n"),
+      }));
+      yield* Effect.forEach(
+        groups,
+        (group) =>
+          pollChecks(group).pipe(
+            Effect.catchCause(
+              logFailure("pull request watch checks failed", { pullRequest: group.key }),
+            ),
+          ),
+        { concurrency: GROUP_READS, discard: true },
+      );
+    }),
+  );
+
+  const sweep = inBackgroundVcs(
+    Effect.gen(function* () {
+      const threads = yield* projections.getThreadsWithPullRequests();
+      const targets = threads.flatMap((thread) =>
+        visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
+          link.watch === undefined ? [] : [{ thread, link, watch: link.watch }],
+        ),
+      );
+      const present = new Set(targets.map(lifeKey));
+      yield* Effect.forEach(
+        [...lives].filter(([key]) => !present.has(key)),
+        ([key, life]) => reportEnd(key, life, "stopped"),
+        { discard: true },
+      );
+      for (const target of targets) lifeOf(target);
+      const byPullRequest = new Map<string, Array<WatchTarget>>();
+      const ending: Array<readonly [WatchTarget, WatchEndReason]> = [];
+      for (const target of targets) {
+        const reason = endsWithoutRead(target);
+        if (reason !== undefined) {
+          ending.push([target, reason]);
+          continue;
+        }
+        // Group by project because checkout access differs; one failure must not end another project's watches.
+        const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
         byPullRequest.set(key, [...(byPullRequest.get(key) ?? []), target]);
       }
-    }
-    const groups = [...byPullRequest].map(([key, members]): WatchGroup => ({
-      key,
-      targets: members,
-      fingerprint: [...new Set(members.map(snapshotFingerprint))].toSorted().join("\n"),
-    }));
-    yield* Effect.forEach(
-      groups,
-      (group) =>
-        pollChecks(group).pipe(
-          Effect.catchCause(
-            logFailure("pull request watch checks failed", { pullRequest: group.key }),
-          ),
-        ),
-      { concurrency: GROUP_READS, discard: true },
-    );
-  });
-
-  const sweep = Effect.gen(function* () {
-    const threads = yield* projections.getThreadsWithPullRequests();
-    const targets = threads.flatMap((thread) =>
-      visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
-        link.watch === undefined ? [] : [{ thread, link, watch: link.watch }],
-      ),
-    );
-    const present = new Set(targets.map(lifeKey));
-    yield* Effect.forEach(
-      [...lives].filter(([key]) => !present.has(key)),
-      ([key, life]) => reportEnd(key, life, "stopped"),
-      { discard: true },
-    );
-    for (const target of targets) lifeOf(target);
-    const byPullRequest = new Map<string, Array<WatchTarget>>();
-    const ending: Array<readonly [WatchTarget, WatchEndReason]> = [];
-    for (const target of targets) {
-      const reason = endsWithoutRead(target);
-      if (reason !== undefined) {
-        ending.push([target, reason]);
-        continue;
+      const groups = [...byPullRequest].map(([key, members]): WatchGroup => ({
+        key,
+        targets: members,
+        fingerprint: [...new Set(members.map(snapshotFingerprint))].toSorted().join("\n"),
+      }));
+      for (const cache of [readFailures, lastReads, threadTails]) {
+        for (const key of cache.keys()) if (!byPullRequest.has(key)) cache.delete(key);
       }
-      // Group by project because checkout access differs; one failure must not end another project's watches.
-      const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
-      byPullRequest.set(key, [...(byPullRequest.get(key) ?? []), target]);
-    }
-    const groups = [...byPullRequest].map(([key, members]): WatchGroup => ({
-      key,
-      targets: members,
-      fingerprint: [...new Set(members.map(snapshotFingerprint))].toSorted().join("\n"),
-    }));
-    for (const cache of [readFailures, lastReads, threadTails]) {
-      for (const key of cache.keys()) if (!byPullRequest.has(key)) cache.delete(key);
-    }
-    yield* Effect.forEach(
-      ending,
-      ([target, reason]) =>
-        record(target, null).pipe(
-          Effect.tap(() => ended(target, reason)),
-          Effect.catchCause(
-            logFailure("pull request watch stop failed", {
-              threadId: target.thread.id,
-              pullRequest: threadPullRequestKeyOf(target.link),
-            }),
+      yield* Effect.forEach(
+        ending,
+        ([target, reason]) =>
+          record(target, null).pipe(
+            Effect.tap(() => ended(target, reason)),
+            Effect.catchCause(
+              logFailure("pull request watch stop failed", {
+                threadId: target.thread.id,
+                pullRequest: threadPullRequestKeyOf(target.link),
+              }),
+            ),
           ),
-        ),
-      { discard: true },
-    );
-    const reads = yield* Semaphore.make(GROUP_READS);
-    yield* Effect.forEach(
-      groups,
-      (group) =>
-        fingerprintOf(group).pipe(
-          Effect.flatMap((fingerprint) =>
-            fingerprint === "paused"
-              ? Effect.void
-              : reads.withPermit(
-                  readGroup(group, fingerprint).pipe(
-                    Effect.catchCause(
-                      logFailure("pull request watch check failed", { pullRequest: group.key }),
+        { discard: true },
+      );
+      const reads = yield* Semaphore.make(GROUP_READS);
+      yield* Effect.forEach(
+        groups,
+        (group) =>
+          fingerprintOf(group).pipe(
+            Effect.flatMap((fingerprint) =>
+              fingerprint === "paused"
+                ? Effect.void
+                : reads.withPermit(
+                    readGroup(group, fingerprint).pipe(
+                      Effect.catchCause(
+                        logFailure("pull request watch check failed", { pullRequest: group.key }),
+                      ),
                     ),
                   ),
-                ),
+            ),
           ),
-        ),
-      { concurrency: "unbounded", discard: true },
-    );
-  }).pipe(
+        { concurrency: "unbounded", discard: true },
+      );
+    }),
+  ).pipe(
     Effect.catchCause(logFailure("pull request watch sweep failed", {})),
     Effect.withSpan("PullRequestWatchReactor.sweep"),
     pullRequests.withSharedProjectReads,

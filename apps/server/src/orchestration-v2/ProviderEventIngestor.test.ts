@@ -9,8 +9,10 @@ import {
   GitCommandError,
   type ModelSelection,
   NodeId,
+  OrchestrationV2DomainEventJson,
   PlanId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2RuntimeRequest,
@@ -2995,3 +2997,112 @@ it.effect.each([
     assert.isEmpty(persisted);
   }).pipe(Effect.provide(layerFailingWrites(errors))),
 );
+
+it.layer(layerTest)("ProviderEventIngestor progress writes", (it) => {
+  it.effect(
+    "stores freshly decoded tool nodes, command items and messages exactly like the JSON event codec",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const sink = yield* EventSink.EventSinkV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const eventStore = yield* EventStore.EventStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        const thread = yield* threadCreatedEvent(now);
+        const { threadId } = thread;
+        yield* sink.write({ events: [thread] });
+        const driver = ProviderDriverKind.make("acp");
+        const startedAt = DateTime.makeUnsafe("2026-03-01T10:00:00.123Z");
+        const nativeItemRef = { driver, nativeId: "  call-1  ", strength: "strong" as const };
+        const node: OrchestrationV2ExecutionNode = {
+          id: NodeId.make("node:ingest-tool"),
+          threadId,
+          runId: null,
+          parentNodeId: null,
+          rootNodeId: NodeId.make("node:ingest-root"),
+          kind: "tool_call",
+          status: "running",
+          countsForRun: true,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt,
+          completedAt: null,
+        };
+        const item: OrchestrationV2TurnItem = {
+          type: "command_execution",
+          id: TurnItemId.make("item:ingest-tool"),
+          threadId,
+          runId: null,
+          nodeId: node.id,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef,
+          parentItemId: null,
+          ordinal: 4,
+          status: "completed",
+          title: null,
+          toolSource: { key: " shell ", name: "Shell", kind: "integration" },
+          input: "ls",
+          output: "a\nb",
+          exitCode: 0,
+          startedAt,
+          completedAt: DateTime.makeUnsafe("2026-03-01T10:00:01Z"),
+          updatedAt: startedAt,
+        };
+        const message: OrchestrationV2ConversationMessage = {
+          createdBy: "agent",
+          creationSource: "provider",
+          id: MessageId.make("message:ingest-tool"),
+          threadId,
+          runId: null,
+          nodeId: node.id,
+          role: "assistant",
+          text: "  partial  ",
+          attachments: [],
+          streaming: true,
+          createdAt: startedAt,
+          updatedAt: startedAt,
+        };
+        const providerInstanceId = modelSelection.instanceId;
+        const providerSessionId = yield* ids.allocate.providerSession({
+          providerInstanceId,
+          threadId,
+        });
+        const extraNode = { ...node, extra: "dropped" };
+        const ingest = (event: ProviderEventIngestor.ProviderEventIngestInput["event"]) =>
+          ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId,
+            threadId,
+            event,
+          });
+        const stored = [
+          ...(yield* ingest({ type: "node.updated", driver, node: extraNode })),
+          ...(yield* ingest({ type: "turn_item.updated", driver, turnItem: item })),
+          ...(yield* ingest({ type: "message.updated", driver, message })),
+        ];
+        assert.deepEqual(yield* ingest({ type: "node.updated", driver, node: extraNode }), []);
+        assert.equal(stored.length, 3);
+        const encode = Schema.encodeEffect(OrchestrationV2DomainEventJson);
+        for (const storedEvent of stored) {
+          const [row] = yield* sql<{
+            readonly event_type: string;
+            readonly payload_json: string;
+          }>`SELECT event_type, payload_json FROM orchestration_events WHERE sequence = ${storedEvent.sequence}`;
+          const encoded = yield* encode(storedEvent.event);
+          assert.deepEqual(row, {
+            event_type: encoded.type,
+            payload_json: JSON.stringify(encoded.payload),
+          });
+        }
+        const replayed = yield* eventStore
+          .read({ threadId, afterSequence: stored[0]!.sequence - 1 })
+          .pipe(Stream.runCollect);
+        assert.deepEqual(replayed, stored);
+      }).pipe(Effect.provide(layerTest)),
+  );
+});

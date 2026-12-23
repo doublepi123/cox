@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
 
 const ENVIRONMENT_ID = vi.hoisted(() => "workstation");
@@ -94,9 +94,11 @@ describe("UsagePriceOverrides", () => {
     await expect.element(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
 
     await userEvent.type(page.getByLabelText("Token input price for glm-5.3"), "2");
-    await expect
-      .element(page.getByRole("alert"))
-      .toHaveTextContent("Output is required on workstation.");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await act(() => {
+      page.getByLabelText("Token input price for glm-5.3").element().blur();
+    });
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Output is required.");
     await expect.element(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 

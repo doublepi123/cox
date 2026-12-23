@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "@t3tools/provider-core/server/graphemes";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   ProviderSetupError,
   type ProviderAuthMethod,
@@ -34,12 +34,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 500;
 const appendDetail = (detail: string, reason: string): string => {
   let message = reason.trim();
   if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
-    let end = 0;
-    for (const { index, segment } of graphemeSegmenter().segment(message)) {
-      if (index + segment.length > MAX_ERROR_MESSAGE_LENGTH) break;
-      end = index + segment.length;
-    }
-    message = `${message.slice(0, end).trimEnd()}…`;
+    message = `${graphemePrefix(message, MAX_ERROR_MESSAGE_LENGTH).trimEnd()}…`;
   }
   if (message.length === 0) return detail;
   const trimmed = detail.trimEnd();

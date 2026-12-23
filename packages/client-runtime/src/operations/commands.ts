@@ -40,6 +40,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type * as RpcSession from "../rpc/session.ts";
 import {
   EnvironmentRpcUnavailableError,
   getInitialServerConfig,
@@ -226,12 +227,15 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
 
   readonly freshContext?: boolean;
+  /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
   readonly resendAfterSocketLoss?: boolean;
   /**
-   * Resends a send whose reply was lost on every new socket until the server answers, for a
-   * caller that cannot otherwise learn whether it landed. Stops when the connection stops trying.
+   * Without a session, waits up to 15 seconds for the next one. Only for a sender that keeps the
+   * text until `onSent` and reports no failure before.
    */
-  readonly resendUntilAnswered?: boolean;
+  readonly waitForSession?: boolean;
+  /** Called when the message leaves. Until then only this client has its text. */
+  readonly onSent?: () => void;
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
@@ -335,31 +339,51 @@ const dispatch = (command: OrchestrationV2Command) =>
   request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
 
 const MAX_LOST_TRANSPORT_RESENDS = 2;
+const UNSENT_MESSAGE_WAIT = "15 seconds";
 const MESSAGE_DISPATCH_TIMEOUT = "60 seconds" as const;
 
+const nextSession = (
+  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+  previous: Option.Option<RpcSession.RpcSession>,
+) =>
+  Effect.raceFirst(
+    SubscriptionRef.changes(supervisor.session).pipe(
+      Stream.filter(
+        (session) =>
+          Option.isSome(session) && !(Option.isSome(previous) && session.value === previous.value),
+      ),
+      Stream.runHead,
+    ),
+    SubscriptionRef.changes(supervisor.state).pipe(
+      Stream.filter((state) => state.phase === "available" || state.phase === "blocked"),
+      Stream.runHead,
+      Effect.as(Option.none()),
+    ),
+  );
+
+const awaitSession = Effect.fn("EnvironmentCommands.awaitSession")(function* () {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  if (Option.isNone(yield* SubscriptionRef.get(supervisor.session))) {
+    yield* nextSession(supervisor, Option.none()).pipe(Effect.timeoutOption(UNSENT_MESSAGE_WAIT));
+    if (Option.isNone(yield* SubscriptionRef.get(supervisor.session))) {
+      return yield* new EnvironmentRpcUnavailableError({
+        environmentId: supervisor.target.environmentId,
+        message: `${supervisor.target.label} is not connected.`,
+      });
+    }
+  }
+});
+
 export const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(
-  function* <A, E, R>(attempt: Effect.Effect<A, E, R>, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
+  function* <A, E, R>(attempt: Effect.Effect<A, E, R>) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     for (let resends = 0; ; resends += 1) {
       const attemptSession = yield* SubscriptionRef.get(supervisor.session);
       const exit = yield* Effect.exit(attempt);
       if (Exit.isSuccess(exit)) return exit.value;
-      if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
-      const replacement = yield* Effect.raceFirst(
-        SubscriptionRef.changes(supervisor.session).pipe(
-          Stream.filter(
-            (session) =>
-              Option.isSome(session) &&
-              !(Option.isSome(attemptSession) && session.value === attemptSession.value),
-          ),
-          Stream.runHead,
-        ),
-        SubscriptionRef.changes(supervisor.state).pipe(
-          Stream.filter((state) => state.phase === "available" || state.phase === "blocked"),
-          Stream.runHead,
-          Effect.as(Option.none()),
-        ),
-      );
+      if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
+        return yield* exit;
+      const replacement = yield* nextSession(supervisor, attemptSession);
       if (Option.isNone(replacement)) return yield* exit;
     }
   },
@@ -369,7 +393,7 @@ const withTransportRecovery = Effect.fn("EnvironmentCommands.withTransportRecove
   A,
   E,
   R,
->(requestEffect: Effect.Effect<A, E, R>, resend = true, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
+>(requestEffect: Effect.Effect<A, E, R>, resend = true) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const attempt = requestEffect.pipe(
     Effect.timeoutOrElse({
@@ -378,20 +402,13 @@ const withTransportRecovery = Effect.fn("EnvironmentCommands.withTransportRecove
         Effect.fail(
           new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
+            outcomeUnknown: true,
             message: `${supervisor.target.label} did not confirm the message within 60 seconds.`,
           }),
         ),
     }),
   );
-  return yield* resend ? resendAfterSocketLoss(attempt, maxResends) : attempt;
-});
-
-const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
-  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
-  resend: boolean,
-  maxResends?: number,
-) {
-  return yield* withTransportRecovery(dispatch(command), resend, maxResends);
+  return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
 });
 
 const getProjection = (
@@ -403,6 +420,20 @@ const getProjection = (
     acceptPrunedOffWindowMessages: true,
     ...options,
   });
+
+export const confirmSideChatTurn = Effect.fn("EnvironmentCommands.confirmSideChatTurn")(
+  function* (input: { readonly threadId: ThreadId; readonly messageId: MessageId }) {
+    const { thread, runs } = yield* getProjection(input.threadId, { fields: ["runs"] }).pipe(
+      Effect.timeout(2_000),
+    );
+    return (
+      thread.id === input.threadId &&
+      thread.archivedAt === null &&
+      thread.deletedAt === null &&
+      runs.some((run) => run.userMessageId === input.messageId)
+    );
+  },
+);
 
 const persistAttachments = Effect.fn("EnvironmentCommands.persistAttachments")(function* (
   threadId: ThreadId,
@@ -785,6 +816,7 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
 export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
   input: StartThreadTurnInput,
 ) {
+  if (input.waitForSession) yield* awaitSession();
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,
@@ -797,7 +829,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     attachments,
   );
   const resend = input.resendAfterSocketLoss ?? true;
-  const maxResends = input.resendUntilAnswered ? Infinity : undefined;
+  input.onSent?.();
   const bootstrap = input.bootstrap?.createThread;
   const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
@@ -856,7 +888,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
       },
     });
-    return yield* withTransportRecovery(launch, resend, maxResends);
+    return yield* withTransportRecovery(launch, resend);
   }
 
   const requestedMode = input.dispatchMode ?? "auto";
@@ -887,7 +919,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         dispatchMode: { type: "start_immediately" },
       }),
       resend,
-      maxResends,
     );
   }
 
@@ -919,7 +950,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       dispatchMode,
     }),
     resend,
-    maxResends,
   );
 });
 

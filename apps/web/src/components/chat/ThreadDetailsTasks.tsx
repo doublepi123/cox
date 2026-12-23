@@ -3,6 +3,7 @@ import { CheckIcon, ChevronDownIcon, CircleDotIcon, CircleIcon } from "lucide-re
 import { useTranslation } from "../../i18n";
 import { useState } from "react";
 
+import { textDirection } from "~/textDirection";
 import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { type TaskListPlan } from "../../session-logic";
@@ -41,6 +42,7 @@ export function ThreadDetailsTasks({
   );
 
   if (compact) {
+    const label = current?.text ?? t("All done");
     return (
       <ThreadDetailsSection
         headingId="thread-details-tasks-heading"
@@ -50,8 +52,11 @@ export function ThreadDetailsTasks({
       >
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
           <span className="shrink-0 text-muted-foreground">{t("Tasks")}</span>
-          <span className="min-w-0 flex-1 truncate text-foreground/80">
-            {current?.text ?? t("All done")}
+          <span
+            className="min-w-0 flex-1 truncate text-left text-foreground/80"
+            dir={textDirection(label)}
+          >
+            {label}
           </span>
           {count}
         </div>

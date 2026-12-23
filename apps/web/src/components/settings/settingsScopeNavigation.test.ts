@@ -9,7 +9,11 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveSettingsScope } from "./settingsScope";
-import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
+import {
+  redirectSettingsEntry,
+  retainSettingsScope,
+  validateSettingsRouteSearch,
+} from "./settingsScopeNavigation";
 
 import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
 
@@ -26,13 +30,10 @@ function createSettingsRouter(initialEntry = "/settings/general") {
     path: "settings",
     validateSearch: validateSettingsRouteSearch,
     search: { middlewares: [retainSettingsScope] },
-    beforeLoad: ({ location }) => {
-      if (location.pathname === "/settings") {
-        throw redirect({ to: "/settings/general", replace: true });
-      }
-    },
+    beforeLoad: redirectSettingsEntry,
   });
   const general = createRoute({ getParentRoute: () => settings, path: "general" });
+  const access = createRoute({ getParentRoute: () => settings, path: "access" });
   const projects = createRoute({ getParentRoute: () => settings, path: "projects" });
   const integrations = createRoute({ getParentRoute: () => settings, path: "integrations" });
   const sourceControl = createRoute({ getParentRoute: () => settings, path: "source-control" });
@@ -70,6 +71,7 @@ function createSettingsRouter(initialEntry = "/settings/general") {
     routeTree: root.addChildren([
       settings.addChildren([
         general,
+        access,
         projects,
         integrations,
         sourceControl,
@@ -83,6 +85,15 @@ function createSettingsRouter(initialEntry = "/settings/general") {
 }
 
 describe("settings scope navigation", () => {
+  it("sends a root settings link to the page that holds its anchor", async () => {
+    const router = createSettingsRouter("/settings/access");
+    await router.load();
+    await router.navigate({ to: "/settings", hash: "custom-anchor" });
+    expect(router.state.location.href).toBe("/settings/general#custom-anchor");
+    await router.navigate({ to: "/settings/general", hash: "authorized-clients" });
+    expect(router.state.location.href).toBe("/settings/access#authorized-clients");
+  });
+
   it("clears a checkout when selecting all environments and all projects", async () => {
     const router = createSettingsRouter();
     await router.load();

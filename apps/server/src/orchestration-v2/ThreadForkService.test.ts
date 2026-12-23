@@ -255,6 +255,9 @@ it.effect("preserves pull request context without inheriting any watches", () =>
     const watchedLinks: ReadonlyArray<ThreadPullRequestLink> = reviewedLinks.map((link, index) =>
       index < 2 ? { ...link, watch } : link,
     );
+    const watchedLinksWithEnded = watchedLinks.map((link, index) =>
+      index === 1 ? { ...link, endedWatch: watch } : link,
+    );
     const legacyLink = {
       projectId: makeSourceThread().projectId,
       repository: "example/repo",
@@ -265,7 +268,7 @@ it.effect("preserves pull request context without inheriting any watches", () =>
       ...makeSourceProjection(sourceRun),
       thread: {
         ...makeSourceThread(),
-        pullRequests: watchedLinks,
+        pullRequests: watchedLinksWithEnded,
         linkedPullRequest: legacyLink,
         branchPullRequest: legacyLink,
       },
@@ -277,10 +280,49 @@ it.effect("preserves pull request context without inheriting any watches", () =>
     assert.deepEqual(result.targetThread.branchPullRequest, legacyLink);
     assert.equal(reviewedLinks[0]?.reviewTarget, true);
     assert.isUndefined(result.targetThread.pullRequests?.[0]?.reviewTarget);
-    assert.deepEqual(sourceProjection.thread.pullRequests, watchedLinks);
+    assert.isUndefined(result.targetThread.pullRequests?.[1]?.endedWatch);
+    assert.deepEqual(sourceProjection.thread.pullRequests, watchedLinksWithEnded);
     assert.deepEqual(sourceProjection.thread.pullRequests[0]?.watch, watch);
     assert.deepEqual(sourceProjection.thread.pullRequests[1]?.watch, watch);
+    assert.deepEqual(sourceProjection.thread.pullRequests[1]?.endedWatch, watch);
   }),
+);
+
+it.effect(
+  "does not carry the source's rollback, limit recovery, unsettled anchor or title state",
+  () =>
+    Effect.gen(function* () {
+      const sourceRun = makeSourceRun("completed");
+      const sourceThread: OrchestrationV2AppThread = {
+        ...makeSourceThread(),
+        rollbackRequestId: CommandId.make("command:source-rollback"),
+        rollbackFailure: {
+          requestId: CommandId.make("command:source-rollback-failed"),
+          message: "Rollback failed",
+        },
+        rollbackUnrestored: {
+          requestId: CommandId.make("command:source-rollback-unrestored"),
+          repositories: ["repo-a"],
+        },
+        limitRecovery: {
+          runId: sourceRunId,
+          resetAt: "2026-07-25T09:00:00.000Z",
+          autoResume: true,
+        },
+        unsettledAt: sourceCreatedAt,
+        titleRenamed: true,
+      };
+      const result = yield* planFork(sourceRun, {
+        ...makeSourceProjection(sourceRun),
+        thread: sourceThread,
+      });
+      assert.isUndefined(result.targetThread.rollbackRequestId);
+      assert.isNull(result.targetThread.rollbackFailure ?? null);
+      assert.isNull(result.targetThread.rollbackUnrestored ?? null);
+      assert.isNull(result.targetThread.limitRecovery ?? null);
+      assert.isNull(result.targetThread.unsettledAt ?? null);
+      assert.isNotTrue(result.targetThread.titleRenamed);
+    }),
 );
 
 it.effect("rejects in-progress and rolled-back fork sources", () =>

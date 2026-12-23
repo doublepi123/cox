@@ -18,17 +18,24 @@ import { parse as parseYaml } from "yaml";
 
 import { DshSettings } from "../settings.ts";
 import {
+  DSH_ACP_PLUS_COMMIT,
   DSH_ACP_PLUS_TARBALL,
   DSH_VERSION,
   dshAcpArgs,
   dshAcpPlusOverlay,
   dshModelSlug,
   dshPermissionMode,
+  dshPermissionPresetRank,
   dshSteeringInjected,
   dshProposedPlanMarkdown,
+  dshSupportsPermissionPresetConfigOption,
+  dshSupportsSessionInfoUpdate,
+  dshSupportsSessionListMetadata,
+  makeDshAcpRuntime,
   resolveDshModelValue,
   withDshModelServicePatch,
 } from "./acpSupport.ts";
+import { parseSessionUpdateEvent } from "@t3tools/provider-acp/server/runtimeModel";
 import { extractDshElicitationForm } from "./elicitation.ts";
 import { dshUsageDirectories } from "./usage.ts";
 import { discoverDshSkills } from "./skills.ts";
@@ -93,6 +100,44 @@ describe("DeepSeek Harness launch", () => {
     assert.strictEqual(inserted[1]!.name, "file:///Users/o'neil/rt/lib/app.js");
   });
 
+  it("pins the verified candidate pair and fixed-commit bridge tarball", () => {
+    assert.strictEqual(DSH_VERSION, "0.3.0-rc.4");
+    assert.strictEqual(DSH_ACP_PLUS_COMMIT, "92bbd0e788f63d15e854df91063cd0648a34115d");
+    assert.strictEqual(
+      DSH_ACP_PLUS_TARBALL,
+      "https://codeload.github.com/AndPuQing/dsh-acp-plus/tar.gz/92bbd0e788f63d15e854df91063cd0648a34115d",
+    );
+  });
+
+  it("gates the adopted ACP capabilities at 0.3.0-rc.4", () => {
+    for (const gate of [
+      dshSupportsSessionListMetadata,
+      dshSupportsSessionInfoUpdate,
+      dshSupportsPermissionPresetConfigOption,
+    ]) {
+      assert.isTrue(gate("0.3.0-rc.4"));
+      assert.isTrue(gate("0.3.0"));
+      assert.isFalse(gate("0.2.2-rc.5"));
+      assert.isFalse(gate("0.3.0-rc.3"));
+      assert.isFalse(gate(null));
+      assert.isFalse(gate(undefined));
+      assert.isFalse(gate("not-a-version"));
+    }
+  });
+
+  it("ranks DSH permission presets and rejects unknown values", () => {
+    assert.strictEqual(dshPermissionPresetRank("read-only"), 0);
+    assert.strictEqual(dshPermissionPresetRank("workspace-write"), 1);
+    assert.strictEqual(dshPermissionPresetRank("danger-full-access"), 2);
+    assert.isUndefined(dshPermissionPresetRank("custom"));
+    assert.isUndefined(dshPermissionPresetRank("constructor"));
+    assert.isUndefined(dshPermissionPresetRank("toString"));
+    assert.isUndefined(dshPermissionPresetRank("__proto__"));
+    assert.isUndefined(dshPermissionPresetRank("hasOwnProperty"));
+    assert.isUndefined(dshPermissionPresetRank(true));
+    assert.isUndefined(dshPermissionPresetRank(undefined));
+  });
+
   it.each([
     ['["deepseek-official","deepseek-flash"]', "deepseek-official/deepseek-flash"],
     ['["openrouter","deepseek/deepseek-chat"]', "openrouter/deepseek/deepseek-chat"],
@@ -127,6 +172,20 @@ describe("DeepSeek Harness launch", () => {
           interactionMode: "default",
           cwd: "/work",
           approvalPolicy: "on-request",
+        }),
+      ),
+      "read-only",
+    );
+  });
+
+  it("keeps full access read-only when an explicit sandbox policy overrides the mode", () => {
+    assert.strictEqual(
+      dshPermissionMode(
+        ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/work",
+          sandboxPolicy: { type: "readOnly" },
         }),
       ),
       "read-only",
@@ -373,6 +432,39 @@ describe("DeepSeek Harness session configuration", () => {
     assert.deepStrictEqual(dshModelsFromConfigOptions([configOptions[1]]), []);
   });
 
+  it("exposes the permission preset option on supporting versions only", () => {
+    const withPermission = [
+      ...configOptions,
+      {
+        id: "permission_preset",
+        name: "Permission",
+        category: "_permission",
+        type: "select",
+        currentValue: "workspace-write",
+        options: [
+          { value: "read-only", name: "read-only" },
+          { value: "workspace-write", name: "workspace-write" },
+          { value: "danger-full-access", name: "danger-full-access" },
+        ],
+      },
+    ] as const;
+    const candidate = dshModelsFromConfigOptions(withPermission, "0.3.0-rc.4");
+    const permission = candidate[0]?.capabilities?.optionDescriptors?.find(
+      (option) => option.id === "permission_preset",
+    );
+    assert.strictEqual(permission?.type, "select");
+    assert.strictEqual(permission?.label, "Permission");
+    assert.deepStrictEqual(
+      permission?.type === "select" ? permission.options.map((option) => option.id) : [],
+      ["read-only", "workspace-write", "danger-full-access"],
+    );
+    const base = dshModelsFromConfigOptions(withPermission, "0.2.2-rc.5");
+    assert.strictEqual(
+      base[0]?.capabilities?.optionDescriptors?.some((option) => option.id === "permission_preset"),
+      false,
+    );
+  });
+
   it("publishes each advertised command once with its input hint", () => {
     assert.deepStrictEqual(
       dshSlashCommands([
@@ -394,10 +486,11 @@ describe("DeepSeek Harness session configuration", () => {
 
 describe("DeepSeek Harness version", () => {
   it.each([
-    ["0.2.2-rc.5\n", "0.2.2-rc.5", true],
-    ["dsh v0.2.2-rc.5", "0.2.2-rc.5", true],
-    ["0.2.2-rc.4", "0.2.2-rc.4", false],
-    ["0.2.2", "0.2.2", false],
+    [`${DSH_VERSION}\n`, DSH_VERSION, true],
+    [`dsh v${DSH_VERSION}`, DSH_VERSION, true],
+    ["0.2.2-rc.5", "0.2.2-rc.5", false],
+    ["0.3.0-rc.3", "0.3.0-rc.3", false],
+    ["0.3.0", "0.3.0", false],
     ["no version", null, false],
   ] as const)("reads %s as %s (supported=%s)", (output, version, supported) => {
     assert.strictEqual(parseDshVersion(output), version);
@@ -608,6 +701,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("DeepSeek Harness
         draft.slashCommands.map((command) => command.name),
         ["plan", "compact"],
       );
+      const permission = draft.models[0]?.capabilities?.optionDescriptors?.find(
+        (option) => option.id === "permission_preset",
+      );
+      assert.strictEqual(permission?.type, "select");
+      assert.deepStrictEqual(
+        permission?.type === "select" ? permission.options.map((option) => option.id) : [],
+        ["read-only", "workspace-write", "danger-full-access"],
+      );
       const args = calls[0]!;
       assert.deepStrictEqual(args.slice(0, 4), ["--profile", "acp", "--patch", overlayPath]);
       assert.strictEqual(args[4], "--patch");
@@ -694,49 +795,148 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("DeepSeek Harness
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "DeepSeek Harness sessions",
   (it) => {
-    it.effect("lists the project's native sessions with titles from the harness projection", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "cox-dsh-sessions-test-" });
-        const home = path.join(root, "dsh");
-        const projections = path.join(home, "storages", "session_projcache", "sessions");
-        yield* fs.makeDirectory(projections, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(projections, "titled.json"),
-          JSON.stringify({
-            version: 7,
-            record: { rows: { title: { val: "  Fix the parser  " } } },
-          }),
-        );
-        yield* fs.writeFileString(path.join(projections, "broken.json"), "{");
-        yield* fs.chmod(FAKE_DSH, 0o755);
-        const listed = yield* listDshSessions({
-          launch: { executablePath: FAKE_DSH, overlayPath: path.join(root, "overlay.yml") },
-          environment: {
+    it.effect(
+      "gates native list metadata on the supporting version and keeps the projection fallback",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "cox-dsh-sessions-test-" });
+          const home = path.join(root, "dsh");
+          const projections = path.join(home, "storages", "session_projcache", "sessions");
+          yield* fs.makeDirectory(projections, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(projections, "titled.json"),
+            JSON.stringify({
+              version: 7,
+              record: { rows: { title: { val: "  Fix the parser  " } } },
+            }),
+          );
+          yield* fs.writeFileString(path.join(projections, "broken.json"), "{");
+          yield* fs.chmod(FAKE_DSH, 0o755);
+          const environment = {
             ...process.env,
             DSH_HOME: home,
             FAKE_DSH_LOG: path.join(root, "calls.log"),
             FAKE_DSH_SESSIONS: JSON.stringify([
-              { sessionId: "titled", cwd: root },
+              {
+                sessionId: "titled",
+                cwd: root,
+                updatedAt: "2026-12-22T01:02:03.000Z",
+              },
               { sessionId: "broken", cwd: root },
-              { sessionId: "untracked", cwd: root, title: "Agent title" },
+              {
+                sessionId: "untracked",
+                cwd: root,
+                title: "Agent title",
+                updatedAt: "2026-12-22T04:05:06.000Z",
+              },
               { sessionId: "elsewhere", cwd: path.join(root, "other") },
             ]),
+          };
+          const launch = {
+            executablePath: FAKE_DSH,
+            overlayPath: path.join(root, "overlay.yml"),
+          };
+          const listed = yield* listDshSessions({
+            launch,
+            environment,
+            cwd: root,
+            version: DSH_VERSION,
+          });
+          assert.deepStrictEqual(
+            listed.sessions.map((session) => [session.sessionId, session.title]),
+            [
+              ["titled", "Fix the parser"],
+              ["broken", null],
+              ["untracked", "Agent title"],
+            ],
+          );
+          assert.strictEqual(listed.sessions[0]!.updatedAt, "2026-12-22T01:02:03.000Z");
+          assert.isString(listed.sessions[1]!.updatedAt);
+          assert.notStrictEqual(listed.sessions[1]!.updatedAt, "2026-12-22T04:05:06.000Z");
+          assert.strictEqual(listed.sessions[2]!.updatedAt, "2026-12-22T04:05:06.000Z");
+          assert.deepInclude(listed, { canLoad: true, canResume: false, canDelete: false });
+          const baseListed = yield* listDshSessions({
+            launch,
+            environment,
+            cwd: root,
+            version: "0.2.2-rc.5",
+          });
+          assert.deepStrictEqual(
+            baseListed.sessions.map((session) => [session.sessionId, session.title]),
+            [
+              ["titled", "Fix the parser"],
+              ["broken", null],
+              ["untracked", null],
+            ],
+          );
+          assert.notStrictEqual(baseListed.sessions[0]!.updatedAt, "2026-12-22T01:02:03.000Z");
+          assert.isString(baseListed.sessions[0]!.updatedAt);
+          assert.isString(baseListed.sessions[1]!.updatedAt);
+          assert.isNull(baseListed.sessions[2]!.updatedAt);
+          for (const version of [null, undefined] as const) {
+            const unknownListed = yield* listDshSessions({
+              launch,
+              environment,
+              cwd: root,
+              version,
+            });
+            assert.deepStrictEqual(
+              unknownListed.sessions.map((session) => [session.sessionId, session.title]),
+              [
+                ["titled", "Fix the parser"],
+                ["broken", null],
+                ["untracked", null],
+              ],
+            );
+            assert.notStrictEqual(unknownListed.sessions[0]!.updatedAt, "2026-12-22T01:02:03.000Z");
+            assert.isString(unknownListed.sessions[0]!.updatedAt);
+            assert.isNull(unknownListed.sessions[2]!.updatedAt);
+          }
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("parses session_info_update metadata from the bridge", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "cox-dsh-info-test-" });
+        yield* fs.chmod(FAKE_DSH, 0o755);
+        const notification = yield* Deferred.make<Parameters<typeof parseSessionUpdateEvent>[0]>();
+        const runtime = yield* makeDshAcpRuntime({
+          launch: { executablePath: FAKE_DSH, overlayPath: path.join(root, "overlay.yml") },
+          environment: {
+            ...process.env,
+            FAKE_DSH_LOG: path.join(root, "calls.log"),
+            FAKE_DSH_SESSION_INFO: JSON.stringify({
+              title: "Native session title",
+              updatedAt: "2026-12-22T00:00:00.000Z",
+            }),
           },
           cwd: root,
+          clientInfo: { name: "cox-test", version: "0.0.0" },
         });
-        assert.deepStrictEqual(
-          listed.sessions.map((session) => [session.sessionId, session.title]),
-          [
-            ["titled", "Fix the parser"],
-            ["broken", null],
-            ["untracked", "Agent title"],
-          ],
+        yield* runtime.handleSessionUpdate((update) =>
+          update.update.sessionUpdate === "session_info_update"
+            ? Deferred.succeed(notification, update).pipe(Effect.asVoid)
+            : Effect.void,
         );
-        assert.isString(listed.sessions[0]!.updatedAt);
-        assert.isNull(listed.sessions[2]!.updatedAt);
-        assert.deepInclude(listed, { canLoad: true, canResume: false, canDelete: false });
+        yield* runtime.start();
+        const received = yield* Deferred.await(notification).pipe(
+          Effect.timeoutOption("5 seconds"),
+        );
+        assert.isTrue(Option.isSome(received));
+        if (Option.isNone(received)) return;
+        const event = parseSessionUpdateEvent(received.value).events.find(
+          (candidate) => candidate._tag === "SessionInfoUpdated",
+        );
+        assert.strictEqual(event?._tag, "SessionInfoUpdated");
+        if (event?._tag === "SessionInfoUpdated")
+          assert.deepStrictEqual(event.metadata, {
+            title: "Native session title",
+            updatedAt: "2026-12-22T00:00:00.000Z",
+          });
       }).pipe(Effect.scoped),
     );
   },

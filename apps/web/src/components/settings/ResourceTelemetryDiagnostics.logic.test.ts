@@ -8,6 +8,7 @@ import {
   formatCpuPercent,
   formatDurationMicros,
   formatDurationSeconds,
+  formatHistoryWindowLabel,
   formatSamplingStatus,
   visibleResourceTelemetryProcesses,
 } from "./ResourceTelemetryDiagnostics.logic";
@@ -87,6 +88,10 @@ describe("formatSamplingStatus", () => {
       "Sampling every 2 seconds",
     ]);
   });
+
+  it("writes the interval in the app language", () => {
+    expect(formatSamplingStatus(1_500, "de")).toBe("Sampling every 1,5 seconds");
+  });
 });
 
 describe("formatCpuPercent", () => {
@@ -103,8 +108,19 @@ it("formats diagnostic durations using the selected locale", () => {
   expect(formatDurationMicros(1_999_999)).toBe("2 s");
 });
 
+it("writes whole microseconds in the locale's digits", () => {
+  expect(formatDurationMicros(999.4, "ar-EG")).toBe("٩٩٩ µs");
+});
+
 it("picks the duration unit after rounding", () => {
   expect(formatDurationMicros(999.6)).toBe("1 ms");
   expect(formatDurationMicros(999_995)).toBe("1 s");
   expect(formatDurationMicros(999_994)).toBe("999.99 ms");
+});
+
+describe("formatHistoryWindowLabel", () => {
+  it("writes window durations in the locale's digits", () => {
+    expect(formatHistoryWindowLabel(15 * 60_000, "ar-EG")).toBe("١٥m");
+    expect(formatHistoryWindowLabel(60 * 60_000, "ar-EG")).toBe("١h");
+  });
 });

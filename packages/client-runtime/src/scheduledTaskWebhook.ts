@@ -1,7 +1,8 @@
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
-  ScheduledTaskWebhookFilter,
+  ScheduledTaskUpsertWebhookFilter,
+  type ScheduledTaskWebhookFilter,
   type ScheduledTaskWebhookFilterOp,
   type ScheduledTaskSchedule,
 } from "@t3tools/contracts";
@@ -102,7 +103,7 @@ export function webhookFilterDrafts(
   }));
 }
 
-const decodeFilter = Schema.decodeUnknownOption(ScheduledTaskWebhookFilter);
+const decodeFilter = Schema.decodeUnknownOption(ScheduledTaskUpsertWebhookFilter);
 
 export type WebhookFilterDraftError =
   | { readonly kind: "too-many"; readonly maximum: number }

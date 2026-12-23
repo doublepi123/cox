@@ -3040,7 +3040,11 @@ export const zh = {
   "Saved and running": "已保存并运行",
   "The file changed on disk while you were editing. Saving replaces that change.":
     "编辑期间磁盘上的文件已更改。保存将覆盖该更改。",
+  "{path} changed on disk while you were editing. Open it again to choose which version to keep.":
+    "编辑期间，{path} 在磁盘上发生了变化。请重新打开它，选择要保留的版本。",
   "Load the file and drop my changes": "加载文件并放弃我的更改",
+  "[blob: {count} byte]": "[blob: {count} 字节]",
+  "[blob: {count} bytes]": "[blob: {count} 字节]",
   "The file on disk does not load. The last version that did keeps running.":
     "磁盘上的文件无法加载。上次成功加载的版本将继续运行。",
   "Saved, but it does not run yet.": "已保存，但尚未运行。",
@@ -5135,6 +5139,7 @@ export const zh = {
   "Deletes the project entry and its threads. Files on disk are not touched.":
     "删除项目条目及其会话，不删除磁盘文件。",
   "Show all environments": "显示所有环境",
+  "No threads in the selected environments": "所选环境中暂无会话",
   Change: "更改",
   "Could not open the provider link.": "无法打开提供商链接。",
   "Could not load the sign-in terminal. Cancel and retry sign-in.":
@@ -6647,6 +6652,9 @@ export const zh = {
   "Sign in": "登录",
   "Select a project": "选择项目",
   "Use the project checkout": "使用项目检出目录",
+  "Only when a thread needs you": "仅在对话需要你时",
+  "Approvals, questions and failures. Finished turns stay quiet.":
+    "仅审批、提问和失败。已完成的轮次不再提醒。",
   "In-app notifications": "应用内通知",
   "New projects": "新项目",
   "Add project base directory": "添加项目的基础目录",
@@ -7258,6 +7266,7 @@ export const zh = {
     "请重新配对此客户端，并授予运行终端命令的权限。",
   "{count} changed file": "{count} 个文件已更改",
   "{count} changed files": "{count} 个文件已更改",
+  "{count}+ files": "{count}+ 个文件",
   "Show in thread details": "在对话详情中显示",
   "Environment and worktree": "环境与工作树",
   "Branch and pull request": "分支与拉取请求",
@@ -8598,4 +8607,28 @@ export const zh = {
   "Session settings": "会话设置",
   "Context used": "已用上下文",
   "Prompt cache": "提示缓存",
+  "Forget this send attempt?": "忘记本次发送尝试吗？",
+  "Delivery is unconfirmed. The original message may still arrive.":
+    "尚未确认送达。原消息仍有可能送达。",
+  "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.":
+    "草稿将保留在这里。如果忘记本次尝试，再次发送时将开启另一个侧边聊天。",
+  "Could not start a side chat.": "无法启动侧边聊天。",
+  "The side chat was created, but it did not reach this client.":
+    "侧边聊天已创建，但未能到达此客户端。",
+  "The side chat is no longer available.": "该侧边聊天已不可用。",
+  "Could not send the side chat message.": "无法发送侧边聊天消息。",
+  "Link opening is unavailable.": "当前无法打开链接。",
+  "localhost:{port} runs on another machine, and port forwarding isn't available for it right now.":
+    "localhost:{port} 运行在另一台机器上，目前无法为它使用端口转发。",
+  "{amount} (partial)": "{amount}（部分）",
+  "Unpin {count} thread?": "取消置顶 {count} 个会话？",
+  "Unpin {count} threads?": "取消置顶 {count} 个会话？",
+  "This will move these threads out of your pinned section.": "这会将这些会话移出置顶区域。",
+  "This line is too long for screen readers. Disable line wrapping to read it.":
+    "此行过长，屏幕阅读器无法读取。关闭自动换行即可阅读。",
+  "Untrusted certificate": "不受信任的证书",
+  "The connection dropped before this finished.": "操作完成前连接已断开。",
+  "Could not mark thread unread": "无法将会话标为未读",
+  "Cox couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Cox server.":
+    "Cox 在检查登录方式时无法验证 MCP 服务器的 TLS 证书。如果你使用私有证书颁发机构，请将 NODE_EXTRA_CA_CERTS 设为该机构的 PEM 文件路径，然后重启 Cox 服务器。",
 } as const;

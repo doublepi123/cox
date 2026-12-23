@@ -32,6 +32,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
 
 import {
+  OrchestratorCommandPreviouslyRejectedError,
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
   OrchestratorProjectionError,
@@ -299,6 +300,18 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
       new OrchestratorCommandRejectedError({ ...command, cause: "Run is not queued." }),
     ).message,
   ).toBe("Run is not queued.");
+  expect(
+    dispatchFailure(
+      new OrchestratorCommandPreviouslyRejectedError({
+        ...command,
+        commandType: command.commandType,
+        detail: "The original reason.",
+      }),
+    ),
+  ).toMatchObject({
+    code: "orchestration_error",
+    message: "The original reason.",
+  });
   for (const cause of [
     undefined,
     "",
@@ -1355,6 +1368,8 @@ it.effect("replays an attachment send after the client loses the reply", () => {
                     : [],
               }),
             hasReceipt: (commandId) =>
+              Effect.succeed(sends.some((sent) => sent.commandId === commandId)),
+            hasAcceptedReceipt: (commandId) =>
               Effect.succeed(sends.some((sent) => sent.commandId === commandId)),
             sendToThread: (sent) =>
               Effect.sync((): ThreadManagement.ThreadManagementSendResult => {

@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  MessageId,
   NodeId,
   ProjectId,
   ProviderSessionId,
@@ -123,6 +124,7 @@ function layerExecutorFor(input: {
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
+  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
 }) {
@@ -132,7 +134,7 @@ function layerExecutorFor(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
         interrupt: input.interrupt ?? (() => Effect.void),
-        steer: () => Effect.void,
+        steer: input.steer ?? (() => Effect.void),
         interruptAndAwaitTerminal: (request) =>
           record(
             request.replacementProviderSessionId === undefined
@@ -809,4 +811,74 @@ it.effect.each(["confirmed", "unconfirmed", "failed"] as const)(
         outcome === "confirmed" ? ["stop-child", "settle-child"] : ["stop-child"],
       );
     }),
+);
+
+it.effect("a steer never reads every run of the thread", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const now = yield* DateTime.now;
+    const steerEffect: EffectOutbox.OrchestrationEffectV2 = {
+      id: "effect:steer",
+      commandId: CommandId.make("command:steer"),
+      threadId,
+      request: {
+        type: "provider-turn.steer",
+        providerSessionId: ProviderSessionId.make("provider-session:steer"),
+        providerThreadId,
+        providerTurnId,
+        messageId: MessageId.make("message:steer"),
+      },
+      status: "running",
+      attemptCount: 1,
+      availableAt: timestamp,
+      leaseOwner: "test-worker",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      completedAt: null,
+      lastError: null,
+    };
+    const readsAfter = Effect.fnUntraced(function* (
+      outcome: Effect.Effect<void, ProviderTurnControlService.ProviderTurnControlError>,
+    ) {
+      const reads = yield* Ref.make<ReadonlyArray<"every run" | "narrowed">>([]);
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        yield* Effect.exit(executor.execute(steerEffect, { willRetry: true }));
+      }).pipe(
+        Effect.provide(
+          layerExecutorFor({
+            events: yield* Ref.make<ReadonlyArray<string>>([]),
+            steer: () => outcome,
+            threads: {
+              getThreadRecords: (_id, fields, filter) =>
+                Ref.update(reads, (current) => [
+                  ...current,
+                  fields.some((field) => field === "runs") &&
+                  filter?.runForMessageId === undefined &&
+                  filter?.runIds === undefined
+                    ? ("every run" as const)
+                    : ("narrowed" as const),
+                ]).pipe(Effect.as({ messages: [], runs: [] } as never)),
+            },
+          }),
+        ),
+      );
+      return yield* Ref.get(reads);
+    });
+
+    const accepted = yield* readsAfter(Effect.void);
+    const turnEnded = yield* readsAfter(
+      Effect.fail(
+        new ProviderTurnControlService.ProviderTurnControlError({
+          threadId,
+          operation: "steer",
+          providerTurnId,
+          turnCompleted: true,
+        }),
+      ),
+    );
+    assert.notInclude(accepted, "every run");
+    assert.notInclude(turnEnded, "every run");
+    void now;
+  }),
 );

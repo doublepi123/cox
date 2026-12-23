@@ -86,7 +86,7 @@ function ThreadNowLine({
           </span>
           {/* Title and detail read as one line that gives way before the actions, so Stop stays
               reachable; when it is cut, its details button shows all of it. */}
-          <span ref={textRef} className="min-w-0 truncate">
+          <span dir="auto" ref={textRef} className="min-w-0 truncate">
             {item.title}
             {item.description ? (
               <>

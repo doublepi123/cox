@@ -14,13 +14,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { ChevronDownIcon, ChevronUpIcon, GlobeIcon, SquareIcon } from "lucide-react";
-import { type MouseEvent, useState } from "react";
+import { memo, type MouseEvent, useState } from "react";
 
 import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver";
 import { readLocalApi } from "../../localApi";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
-import { useEnvironment } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -39,14 +39,17 @@ interface ThreadServersPanelProps {
   readonly threadId: ThreadId;
 }
 
-/** Local servers the thread's terminals and agent started. Hidden while none run. */
-export function ThreadServersPanel(props: ThreadServersPanelProps) {
+/**
+ * Local servers the thread's terminals and agent started. Hidden while none run. Memoized: the
+ * details card builds this element inside a render prop, so each server config push re-creates it.
+ */
+export const ThreadServersPanel = memo(function ThreadServersPanel(props: ThreadServersPanelProps) {
   return (
     <TooltipProvider>
       <ThreadServersList key={JSON.stringify([props.environmentId, props.threadId])} {...props} />
     </TooltipProvider>
   );
-}
+});
 
 const SERVER_PAGE_SIZE = 4;
 
@@ -57,9 +60,10 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const canStop = useAtomValue(
     previewEnvironment.stopLocalServer.permissionAtom(props.environmentId),
   );
-  const supportsStop =
-    useEnvironment(props.environmentId)?.serverConfig?.environment.capabilities.localServerStop ===
-    true;
+  const supportsStop = useAtomValue(
+    environmentPresentations.presentationAtom(props.environmentId),
+    (presentation) => presentation?.serverConfig?.environment.capabilities.localServerStop === true,
+  );
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const stopServer = useAtomCommand(previewEnvironment.stopLocalServer, {
     label: "thread server stop",

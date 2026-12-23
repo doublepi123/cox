@@ -23,11 +23,11 @@ import {
 } from "@t3tools/provider-omo/settings";
 import { omoModelReasoningLevels } from "@t3tools/shared/omoRecommendations";
 import {
-  canonicalOmoCategoryAssignments,
-  OMO_LEGACY_AGENT_NAMES,
-  OMO_LEGACY_CATEGORY_NAMES,
-  OMO_NATIVE_AGENT_ROLES,
-  OMO_NATIVE_CATEGORY_ROLES,
+  canonicalOmoCategoryRoleSettings,
+  omoLegacyAgentNames,
+  omoLegacyCategoryNames,
+  omoNativeAgentRoles,
+  omoNativeCategoryRoles,
   officialOmoAssignment,
   omoRoleInfo,
   type OmoRoleKind,
@@ -43,8 +43,6 @@ import { Switch } from "../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { OmoMemoryInspectorDialog } from "./OmoMemoryInspectorDialog";
 
-const AGENT_ROLES = OMO_NATIVE_AGENT_ROLES.map((role) => role.name);
-const CATEGORY_ROLES = OMO_NATIVE_CATEGORY_ROLES.map((role) => role.name);
 const isOmoRoleName = Schema.is(OmoRoleName);
 const isOmoReasoningLevel = Schema.is(OmoReasoningLevel);
 type RoleModel = OmoRoleModel;
@@ -98,12 +96,15 @@ function roleModels(config: unknown, key: string): Record<string, string> {
     : {};
 }
 
-function categoryRoleValues(config: unknown, key: string): Record<string, string> {
-  return canonicalOmoCategoryAssignments(roleModels(config, key));
-}
-
-function categoryRoleFallbacks(config: unknown): Record<string, OmoRoleFallbackEntry[]> {
-  return canonicalOmoCategoryAssignments(roleFallbacks(config, "categoryFallbacks"));
+function categoryRoleSettings(config: unknown, version: string | null | undefined) {
+  return canonicalOmoCategoryRoleSettings(
+    {
+      models: roleModels(config, "categoryModels"),
+      reasoning: roleModels(config, "categoryReasoning"),
+      fallbacks: roleFallbacks(config, "categoryFallbacks"),
+    },
+    version,
+  );
 }
 
 function configurationKey(
@@ -132,8 +133,11 @@ function configurationKey(
   ]);
 }
 
-function hiddenRoleNames(kind: OmoRoleKind): ReadonlyArray<string> {
-  return kind === "agent" ? OMO_LEGACY_AGENT_NAMES : OMO_LEGACY_CATEGORY_NAMES;
+function hiddenRoleNames(
+  kind: OmoRoleKind,
+  version: string | null | undefined,
+): ReadonlyArray<string> {
+  return kind === "agent" ? omoLegacyAgentNames(version) : omoLegacyCategoryNames(version);
 }
 
 function visibleRoles(
@@ -141,11 +145,15 @@ function visibleRoles(
   value: Record<string, string>,
   reasoning: Record<string, string>,
   fallbacks: Record<string, OmoRoleFallbackEntry[]>,
+  version: string | null | undefined,
 ): string[] {
-  const hidden = hiddenRoleNames(kind);
+  const hidden = hiddenRoleNames(kind, version);
+  const builtinNames = (
+    kind === "agent" ? omoNativeAgentRoles(version) : omoNativeCategoryRoles(version)
+  ).map((role) => role.name);
   return [
     ...new Set([
-      ...(kind === "agent" ? AGENT_ROLES : CATEGORY_ROLES),
+      ...builtinNames,
       ...Object.keys(value),
       ...Object.keys(reasoning),
       ...Object.keys(fallbacks),
@@ -156,9 +164,14 @@ function visibleRoles(
 function legacyRoleNames(
   value: Record<string, string>,
   reasoning: Record<string, string>,
+  fallbacks: Record<string, OmoRoleFallbackEntry[]>,
+  version: string | null | undefined,
 ): string[] {
-  return OMO_LEGACY_AGENT_NAMES.filter(
-    (name) => Object.hasOwn(value, name) || Object.hasOwn(reasoning, name),
+  return omoLegacyAgentNames(version).filter(
+    (name) =>
+      Object.hasOwn(value, name) ||
+      Object.hasOwn(reasoning, name) ||
+      Object.hasOwn(fallbacks, name),
   );
 }
 
@@ -199,8 +212,9 @@ function customizedRoleCount(
   value: Record<string, string>,
   reasoning: Record<string, string>,
   fallbacks: Record<string, OmoRoleFallbackEntry[]>,
+  version: string | null | undefined,
 ): number {
-  return visibleRoles(kind, value, reasoning, fallbacks).filter(
+  return visibleRoles(kind, value, reasoning, fallbacks, version).filter(
     (role) => value[role] || reasoning[role] || (fallbacks[role] ?? []).length,
   ).length;
 }
@@ -221,6 +235,7 @@ function RoleGroup({
   inheritedSlug,
   inheritedReasoning,
   routing,
+  omoVersion,
 }: {
   readonly title: string;
   readonly kind: OmoRoleKind;
@@ -237,15 +252,16 @@ function RoleGroup({
   readonly inheritedSlug: string | undefined;
   readonly inheritedReasoning: string | undefined;
   readonly routing: ReadonlyArray<OmoModelRoutingRow> | undefined;
+  readonly omoVersion: string | null | undefined;
 }) {
   const { t } = useTranslation();
   const id = useId();
   const [name, setName] = useState("");
-  const roles = visibleRoles(kind, value, reasoning, fallbacks);
+  const roles = visibleRoles(kind, value, reasoning, fallbacks, omoVersion);
   const validName =
     isOmoRoleName(name) &&
     !roles.includes(name) &&
-    !hiddenRoleNames(kind).includes(name) &&
+    !hiddenRoleNames(kind, omoVersion).includes(name) &&
     !Object.hasOwn(value, name);
   const headingId = `${id}-heading`;
   return (
@@ -255,7 +271,7 @@ function RoleGroup({
       </h3>
       <div className="divide-y divide-border/60">
         {roles.map((role) => {
-          const info = omoRoleInfo(kind, role);
+          const info = omoRoleInfo(kind, role, omoVersion);
           const slug = value[role] ?? "";
           const official = managed && info ? officialOmoAssignment(info, models) : undefined;
           const automatic = official
@@ -337,6 +353,7 @@ export function OmoSettingsSection({
   instanceId,
   savedInstance = instance,
   modelRouting,
+  omoVersion,
   onReset,
   onSavingChange,
   models,
@@ -349,6 +366,7 @@ export function OmoSettingsSection({
   readonly instanceId?: ProviderInstanceId;
   readonly savedInstance?: ProviderInstanceConfig;
   readonly modelRouting?: ReadonlyArray<OmoModelRoutingRow> | undefined;
+  readonly omoVersion?: string | null | undefined;
   readonly onReset?: () => void;
   readonly onSavingChange?: (saving: boolean) => void;
   readonly models: readonly RoleModel[];
@@ -357,23 +375,20 @@ export function OmoSettingsSection({
   readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean> | void;
 }) {
   const { t } = useTranslation();
+  const initialCategoryRoles = categoryRoleSettings(instance.config, omoVersion);
   const [memoryInspectorOpen, setMemoryInspectorOpen] = useState(false);
   const [agentModels, setAgentModels] = useState(() => roleModels(instance.config, "agentModels"));
-  const [categoryModelState, setCategoryModels] = useState(() =>
-    categoryRoleValues(instance.config, "categoryModels"),
-  );
+  const [categoryModelState, setCategoryModels] = useState(() => initialCategoryRoles.models);
   const [agentFallbacks, setAgentFallbacks] = useState(() =>
     roleFallbacks(instance.config, "agentFallbacks"),
   );
-  const [categoryFallbackState, setCategoryFallbacks] = useState(() =>
-    categoryRoleFallbacks(instance.config),
+  const [categoryFallbackState, setCategoryFallbacks] = useState(
+    () => initialCategoryRoles.fallbacks,
   );
   const [agentReasoning, setAgentReasoning] = useState(() =>
     roleModels(instance.config, "agentReasoning"),
   );
-  const [categoryReasoning, setCategoryReasoning] = useState(() =>
-    categoryRoleValues(instance.config, "categoryReasoning"),
-  );
+  const [categoryReasoning, setCategoryReasoning] = useState(() => initialCategoryRoles.reasoning);
   const managed = instance.modelService !== undefined;
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "failed">("idle");
@@ -387,13 +402,14 @@ export function OmoSettingsSection({
     savedInstance.config && typeof savedInstance.config === "object"
       ? Reflect.get(savedInstance.config, "taskWorktreeIsolation") === true
       : false;
+  const savedCategoryRoles = categoryRoleSettings(savedInstance.config, omoVersion);
   const sourceKey = configurationKey(savedInstance, {
     agents: roleModels(savedInstance.config, "agentModels"),
-    categories: categoryRoleValues(savedInstance.config, "categoryModels"),
+    categories: savedCategoryRoles.models,
     agentReasoning: roleModels(savedInstance.config, "agentReasoning"),
-    categoryReasoning: categoryRoleValues(savedInstance.config, "categoryReasoning"),
+    categoryReasoning: savedCategoryRoles.reasoning,
     agentFallbacks: roleFallbacks(savedInstance.config, "agentFallbacks"),
-    categoryFallbacks: categoryRoleFallbacks(savedInstance.config),
+    categoryFallbacks: savedCategoryRoles.fallbacks,
     taskMaxDepth: typeof savedTaskMaxDepth === "number" ? savedTaskMaxDepth : 2,
     taskWorktreeIsolation: savedTaskWorktreeIsolation,
   });
@@ -430,11 +446,11 @@ export function OmoSettingsSection({
     if (dirty && !saving && sourceKey !== currentKey) setConflict(true);
     if (!dirty) {
       setAgentModels(roleModels(savedInstance.config, "agentModels"));
-      setCategoryModels(categoryRoleValues(savedInstance.config, "categoryModels"));
+      setCategoryModels(savedCategoryRoles.models);
       setAgentReasoning(roleModels(savedInstance.config, "agentReasoning"));
-      setCategoryReasoning(categoryRoleValues(savedInstance.config, "categoryReasoning"));
+      setCategoryReasoning(savedCategoryRoles.reasoning);
       setAgentFallbacks(roleFallbacks(savedInstance.config, "agentFallbacks"));
-      setCategoryFallbacks(categoryRoleFallbacks(savedInstance.config));
+      setCategoryFallbacks(savedCategoryRoles.fallbacks);
       const savedDepth: unknown =
         savedInstance.config && typeof savedInstance.config === "object"
           ? Reflect.get(savedInstance.config, "taskMaxDepth")
@@ -514,19 +530,27 @@ export function OmoSettingsSection({
         );
       });
   const customizedCount =
-    customizedRoleCount("agent", agentModels, agentReasoning, agentFallbacks) +
-    customizedRoleCount("category", categoryModelState, categoryReasoning, categoryFallbackState);
+    customizedRoleCount("agent", agentModels, agentReasoning, agentFallbacks, omoVersion) +
+    customizedRoleCount(
+      "category",
+      categoryModelState,
+      categoryReasoning,
+      categoryFallbackState,
+      omoVersion,
+    );
+  const snapshotCategoryRoles = categoryRoleSettings(snapshot.config, omoVersion);
   const changeCount =
     changedRoleCount(agentModels, roleModels(snapshot.config, "agentModels")) +
-    changedRoleCount(categoryModelState, categoryRoleValues(snapshot.config, "categoryModels")) +
+    changedRoleCount(categoryModelState, snapshotCategoryRoles.models) +
     changedRoleCount(agentReasoning, roleModels(snapshot.config, "agentReasoning")) +
-    changedRoleCount(categoryReasoning, categoryRoleValues(snapshot.config, "categoryReasoning")) +
+    changedRoleCount(categoryReasoning, snapshotCategoryRoles.reasoning) +
     changedRoleCount(agentFallbacks, roleFallbacks(snapshot.config, "agentFallbacks")) +
-    changedRoleCount(categoryFallbackState, categoryRoleFallbacks(snapshot.config)) +
+    changedRoleCount(categoryFallbackState, snapshotCategoryRoles.fallbacks) +
     (taskMaxDepth !== savedDepthOf(snapshot) ? 1 : 0) +
     (taskWorktreeIsolation !== savedIsolationOf(snapshot) ? 1 : 0);
   const needsAttention = invalid || invalidReasoning;
   const showRouting = routingOpen || needsAttention;
+  const legacyAgents = legacyRoleNames(agentModels, agentReasoning, agentFallbacks, omoVersion);
   return (
     <>
       {environmentId && instanceId ? (
@@ -631,6 +655,7 @@ export function OmoSettingsSection({
             <RoleGroup
               title={t("Categories")}
               kind="category"
+              omoVersion={omoVersion}
               routing={modelRouting}
               value={categoryModelState}
               reasoning={categoryReasoning}
@@ -657,6 +682,7 @@ export function OmoSettingsSection({
             <RoleGroup
               title={t("Agents")}
               kind="agent"
+              omoVersion={omoVersion}
               routing={modelRouting}
               value={agentModels}
               reasoning={agentReasoning}
@@ -680,15 +706,44 @@ export function OmoSettingsSection({
                 setSaveStatus("idle");
               }}
             />
-            {legacyRoleNames(agentModels, agentReasoning).length > 0 ? (
+            {legacyAgents.length > 0 ? (
               <OmoLegacyRoles
                 readOnly={readOnly || saving}
-                roles={legacyRoleNames(agentModels, agentReasoning).map((name) => {
+                roles={legacyAgents.map((name) => {
                   const slug = agentModels[name] ?? "";
                   const level = agentReasoning[name] ?? "";
+                  const fallbacks = agentFallbacks[name] ?? [];
+                  const invalidFallback = fallbacks.find((entry) => {
+                    const fallbackSlug = omoFallbackModelSlug(entry);
+                    const fallbackLevel = omoFallbackReasoning(entry);
+                    return (
+                      (managed && !models.some((model) => model.slug === fallbackSlug)) ||
+                      Boolean(
+                        fallbackLevel &&
+                        !reasoningLevelsForRole(models, managed, fallbackSlug).some(
+                          (candidate) => candidate === fallbackLevel,
+                        ),
+                      )
+                    );
+                  });
+                  const invalidFallbackSlug = invalidFallback
+                    ? omoFallbackModelSlug(invalidFallback)
+                    : "";
+                  const fallbackUnavailable =
+                    invalidFallback !== undefined &&
+                    managed &&
+                    !models.some((model) => model.slug === invalidFallbackSlug);
                   return {
                     name,
-                    summary: [slug || t("Inherit main model"), level].filter(Boolean).join(" · "),
+                    summary: [
+                      slug || t("Inherit main model"),
+                      level,
+                      fallbacks.length > 0
+                        ? t("Fallback models: {count}", { count: fallbacks.length })
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
                     error:
                       managed && slug && !models.some((model) => model.slug === slug)
                         ? t("Unavailable model: {model}", { model: slug })
@@ -697,12 +752,17 @@ export function OmoSettingsSection({
                               (candidate) => candidate === level,
                             )
                           ? t("This thinking strength is not supported by the selected model.")
-                          : undefined,
+                          : fallbackUnavailable
+                            ? t("Unavailable model: {model}", { model: invalidFallbackSlug })
+                            : invalidFallback
+                              ? t("This thinking strength is not supported by the selected model.")
+                              : undefined,
                   };
                 })}
                 onRemove={(name) => {
                   setAgentModels(withoutAssignment(agentModels, name));
                   setAgentReasoning(withoutAssignment(agentReasoning, name));
+                  setAgentFallbacks(withoutAssignment(agentFallbacks, name));
                   setSaveStatus("idle");
                 }}
               />
@@ -772,11 +832,11 @@ export function OmoSettingsSection({
                   disabled={!dirty || saving}
                   onClick={() => {
                     setAgentModels(roleModels(snapshot.config, "agentModels"));
-                    setCategoryModels(categoryRoleValues(snapshot.config, "categoryModels"));
+                    setCategoryModels(snapshotCategoryRoles.models);
                     setAgentReasoning(roleModels(snapshot.config, "agentReasoning"));
-                    setCategoryReasoning(categoryRoleValues(snapshot.config, "categoryReasoning"));
+                    setCategoryReasoning(snapshotCategoryRoles.reasoning);
                     setAgentFallbacks(roleFallbacks(snapshot.config, "agentFallbacks"));
-                    setCategoryFallbacks(categoryRoleFallbacks(snapshot.config));
+                    setCategoryFallbacks(snapshotCategoryRoles.fallbacks);
                     const savedDepth: unknown =
                       snapshot.config && typeof snapshot.config === "object"
                         ? Reflect.get(snapshot.config, "taskMaxDepth")

@@ -1,3 +1,4 @@
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProjectEntry } from "@t3tools/contracts";
 import { isWindowsAbsolutePath, isHostPath } from "@t3tools/shared/path";
 
@@ -14,12 +15,16 @@ export interface FileBreadcrumbChild extends ProjectEntry {
 export function fileBreadcrumbs(projectName: string, relativePath: string): FileBreadcrumb[] {
   const hostPath = isHostPath(relativePath);
   const separator = isWindowsAbsolutePath(relativePath) ? "\\" : "/";
-  const parts = relativePath.split(/[\\/]/).filter(Boolean);
+  const homePath = relativePath.startsWith("~\\")
+    ? `~/${relativePath.slice(2)}`
+    : projectEntryPath(relativePath);
+  const parts = homePath.split(/[\\/]/).filter(Boolean);
   const root = relativePath.startsWith("\\\\") ? "\\\\" : relativePath.startsWith("/") ? "/" : "";
   return [
     ...(hostPath ? [] : [{ label: projectName, path: "", kind: "project" as const }]),
     ...parts.map((part, index) => {
-      const path = root + parts.slice(0, index + 1).join(separator);
+      const entryPath = root + parts.slice(0, index + 1).join(separator);
+      const path = hostPath ? entryPath : projectPanelPath(entryPath);
       return {
         label: part,
         // A bare drive (`C:`) means the drive's current directory; its root is `C:\`.

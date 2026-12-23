@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { markdownFieldsDirection, markdownProseDirection, textDirection } from "./textDirection";
+import {
+  markdownFieldsDirection,
+  markdownProseDirection,
+  textDirection,
+  withTextDirectionMark,
+} from "./textDirection";
+
+describe("withTextDirectionMark", () => {
+  it.each([
+    ["mostly Arabic after an English term", "API مفتاح الوصول إلى الخدمة.", "\u200f"],
+    ["mostly English after an Arabic word", "مرحبا is the login screen label", "\u200e"],
+    ["Arabic", "مفتاح الوصول إلى الخدمة.", ""],
+    ["English", "Something is broken", ""],
+    ["no letters", "123", ""],
+  ])("marks %s only when its first letter misleads", (_, text, mark) => {
+    expect(withTextDirectionMark(text)).toBe(mark + text);
+  });
+});
 
 describe("markdownProseDirection", () => {
   it.each(["HTTP://example.org שלום", "<https://example.org>שלום"])(
@@ -28,6 +45,11 @@ describe("markdownProseDirection", () => {
     ],
     ["Arabic inside a tilde fence", "API\n~~~\nهذا نص عربي واضح\n~~~", "ltr"],
     ["Arabic inside an unclosed tilde fence", "API\n~~~\nهذا نص عربي واضح", "ltr"],
+    [
+      "Arabic inside a tilde fence after a tilde run with text behind it",
+      "API\n~~~\n~~~ x\nهذا نص عربي واضح\nهذا نص عربي واضح\n~~~",
+      "ltr",
+    ],
     ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
     ["Arabic inside a list tilde fence", "API\n1. - ~~~\n     هذا نص عربي واضح\n     ~~~", "ltr"],
   ])("reads %s", (_, markdown, direction) => {

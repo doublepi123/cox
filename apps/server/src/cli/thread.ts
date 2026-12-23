@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   ModelSelection,
   NonNegativeInt,
@@ -761,13 +761,7 @@ export const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  const cut = TITLE_MAX_CHARS - 1;
-  const segments = graphemeSegmenter().segment(firstLine);
-  let end = segments.containing(cut)?.index ?? cut;
-  while (end > 0 && /^\p{M}/u.test(firstLine.slice(end, end + 2))) {
-    end = segments.containing(end - 1)?.index ?? 0;
-  }
-  return `${firstLine.slice(0, end).trimEnd()}…`;
+  return `${graphemePrefix(firstLine, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 };
 
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */

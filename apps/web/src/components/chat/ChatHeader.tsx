@@ -3,6 +3,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useTranslation } from "../../i18n";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -13,6 +14,7 @@ import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopedProjectKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -124,7 +126,9 @@ export const ChatHeader = memo(function ChatHeader({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
-  const activeProjectName = activeProject?.isScratch ? t("No project") : activeProject?.title;
+  const activeProjectName = activeProject
+    ? (scratchProjectDefaultLabel(activeProject, t) ?? activeProject.title)
+    : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -236,7 +240,7 @@ export const ChatHeader = memo(function ChatHeader({
         toastManager.add({
           type: "error",
           title: t("Failed to rename thread"),
-          description: error instanceof Error ? error.message : t("An error occurred."),
+          description: t(thrownErrorMessage(error, "An error occurred.")),
         });
       }
     });

@@ -1,15 +1,15 @@
 # Upstream port status
 
 Procedure for a new round: [upstream porting runbook](docs/upstream-porting-runbook.md).
-Every T3 commit through `22ebdc041ec5` has a disposition; the machine-readable record,
+Every T3 commit through `31c4531333db` has a disposition; the machine-readable record,
 with the open deferred and unverified items, is [docs/upstream-sync.json](docs/upstream-sync.json).
 Check it with `node scripts/upstream-port.ts verify`.
 
 Cursor SDK 1.4.2 and the November Cursor adapter pass: [docs/upstream-ports-cursor-2026-11.md](docs/upstream-ports-cursor-2026-11.md).
 
-Latest audit: [December 19](docs/upstream-audit-2026-12-19/README.md), reviewing all
-425 commits `6c90181c7144..db9d1e794206`, with 7 deferred items open (three range
-blockers and the four carried items `#56301`, `#57906`, `#58912` and `#59065`).
+Latest audit: [December 22](docs/upstream-audit-2026-12-22/README.md), reviewing all
+1,131 commits `db9d1e794206..31c4531333db`, with 10 deferred items open (7 carried
+from December 19 and 3 new range deferrals `#59475`, `#59040` and `#60929`).
 
 December audits: [12-03](docs/upstream-audit-2026-12-03/README.md),
 [12-04](docs/upstream-audit-2026-12-04/README.md),

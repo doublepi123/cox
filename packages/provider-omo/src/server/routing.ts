@@ -2,8 +2,11 @@ import type { OmoModelRoutingRow } from "@t3tools/contracts";
 import type { OmoSettings } from "../settings.ts";
 import { buildOmoTaskConfiguration } from "./configuration.ts";
 
-export function configuredOmoRoutingRows(settings: OmoSettings): readonly OmoModelRoutingRow[] {
-  const { config, fixedRoles } = buildOmoTaskConfiguration(settings, "");
+export function configuredOmoRoutingRows(
+  settings: OmoSettings,
+  version?: string | null,
+): readonly OmoModelRoutingRow[] {
+  const { config, fixedRoles } = buildOmoTaskConfiguration(settings, "", version);
   const rows = (
     kind: OmoModelRoutingRow["kind"],
     roles: Readonly<

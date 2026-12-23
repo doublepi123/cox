@@ -1,6 +1,9 @@
 import type { AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  type ComposerContextReferenceOccurrence,
+} from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   type ComposerInlineToken,
@@ -33,6 +36,8 @@ export type ComposerPromptSegment =
       label: string;
       source: string;
     };
+
+type ContextReferences = ReadonlyArray<ComposerContextReferenceOccurrence>;
 
 function rangeIncludesIndex(start: number, end: number, index: number): boolean {
   return start <= index && index < end;
@@ -75,10 +80,12 @@ function forEachMentionMatch(
   });
 }
 
-export function collectComposerPromptInlineTokens(text: string) {
-  const tokens = collectComposerInlineTokens(text);
+export function collectComposerPromptInlineTokens(
+  text: string,
+  references: ContextReferences = collectComposerContextReferences(text),
+) {
+  const tokens = collectComposerInlineTokens(text, { contextReferences: references });
   const citations = collectAssistantCitations(text);
-  const references = collectComposerContextReferences(text);
   if (citations.length === 0 && references.length === 0) return tokens;
 
   // An unfinished @ mention can otherwise consume the start of a link label.
@@ -94,13 +101,16 @@ export function collectComposerPromptInlineTokens(text: string) {
   ].sort((left, right) => left.start - right.start);
 }
 
-function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegment[] {
+function splitPromptTextIntoComposerSegments(
+  text: string,
+  references?: ContextReferences,
+): ComposerPromptSegment[] {
   const segments: ComposerPromptSegment[] = [];
   if (!text) {
     return segments;
   }
 
-  const tokenMatches = collectComposerPromptInlineTokens(text);
+  const tokenMatches = collectComposerPromptInlineTokens(text, references);
   let cursor = 0;
   for (const match of tokenMatches) {
     if (match.start < cursor) {
@@ -175,6 +185,9 @@ export function selectionTouchesMentionBoundary(
   });
 }
 
-export function splitPromptIntoComposerSegments(prompt: string): ComposerPromptSegment[] {
-  return splitPromptTextIntoComposerSegments(prompt);
+export function splitPromptIntoComposerSegments(
+  prompt: string,
+  references?: ContextReferences,
+): ComposerPromptSegment[] {
+  return splitPromptTextIntoComposerSegments(prompt, references);
 }

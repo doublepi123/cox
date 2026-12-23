@@ -1,4 +1,11 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import { mFallback, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,6 +13,8 @@ import type { EnvironmentProject } from "./models.ts";
 import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
+  isRepositoryRootProject,
+  isSubfolderOfRepositoryGroup,
   groupIconFallbacks,
   memberIconFallbacks,
   projectIconFallbacksByKey,
@@ -13,9 +22,12 @@ import {
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
+  sameProjectGroupOrder,
+  sameProjects,
   sortProjectsByGroupOrder,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
+import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
 
 const environmentId = EnvironmentId.make("environment");
 
@@ -60,6 +72,18 @@ function settings(
     sidebarProjectGroupingOverrides: overrides,
   };
 }
+
+describe("sameProjects", () => {
+  it("compares fallback lists by element identity and length", () => {
+    const first = makeProject("first", "/work/first");
+    const second = makeProject("second", "/work/second");
+    expect(sameProjects([first, second], [first, second])).toBe(true);
+    expect(sameProjects([first], [first, second])).toBe(false);
+    expect(sameProjects([first, second], [second, first])).toBe(false);
+    expect(sameProjects(undefined, [first])).toBe(false);
+    expect(sameProjects(undefined, undefined)).toBe(true);
+  });
+});
 
 describe("buildProjectGroups", () => {
   it("labels whole-repository groups from repository identity", () => {
@@ -350,6 +374,53 @@ describe("buildProjectGroups", () => {
       "remote-root",
     );
     expect(resolveGroupDefaultProject(archivedTool, all, settings("separate")).id).toBe("old-tool");
+  });
+
+  it("groups UNC checkouts against git's forward-slash UNC repository root", () => {
+    const uncIdentity = {
+      ...repositoryIdentity,
+      rootPath: "//localhost/C$/work/workspace",
+    };
+    const root = makeProject("workspace", "\\\\localhost\\C$\\work\\workspace", {
+      repositoryIdentity: uncIdentity,
+    });
+    const web = makeProject("web", "\\\\LOCALHOST\\C$\\WORK\\WORKSPACE\\apps\\web", {
+      repositoryIdentity: uncIdentity,
+    });
+    const api = makeProject("api", "\\\\localhost\\C$\\work\\workspace\\apps\\api", {
+      repositoryIdentity: uncIdentity,
+    });
+
+    const groups = buildProjectGroups({
+      projects: [root, web, api],
+      settings: settings("repository_path"),
+    });
+    expect(groups.map((group) => group.key)).toEqual([
+      "github.com/t3tools/t3code",
+      "github.com/t3tools/t3code::apps/web",
+      "github.com/t3tools/t3code::apps/api",
+    ]);
+    expect(isRepositoryRootProject(root)).toBe(true);
+    expect(isRepositoryRootProject(web)).toBe(false);
+    expect(isSubfolderOfRepositoryGroup("github.com/t3tools/t3code", web)).toBe(true);
+  });
+
+  it("does not treat other shares, sibling folders or POSIX `//` roots as UNC repository members", () => {
+    const uncIdentity = { ...repositoryIdentity, rootPath: "//localhost/C$/work/workspace" };
+    const cases = [
+      makeProject("other-share", "\\\\localhost\\D$\\work\\workspace\\apps\\web", {
+        repositoryIdentity: uncIdentity,
+      }),
+      makeProject("sibling-prefix", "\\\\localhost\\C$\\work\\workspace-extra\\apps\\web", {
+        repositoryIdentity: uncIdentity,
+      }),
+      makeProject("posix-double-slash", "/work/workspace/apps/web", {
+        repositoryIdentity: { ...repositoryIdentity, rootPath: "//work/workspace" },
+      }),
+    ];
+    for (const project of cases) {
+      expect(isSubfolderOfRepositoryGroup("github.com/t3tools/t3code", project)).toBe(false);
+    }
   });
 
   it("keeps a fork apart from its upstream checkout and labels it by its own remote", () => {
@@ -647,5 +718,61 @@ describe("projectIconFallbacksByKey", () => {
     expect(byKey.get(`${environmentId}:clone`)?.map((project) => project.id)).toEqual(["root"]);
     expect(byKey.get(`${environmentId}:root`)?.map((project) => project.id)).toEqual(["clone"]);
     expect(byKey.has(`${environmentId}:alone`)).toBe(false);
+  });
+});
+
+describe("sameProjectGroupOrder", () => {
+  it("compares group identity and project order", () => {
+    const group = (projectId: string, pinned = false) => ({
+      pinned,
+      archived: false,
+      memberProjectRefs: [{ environmentId, projectId: ProjectId.make(projectId) }],
+    });
+    expect(sameProjectGroupOrder([group("a")], [group("a")])).toBe(true);
+    expect(sameProjectGroupOrder([group("a")], [group("b")])).toBe(false);
+    expect(sameProjectGroupOrder([group("a")], [group("a", true)])).toBe(false);
+  });
+});
+
+describe("resolveNewThreadProject", () => {
+  it("moves a new thread off a machine only once none of its providers can run it", () => {
+    const local = makeProject("local", "/work/demo");
+    const remote = makeProject("remote", "/srv/demo", {
+      environmentId: EnvironmentId.make("remote"),
+    });
+    const provider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-04-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    const opensOn = (localProvider: ServerProvider, remoteConnected = true) =>
+      resolveNewThreadProject({
+        project: local,
+        projects: [local, remote],
+        settings: settings("repository"),
+        hasReadyProvider: (project) =>
+          project === local
+            ? projectHasReadyProvider(true, { providers: [localProvider] }, project.id)
+            : projectHasReadyProvider(remoteConnected, { providers: [provider] }, project.id),
+      }).id;
+
+    const disabled = { ...provider, enabled: false };
+    expect(opensOn(provider)).toBe("local");
+    expect(opensOn(disabled)).toBe("remote");
+    expect(opensOn(disabled, false)).toBe("local");
+    const unchecked = { installed: false, status: "warning", auth: { status: "unknown" } } as const;
+    expect(opensOn({ ...provider, ...unchecked })).toBe("local");
+    const model = { slug: "old", name: "Old", isCustom: false, capabilities: null };
+    const checked = { ...provider, ...unchecked, installed: true, version: "1.0.0" };
+    expect(opensOn(checked)).toBe("remote");
+    expect(opensOn({ ...checked, models: [model] })).toBe("remote");
   });
 });

@@ -10,6 +10,7 @@ import {
   EventId,
   GuestMessageId,
   MessageId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -438,6 +439,49 @@ it.effect("a retried response re-claims the preserved pending uploads", () =>
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
+it.effect("a retried message dispatch that lost its upload still reaches its receipt", () =>
+  Effect.gen(function* () {
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const command: OrchestrationV2Command = {
+      type: "message.dispatch",
+      commandId: CommandId.make("message-retry-receipt"),
+      threadId: ThreadId.make("thread-message-retry"),
+      messageId: MessageId.make("message-retry"),
+      text: "hello",
+      attachments: [
+        {
+          type: "image",
+          id: ChatAttachmentId.make(createPendingAttachmentId()!),
+          name: "lost.png",
+          mimeType: "image/png",
+          sizeBytes: 3,
+        },
+      ],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    };
+    const layer = (hasReceipt: boolean) =>
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadRecords: noPendingRuntimeRequests,
+        hasReceipt: () => Effect.succeed(hasReceipt),
+        dispatch: (dispatched) => {
+          captured.push(dispatched);
+          return Effect.succeed({ sequence: 1, storedEvents: [] });
+        },
+      });
+    const first = yield* dispatchCommand(command).pipe(Effect.provide(layer(false)), Effect.result);
+    expect(first._tag).toBe("Failure");
+    expect(captured).toHaveLength(0);
+
+    const retry = yield* dispatchCommand(command).pipe(Effect.provide(layer(true)), Effect.result);
+    expect(retry._tag).toBe("Success");
+    expect(captured).toMatchObject([{ type: "message.dispatch", commandId: command.commandId }]);
+    if (captured[0]?.type !== "message.dispatch") return;
+    expect(captured[0].attachments).toEqual(command.attachments);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
 it.effect("sends a guest message with the guest's files, never ones the client names", () =>
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -485,5 +529,42 @@ it.effect("sends a guest message with the guest's files, never ones the client n
     deletedAt = yield* DateTime.now;
     expect((yield* send)._tag).toBe("AttachmentClaimError");
     expect(captured).toHaveLength(1);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("replays an accepted queued-run.edit receipt before claiming pending uploads", () =>
+  Effect.gen(function* () {
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const pendingUpload = {
+      type: "image" as const,
+      id: ChatAttachmentId.make(createPendingAttachmentId()!),
+      name: "expired.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    let accepted = true;
+    const layer = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: (command) =>
+        Effect.sync(() => {
+          captured.push(command);
+          return { sequence: 1, storedEvents: [] };
+        }),
+      hasReceipt: () => Effect.succeed(accepted),
+      getThreadRecords: noPendingRuntimeRequests,
+    });
+    const edit = (id: string) =>
+      dispatchCommand({
+        type: "queued-run.edit",
+        commandId: CommandId.make(id),
+        threadId: ThreadId.make("thread-edit-replay"),
+        runId: RunId.make("queued-edit-replay"),
+        text: "edited",
+        attachments: [pendingUpload],
+      }).pipe(Effect.provide(layer));
+    yield* edit("edit-replay");
+    expect(captured).toHaveLength(1);
+    accepted = false;
+    const missing = yield* edit("edit-missing-pending").pipe(Effect.flip);
+    expect(missing._tag).toBe("AttachmentClaimError");
   }).pipe(Effect.provide(layerIntakeTest)),
 );

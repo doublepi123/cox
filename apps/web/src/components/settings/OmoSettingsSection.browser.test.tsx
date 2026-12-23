@@ -134,6 +134,222 @@ describe("OMO native roles", () => {
     await expect.element(roleTrigger(screen, "explore")).not.toBeInTheDocument();
   });
 
+  it("shows the current role catalog on 5.1.180 and keeps retired roles on 5.1.164", async () => {
+    setLanguagePreference("en");
+    const configured = {
+      ...instance,
+      config: {
+        ...instanceConfig,
+        agentModels: { explore: "cox/other", librarian: "cox/Vendor/Exact" },
+        categoryModels: {
+          ultrabrain: "cox/other",
+          artistry: "cox/Vendor/Exact",
+          writing: "cox/other",
+          git: "cox/other",
+        },
+        categoryReasoning: { ultrabrain: "low" },
+      },
+    };
+    const currentSave = vi.fn();
+    await using current = await render(
+      <OmoSettingsSection
+        instance={configured}
+        omoVersion="5.1.180"
+        models={models}
+        readOnly={false}
+        onUpdate={currentSave}
+      />,
+    );
+    await expand(current);
+    const currentCategories = current.getByRole("region", { name: "Categories" }).element();
+    const currentAgents = current.getByRole("region", { name: "Agents" }).element();
+    expect(currentCategories.querySelectorAll('[role="group"]')).toHaveLength(6);
+    expect(currentAgents.querySelectorAll('[role="group"]')).toHaveLength(3);
+    await expect.element(roleTrigger(current, "ultrabrain")).not.toBeInTheDocument();
+    await expect.element(roleTrigger(current, "artistry")).not.toBeInTheDocument();
+    await expect.element(roleTrigger(current, "writing")).not.toBeInTheDocument();
+    await expect.element(roleTrigger(current, "git")).not.toBeInTheDocument();
+    await expect.element(roleTrigger(current, "librarian")).not.toBeInTheDocument();
+    await expect.element(roleTrigger(current, "deep")).toHaveTextContent("Other model");
+    await expect
+      .element(roleTrigger(current, "visual-engineering"))
+      .toHaveTextContent("Vendor/Exact");
+    const legacy = current.getByRole("group", { name: "Not used by OMO Native", exact: true });
+    await expect.element(legacy.getByText("librarian", { exact: true })).toBeVisible();
+    await current.getByRole("button", { name: "Use Automatic for explore" }).click();
+    await current.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(currentSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          agentModels: { librarian: "cox/Vendor/Exact" },
+          categoryModels: {
+            "visual-engineering": "cox/Vendor/Exact",
+            deep: "cox/other",
+            quick: "cox/other",
+            "unspecified-low": "cox/other",
+          },
+          categoryReasoning: { deep: "low" },
+        }),
+      }),
+    );
+
+    await using previous = await render(
+      <OmoSettingsSection
+        instance={configured}
+        omoVersion="5.1.164"
+        models={models}
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await expand(previous);
+    expect(
+      previous
+        .getByRole("region", { name: "Categories" })
+        .element()
+        .querySelectorAll('[role="group"]'),
+    ).toHaveLength(10);
+    expect(
+      previous.getByRole("region", { name: "Agents" }).element().querySelectorAll('[role="group"]'),
+    ).toHaveLength(4);
+    await expect.element(roleTrigger(previous, "ultrabrain")).toHaveTextContent("Other model");
+    await expect.element(roleTrigger(previous, "librarian")).toHaveTextContent("Vendor/Exact");
+    await expect.element(roleTrigger(previous, "git")).toHaveTextContent("Other model");
+  });
+
+  it("shows fallback-only retired librarian settings and keeps them unless removed", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{
+          ...instance,
+          config: {
+            ...instanceConfig,
+            agentFallbacks: { librarian: ["cox/other"] },
+          },
+        }}
+        omoVersion="5.1.180"
+        models={models}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await expand(screen);
+    const legacy = screen.getByRole("group", { name: "Not used by OMO Native", exact: true });
+    await expect.element(legacy.getByText("librarian", { exact: true })).toBeVisible();
+    await expect.element(legacy.getByText(/Fallback models: 1/)).toBeVisible();
+    await expect.element(roleTrigger(screen, "librarian")).not.toBeInTheDocument();
+    await openRole(screen, "explore");
+    await page.getByRole("combobox", { name: "explore", exact: true }).selectOptions("cox/other");
+    await closeRole();
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          agentModels: { explore: "cox/other" },
+          agentFallbacks: { librarian: ["cox/other"] },
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    {
+      label: "unavailable model",
+      fallback: "cox/gone",
+      error: "Unavailable model: cox/gone",
+      alert: "Clear or reassign unavailable role models before saving.",
+    },
+    {
+      label: "unsupported thinking strength",
+      fallback: { model: "cox/other", reasoning: "max" },
+      error: "This thinking strength is not supported by the selected model.",
+      alert: "Clear or reassign unsupported thinking strengths before saving.",
+    },
+  ])(
+    "blocks saving an invalid retired librarian fallback ($label) and clears it when removed",
+    async ({ fallback, error, alert }) => {
+      setLanguagePreference("en");
+      const save = vi.fn();
+      await using screen = await render(
+        <OmoSettingsSection
+          instance={{
+            ...instance,
+            config: {
+              ...instanceConfig,
+              agentFallbacks: { librarian: [fallback] },
+            },
+          }}
+          omoVersion="5.1.180"
+          models={models}
+          readOnly={false}
+          onUpdate={save}
+        />,
+      );
+      await expect.element(screen.getByRole("alert")).toHaveTextContent(alert);
+      const legacy = screen.getByRole("group", { name: "Not used by OMO Native", exact: true });
+      await expect.element(legacy.getByText("librarian", { exact: true })).toBeVisible();
+      await expect.element(legacy.getByText(error, { exact: true })).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
+      await legacy.getByRole("button", { name: "Remove librarian" }).click();
+      await expect.element(legacy).not.toBeInTheDocument();
+      await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeEnabled();
+      await screen.getByRole("button", { name: "Apply OMO models" }).click();
+      expect(save).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          config: expect.objectContaining({ agentFallbacks: {} }),
+        }),
+      );
+    },
+  );
+
+  it("resolves current category names across models, reasoning and fallbacks before saving", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{
+          ...instance,
+          config: {
+            ...instanceConfig,
+            categoryModels: { deep: "cox/Vendor/Exact", ultrabrain: "cox/other" },
+            categoryReasoning: { ultrabrain: "max" },
+            categoryFallbacks: { ultrabrain: ["cox/other"] },
+          },
+        }}
+        omoVersion="5.1.180"
+        models={models}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await expand(screen);
+    const deep = screen.getByRole("group", { name: "Deep work", exact: true });
+    await expect.element(roleTrigger(screen, "deep")).toHaveTextContent("Vendor/Exact");
+    await expect
+      .element(deep.getByText("Fallback models: 1", { exact: true }))
+      .not.toBeInTheDocument();
+    await openRole(screen, "deep");
+    await expect
+      .element(page.getByRole("combobox", { name: "deep thinking strength" }))
+      .toHaveValue("");
+    await closeRole();
+    await openRole(screen, "quick");
+    await page.getByRole("combobox", { name: "quick", exact: true }).selectOptions("cox/other");
+    await closeRole();
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          categoryModels: { deep: "cox/Vendor/Exact", quick: "cox/other" },
+          categoryReasoning: {},
+          categoryFallbacks: {},
+        }),
+      }),
+    );
+  });
+
   it("labels automatic roles with their official model and resets an override to Automatic", async () => {
     setLanguagePreference("en");
     const save = vi.fn();

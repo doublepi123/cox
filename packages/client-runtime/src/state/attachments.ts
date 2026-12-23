@@ -7,14 +7,17 @@ import {
   type AttachmentDeleteInput,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
+import type { IndirectUploadRoute } from "../connection/routes.ts";
 import {
   createEnvironmentRpcCommand,
   executeAtomQuery,
   runAtomCommand,
-  squashAtomCommandFailure,
   type AtomCommand,
 } from "./runtime.ts";
 
@@ -38,6 +41,19 @@ export function createAttachmentEnvironmentAtoms<R, E>(
  * lookup. A structural `_tag` check rather than a schema check: the squashed cause of a failed
  * RPC is not guaranteed to be a decoded error class instance, only a tagged value.
  */
+/** Typed as transient, so a send that needs the upload keeps its message and tries again. */
+const notConnected = () =>
+  new ConnectionTransientError({
+    reason: "transport",
+    detail: "The environment is not connected.",
+  });
+
+const requestError = (cause: Cause.Cause<unknown>): unknown => {
+  if (isLostTransportCause(cause)) return notConnected();
+  const error = Cause.squash(cause);
+  return typeof error === "string" ? new Error(error) : error;
+};
+
 export function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -77,7 +93,7 @@ export async function verifyPersistedAttachmentUpload<A, E>(input: {
   if (result._tag === "Success") {
     return { status: "verified" };
   }
-  const error = squashAtomCommandFailure(result);
+  const error = requestError(result.cause);
   return isAssetAttachmentNotFoundFailure(error)
     ? { status: "missing" }
     : { status: "failed", error };
@@ -152,7 +168,7 @@ export async function runAttachmentUploadCycle<E, RE>(input: {
       status: "failed",
       step: "mint",
       attachmentId: null,
-      error: squashAtomCommandFailure(minted),
+      error: requestError(minted.cause),
     };
   }
   const attachmentId = minted.value.attachmentId;
@@ -172,7 +188,7 @@ export async function runAttachmentUploadCycle<E, RE>(input: {
       status: "failed",
       step: "resolve-url",
       attachmentId,
-      error: new Error("The environment is not connected."),
+      error: notConnected(),
     };
   }
 
@@ -213,7 +229,10 @@ const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 export function formatAttachmentSize(sizeBytes: number, locale?: string | undefined): string {
   if (sizeBytes === 0) return "0 bytes";
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
-  if (kilobytes < 1024) return `${kilobytes} KB`;
+  if (kilobytes < 1024) {
+    const size = kilobytes.toLocaleString(locale, { useGrouping: false });
+    return `${size} KB`;
+  }
   let format = megabyteFormats.get(locale);
   if (!format) {
     format = new Intl.NumberFormat(locale, {
@@ -234,4 +253,23 @@ export function fileAttachmentTooLargeMessage(name: string, maxUploadBytes: numb
         ? `${maxUploadBytes / 1024} KB`
         : `${maxUploadBytes} ${maxUploadBytes === 1 ? "byte" : "bytes"}`;
   return `'${name}' exceeds the ${maxUploadSize} attachment limit.`;
+}
+
+/** Says how to attach the file when only the route, not the server or the app, refuses its size. */
+export function uploadTooLargeMessage(
+  file: { readonly name: string; readonly sizeBytes: number },
+  maxUploadBytes: number,
+  indirectRoute: IndirectUploadRoute | null,
+): string {
+  if (
+    indirectRoute === null ||
+    maxUploadBytes !== PROVIDER_SEND_TURN_MAX_FILE_BYTES ||
+    file.sizeBytes > PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
+  ) {
+    return fileAttachmentTooLargeMessage(file.name, maxUploadBytes);
+  }
+  const { name } = file;
+  const limit = maxUploadBytes / (1024 * 1024);
+  const directLimit = PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES / (1024 * 1024 * 1024);
+  return `'${name}' exceeds the ${limit} MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ${directLimit} GB.`;
 }

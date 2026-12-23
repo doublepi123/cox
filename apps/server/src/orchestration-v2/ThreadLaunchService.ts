@@ -43,6 +43,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
+  branchNameFromTitle,
   buildTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
@@ -67,6 +68,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -575,6 +577,7 @@ const make = Effect.gen(function* () {
     let createdTaskFolderRoot: string | null = null;
     let createdTaskFolderBranch: string | undefined;
     let createdWorktreePath: string | null = null;
+    let launchRepositories: ReadonlySet<string> | undefined;
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
     let workspaceReleased = false;
@@ -605,6 +608,26 @@ const make = Effect.gen(function* () {
             yield* serverSettings.getSettings,
             input.projectId,
           ).settings;
+          // The agent waits for this name, so a title that somebody chose for the work gives it
+          // without a model. One that only repeats the start of the prompt was not chosen.
+          if (settings.branchNamingMode === "static") {
+            const { thread } = yield* threads.getThreadRecords(threadId, []);
+            const name =
+              (thread.titleRenamed === true ||
+                thread.lineage.relationshipToParent === "subagent") &&
+              !message.text.trimStart().startsWith(thread.title.replace(/\.{3}$/, ""))
+                ? branchNameFromTitle(thread.title)
+                : null;
+            if (name !== null) {
+              return {
+                branch: formatGeneratedBranchName(name, {
+                  mode: "static",
+                  prefix: settings.branchNamePrefix,
+                  instructions: "",
+                }),
+              };
+            }
+          }
           const modelSelection =
             settings.sourceControlWriterModelSelection === null
               ? settings.textGenerationModelSelection
@@ -613,32 +636,25 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration
-            .generateBranchName({
-              naming: {
-                mode: settings.branchNamingMode,
-                prefix: settings.branchNamePrefix,
-                instructions: settings.branchNameInstructions,
-              },
-              cwd,
-              message: message.text,
-              attachments: message.attachments,
-              ...(message.context ? { context: message.context } : {}),
-              modelSelection,
-              projectId: input.projectId,
-              responseTimeout: "15 seconds",
-            })
-            .pipe(
-              Effect.map((result) => ({
-                branch: result.branch,
-                exactName: settings.branchNamingMode === "custom",
-              })),
-            );
+          return yield* textGeneration.generateBranchName({
+            naming: {
+              mode: settings.branchNamingMode,
+              prefix: settings.branchNamePrefix,
+              instructions: settings.branchNameInstructions,
+            },
+            cwd,
+            message: message.text,
+            attachments: message.attachments,
+            ...(message.context ? { context: message.context } : {}),
+            modelSelection,
+            projectId: input.projectId,
+            responseTimeout: "15 seconds",
+          });
         },
       );
 
       const requestedBranch = input.workspaceStrategy.branch;
-      let branch: string | null;
+      let branch: string | null = null;
       let generatedFallback = false;
       if (input.workspaceStrategy.type === "worktree" && requestedBranch === undefined) {
         const recommended =
@@ -659,20 +675,40 @@ const make = Effect.gen(function* () {
                   refName: `refs/heads/${recommended.branch}`,
                 })
                 .pipe(Effect.orElseSucceed(() => true));
-        if (recommended !== null && isValidGitBranchName(recommended.branch) && !exists) {
-          branch = recommended.branch;
-        } else {
+        const namingSettings = resolveProjectSettings(
+          yield* serverSettings.getSettings,
+          input.projectId,
+        ).settings;
+        let customTaken: string | null = null;
+        if (recommended !== null && isValidGitBranchName(recommended.branch)) {
+          if (!exists) {
+            branch = recommended.branch;
+          } else if (namingSettings.branchNamingMode === "custom") {
+            for (let attempt = 1; attempt <= 50 && customTaken === null; attempt++) {
+              const candidate = `${recommended.branch}-${attempt}`;
+              const taken = yield* git
+                .hasCommit({
+                  cwd: project.workspaceRoot,
+                  refName: `refs/heads/${candidate}`,
+                })
+                .pipe(Effect.orElseSucceed(() => true));
+              if (!taken) customTaken = candidate;
+            }
+          }
+        }
+        if (branch === null && customTaken !== null) {
+          branch = customTaken;
+        } else if (branch === null) {
           const uuid = yield* randomUuidV4;
           branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
           generatedFallback = true;
-          const settings = resolveProjectSettings(
-            yield* serverSettings.getSettings,
-            input.projectId,
-          ).settings;
-          if (settings.branchNamingMode === "static" || settings.branchNamingMode === "custom") {
+          if (
+            namingSettings.branchNamingMode === "static" ||
+            namingSettings.branchNamingMode === "custom"
+          ) {
             branch = formatGeneratedBranchName(branch.slice(-8), {
-              mode: settings.branchNamingMode,
-              prefix: settings.branchNamePrefix,
+              mode: namingSettings.branchNamingMode,
+              prefix: namingSettings.branchNamePrefix,
               instructions: "",
             });
           }
@@ -773,7 +809,14 @@ const make = Effect.gen(function* () {
                 }),
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+          launchRepositories = new Set([
+            result.taskFolder.projectRoot,
+            ...result.taskFolder.repositories.map((entry) => entry.repositoryPath),
+          ]);
           leftOutDetail = TaskFolders.leftOutRepositoriesDetail(result.skippedRepositories);
+          if (result.existingBranchIn?.size) {
+            launchRepositories = launchRepositories.difference(result.existingBranchIn);
+          }
           yield* setupTracker.stageStatus(threadId, "submodules", "skipped");
           worktreePath = result.taskFolder.projectPath;
           branch = result.branch;
@@ -986,6 +1029,7 @@ const make = Effect.gen(function* () {
                       forget: true,
                       projectCommands: projectCommandsNow,
                       deleteBranch: removedBranch,
+                      deleteBranchIn: launchRepositories,
                       authorizedWorktreeBindings: [{ threadId, worktreePath: removedPath }],
                     })
                     .pipe(
@@ -1001,7 +1045,7 @@ const make = Effect.gen(function* () {
                       ),
                       Effect.mapError(mapError(input, "provision-worktree", threadId)),
                     );
-            yield* Effect.gen(function* () {
+            const cleanup = Effect.gen(function* () {
               if (yield* worktreeIsShared(removedTaskFolder ?? removedPath, threadId)) return;
               yield* remove;
               yield* threads
@@ -1014,7 +1058,12 @@ const make = Effect.gen(function* () {
                   branch: null,
                 })
                 .pipe(Effect.ignore);
-            }).pipe(
+            });
+            yield* (
+              removedTaskFolder === null
+                ? cleanup
+                : withWorkspaceLease(path.resolve(removedPath), cleanup)
+            ).pipe(
               Effect.catchCause((removeCause) =>
                 Effect.logWarning("Failed to remove an abandoned thread worktree", {
                   commandId: input.commandId,

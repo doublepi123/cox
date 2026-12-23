@@ -31,6 +31,7 @@ import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import {
   contextCompactionLabel,
+  providerErrorPresentation as sharedProviderErrorPresentation,
   workEntryIndicatesToolFailure,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -415,20 +416,11 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
 export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
 ): { readonly label: string; readonly detail: string } {
-  if (item.retry === undefined) {
-    return {
-      label:
-        item.failure.class === "usage_limit"
-          ? "Usage limit reached"
-          : item.title?.trim() || "Provider error",
-      detail: item.failure.message,
-    };
-  }
-  const progress =
-    item.retry.maxAttempts === null
-      ? `${item.retry.attempt}`
-      : `${item.retry.attempt}/${item.retry.maxAttempts}`;
-  if (item.failure.code?.startsWith("cox_model_service_")) {
+  if (item.retry !== undefined && item.failure.code?.startsWith("cox_model_service_")) {
+    const progress =
+      item.retry.maxAttempts === null
+        ? `${item.retry.attempt}`
+        : `${item.retry.attempt}/${item.retry.maxAttempts}`;
     const key =
       item.status === "running"
         ? item.failure.code === "cox_model_service_waiting"
@@ -452,24 +444,7 @@ export function providerErrorPresentation(
       detail: translateCurrent(item.failure.message) + wait,
     };
   }
-  const label =
-    item.status === "running"
-      ? `Retrying provider (${progress})`
-      : item.status === "completed"
-        ? `Provider recovered (${progress} retries)`
-        : item.status === "failed"
-          ? `${item.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error"} after ${progress} retries`
-          : `Provider retry stopped (${progress})`;
-  const retryDelay =
-    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
-      ? item.retry.retryDelayMs < 1_000
-        ? ` Retrying in ${item.retry.retryDelayMs}ms.`
-        : ` Retrying in ${(item.retry.retryDelayMs / 1_000).toFixed(1).replace(/\.0$/u, "")}s.`
-      : "";
-  return {
-    label,
-    detail: `${item.failure.message}${retryDelay}`,
-  };
+  return sharedProviderErrorPresentation(item);
 }
 
 const AVAILABILITY_PROBE_WORD = /^[A-Za-z0-9_@%+=:,./][A-Za-z0-9_@%+=:,./-]*$/;
@@ -740,6 +715,7 @@ export interface TimelineEntriesProjection {
 
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
+  reusableWorkEntries?: ReadonlyMap<OrchestrationV2ProjectedTurnItem, WorkLogEntry>,
 ): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
@@ -797,7 +773,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: item.id,
         kind: "work",
         createdAt,
-        entry: {
+        entry: reusableWorkEntries?.get(row) ?? {
           id: item.id,
           createdAt,
           runId: item.runId,
@@ -927,7 +903,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       id: item.id,
       kind: "work",
       createdAt,
-      entry: projectedWorkEntry(row, input.locale),
+      entry: reusableWorkEntries?.get(row) ?? projectedWorkEntry(row, input.locale),
       ...attemptMetadata,
     });
   }
@@ -1239,13 +1215,33 @@ function reuseTimelineEntries(
   return entries;
 }
 
+/** A projected work entry depends only on its exact item row and locale. */
+function reusableWorkEntries(
+  input: TimelineEntriesInput,
+  previous: TimelineEntriesProjection,
+): ReadonlyMap<OrchestrationV2ProjectedTurnItem, WorkLogEntry> | undefined {
+  if (input.locale !== previous.input.locale) {
+    return undefined;
+  }
+  const byItem = new Map<OrchestrationV2ProjectedTurnItem, WorkLogEntry>();
+  for (const entry of previous.entries) {
+    if (entry.kind === "work" && entry.entry.projectedItem !== undefined) {
+      byItem.set(entry.entry.projectedItem, entry.entry);
+    }
+  }
+  return byItem;
+}
+
 export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   input: TimelineEntriesInput,
   previous: TimelineEntriesProjection | null = null,
 ): TimelineEntriesProjection {
   const reused = previous === null ? null : reuseTimelineEntries(input, previous);
   if (reused !== null) return { input, entries: reused };
-  const entries = deriveTimelineEntriesFromVisibleTurnItems(input);
+  const entries = deriveTimelineEntriesFromVisibleTurnItems(
+    input,
+    previous === null ? undefined : reusableWorkEntries(input, previous),
+  );
   if (previous === null || !shallow(input.attachmentUrlById, previous.input.attachmentUrlById)) {
     return { input, entries };
   }

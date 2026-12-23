@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import * as Cause from "effect/Cause";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -504,7 +505,7 @@ describe("attachmentUploadQueue", () => {
     };
     mocks.executeAtomQuery.mockResolvedValueOnce({
       _tag: "Failure",
-      error: { _tag: "AssetAttachmentNotFoundError" },
+      cause: Cause.fail({ _tag: "AssetAttachmentNotFoundError" }),
     });
     useComposerDraftStore.getState().addFiles(draftId, [file]);
 
@@ -606,7 +607,7 @@ describe("attachmentUploadQueue", () => {
     };
     mocks.executeAtomQuery.mockResolvedValueOnce({
       _tag: "Failure",
-      error: new Error("socket closed"),
+      cause: Cause.fail(new Error("socket closed")),
     });
     useComposerDraftStore.getState().addFiles(draftId, [file]);
 

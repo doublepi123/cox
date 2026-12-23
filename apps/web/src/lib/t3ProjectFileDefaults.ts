@@ -36,13 +36,15 @@ export async function readT3ProjectFile(
   signal?: AbortSignal,
 ): Promise<T3ProjectFile | null> {
   const query = getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME);
-  const lastRead = Option.getOrNull(AsyncResult.value(appAtomRegistry.get(query)));
+  const current = appAtomRegistry.get(query);
+  const lastRead = Option.getOrNull(AsyncResult.value(current));
   const refreshWait = lastRead === null ? signal : AbortSignal.timeout(5_000);
   const readSignal =
     signal && refreshWait && signal !== refreshWait
       ? AbortSignal.any([signal, refreshWait])
       : refreshWait;
   const result = await executeAtomQuery(appAtomRegistry, query, {
+    refresh: AsyncResult.isFailure(current) && !current.waiting,
     reportDefect: false,
     reportFailure: false,
     ...(readSignal === undefined ? {} : { signal: readSignal }),

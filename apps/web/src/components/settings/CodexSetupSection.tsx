@@ -412,6 +412,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={t("Codex binary path")}
+              dir="ltr"
               value={executablePath}
               title={executablePath}
               placeholder={
@@ -429,6 +430,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={t("Codex home path")}
+              dir="ltr"
               value={provider?.runtimePaths?.homePath ?? ""}
               title={provider?.runtimePaths?.homePath}
               placeholder={t("Unavailable")}
@@ -448,6 +450,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={t("Codex shadow home path")}
+              dir="ltr"
               value={provider?.runtimePaths?.shadowHomePath ?? ""}
               title={provider?.runtimePaths?.shadowHomePath ?? undefined}
               placeholder={provider?.runtimePaths ? t("Not used") : t("Unavailable")}

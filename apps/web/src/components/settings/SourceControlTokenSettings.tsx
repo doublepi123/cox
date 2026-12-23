@@ -115,6 +115,7 @@ export function SourceControlTokenSettings({
           <div className="grid gap-1.5">
             <Label htmlFor={`${definition.kind}-token-host-${environmentId}`}>{t("Host")}</Label>
             <Input
+              dir="ltr"
               id={`${definition.kind}-token-host-${environmentId}`}
               autoComplete="off"
               size="sm"

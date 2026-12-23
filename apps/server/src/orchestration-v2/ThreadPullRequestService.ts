@@ -23,12 +23,14 @@ import * as Stream from "effect/Stream";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
+  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
@@ -159,9 +161,9 @@ export const make = Effect.gen(function* () {
           return { snapshotSequence, threads: thread === null ? [] : [thread] };
         });
 
-  // The tracked repositories a thread changed each have their own branch, so an open pull
-  // request there is linked like one the thread opened. Only a thread's own events ask: the
-  // sweep would query the host for every repository of every thread each minute.
+  // Tracked repositories checked out in a thread's own worktrees have their own branch, so an
+  // open pull request there is linked like one the thread opened. Shared project checkouts
+  // (cwd === repositoryPath) are skipped because another thread or user can move them at any time.
   const linkRepositoryPullRequests = Effect.fn(
     "ThreadPullRequestServiceV2.linkRepositoryPullRequests",
   )(function* (
@@ -180,6 +182,7 @@ export const make = Effect.gen(function* () {
     const cwds = new Set(
       checkpointScopes.flatMap((scope) =>
         typeof scope.repositoryPath === "string" &&
+        scope.cwd !== scope.repositoryPath &&
         tracked.some((folder) => folder.path === scope.repositoryPath)
           ? [scope.cwd]
           : [],
@@ -189,28 +192,26 @@ export const make = Effect.gen(function* () {
       cwds,
       (cwd) =>
         Effect.gen(function* () {
-          const local = yield* git.localStatus({ cwd });
-          if (!local.isRepo || local.refName === null || local.isDefaultRef) return;
-          // A worktree thread's repositories are on its branch. A scope recorded before the
-          // thread moved still names the shared checkout, whose branch is someone else's.
-          if (thread.worktreePath !== null && local.refName !== thread.branch) return;
-          const detected = yield* git.branchPullRequest(
-            { cwd, branch: local.refName },
-            { refresh },
-          );
+          const branch = yield* git.readNonDefaultBranch(cwd);
+          if (branch === null) return;
+          // A worktree thread's repositories follow its branch; skip checkouts switched elsewhere.
+          if (thread.worktreePath !== null && branch !== thread.branch) return;
+          const detected = yield* git.branchPullRequest({ cwd, branch }, { refresh });
           if (detected === null || detected.state !== "open") return;
           const key = sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
-          // A link the user removed from a stack stays as a tombstone and is not added back.
+          // A link the user removed stays as a tombstone and is not added back.
           if (
             key === undefined ||
             threadPullRequestsOf(thread).some((link) => threadPullRequestKeysEqual(link, key))
           ) {
             return;
           }
-          const uuid = yield* random.uuidV4().pipe(Effect.orDie);
           yield* orchestrator.dispatch({
             type: "thread.pull-request.link",
-            commandId: CommandId.make(`server:thread-repository-pull-request:${thread.id}:${uuid}`),
+            // Stable per thread and PR so discovery links it at most once and cannot race an unlink.
+            commandId: CommandId.make(
+              `server:thread-repository-pull-request:${thread.id}:${threadPullRequestKeyOf(key)}`,
+            ),
             threadId: thread.id,
             host: key.host,
             repository: key.repository,
@@ -505,6 +506,7 @@ export const make = Effect.gen(function* () {
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(VcsProcess.BackgroundForgeRead, true),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

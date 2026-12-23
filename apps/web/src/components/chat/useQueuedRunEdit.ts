@@ -1,4 +1,4 @@
-import { environmentFileAttachmentBytes } from "./composerAttachmentFiles";
+import { environmentFileUploadLimit } from "./composerAttachmentFiles";
 import { readPreparedConnection } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -131,7 +131,7 @@ async function submitQueuedRunEdit(input: {
         environmentId,
         attachmentUploadsCapabilityKnown: config !== null,
         supportsAttachmentUploads: config !== null,
-        maxFileAttachmentBytes: environmentFileAttachmentBytes(
+        ...environmentFileUploadLimit(
           config?.environment.capabilities.fileAttachments,
           readPreparedConnection(environmentId),
         ),
@@ -305,8 +305,10 @@ export function useQueuedRunEdit(input: {
   const clearEditDraft = (runId: RunId) =>
     useComposerDraftStore.getState().clearDraftThread(queuedEditDraftTarget(routeThreadRef, runId));
 
+  const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
+
   const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
-    if (activeThreadId === null) return;
+    if (activeThreadId === null || isSaveInFlight()) return;
     const target = queuedEditDraftTarget(routeThreadRef, request.runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     if (
@@ -466,7 +468,7 @@ export function useQueuedRunEdit(input: {
   }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
   const cancelEdit = useStableCallback(() => {
-    if (editing === null) return;
+    if (editing === null || isSaveInFlight()) return;
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
     focusComposerSoon();
@@ -599,7 +601,9 @@ export function useQueuedRunEdit(input: {
         beforeSave?.images !== afterSave?.images ||
         beforeSave?.modelSelectionByProvider !== afterSave?.modelSelectionByProvider);
     const current = finishSave(error === null && !changedAfterSave);
-    if (current || !changedAfterSave)
+    const activeEdit = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
+    const replacedByAnotherEdit = activeEdit !== undefined && activeEdit !== editing;
+    if (!replacedByAnotherEdit && (current || !changedAfterSave))
       setThreadError(
         editing.threadId,
         changedAfterSave
@@ -616,7 +620,6 @@ export function useQueuedRunEdit(input: {
     if (currentRouteThreadKeyRef.current === editKey) {
       promptRef.current = "";
       composerRef.current?.resetCursorState();
-      focusComposerSoon();
     }
     if (!steerAfterSave) return;
     const projection = appAtomRegistry.get(

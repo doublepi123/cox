@@ -14,6 +14,19 @@ function file(type: FileDiffMetadata["type"], name: string, prevName = name): Fi
 }
 
 describe("diffFileTreeEntries", () => {
+  it("keeps first-seen order when later files reuse collected parents", () => {
+    expect(
+      collectDirectoryPaths([
+        "src/lib/deep/a.ts",
+        "src/b.ts",
+        "/root.ts",
+        "a//b/c.ts",
+        "src/lib/c.ts",
+        "src/other/d.ts",
+      ]),
+    ).toEqual(["src/", "src/lib/", "src/lib/deep/", "/", "a/", "a//", "a//b/", "src/other/"]);
+  });
+
   it("folds a file-to-symlink type change into one modified entry", () => {
     expect(
       diffFileTreeEntries([

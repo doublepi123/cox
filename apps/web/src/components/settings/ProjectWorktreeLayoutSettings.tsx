@@ -113,7 +113,7 @@ function CheckoutWorktreeLayout({
           "This project's t3.json sets up worktree threads with its own commands. They run on this machine with your permissions. A command whose text changes needs approval again.",
         )}
         {showCheckout ? (
-          <span className="mt-1 block truncate">
+          <span dir="ltr" className="mt-1 block truncate">
             {member.environmentLabel ?? t("Environment")} · {member.workspaceRoot}
           </span>
         ) : null}

@@ -518,7 +518,6 @@ function ProjectScriptEditorForm({
                 </Popover>
                 <Input
                   id="script-name"
-                  dir="auto"
                   ref={nameInputRef}
                   placeholder={t("Test")}
                   value={name}
@@ -546,6 +545,7 @@ function ProjectScriptEditorForm({
             <div className="space-y-1.5">
               <Label htmlFor="script-command">{t("Command")}</Label>
               <Textarea
+                dir="ltr"
                 id="script-command"
                 data-script-command-input
                 placeholder="bun test"

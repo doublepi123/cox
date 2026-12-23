@@ -370,6 +370,35 @@ describe("environment grouping", () => {
     });
   });
 
+  it("moves a picker target off a machine with no usable provider", () => {
+    const local = makeProject({
+      id: ProjectId.make("local-demo"),
+      repositoryIdentity,
+      workspaceRoot: "/tmp/demo",
+    });
+    const remote = makeProject({
+      id: ProjectId.make("remote-demo"),
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity,
+      workspaceRoot: "/remote/demo",
+    });
+    const groups = buildSidebarProjectSnapshots({
+      projects: [local, remote],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+    const entries = buildSidebarProjectPickerEntries({
+      groups: pickableProjectGroups(groups),
+      preferredProjectRef: { environmentId: local.environmentId, projectId: local.id },
+      hasReadyProvider: (project) => project.environmentId === remoteEnvironmentId,
+    });
+    expect(entries[0]?.targetProject).toMatchObject({
+      environmentId: remoteEnvironmentId,
+      id: remote.id,
+    });
+  });
+
   it("puts the preferred project after pinned projects", () => {
     const project = (title: string, pinnedAt: string | null = null) =>
       makeProject({

@@ -160,6 +160,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
                   {t("Start from this branch where a repository has it")}
                 </MenuGroupLabel>
                 <MenuSearchInput
+                  dir="ltr"
                   value={baseBranch}
                   onChange={(event) =>
                     setWorktreeBaseBranch(

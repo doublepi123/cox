@@ -152,6 +152,20 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
         (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
+        let present = false;
+        yield* update(registry, (currentStored) => {
+          const target = currentStored.find((candidate) => candidate.commandId === entry.commandId);
+          if (target === undefined) return currentStored;
+          present = true;
+          return target.attempted === true
+            ? currentStored
+            : currentStored.map((candidate) =>
+                candidate.commandId === entry.commandId
+                  ? { ...candidate, attempted: true }
+                  : candidate,
+              );
+        });
+        if (!present) continue;
         const sent = yield* Effect.promise(() => input.send(registry, entry));
         if (sent._tag === "Failure" && isTransient(sent.cause)) continue;
       }
@@ -240,6 +254,12 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
               action,
               queuedAt,
               seen: seenState(thread),
+              attempted: current.some(
+                (entry) =>
+                  sameThread(entry) &&
+                  entry.action.type === action.type &&
+                  entry.attempted !== false,
+              ),
             },
           ];
     });
@@ -315,16 +335,18 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
       registry,
     ) => {
       let removed = false;
+      let attempted = false;
       return update(registry, (stored) => {
-        const kept = stored.filter(
-          (entry) =>
-            entry.environmentId !== value.environmentId ||
-            entry.threadId !== value.threadId ||
-            entry.action.type !== value.action,
-        );
-        removed = kept.length !== stored.length;
-        return removed ? kept : stored;
-      }).pipe(Effect.map(() => removed));
+        const isTarget = (entry: PendingThreadTriage) =>
+          entry.environmentId === value.environmentId &&
+          entry.threadId === value.threadId &&
+          entry.action.type === value.action;
+        const matching = stored.filter(isTarget);
+        if (matching.length === 0) return stored;
+        removed = true;
+        attempted = matching.some((entry) => entry.attempted !== false);
+        return stored.filter((entry) => !isTarget(entry));
+      }).pipe(Effect.map(() => ({ removed, attempted })));
     },
   });
 
@@ -347,7 +369,8 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
         const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
         const removed = await removeCommand.run(registry, { environmentId, threadId, action });
         if (removed._tag === "Failure") return AsyncResult.failure(removed.cause);
-        if (removed.value && !live) return cancelled;
+        const cancelledOnDevice = removed.value.removed && !removed.value.attempted;
+        if (cancelledOnDevice && !live) return cancelled;
         const result = await command.run(registry, target);
         if (result._tag === "Success") {
           await forgetCommand.run(
@@ -356,7 +379,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
           );
           return result;
         }
-        return removed.value &&
+        return cancelledOnDevice &&
           result.cause.reasons.some(
             (reason) => Cause.isFailReason(reason) && isUnavailable(reason.error),
           )

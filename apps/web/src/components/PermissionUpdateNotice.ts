@@ -111,5 +111,7 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
   return () => {
     stopShowing();
     stopWithdrawing();
+    for (const withdraw of shown.values()) withdraw();
+    shown.clear();
   };
 }

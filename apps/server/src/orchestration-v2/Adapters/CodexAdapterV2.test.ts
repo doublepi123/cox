@@ -52,6 +52,7 @@ import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -3315,6 +3316,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   config: {
                     mcp_servers: {
                       envprobe: { command: "node", args: [], env: {} },
+                      playwright: {
+                        command: "npx",
+                        args: ["-y", "@playwright/mcp@latest"],
+                        startup_timeout_sec: 60,
+                      },
+                      gateway: {
+                        command: "node",
+                        args: ["./gateway.mjs", "--package", "@playwright/mcp@latest"],
+                      },
+                      wrapped: { command: "npx", args: ["-p", "@playwright/mcp", "gateway"] },
                       "dotted.server": { command: "node", args: [], env: {} },
                       remote: { url: "https://mcp.example.test" },
                     },
@@ -3339,7 +3350,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             if (method === "thread/start") requests.push(params);
           }),
       );
-      assert.deepEqual(requests, [
+      const request = requests[0] as {
+        readonly cwd: string;
+        readonly model: string;
+        readonly threadSource: string;
+        readonly config: Record<string, unknown>;
+      };
+      const playwrightLimit = Number(request.config["mcp_servers.playwright.startup_timeout_sec"]);
+      assert.isTrue(playwrightLimit > 60 && playwrightLimit < 61);
+      assert.notProperty(request.config, "mcp_servers.playwright.env.COX_THREAD_ID");
+      assert.notProperty(request.config, "mcp_servers.playwright.env.T3CODE_THREAD_ID");
+      const { "mcp_servers.playwright.startup_timeout_sec": _playwrightLimit, ...config } =
+        request.config;
+      assert.deepEqual(
+        { cwd: request.cwd, model: request.model, threadSource: request.threadSource, config },
         {
           cwd: "/workspace",
           model: "gpt-5.4",
@@ -3353,6 +3377,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "mcp_servers.envprobe.env.COX_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.T3CODE_MCP_SERVER": "1",
+            "mcp_servers.gateway.env.COX_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.gateway.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.gateway.env.T3CODE_MCP_SERVER": "1",
+            "mcp_servers.wrapped.env.COX_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.wrapped.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.wrapped.env.T3CODE_MCP_SERVER": "1",
+            "mcp_servers.playwright.env.T3CODE_MCP_SERVER": "1",
             "mcp_servers.cox": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
@@ -3360,7 +3391,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
           },
         },
-      ]);
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -5231,12 +5262,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    { supportsAudioInput: true, secondWav: false, native: true },
-    { supportsAudioInput: true, secondWav: true, native: false },
-    { supportsAudioInput: undefined, secondWav: false, native: false },
+    { supportsAudioInput: true, secondWav: false, native: true, wavSize: 39_321_582 },
+    { supportsAudioInput: true, secondWav: false, native: false, wavSize: 39_321_584 },
+    { supportsAudioInput: true, secondWav: true, native: false, wavSize: 39_321_582 },
+    { supportsAudioInput: undefined, secondWav: false, native: false, wavSize: 39_321_582 },
   ])(
-    "sends native WAV input ($native) with audio support $supportsAudioInput and second WAV $secondWav",
-    ({ supportsAudioInput, secondWav, native }) =>
+    "sends native WAV input ($native) with audio support $supportsAudioInput and second WAV $secondWav at $wavSize bytes",
+    ({ supportsAudioInput, secondWav, native, wavSize }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
@@ -5245,14 +5277,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           id: "voice",
           name: "note.WAV",
           mimeType: "application/octet-stream",
-          sizeBytes: 50 * 1024 * 1024,
+          sizeBytes: wavSize,
         } as const;
         const file = {
           ...wav,
           id: "other",
           name: "other.wav",
           mimeType: "audio/wav",
-          sizeBytes: 46,
+          sizeBytes: secondWav ? 20_000_000 : 46,
         };
         const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
@@ -5322,18 +5354,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect("keeps a batch over Codex's decoded audio budget out of native audio", () =>
+  it.effect.each(["wav", "mp3"])("skips over-budget native audio (%s)", (format) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
         const dataBytes = 288 * 16_000 * 2;
+        // 12,000 silent MPEG-1 Layer III frames at 48 kHz, 128 kbps, 1,152 samples each.
+        const frame = Buffer.alloc(384);
+        frame.writeUInt32BE(0xfffb94c0);
+        const mp3 = Buffer.alloc(12_000 * frame.length, frame);
         const clips = Array.from({ length: 5 }, (_, index) => ({
           type: "file" as const,
           id: `voice-${index}`,
-          name: `voice-${index}.wav`,
-          mimeType: "audio/wav",
-          sizeBytes: dataBytes + 44,
+          name: `voice-${index}.${format}`,
+          mimeType: format === "wav" ? "audio/wav" : "audio/mpeg",
+          sizeBytes: format === "wav" ? dataBytes + 44 : mp3.length,
         }));
         const header = Buffer.from(
           "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
@@ -5343,8 +5379,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         header.writeUInt32LE(dataBytes, 40);
         for (const clip of clips) {
           const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
-          yield* fs.writeFile(path, header);
-          yield* fs.truncate(path, dataBytes + 44);
+          if (format === "mp3") {
+            yield* fs.writeFile(path, mp3);
+          } else {
+            yield* fs.writeFile(path, header);
+            yield* fs.truncate(path, dataBytes + 44);
+          }
         }
         const paths = clips.map((clip) =>
           resolveAttachmentPath({ attachmentsDir, attachment: clip })!,
@@ -5355,7 +5395,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         let turnStart: { readonly input?: ReadonlyArray<{ readonly type?: string }> } | undefined;
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
-            scenario: "codex-wav-decoded-budget",
+            scenario: `codex-${format}-decoded-budget`,
             entries: codexReplayPreamble({
               nativeThreadId: "wav-decoded-budget-thread",
               nativeTurnId: "wav-decoded-budget-turn",
@@ -14284,6 +14324,44 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
+    it.effect(
+      "shows the current goal without clearing or replacing it on /goal edit with extra text",
+      () =>
+        Effect.gen(function* () {
+          const transcript = makeCodexReplayTranscript({
+            scenario: "goal-edit-with-text",
+            entries: [
+              ...sessionStart,
+              ...request(
+                3,
+                "thread/goal/get",
+                { threadId: nativeThreadId },
+                { goal: codexGoal("active", 42) },
+              ),
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(transcript);
+          yield* harness.runtime.startTurn(
+            yield* goalTurnInput(harness, "/goal edit Add a regression test"),
+          );
+          yield* harness.firstTerminal;
+          assert.equal(
+            harness.events.filter((event) => event.type === "provider_thread.updated").at(-1)
+              ?.providerThread.goal?.objective,
+            objective,
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+            ),
+          ),
+        ),
+    );
+
     it.effect("rejects an oversized /goal objective before any goal request", () =>
       Effect.gen(function* () {
         const oversized = "x".repeat(4001);
@@ -15952,7 +16030,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.firstTerminal;
 
         const diffStrs = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "file_change" &&
+          event.turnItem.status === "completed"
             ? [event.turnItem.diffStr]
             : [],
         );
@@ -16003,7 +16083,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.firstTerminal;
 
         const diffStrs = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "file_change" &&
+          event.turnItem.status === "completed"
             ? [event.turnItem.diffStr]
             : [],
         );
@@ -16047,7 +16129,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.firstTerminal;
 
         const diffStrs = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "file_change" &&
+          event.turnItem.status === "completed"
             ? [event.turnItem.diffStr]
             : [],
         );
@@ -16090,7 +16174,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.firstTerminal;
 
         const diffStrs = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "file_change" &&
+          event.turnItem.status === "completed"
             ? [event.turnItem.diffStr]
             : [],
         );
@@ -16131,7 +16217,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.firstTerminal;
 
         const fileChanges = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "file_change" &&
+          event.turnItem.status === "completed"
             ? [event.turnItem]
             : [],
         );
@@ -16387,4 +16475,69 @@ describe("codexDynamicToolOutput", () => {
       { type: "inputAudio", audioUrl: "data:audio/wav;base64,AAAA" },
     ]);
   });
+});
+
+describe("CodexAudio ISO box sizes", () => {
+  it.effect("checks 64-bit ISO box sizes in M4A audio files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const box = (type: string, data = "") =>
+        "\0\0\0" + String.fromCharCode(8 + data.length) + type + data;
+      const track = (type: string) => box("trak", box("mdia", box("hdlr", "\0".repeat(8) + type)));
+      const box64 = (type: string, data: string | Buffer = "", largeSize?: bigint) => {
+        const payload = Buffer.isBuffer(data) ? data : Buffer.from(data, "latin1");
+        const header = Buffer.alloc(16);
+        header.writeUInt32BE(1, 0);
+        header.write(type, 4, 4, "latin1");
+        header.writeBigUInt64BE(largeSize ?? BigInt(16 + payload.length), 8);
+        return Buffer.concat([header, payload]);
+      };
+      const check = (bytes: Buffer) =>
+        fs.writeFile(`${dir}/sample.m4a`, bytes).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", bytes.length)),
+          Effect.scoped,
+        );
+      const ftyp = Buffer.from(box("ftyp", "isom\0\0\0\0"), "latin1");
+      const audioMoov = Buffer.from(box("moov", track("soun")), "latin1");
+      const videoMoov = Buffer.from(box("moov", track("soun") + track("vide")), "latin1");
+      const hdlr64 = box64("hdlr", "\0".repeat(8) + "soun");
+      const moov64 = box64("moov", box64("trak", box64("mdia", hdlr64)));
+      assert.isTrue(yield* check(Buffer.concat([ftyp, box64("mdat", "abc"), audioMoov])));
+      assert.isTrue(yield* check(Buffer.concat([ftyp, box64("mdat"), moov64])));
+      assert.isFalse(yield* check(Buffer.concat([ftyp, box64("mdat", "abc"), videoMoov])));
+      assert.isFalse(
+        yield* check(Buffer.concat([ftyp, box64("mdat", "", 0x100000010n), audioMoov])),
+      );
+      assert.isFalse(yield* check(Buffer.concat([ftyp, box64("mdat").subarray(0, 12)])));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("accepts a trailing size-0 moov box in M4A audio files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      // ISO BMFF size 0: the box runs to the end of the file.
+      const box0 = (type: string, data = "") => "\0\0\0\0" + type + data;
+      const box = (type: string, data = "") =>
+        "\0\0\0" + String.fromCharCode(8 + data.length) + type + data;
+      const track = (type: string) => box("trak", box("mdia", box("hdlr", "\0".repeat(8) + type)));
+      const check = (data: string) =>
+        fs.writeFile(`${dir}/sample.m4a`, Buffer.from(data, "latin1")).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", data.length)),
+          Effect.scoped,
+        );
+      const head = box("ftyp", "isom\0\0\0\0") + box("mdat", "abc");
+      assert.isTrue(yield* check(head + box0("moov", track("soun"))));
+      assert.isFalse(yield* check(head + box0("moov", track("soun") + track("vide"))));
+      assert.isFalse(yield* check(head + box0("moov", box0("trak", track("soun")))));
+      assert.isFalse(
+        yield* check(
+          box("ftyp", "isom\0\0\0\0") + box0("mdat", "abc") + box("moov", track("soun")),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

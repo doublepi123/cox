@@ -335,6 +335,7 @@ function ProviderEnvironmentFieldRow(props: {
           {props.field.sensitive === false ? (
             <div className="min-w-0 flex-1">
               <DraftInput
+                dir="ltr"
                 id={inputId}
                 size="sm"
                 autoComplete="off"
@@ -1444,7 +1445,6 @@ export function ProviderInstanceCard({
                 <DraftInput
                   id={`provider-instance-${instanceId}-display-name`}
                   aria-label={t("Display name")}
-                  dir="auto"
                   size="sm"
                   value={instance.displayName ?? ""}
                   onCommit={updateDisplayName}

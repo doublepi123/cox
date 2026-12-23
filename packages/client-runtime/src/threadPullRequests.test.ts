@@ -539,15 +539,40 @@ describe("chain selection and badge state", () => {
     ]);
   });
 
-  it("does not guess a parent when a head branch was reused", () => {
+  it("does not guess a parent when two open pull requests share a head branch", () => {
     const links = [
-      link(1, { snapshot: snapshot({ state: "merged", headBranch: "reused" }) }),
+      link(1, { snapshot: snapshot({ headBranch: "reused" }) }),
       link(2, { snapshot: snapshot({ headBranch: "reused" }) }),
       link(3, { snapshot: snapshot({ headBranch: "top", baseBranch: "reused" }) }),
     ];
     expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual(
       links.map((entry) => [entry]),
     );
+  });
+
+  it("nests a follow-up under the open PR when a closed PR shares its head branch", () => {
+    const chains = resolveThreadPullRequestChains([
+      link(1, { snapshot: snapshot({ state: "closed", headBranch: "feat", baseBranch: "main" }) }),
+      link(2, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(3, { snapshot: snapshot({ state: "open", headBranch: "feat2", baseBranch: "feat" }) }),
+    ]);
+    expect(chains.map((chain) => [chain.kind, chain.layers.map((layer) => layer.number)])).toEqual([
+      ["derived", [1]],
+      ["derived", [2, 3]],
+    ]);
+  });
+
+  it("keeps a follow-up flat when two open PRs share its base branch", () => {
+    const chains = resolveThreadPullRequestChains([
+      link(1, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(2, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(3, { snapshot: snapshot({ state: "open", headBranch: "feat2", baseBranch: "feat" }) }),
+    ]);
+    expect(chains.map((chain) => chain.layers.map((layer) => layer.number))).toEqual([
+      [1],
+      [2],
+      [3],
+    ]);
   });
 });
 

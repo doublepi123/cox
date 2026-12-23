@@ -9,10 +9,12 @@ import {
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
+  type ServerConfig,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
   type TerminalSummary,
+  ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -86,6 +88,10 @@ const BLOCKED_QUERY_FAILURE = new ConnectionBlockedError({
   detail: "Access denied.",
 });
 
+const CONFIG_WITHOUT_CAPABILITIES = {
+  environment: { capabilities: {} },
+} as unknown as ServerConfig;
+
 function queryConnectionState(
   overrides: Partial<SupervisorConnectionState> = {},
 ): SupervisorConnectionState {
@@ -124,7 +130,15 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
 ) {
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
   const supervisorSession = yield* SubscriptionRef.make(
-    Option.some(rpcSession ?? QUERY_RPC_SESSION),
+    // A test session names no capability unless it brings its own config, as an older server does.
+    Option.some(
+      rpcSession
+        ? {
+            ...rpcSession,
+            initialConfig: rpcSession.initialConfig ?? Effect.succeed(CONFIG_WITHOUT_CAPABILITIES),
+          }
+        : QUERY_RPC_SESSION,
+    ),
   );
   const streamGeneration = yield* SubscriptionRef.make(0);
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -293,6 +307,87 @@ it.effect(
         expect(patchReads).toBe(3);
       }),
     ),
+);
+
+it.effect(
+  "reads files asked for together in one request, except long ones, renames and those it leaves out",
+  () =>
+    Effect.gen(function* () {
+      const PATHS = ["a.ts", "huge.ts", "long.ts", "moved.ts", "y.ts", "z.ts"];
+      const previousPath = (path: string) => (path === "moved.ts" ? "old.ts" : null);
+      const reads: Array<string | ReadonlyArray<string>> = [];
+      const rpcSession = {
+        initialConfig: Effect.succeed({
+          environment: { capabilities: { reviewFileGroups: true } },
+        } as unknown as ServerConfig),
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: ({ cwd, file, files }: ReviewDiffPreviewInput) =>
+            Effect.sync(() => {
+              const source = (paths: ReadonlyArray<string>) => ({
+                id: "working-tree",
+                kind: "working-tree" as const,
+                title: "Uncommitted",
+                baseRef: "HEAD",
+                headRef: null,
+                diff: `diff-${paths[0]}`,
+                diffHash: paths.join(),
+                truncated: false,
+                files: paths.map((path) => ({
+                  path,
+                  previousPath: previousPath(path),
+                  additions: path === "long.ts" ? 9_000 : 1,
+                  deletions: 0,
+                })),
+              });
+              if (file) reads.push(file.path);
+              if (files) reads.push(files.map(({ path }) => path));
+              return {
+                cwd,
+                generatedAt: DateTime.makeUnsafe(0),
+                sources: file
+                  ? [source([file.path])]
+                  : files
+                    ? // The server leaves out a file that passes the group's output limit.
+                      files.flatMap(({ path }) => (path === "huge.ts" ? [] : [source([path])]))
+                    : [source(PATHS)],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const preview = { cwd: "/project", metadataOnly: true };
+      const { environmentId } = QUERY_ENVIRONMENT;
+      const listed = yield* mountEnvironmentQuery(
+        review.diffPreview({ environmentId, input: preview }),
+      );
+      yield* readEnvironmentQuery(listed, review.diffPreview({ environmentId, input: preview }));
+      const patches = PATHS.map((path) =>
+        review.diffFilePatch({
+          environmentId,
+          input: {
+            request: {
+              cwd: "/project",
+              file: { sourceKind: "working-tree", path, previousPath: previousPath(path) },
+            },
+            cacheKey: "scope",
+            preview,
+          },
+        }),
+      );
+      for (const patch of patches) listed.mount(patch);
+      const settled = yield* Effect.forEach(patches, (patch) =>
+        readEnvironmentQuery(listed, patch),
+      );
+      expect(settled.map(({ diff }) => diff)).toEqual(PATHS.map((path) => `diff-${path}`));
+      expect(reads.map(String).toSorted()).toEqual([
+        "a.ts,huge.ts",
+        "huge.ts",
+        "long.ts",
+        "moved.ts",
+        "y.ts,z.ts",
+      ]);
+    }),
 );
 
 it.effect("keeps complete review metadata visible while a refresh is held", () =>
@@ -2040,3 +2135,64 @@ describe("atomCommandFailureMessage", () => {
     expect(atomCommandFailureMessage({ cause: Cause.fail(42) })).toBe("42");
   });
 });
+
+it.effect("batches thread link metadata lookups made in the same render", () =>
+  Effect.gen(function* () {
+    const lookups: Array<ReadonlyArray<ThreadId>> = [];
+    const rpcSession = {
+      client: {
+        [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input: {
+          readonly threadIds: ReadonlyArray<ThreadId>;
+        }) =>
+          Effect.sync(() => {
+            lookups.push([...input.threadIds]);
+            return Object.fromEntries(
+              input.threadIds.map((id) => [id, { title: `Title of ${id}`, projectId: null }]),
+            );
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const runtime = harness.runtime as Atom.AtomRuntime<
+      EnvironmentRegistry.EnvironmentRegistry | HttpClient.HttpClient,
+      never
+    >;
+    const orchestration = createOrchestrationEnvironmentAtoms(runtime);
+    const first = ThreadId.make("link-first");
+    const second = ThreadId.make("link-second");
+    const third = ThreadId.make("link-third");
+    const atoms = [
+      orchestration.threadLinkMetadata({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: { threadIds: [first, second] },
+      }),
+      orchestration.threadLinkMetadata({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: { threadIds: [second, third] },
+      }),
+    ];
+    const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (reg) =>
+      Effect.sync(() => reg.dispose()),
+    );
+    const unmounts = atoms.map((atom) => registry.mount(atom));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const unmount of unmounts) unmount();
+      }),
+    );
+    const answers = yield* Effect.forEach(atoms, (atom) => readEnvironmentQuery(registry, atom), {
+      concurrency: "unbounded",
+    });
+    expect(lookups).toEqual([[first, second, third]]);
+    expect(answers).toEqual([
+      {
+        [first]: { title: `Title of ${first}`, projectId: null },
+        [second]: { title: `Title of ${second}`, projectId: null },
+      },
+      {
+        [second]: { title: `Title of ${second}`, projectId: null },
+        [third]: { title: `Title of ${third}`, projectId: null },
+      },
+    ]);
+  }),
+);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -59,6 +59,46 @@ const tooltipText = () =>
   document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])')?.textContent ??
   null;
 const viewport = () => document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+
+function DismissableComposer() {
+  const composerFormRef = useRef<HTMLFormElement>(null);
+  const [open, setOpen] = useState(true);
+  return (
+    <div>
+      <button type="button">Conversation</button>
+      <form ref={composerFormRef}>
+        <textarea aria-label="Message" defaultValue="#" />
+      </form>
+      {open && (
+        <ComposerCommandMenu
+          listId="composer-suggestions"
+          composerFormRef={composerFormRef}
+          items={[]}
+          resolvedTheme="light"
+          isLoading={false}
+          triggerKind="pull-request"
+          emptyStateText="Pull requests are not available for this project."
+          activeItemId={null}
+          onHighlightedItemChange={() => {}}
+          onSelect={() => {}}
+          onDismiss={() => setOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+it("closes on a click outside the drawer and the composer, and stays open on clicks inside them", async () => {
+  await using screen = await render(<DismissableComposer />);
+  const notice = screen.getByText("Pull requests are not available for this project.");
+
+  await userEvent.click(notice);
+  await userEvent.click(screen.getByRole("textbox", { name: "Message" }));
+  await expect.element(notice).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Conversation" }));
+  await expect.element(notice).not.toBeInTheDocument();
+});
 
 it("closes the highlighted row's description tooltip when the menu scrolls", async () => {
   await using _screen = await render(<Menu activeItemId="command:0" />);

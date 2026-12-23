@@ -1,5 +1,5 @@
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
-import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import { isPrivateNetworkHost, normalizeHostname } from "@t3tools/shared/hostClassification";
 import type { PreparedConnection, ConnectionTarget } from "./model.ts";
 
 export type ConnectionRouteKind = "loopback";
@@ -31,14 +31,19 @@ export function isDirectUploadConnection(
     const url = new URL(connection.httpBaseUrl);
     if (url.protocol !== "http:" && url.protocol !== "https:") return false;
     const host = normalizeHostname(url.hostname);
-    return (
-      isLocalLoopbackHost(host) ||
-      host.endsWith(".ts.net") ||
-      /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(host) ||
-      host.startsWith("fd7a:115c:a1e0:") ||
-      tailscalePeer
-    );
+    return isPrivateNetworkHost(host) || tailscalePeer;
   } catch {
     return false;
   }
+}
+
+/** The kind of route that holds uploads to the usual size cap; null when direct or not connected. */
+export type IndirectUploadRoute = "other";
+
+export function indirectUploadRoute(
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+  tailscalePeer = false,
+): IndirectUploadRoute | null {
+  if (connection === null || isDirectUploadConnection(connection, tailscalePeer)) return null;
+  return "other";
 }

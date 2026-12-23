@@ -1213,6 +1213,28 @@ it.effect(
   },
 );
 
+it.effect("a custom generated branch name that is taken gets a free suffix", () => {
+  const harness = makeHarness({
+    serverSettings: { branchNamingMode: "custom" },
+    generateBranchName: () => Effect.succeed({ branch: "generated-branch" }),
+    hasCommit: ({ refName }) => Effect.succeed(refName === "refs/heads/generated-branch"),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:custom-taken",
+        thread: "thread:launch:custom-taken",
+        message: "Start",
+        workspace: { type: "worktree", baseRef: "main" },
+      }),
+    );
+    const settled = yield* preparationSettled(launched.threadId);
+    assert.equal(settled.thread.branch, "generated-branch-1");
+    assert.equal(harness.createWorktree.mock.calls[0]?.[0].newRefName, "generated-branch-1");
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("falls back to a random worktree name when the recommendation times out", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
@@ -3735,3 +3757,23 @@ it.live(
     }).pipe(Effect.provide(layerGit), Effect.scoped);
   },
 );
+
+it.effect("names a worktree branch from a chosen title without asking a model", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch({
+      ...launchInput({
+        command: "title:branch",
+        thread: "title:branch",
+        message: "Fix the login redirect",
+        workspace: { type: "worktree", baseRef: "main" },
+      }),
+      title: "Expired sessions",
+      titleRenamed: true,
+    });
+    const projection = yield* preparationSettled(launched.threadId);
+    assert.equal(projection.thread.branch, "cox/expired-sessions");
+    assert.equal(harness.generateBranchName.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});

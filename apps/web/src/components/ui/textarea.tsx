@@ -40,6 +40,7 @@ function Textarea({
               scrollable && "overflow-y-auto",
             )}
             data-slot="textarea"
+            dir="auto"
             {...mergeProps(defaultProps, props)}
           />
         )}

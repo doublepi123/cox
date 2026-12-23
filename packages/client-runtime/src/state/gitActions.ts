@@ -61,22 +61,16 @@ export function buildMenuItems(
   const hasChanges = gitStatus.hasWorkingTreeChanges;
   const hasOpenPr = gitStatus.pr?.state === "open";
   const isBehind = gitStatus.behindCount > 0;
-  const canPushWithoutUpstream = hasOriginRemote && !gitStatus.hasUpstream;
   const canCommit = !isBusy && hasChanges;
   const canPush =
-    !isBusy &&
-    hasBranch &&
-    !hasChanges &&
-    !isBehind &&
-    gitStatus.aheadCount > 0 &&
-    (gitStatus.hasUpstream || canPushWithoutUpstream);
+    !isBusy && hasBranch && !hasChanges && !isBehind && gitStatus.aheadCount > 0 && hasOriginRemote;
   const canCreatePr =
     !isBusy &&
     hasBranch &&
     !hasOpenPr &&
     (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0 &&
     !isBehind &&
-    (gitStatus.hasUpstream || canPushWithoutUpstream);
+    hasOriginRemote;
   const canOpenPr = !isBusy && hasOpenPr;
 
   return [
@@ -153,7 +147,7 @@ export function resolveQuickAction(
   }
 
   if (hasChanges) {
-    if (isBehind || (!gitStatus.hasUpstream && !hasOriginRemote)) {
+    if (isBehind || !hasOriginRemote) {
       return { label: "Commit", disabled: false, kind: "run_action", action: "commit" };
     }
     if (hasOpenPr || isDefaultBranch) {
@@ -167,17 +161,19 @@ export function resolveQuickAction(
     };
   }
 
+  const noRemotePushAction = (): GitQuickAction => ({
+    label: "Push",
+    disabled: true,
+    kind: "show_hint",
+    hint: `Add an "origin" remote before pushing or creating ${terminology.shortLabelWithArticle}.`,
+  });
+
   if (!gitStatus.hasUpstream) {
     if (!hasOriginRemote) {
       if (hasOpenPr && !isAhead) {
         return { label: `View ${terminology.shortLabel}`, disabled: false, kind: "open_pr" };
       }
-      return {
-        label: "Push",
-        disabled: true,
-        kind: "show_hint",
-        hint: `Add an "origin" remote before pushing or creating ${terminology.shortLabelWithArticle}.`,
-      };
+      return noRemotePushAction();
     }
     if (!isAhead) {
       if (hasOpenPr) {
@@ -224,6 +220,9 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
+    if (!hasOriginRemote) {
+      return noRemotePushAction();
+    }
     if (hasOpenPr || isDefaultBranch) {
       return {
         label: "Push",
@@ -245,6 +244,9 @@ export function resolveQuickAction(
   }
 
   if (hasDefaultBranchDelta && !isDefaultBranch) {
+    if (!hasOriginRemote) {
+      return noRemotePushAction();
+    }
     return {
       label: `Create ${terminology.shortLabel}`,
       disabled: false,
@@ -296,7 +298,7 @@ export function getGitActionDisabledReason(input: {
     if (isBehind) {
       return "Branch is behind upstream. Pull/rebase before pushing.";
     }
-    if (!gitStatus.hasUpstream && !hasOriginRemote) {
+    if (!hasOriginRemote) {
       return 'Add an "origin" remote before pushing.';
     }
     if (!isAhead) {
@@ -311,7 +313,7 @@ export function getGitActionDisabledReason(input: {
   if (!hasBranch) {
     return `Detached HEAD: checkout a branch before creating ${terminology.shortLabelWithArticle}.`;
   }
-  if (!gitStatus.hasUpstream && !hasOriginRemote) {
+  if (!hasOriginRemote) {
     return `Add an "origin" remote before creating ${terminology.shortLabelWithArticle}.`;
   }
   if ((gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) <= 0) {

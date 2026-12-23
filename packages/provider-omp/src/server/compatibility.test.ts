@@ -2,9 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   OMP_MINIMUM_VERSION,
   OMP_PLAN_MODE_MINIMUM_VERSION,
+  OMP_TODO_UPDATED_MINIMUM_VERSION,
   isOmpBtwInjectVersion,
   isSupportedOmpVersion,
   supportsOmpPlanMode,
+  supportsOmpTodoUpdated,
 } from "./compatibility.ts";
 
 describe("OMP version policy", () => {
@@ -31,5 +33,14 @@ describe("OMP version policy", () => {
     expect(isOmpBtwInjectVersion("19.8.5")).toBe(false);
     expect(isOmpBtwInjectVersion("18.22.0")).toBe(false);
     expect(isOmpBtwInjectVersion(null)).toBe(false);
+  });
+
+  it("gates the todo_updated event to 19.8.7 and later", () => {
+    expect(OMP_TODO_UPDATED_MINIMUM_VERSION).toBe("19.8.7");
+    expect(supportsOmpTodoUpdated("21.0.0")).toBe(true);
+    expect(supportsOmpTodoUpdated("19.8.7")).toBe(true);
+    expect(supportsOmpTodoUpdated("19.8.6")).toBe(false);
+    expect(supportsOmpTodoUpdated("18.22.0")).toBe(false);
+    expect(supportsOmpTodoUpdated(null)).toBe(false);
   });
 });

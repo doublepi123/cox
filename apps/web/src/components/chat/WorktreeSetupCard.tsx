@@ -1,4 +1,4 @@
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import {
   worktreeSetupStageLabel,
   type WorktreeSetupSnapshot,
@@ -44,13 +44,14 @@ function Elapsed({
   endedAt: string | null;
   live: boolean;
 }) {
+  const locale = useFormattingLocale();
   const start = Date.parse(startedAt ?? "");
   if (!Number.isFinite(start)) return null;
   if (endedAt) {
     const elapsed = Date.parse(endedAt) - start;
     return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed)) : null;
   }
-  return live ? <span ref={tickLiveDuration(start)} /> : null;
+  return live ? <span ref={tickLiveDuration(start, locale)} /> : null;
 }
 
 function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
@@ -191,7 +192,7 @@ function StageRow({
       trailing={
         <>
           {trailing ? (
-            <span className="min-w-0 truncate text-xs text-muted-foreground tabular-nums">
+            <span dir="ltr" className="min-w-0 truncate text-xs text-muted-foreground tabular-nums">
               {trailing}
             </span>
           ) : null}
@@ -402,7 +403,22 @@ export function WorktreeSetupCard({
         ) : null}
       </div>
       {detailsOpen ? (
-        <SetupDetails snapshot={snapshot} projectRoot={checkingProject ? projectRoot : undefined} />
+        <>
+          <SetupDetails
+            snapshot={snapshot}
+            projectRoot={checkingProject ? projectRoot : undefined}
+          />
+          {collapsed && setupStage?.status === "failed" ? (
+            <>
+              {setupStage.detail ? (
+                <p className="mb-1 ml-8 wrap-anywhere text-xs text-muted-foreground tabular-nums">
+                  {setupStage.detail}
+                </p>
+              ) : null}
+              {setupStage.tail.length > 0 ? <OutputTail lines={setupStage.tail} failed /> : null}
+            </>
+          ) : null}
+        </>
       ) : null}
     </section>
   );

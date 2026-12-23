@@ -27,6 +27,7 @@ import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSettings";
 import { isProjectScopedSettingKey } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import { textDirection } from "../../textDirection";
 
 interface InheritanceLayer {
   readonly key: "project" | "environment" | "t3.json" | "built-in";
@@ -364,7 +365,7 @@ export function SettingInheritance({
                             : "text-muted-foreground/60",
                       )}
                     >
-                      <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                      <span dir="ltr" className="min-w-0 break-words [overflow-wrap:anywhere]">
                         {layer.value}
                       </span>
                       {layer.effective ? (
@@ -386,7 +387,10 @@ export function SettingInheritance({
                       kind={machine}
                       className="mt-0.5 size-3.5 shrink-0"
                     />
-                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                    <span
+                      dir="auto"
+                      className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]"
+                    >
                       {target.label}
                     </span>
                   </h4>
@@ -398,7 +402,10 @@ export function SettingInheritance({
                     >
                       <span className="flex w-full min-w-0 flex-col">
                         <span className="flex min-w-0 items-start gap-2">
-                          <span className="min-w-0 flex-1 break-words text-start text-sm leading-5 text-foreground tabular-nums [overflow-wrap:anywhere]">
+                          <span
+                            dir="ltr"
+                            className="min-w-0 flex-1 break-words text-start text-sm leading-5 text-foreground tabular-nums [overflow-wrap:anywhere]"
+                          >
                             {winningLayer?.value}
                           </span>
                           <span className="shrink-0 text-xs leading-5 text-muted-foreground">
@@ -422,7 +429,10 @@ export function SettingInheritance({
                                 kind={member.machine}
                                 className="mt-0.5 size-3 shrink-0"
                               />
-                              <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                              <span
+                                dir="auto"
+                                className="min-w-0 break-words [overflow-wrap:anywhere]"
+                              >
                                 {member.label}
                               </span>
                             </span>
@@ -490,17 +500,26 @@ export function SettingInheritance({
                         >
                           <span className="flex min-w-0 flex-col items-start [--inline-button-text-align:start] [--inline-button-white-space:normal] max-sm:[&_button]:min-h-11">
                             <InlineButton fit align="start" onClick={project.open}>
-                              <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                              <span
+                                className="min-w-0 break-words [overflow-wrap:anywhere]"
+                                dir={textDirection(project.label)}
+                              >
                                 {project.label}
                               </span>
                             </InlineButton>
                             {hasMultipleEnvironments ? (
-                              <span className="max-w-full break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                              <span
+                                dir="auto"
+                                className="max-w-full break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
+                              >
                                 {machineLabelFor(project.environmentId)}
                               </span>
                             ) : null}
                           </span>
-                          <span className="min-w-0 max-w-36 break-words text-end text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
+                          <span
+                            dir="ltr"
+                            className="min-w-0 max-w-36 break-words text-end text-muted-foreground tabular-nums [overflow-wrap:anywhere]"
+                          >
                             {isProjectScopedSettingKey(key)
                               ? formatValue(
                                   key,

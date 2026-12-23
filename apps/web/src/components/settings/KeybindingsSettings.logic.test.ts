@@ -96,6 +96,20 @@ describe("KeybindingsSettings.logic", () => {
     expect(groups.map((group) => group.id)).toEqual(["navigation"]);
   });
 
+  it("finds shortcuts with no condition by their Always label", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k" },
+        { command: "chat.new", key: "mod+shift+o", when: "terminalFocus" },
+      ]),
+      "Linux x86_64",
+    );
+    const always = filterKeybindingRows(rows, "always", undefined);
+    expect(always.map((row) => row.command)).toContain("commandPalette.toggle");
+    expect(always.map((row) => row.command)).not.toContain("chat.new");
+    expect(always.some((row) => row.binding === null)).toBe(false);
+  });
+
   it("finds a shortcut by the label its row shows", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
@@ -680,4 +694,14 @@ it("finds a command with no binding in the settings list", () => {
   expect(filterKeybindingRows(rows, "Recent Threads: Previous")).toMatchObject([
     { command: "thread.recent.previous", binding: null },
   ]);
+});
+
+it("finds unassigned shortcuts by their translated Unassigned label", () => {
+  const rows = buildKeybindingRows([], "Linux x86_64", "enter", true);
+  expect(filterKeybindingRows(rows, "unassigned").length).toBeGreaterThan(0);
+  expect(filterKeybindingRows(rows, "unassigned").every((row) => row.binding === null)).toBe(true);
+  const resolve = (message: string) => (message === "Unassigned" ? "未分配" : message);
+  expect(filterKeybindingRows(rows, "未分配", resolve).every((row) => row.binding === null)).toBe(
+    true,
+  );
 });

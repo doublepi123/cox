@@ -448,6 +448,26 @@ const migrationEntries = [
   [146, "RemoteDelegatedTaskIndex", () => import("./Migrations/146_RemoteDelegatedTaskIndex.ts")],
   [147, "TurnPlanningIndexes", () => import("./Migrations/147_TurnPlanningIndexes.ts")],
   [148, "OmpHtmlRender", () => import("./Migrations/148_OmpHtmlRender.ts")],
+  [149, "LiveWindowReadIndexes", () => import("./Migrations/149_LiveWindowReadIndexes.ts")],
+  [150, "TaskFolderBaseBranch", () => import("./Migrations/150_TaskFolderBaseBranch.ts")],
+  [
+    151,
+    "DeletedThreadWorktreeIndex",
+    () => import("./Migrations/151_DeletedThreadWorktreeIndex.ts"),
+  ],
+  [152, "DeletedThreadIndex", () => import("./Migrations/152_DeletedThreadIndex.ts")],
+  [153, "RunProviderInstanceIndex", () => import("./Migrations/153_RunProviderInstanceIndex.ts")],
+  [
+    154,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/154_ProviderAutoUpdateReleases.ts"),
+  ],
+  [
+    155,
+    "PullRequestWatchCandidateIndex",
+    () => import("./Migrations/155_PullRequestWatchCandidateIndex.ts"),
+  ],
+  [156, "WorkflowStepThreadIndexes", () => import("./Migrations/156_WorkflowStepThreadIndexes.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

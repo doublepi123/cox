@@ -102,6 +102,27 @@ describe("runAttachmentUploadCycle", () => {
   });
 });
 
+describe("transient attachment failures", () => {
+  it("marks a missing connection as transient so the send can retry", async () => {
+    const result = await runAttachmentUploadCycle({
+      registry,
+      createUploadUrl: makeCreateUploadUrl("pending-offline"),
+      remove,
+      environmentId,
+      upload: uploadInput,
+      resolveUploadUrl: () => null,
+      transport: () => {
+        throw new Error("transport must not run while disconnected");
+      },
+    });
+
+    expect(result).toMatchObject({ status: "failed", step: "resolve-url" });
+    if (result.status === "failed") {
+      expect(result.error).toMatchObject({ _tag: "ConnectionTransientError" });
+    }
+  });
+});
+
 describe("verifyPersistedAttachmentUpload", () => {
   it("hits the server on every verification instead of reusing a cached failure", async () => {
     let lookups = 0;
@@ -152,5 +173,9 @@ describe("formatAttachmentSize", () => {
     ["de", 2_147_483_648, "2048,0 MB"],
   ])("formats sizes in %s: %d bytes as %s", (locale, sizeBytes, label) => {
     expect(formatAttachmentSize(sizeBytes, locale)).toBe(label);
+  });
+
+  it("localizes kilobyte digits with the locale", () => {
+    expect(formatAttachmentSize(1_047_552, "ar-EG")).toBe("١٠٢٣ KB");
   });
 });

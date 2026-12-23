@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -162,6 +162,9 @@ interface HarnessOptions {
   readonly manifestStatus?: number;
   readonly archive?: Buffer;
   readonly body?: Stream.Stream<Uint8Array> | undefined;
+  readonly download?: (
+    request: HttpClientRequest.HttpClientRequest,
+  ) => HttpClientResponse.HttpClientResponse;
   readonly contentLength?: number;
   readonly contentEncoding?: string;
   readonly platform?: NodeJS.Platform;
@@ -258,6 +261,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
               }),
             );
           }
+          if (options.download) return options.download(request);
           const response = HttpClientResponse.fromWeb(
             request,
             new Response(null, {
@@ -410,6 +414,63 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       yield* installation.start;
       expect((yield* terminalState(installation)).phase).toBe("succeeded");
       expect(validations).toHaveLength(1);
+    }),
+  );
+
+  it.effect("resumes a download after the connection drops mid-stream", () =>
+    Effect.gen(function* () {
+      const archive = completeArchive;
+      const dropAfter = 10;
+      let attempts = 0;
+      const { installation } = yield* makeHarness({
+        archive,
+        previous: true,
+        download: (request) => {
+          attempts += 1;
+          const range = /^bytes=(\d+)-$/u.exec(request.headers["range"] ?? "");
+          const start = range ? Number(range[1]) : 0;
+          const body = archive.subarray(start);
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response(null, {
+              status: range ? 206 : 200,
+              headers: {
+                "accept-ranges": "bytes",
+                etag: '"antigravity-test"',
+                "content-length": String(body.byteLength),
+                ...(range
+                  ? {
+                      "content-range": `bytes ${start}-${archive.byteLength - 1}/${archive.byteLength}`,
+                    }
+                  : {}),
+              },
+            }),
+          );
+          const stream =
+            attempts === 1
+              ? Stream.make(body.subarray(0, dropAfter)).pipe(
+                  Stream.concat(
+                    Stream.fail(
+                      new HttpClientError.HttpClientError({
+                        reason: new HttpClientError.DecodeError({
+                          request,
+                          response,
+                          cause: new TypeError("terminated"),
+                        }),
+                      }),
+                    ),
+                  ),
+                )
+              : Stream.make(body);
+          return Object.defineProperty(response, "stream", { value: stream });
+        },
+      });
+      yield* installation.start;
+      expect(yield* terminalState(installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: nextVersion,
+      });
+      expect(attempts).toBe(2);
     }),
   );
 
@@ -1199,10 +1260,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect((yield* installation.resolve()).version).toBe(nextVersion);
         expect(downloads()).toEqual([]);
         expect(validations).toHaveLength(2);
-        expect(renameTargets).toEqual([
+        expect(renameTargets.slice(0, 2)).toEqual([
           path.join(installation.managedDirectory, "active.json"),
           path.join(installation.managedDirectory, "active.json"),
         ]);
+        expect(renameTargets).toHaveLength(3);
+        expect(path.dirname(renameTargets[2]!)).toBe(
+          path.join(installation.managedDirectory, "versions"),
+        );
+        expect(path.basename(renameTargets[2]!)).toMatch(/^\.remove-/u);
       }),
   );
 

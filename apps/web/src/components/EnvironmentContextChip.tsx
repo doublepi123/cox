@@ -1,8 +1,8 @@
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { type EnvironmentContextRecord, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentContextRecord } from "@t3tools/contracts";
 
 import { useTranslation } from "../i18n";
-import { useEnvironment } from "~/state/environments";
+import { useEnvironmentLabel, useEnvironmentMachine } from "~/state/environments";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 
@@ -15,8 +15,9 @@ export function EnvironmentContextChip(props: {
   copyMarkdown?: string;
 }) {
   const { t } = useTranslation();
-  const environment = useEnvironment(props.record.environmentId);
-  const label = environment?.label.trim() || props.record.label;
+  const knownLabel = useEnvironmentLabel(props.record.environmentId);
+  const machineKind = useEnvironmentMachine(props.record.environmentId);
+  const label = knownLabel?.trim() || props.record.label;
   return (
     <SharedTooltipTrigger
       render={
@@ -26,14 +27,12 @@ export function EnvironmentContextChip(props: {
           aria-label={t("Machine, {label}", { label })}
           data-markdown-copy={props.copyMarkdown}
         >
-          <EnvironmentMachineIcon
-            kind={resolveEnvironmentMachineKind(environment?.serverConfig ?? null)}
-          />
+          <EnvironmentMachineIcon kind={machineKind} />
           <ContextChipLabel>{label}</ContextChipLabel>
         </ContextChip>
       }
       side="top"
-      label={<>{t(environment ? "Cox environment" : "Machine not in this app")}</>}
+      label={<>{t(knownLabel !== null ? "Cox environment" : "Machine not in this app")}</>}
     />
   );
 }

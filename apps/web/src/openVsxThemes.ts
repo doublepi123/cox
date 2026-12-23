@@ -1,10 +1,12 @@
 import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import JSZip from "jszip";
 import { parse, type ParseError } from "jsonc-parser";
 
-import type { ThemeDefinition } from "./themePalette";
+import { themeIdFromName, type ThemeDefinition } from "./themePalette";
 import {
   isVsCodeThemeFile,
+  numberedThemeName,
   pairVsCodeThemes,
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
@@ -44,6 +46,7 @@ const USED_WORKBENCH_COLORS = new Set([
   "badge.background",
   "button.background",
   "button.foreground",
+  "button.hoverBackground",
   "contrastBorder",
   "descriptionForeground",
   "disabledForeground",
@@ -660,7 +663,7 @@ async function readCappedResponse(
   response: Response,
   limit: number,
   tooLargeMessage: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const contentLength = response.headers.get("content-length");
   if (contentLength && Number(contentLength) > limit) throw new Error(tooLargeMessage);
   if (!response.body) {
@@ -696,7 +699,7 @@ async function readCappedResponse(
   return result;
 }
 
-async function fetchPackage(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+async function fetchPackage(url: string, signal?: AbortSignal) {
   const response = await fetch(url, signal ? { signal } : {});
   if (!response.ok) throw new Error("That Open VSX theme could not be downloaded.");
   return readCappedResponse(
@@ -743,14 +746,17 @@ export async function importOpenVsxThemeExtension(
   if (!expectedChecksum || !/^[a-f\d]{64}$/i.test(expectedChecksum)) {
     throw new Error("That Open VSX theme has an invalid checksum.");
   }
+  // Web Crypto is absent on plain-http remote origins and React Native.
+  const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
   signal?.throwIfAborted();
-  const actualChecksum = [...sha256(packageBytes)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-  if (actualChecksum.toLowerCase() !== expectedChecksum.toLowerCase()) {
+  const actualDigest =
+    subtle !== undefined
+      ? new Uint8Array(await subtle.digest("SHA-256", packageBytes))
+      : sha256(packageBytes);
+  signal?.throwIfAborted();
+  if (bytesToHex(actualDigest) !== expectedChecksum.toLowerCase()) {
     throw new Error("That Open VSX theme failed its integrity check.");
   }
-  signal?.throwIfAborted();
   let zip: JSZip;
   try {
     const inspectedPackageBytes = inspectZipDirectory(packageBytes);
@@ -854,7 +860,25 @@ export async function importOpenVsxThemeExtension(
   const paired = pairVsCodeThemes(resolved, {
     pairedId: (light, dark) => openVsxThemeId(extensionId, [light.id, dark.id].sort().join(":")),
   });
-  const themes = resolveThemeLabelCollisions(paired.map((theme) => ({ theme })));
+  // Open VSX themes already have unique hash IDs here, so disambiguate post-pairing by label.
+  const inputLabelIds = new Set(paired.map(({ label }) => themeIdFromName(label)));
+  const seenLabelIds = new Set<string>();
+  const themes = paired.map((theme) => {
+    const labelId = themeIdFromName(theme.label);
+    if (!seenLabelIds.has(labelId)) {
+      seenLabelIds.add(labelId);
+      return theme;
+    }
+    for (let suffix = 2; suffix < 100; suffix += 1) {
+      const label = numberedThemeName(theme.label, ` ${suffix}`);
+      const candidateId = themeIdFromName(label);
+      if (!inputLabelIds.has(candidateId) && !seenLabelIds.has(candidateId)) {
+        seenLabelIds.add(candidateId);
+        return { ...theme, label };
+      }
+    }
+    return theme;
+  });
   const collection = {
     id: extension.collectionId,
     label: truncateThemeName(extension.name).trim() || extension.collectionId.slice(0, 48),

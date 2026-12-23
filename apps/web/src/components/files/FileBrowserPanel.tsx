@@ -1,4 +1,5 @@
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useFileDownload } from "./useFileDownload";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { isMacPlatform } from "~/lib/utils";
@@ -12,6 +13,7 @@ import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/co
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { ChevronsDownUp, ChevronsUpDown } from "lucide";
@@ -104,6 +106,7 @@ function FileSearchField(props: {
     <div className="min-w-0 h-7 flex-1">
       <InputGroup variant="ghost">
         <InputGroupInput
+          dir="ltr"
           type="text"
           role="searchbox"
           name={props.name}
@@ -169,7 +172,7 @@ export default function FileBrowserPanel({
   environmentId,
   cwd,
   projectName,
-  selectedPath,
+  selectedPath: requestedPath,
   selectedPathRevealId,
   onOpenFile,
   onOpenFilePreview,
@@ -179,8 +182,10 @@ export default function FileBrowserPanel({
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
   const { t } = useTranslation();
-  const panelPath = (relativePath: string) =>
-    hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
+  const selectedPath =
+    requestedPath && !hostFolder ? projectEntryPath(requestedPath) : requestedPath;
+  const hostEntryPath = (path: string) => joinHostPath(cwd, path);
+  const panelPath = hostFolder ? hostEntryPath : projectPanelPath;
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
@@ -227,7 +232,9 @@ export default function FileBrowserPanel({
         return;
       }
       const relativePath = item.path.replace(/\/$/, "");
-      const mention = serializeComposerFileLink(panelPath(relativePath));
+      const mention = serializeComposerFileLink(
+        hostFolder ? hostEntryPath(relativePath) : relativePath,
+      );
       const pointer = contextMenuPointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
       const anchorRect = context.anchorElement.getBoundingClientRect();
@@ -274,7 +281,7 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          downloadFile?.(cwd, relativePath);
+          downloadFile?.(cwd, panelPath(relativePath));
           return;
         }
         if (clicked === "copy-path" || clicked === "copy-mention") {
@@ -325,7 +332,7 @@ export default function FileBrowserPanel({
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
   const dragMention = createFileTreeDragMentionController(
-    hostFolder ? { mentionPath: (path: string) => joinHostPath(cwd, path) } : {},
+    hostFolder ? { mentionPath: hostEntryPath } : {},
   );
   const { model } = useFileTree({
     composition: {
@@ -647,7 +654,8 @@ export default function FileBrowserPanel({
       onKeyDown={(event) => {
         stopFollowingReveal();
         const modifier = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-        if (!modifier || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f") return;
+        if (!modifier || event.altKey || event.shiftKey || !resolveEventKeys(event).has("f"))
+          return;
         const searchInput = event.currentTarget.querySelector<HTMLInputElement>(
           'input[name="project-files-search"]',
         );

@@ -143,10 +143,9 @@ function useThreadActionItems(
     providerEntryByEnvironmentAndInstanceIdAtom,
   );
   const { projectByKey, projectIconFallbacksByKey } = useProjectLookups();
-  const { environments } = useEnvironments();
   return buildThreadActionItems({
     threads,
-    ...(environments.length > 1
+    ...(projectEnvironmentLocationById.size > 1
       ? {
           environmentLabelOf: (thread: (typeof threads)[number]) =>
             projectEnvironmentLocationById.get(thread.environmentId)?.label ?? null,

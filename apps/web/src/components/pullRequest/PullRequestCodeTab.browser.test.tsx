@@ -114,6 +114,7 @@ const {
 
 const mocks = vi.hoisted(() => ({
   paged: false,
+  holdNextPage: false,
   orderFixture: false,
   onlyTestFiles: false,
   reviewFixture: false,
@@ -123,6 +124,14 @@ const mocks = vi.hoisted(() => ({
   diffCommits: [] as Array<string | undefined>,
 }));
 
+vi.mock(import("~/lib/observeIntersection"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    observeIntersection: (...args: Parameters<typeof actual.observeIntersection>) =>
+      mocks.holdNextPage ? () => {} : actual.observeIntersection(...args),
+  };
+});
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => vi.fn()) as never,
@@ -210,6 +219,7 @@ const detail: PullRequestDetailView = {
 function setup({ paged }: { paged: boolean }) {
   environmentId = EnvironmentId.make(`environment-${(setupCounter += 1)}`);
   mocks.paged = paged;
+  mocks.holdNextPage = false;
   mocks.withLeadingSpaceFile = false;
   mocks.diffCommits = [];
   return { environmentId, tab };
@@ -524,6 +534,32 @@ it("pages forward and opens a file targeted by a PR diff link", async () => {
   const url = `${detail.url}/files#diff-9463d44334045076ca77b68ac6743a022c4dff2aaa3f1b2d1b619682563b6328`;
   await using screen = await render(tab(0, null, false, url), { container });
   await expectFileHeaderShown(screen, container, "late.ts");
+});
+
+it("places the plus right after the file count while more diff pages remain", async () => {
+  setup({ paged: true });
+  mocks.holdNextPage = true;
+  const partialDetail: PullRequestDetailView = {
+    ...detail,
+    changedFiles: 0,
+    capabilities: { ...detail.capabilities, viewedFiles: "environment" },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={environmentId}
+      reference={partialDetail}
+      detail={partialDetail}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+    />,
+    { container },
+  );
+
+  await expect.element(screen.getByText("40+ files", { exact: true })).toBeVisible();
 });
 
 it("never requests the diff of a selected commit the pull request no longer has", async () => {

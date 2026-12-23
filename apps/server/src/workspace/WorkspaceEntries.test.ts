@@ -691,6 +691,47 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("asks Git for nested worktrees only when the checkout may have some", () =>
+      Effect.gen(function* () {
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const run = vcsProcess.run;
+        const listedIn: Array<string> = [];
+        vi.spyOn(vcsProcess, "run").mockImplementation((input) => {
+          if (input.operation === "WorkspaceEntries.listWorktrees" && input.args.includes("-z")) {
+            listedIn.push(input.cwd);
+          }
+          return run(input);
+        });
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", ".worktrees/\nwt/\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+
+        expect(
+          (yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 })).entries,
+        ).toEqual([]);
+        expect(listedIn).toEqual([]);
+
+        yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+        yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+        expect(
+          (yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 })).entries,
+        ).toEqual([{ path: ".worktrees/x/src/only.ts", kind: "file" }]);
+        expect(listedIn).toEqual([cwd]);
+
+        // Git skips an inner `.git` without HEAD and objects and finds the parent repository.
+        const inner = (yield* Path.Path).join(cwd, "sub");
+        yield* writeTextFile(inner, ".gitignore", "wt/\n");
+        yield* writeTextFile(inner, ".git/refs/heads/main");
+        yield* git(cwd, ["worktree", "add", "sub/wt"]);
+        yield* writeTextFile(inner, "wt/src/only.ts");
+        expect(
+          (yield* searchWorkspaceEntries({ cwd: inner, query: "src/only.ts", limit: 10 })).entries,
+        ).toEqual([{ path: "wt/src/only.ts", kind: "file" }]);
+        expect(listedIn).toEqual([cwd, inner]);
+      }),
+    );
+
     it.effect("finds pasted paths that already name a nested worktree", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });

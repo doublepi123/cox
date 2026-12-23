@@ -56,6 +56,7 @@ const threadFamilyRead = {
 
 const state = vi.hoisted(() => ({
   connected: true,
+  pendingPhase: null as "connecting" | "connected" | null,
   tasksLoaded: true,
   secondary: false,
   threadModes: false,
@@ -128,6 +129,7 @@ let providerList = Atom.make<ReadonlyArray<ServerProvider> | null>(providers);
 
 function setup() {
   state.connected = true;
+  state.pendingPhase = null;
   state.tasksLoaded = true;
   state.secondary = false;
   state.threadModes = false;
@@ -150,7 +152,7 @@ function environment(connected = state.connected) {
   return {
     environmentId,
     label: "Laptop",
-    connection: { phase: connected ? "connected" : "offline" },
+    connection: { phase: state.pendingPhase ?? (connected ? "connected" : "offline") },
     serverConfig: connected
       ? {
           environment: {
@@ -352,6 +354,26 @@ describe("ScheduledTasksSettings", () => {
       .element(page.getByRole("textbox", { name: "Prompt", exact: true }))
       .toHaveValue(task.prompt);
   });
+  it("shows loading instead of disconnected while a machine's config is pending", async () => {
+    setup();
+    state.connected = false;
+    await using screen = await render(<ScheduledTasksSettings />);
+    for (const phase of ["connecting", "connected"] as const) {
+      state.pendingPhase = phase;
+      await screen.rerender(<ScheduledTasksSettings key={phase} />);
+      await expect
+        .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
+        .toBeVisible();
+      await expect.element(screen.getByText("Environment disconnected")).not.toBeInTheDocument();
+    }
+    state.secondary = true;
+    await screen.rerender(<ScheduledTasksSettings key="multi" />);
+    await expect.element(screen.getByText(/Not connected/)).not.toBeInTheDocument();
+    state.pendingPhase = null;
+    await screen.rerender(<ScheduledTasksSettings key="disconnected" />);
+    await expect.element(screen.getByText(/Not connected: Laptop/)).toBeVisible();
+  });
+
   it("creates on a permitted secondary and reacts to permission changes", async () => {
     setup();
     state.secondary = true;

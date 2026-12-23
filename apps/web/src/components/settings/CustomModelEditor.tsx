@@ -161,7 +161,6 @@ export function CustomModelEditor({
           }
           placeholder={t("Label")}
           aria-label={t("Choice label")}
-          dir="auto"
         />
       </div>
       <label className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
@@ -317,7 +316,6 @@ export function CustomModelEditor({
         <div className="min-w-0 sm:w-72">
           <Input
             id={domId("name")}
-            dir="auto"
             size="sm"
             autoFocus
             value={draft.name}

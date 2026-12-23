@@ -9,22 +9,20 @@ export function savedPullRequestStack(
   if (!host) return null;
   const matching = links.filter(
     (link) =>
+      link.source !== "stack-dismissed" &&
       link.host.toLowerCase() === host &&
       link.repository.toLowerCase() === reference.repository.toLowerCase(),
   );
-  const exact = matching.filter((link) => link.number === reference.number);
-  const candidates =
-    exact.length > 0
-      ? exact
-      : matching.filter((link) =>
-          link.stack?.layers.some((layer) => layer.number === reference.number),
-        );
-  const newest = candidates.toSorted(
+  const candidates = matching.filter(
+    (link) =>
+      link.number === reference.number ||
+      link.stack?.layers.some((layer) => layer.number === reference.number),
+  );
+  const stack = candidates.toSorted(
     (a, b) =>
       Date.parse(b.snapshot?.syncedAt ?? b.linkedAt) -
       Date.parse(a.snapshot?.syncedAt ?? a.linkedAt),
-  )[0];
-  const stack = newest?.stack;
+  )[0]?.stack;
   if (!stack || !stack.layers.some((layer) => layer.number === reference.number)) return null;
   return {
     id: stack.id,

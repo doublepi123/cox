@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
+import { exitSignalFromCause } from "@t3tools/shared/AgentScope";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -25,8 +26,6 @@ export type Spawn = (
 
 export const spawnNative: Spawn = (command, args, options) =>
   NodeChildProcess.spawn(command, args, { ...options, stdio: [...options.stdio] });
-
-const SIGNAL_EXIT = /receipt of signal: '(SIG[A-Z0-9]+)'/;
 
 class LaunchedChild extends NodeEvents.EventEmitter {
   pid: number | undefined;
@@ -135,8 +134,7 @@ export const makeLaunch =
         Effect.catch((error) =>
           Effect.succeed<[number | null, NodeJS.Signals | null]>([
             null,
-            (SIGNAL_EXIT.exec(String((error.cause as Error | undefined)?.message))?.[1] ??
-              "SIGKILL") as NodeJS.Signals,
+            exitSignalFromCause(error) ?? "SIGKILL",
           ]),
         ),
       );

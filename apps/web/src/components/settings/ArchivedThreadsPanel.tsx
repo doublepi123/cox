@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
   foldSearchQuery,
@@ -198,9 +199,9 @@ export function ArchivedThreadsPanel() {
   })();
 
   const filteredGroups = (() => {
-    const query = searchQuery.trim().toLocaleLowerCase();
+    const query = foldSearchText(searchQuery.trim());
     const foldedQuery = foldSearchQuery(searchQuery);
-    const matches = (text: string) => text.toLocaleLowerCase().includes(query);
+    const matches = (text: string) => foldSearchText(text).includes(query);
     const filtered = [];
     let firstRow = 0;
     for (const group of archivedGroups) {

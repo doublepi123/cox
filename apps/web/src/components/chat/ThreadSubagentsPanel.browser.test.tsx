@@ -256,6 +256,26 @@ it("counts workflow workers without duplicating the coordinator", async () => {
   expect(screen.container.textContent).not.toContain("Review task");
 });
 
+it("mounts only the agents in view for a long subagent list", async () => {
+  using _language = languageScope();
+  state.subagents = Array.from({ length: 30 }, (_, index) =>
+    agent({
+      id: NodeId.make(`worker-${index}`),
+      title: `Worker ${index}`,
+      childThreadId: null,
+    }),
+  );
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  await expect.element(screen.getByLabelText("30 active subagents")).toBeVisible();
+  await vi.waitFor(() => {
+    const mounted = screen.container.querySelectorAll("[data-subagent-id]").length;
+    expect(mounted).toBeGreaterThan(0);
+    expect(mounted).toBeLessThan(30);
+  });
+});
+
 it("keeps native task details and terminal output available without a child thread", async () => {
   using _language = languageScope();
   const task = "Plan the UI implementation\nKeep existing behavior.";

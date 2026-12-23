@@ -99,7 +99,9 @@ export function McpSignInCard({
             <>{t("Sign in to {server}", { server: server })}</>
           </p>
           {listed?.summary ? (
-            <p className="truncate text-xs text-muted-foreground">{listed.summary}</p>
+            <p dir="auto" className="truncate text-xs text-muted-foreground">
+              {listed.summary}
+            </p>
           ) : null}
         </div>
         <div className="shrink-0">

@@ -14,9 +14,10 @@ import * as VcsProcess from "./VcsProcess.ts";
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 
 export interface VcsCaptureCheckpointInput {
-  readonly previousCheckpointRef?: CheckpointRef;
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
+  readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;

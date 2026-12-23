@@ -10,8 +10,10 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
+import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   type DraftId,
   useComposerDraftStore,
 } from "../composerDraftStore";
@@ -26,9 +28,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 
 /**
- * Moves an unsent draft the user wrote in to `project`, keeping its content. Returns false for an
- * empty draft, which the caller should leave alone and open the project's own draft instead:
- * moving it would replace that draft and strand browser tabs on it.
+ * Moves an unsent draft with content or preparing images to `project`. For an empty draft with
+ * none of these, the caller should open the project's own draft to avoid replacing it.
  */
 export function moveDraftToProject(
   draftId: DraftId,
@@ -41,7 +42,8 @@ export function moveDraftToProject(
   if (
     session === null ||
     session.promotedTo != null ||
-    !composerDraftHasUserContent(currentDraft)
+    (!composerDraftHasUserContent(currentDraft) &&
+      countPreparingComposerImages(composerTargetKey(draftId)) === 0)
   ) {
     return false;
   }

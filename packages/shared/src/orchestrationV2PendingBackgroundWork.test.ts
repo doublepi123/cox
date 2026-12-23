@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -655,5 +655,54 @@ describe("deriveRunningSubagentCount", () => {
         ],
       }),
     ).toBe(1);
+  });
+});
+
+describe("derivePendingBackgroundWork duplicate task ids", () => {
+  it("backfills a subagent childThreadId from a later duplicate task", () => {
+    const child = ThreadId.make("thread:child");
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("pt-1"),
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          pendingBackgroundTasks: [
+            { taskId: "dup", kind: "subagent" },
+            { taskId: "dup", kind: "subagent", childThreadId: child },
+          ],
+        },
+      ],
+      turnItems: [],
+    });
+    expect(tasks).toEqual([
+      expect.objectContaining({ taskId: "dup", kind: "subagent", childThreadId: child }),
+    ]);
+  });
+
+  it("backfills a subagent childThreadId from a turn item with the same task id", () => {
+    const child = ThreadId.make("thread:child");
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("pt-1"),
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          pendingBackgroundTasks: [{ taskId: "dup", kind: "subagent" }],
+        },
+      ],
+      turnItems: [
+        {
+          id: "dup",
+          type: "subagent",
+          status: "running",
+          title: null,
+          childThreadId: child,
+        } as never,
+      ],
+    });
+    expect(tasks).toEqual([
+      expect.objectContaining({ taskId: "dup", kind: "subagent", childThreadId: child }),
+    ]);
   });
 });

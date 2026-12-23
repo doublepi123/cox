@@ -34,6 +34,8 @@ const API_KEY_VARIABLES: Readonly<Record<string, string>> = {
   zai: "ZAI_API_KEY",
   minimax: "MINIMAX_API_KEY",
   subq: "SUBQ_API_KEY",
+  sarvam: "SARVAM_API_KEY",
+  neuralwatt: "NEURALWATT_API_KEY",
 };
 
 function modelProvider(settings: OmpSettings): string | undefined {

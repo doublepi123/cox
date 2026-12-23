@@ -18,6 +18,7 @@ import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerC
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
@@ -161,6 +162,9 @@ function questionAnswerEntries(
       id,
       question: answer.questionTextById?.[id] || question?.question,
       text: getQuestionAnswerText(value, question),
+      noneSelected: Boolean(
+        question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0,
+      ),
       attachments: answer.attachmentsByQuestionId[id] ?? [],
     };
   });
@@ -185,6 +189,8 @@ function countSegments(segments: readonly string[], query: string) {
   return segments.reduce((sum, text) => sum + countThreadSearchOccurrences(text, query), 0);
 }
 
+const LARGE_TEXT_CAPACITY = 32;
+
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
 /** How many letters and digits `a` and `b` share walking from `aAt` and `bAt`, skipping the rest. */
@@ -192,8 +198,9 @@ function sharedRun(a: string, aAt: number, b: string, bAt: number, step: 1 | -1)
   let shared = 0;
   for (;;) {
     while (a[aAt] !== undefined && !WORD_CHARACTER.test(a[aAt]!)) aAt += step;
+    if (a[aAt] === undefined) return shared;
     while (b[bAt] !== undefined && !WORD_CHARACTER.test(b[bAt]!)) bAt += step;
-    if (a[aAt] === undefined || a[aAt] !== b[bAt]) return shared;
+    if (a[aAt] !== b[bAt]) return shared;
     shared++;
     aAt += step;
     bAt += step;
@@ -215,6 +222,8 @@ function startOccurrence(
   if (!near) return start.occurrence;
   // Hits are numbered per segment, but a snippet reads on past a paragraph or heading.
   const whole = segments.join("\n");
+  const symbolsOnly = !WORD_CHARACTER.test(query);
+  let previousEnd = 0;
   let best = { occurrence: 0, shared: 0 };
   let occurrence = 0;
   let base = 0;
@@ -223,11 +232,19 @@ function startOccurrence(
     const offsets = findThreadSearchOccurrences(text, query, lengths);
     for (const [index, offset] of offsets.entries()) {
       const at = base + offset;
+      const end = at + lengths[index]!;
+      const current = occurrence++;
+      // Consecutive symbol hits with no letters or digits between them see the
+      // same context on both sides. Score only the first, which wins the tie.
+      if (symbolsOnly) {
+        const sameContext = current > 0 && !WORD_CHARACTER.test(whole.slice(previousEnd, at));
+        previousEnd = end;
+        if (sameContext) continue;
+      }
       const shared =
         sharedRun(near.before, near.before.length - 1, whole, at - 1, -1) +
-        sharedRun(near.after, 0, whole, at + lengths[index]!, 1);
-      if (shared > best.shared) best = { occurrence, shared };
-      occurrence++;
+        sharedRun(near.after, 0, whole, end, 1);
+      if (shared > best.shared) best = { occurrence: current, shared };
     }
     base += text.length + 1;
   }
@@ -327,6 +344,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         cwd: Schema.optional(Schema.String),
         query: Schema.String,
         skills: OrchestrationV2SearchThreadInput.fields.skills,
+        noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
       }),
     ),
   );
@@ -382,14 +400,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           });
     });
   });
-  const makeTextCache = (capacity: number) =>
-    Cache.make({
-      capacity,
-      lookup: (key: TextKey) =>
-        Effect.zipWith(windowsDrivePaths, loadThreadFindText, (drivePaths, threadFindText) =>
-          parseText(threadFindText, key, drivePaths, homeDirectory),
-        ),
-    });
+  const parse = (key: TextKey) =>
+    Effect.zipWith(windowsDrivePaths, loadThreadFindText, (drivePaths, threadFindText) =>
+      parseText(threadFindText, key, drivePaths, homeDirectory),
+    );
+  const makeTextCache = (capacity: number) => Cache.make({ capacity, lookup: parse });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole
   // stream, and all of it is dropped once Find is idle.
@@ -398,7 +413,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       // Scans visit every message; a cache smaller than the thread churns without hits.
       text: makeTextCache(8192),
       // Bounded separately because each entry can hold a large body; typing reuses the parse.
-      largeText: makeTextCache(32),
+      largeText: makeTextCache(LARGE_TEXT_CAPACITY),
       scans: Effect.sync((): CompletedScans => new Map()),
     }),
     idleTimeToLive: "1 minute",
@@ -440,6 +455,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         cwd,
         query: input.query,
         skills: input.skills ?? [],
+        ...(input.noneSelectedLabel === undefined
+          ? {}
+          : { noneSelectedLabel: input.noneSelectedLabel }),
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -511,8 +529,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             claudeResumeCompactionAge(item.questionAnswer) !== null
           )
             continue;
+          // The web card shows only the stored question text, and its translated label for an
+          // empty optional choice, which older clients do not send.
+          const questionTextById = item.questionAnswer.questionTextById;
           const segments = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
-            (entry) => [entry.question, entry.text].filter((text): text is string => Boolean(text)),
+            (entry) =>
+              [
+                questionTextById?.[entry.id],
+                entry.noneSelected ? (input.noneSelectedLabel ?? "None selected") : entry.text,
+              ].filter((text): text is string => Boolean(text)),
           );
           answeredCards.set(payload.position, segments);
         }
@@ -523,6 +548,22 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         );
         let anchorOccurrence: number | undefined;
         const documents = new Map<number, FindDocument>();
+        // Large bodies this scan resolved; the first LARGE_TEXT_CAPACITY are the ones it holds in
+        // the LRU. Caching more would evict one the next keystroke's scan needs first, so every
+        // lookup would miss; the rest are parsed once per scan instead.
+        const largeSeen = MutableHashMap.empty<TextKey, readonly string[]>();
+        const largeSegments = Effect.fnUntraced(function* (key: TextKey) {
+          const seen = MutableHashMap.get(largeSeen, key);
+          if (Option.isSome(seen)) return seen.value;
+          const held = yield* Cache.getOption(textCache.largeText, key);
+          const segments = Option.isSome(held)
+            ? held.value
+            : MutableHashMap.size(largeSeen) >= LARGE_TEXT_CAPACITY
+              ? yield* parse(key)
+              : yield* Cache.get(textCache.largeText, key);
+          MutableHashMap.set(largeSeen, key, segments);
+          return segments;
+        });
         const count = Effect.fnUntraced(function* (row: FindPayload) {
           const cached = documents.get(row.position);
           if (cached) return cached;
@@ -540,10 +581,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           }
           const decoded = yield* decode(row);
           const key = textKey(decoded.item, cwd, input.skills ?? []);
-          const segments = yield* Cache.get(
-            key.text.length <= 32_768 ? textCache.text : textCache.largeText,
-            key,
-          );
+          const segments =
+            key.text.length <= 32_768
+              ? yield* Cache.get(textCache.text, key)
+              : yield* largeSegments(key);
           const document = documentFor(decoded, countSegments(segments, input.query));
           if (input.start?.near && input.start.entryId === document.entryId) {
             anchorOccurrence = startOccurrence(segments, input.query, input.start);

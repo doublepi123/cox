@@ -481,9 +481,10 @@ export const make = Effect.gen(function* () {
       ),
 
     getViewerPermissions: (input) =>
-      cli
-        .getMergeRequestDetail({ ...input, downstreamChecks: false })
-        .pipe(Effect.mapError(fail("getViewerPermissions")), Effect.map(gitLabViewerPermissions)),
+      cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
+        Effect.mapError(fail("getViewerPermissions")),
+        Effect.map((detail) => ({ ...gitLabViewerPermissions(detail), headSha: detail.headSha })),
+      ),
 
     forgetChangeRequestReads: (scope) =>
       Cache.keys(mergeRequestDetails).pipe(

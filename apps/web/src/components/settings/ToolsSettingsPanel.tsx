@@ -931,6 +931,14 @@ function mcpServerNoteCopy(
         ),
       };
     case "unreachable":
+      if (note.unreachableReason === "untrusted-certificate") {
+        return {
+          label: t("Untrusted certificate"),
+          detail: t(
+            "Cox couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Cox server.",
+          ),
+        };
+      }
       return {
         label: t("Unreachable"),
         detail: t("Couldn't reach it to check for a sign-in."),

@@ -41,6 +41,7 @@ import {
 } from "@t3tools/shared/model";
 import { formatWorkflowDuration } from "@t3tools/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import {
   type EnvironmentThreadShell,
@@ -689,9 +690,16 @@ export interface PendingBackgroundWorkPresentation {
   readonly waiting: boolean;
 }
 
-function joinWithAnd(parts: ReadonlyArray<string>): string {
+function joinWithAnd(parts: ReadonlyArray<string>, resolve: M = mFallback): string {
   if (parts.length <= 1) return parts.join("");
-  return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  const items = parts
+    .slice(0, -1)
+    .reduceRight((rest, first) =>
+      resolve(
+        msg({ context: "an item followed by the rest of a list" })`${{ first }}, ${{ rest }}`,
+      ),
+    );
+  return resolve(msg`${{ items }} and ${{ last: parts.at(-1)! }}`);
 }
 
 export function compactBackgroundWorkLabels<Label>(
@@ -700,6 +708,7 @@ export function compactBackgroundWorkLabels<Label>(
     readonly kind: BackgroundWorkKind;
     readonly label: Label;
   }>,
+  resolve: M = mFallback,
 ): ReadonlyArray<{ readonly taskId: string; readonly label: Label | string }> {
   if (items.length < 2) return items;
 
@@ -716,7 +725,7 @@ export function compactBackgroundWorkLabels<Label>(
     new Set(numbers).size === numbers.length
       ? numbers
       : [...watches.keys()].map((taskId) => taskId.slice(taskId.indexOf(":") + 1));
-  const label = `Watching pull requests ${joinWithAnd(references)}`;
+  const label = `Watching pull requests ${joinWithAnd(references, resolve)}`;
   const first = watches.keys().next().value;
   return items.flatMap<{ readonly taskId: string; readonly label: Label | string }>((item) => {
     if (item.taskId === first) return [{ taskId: item.taskId, label }];
@@ -726,6 +735,7 @@ export function compactBackgroundWorkLabels<Label>(
 
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  resolve: M = mFallback,
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
   const waiting = backgroundWorkHoldsCompletion(tasks);
@@ -775,14 +785,20 @@ export function presentPendingBackgroundWork(
     const { singular, plural } = BACKGROUND_WORK_KINDS[kind];
     return `${count} ${count === 1 ? singular : plural}`;
   });
-  return { title: `${waiting ? "Waiting on" : "Running"} ${joinWithAnd(groups)}`, items, waiting };
+  return {
+    title: `${waiting ? "Waiting on" : "Running"} ${joinWithAnd(groups, resolve)}`,
+    items,
+    waiting,
+  };
 }
 
 export function splitPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  resolve: M = mFallback,
 ) {
   const forUser = presentPendingBackgroundWork(
     tasks.filter((task) => task.needsUserAction === true),
+    resolve,
   );
   return {
     userAction:
@@ -790,9 +806,15 @@ export function splitPendingBackgroundWork(
         ? null
         : {
             ...forUser,
-            title: `Waiting on you · ${joinWithAnd(forUser.items.map((item) => item.label))}`,
+            title: `Waiting on you · ${joinWithAnd(
+              forUser.items.map((item) => item.label),
+              resolve,
+            )}`,
           },
-    background: presentPendingBackgroundWork(tasks.filter((task) => task.needsUserAction !== true)),
+    background: presentPendingBackgroundWork(
+      tasks.filter((task) => task.needsUserAction !== true),
+      resolve,
+    ),
   };
 }
 
@@ -834,24 +856,33 @@ const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string
   complete: "Goal complete",
 };
 
-function formatGoalTokens(tokens: number): string {
+const goalMillionFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+function formatGoalTokens(tokens: number, locale: string | undefined): string {
   if (tokens < 1_000) return `${tokens}`;
   const thousands = Math.round(tokens / 1_000);
   if (thousands < 1_000) return `${thousands}k`;
-  return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+  let format = goalMillionFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false });
+    goalMillionFormats.set(locale, format);
+  }
+  return `${format.format(tokens / 1_000_000)}m`;
 }
 
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
   translate: Parameters<typeof formatWorkflowDuration>[1],
+  locale?: string | undefined,
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {
     usage.push(
       goal.tokenBudget == null
-        ? `${formatGoalTokens(goal.tokensUsed)} tokens`
-        : `${formatGoalTokens(goal.tokensUsed)} / ${formatGoalTokens(goal.tokenBudget)} tokens`,
+        ? `${formatGoalTokens(goal.tokensUsed, locale)} tokens`
+        : `${formatGoalTokens(goal.tokensUsed, locale)} / ${formatGoalTokens(goal.tokenBudget, locale)} tokens`,
     );
   }
   if (goal.timeUsedSeconds !== undefined && goal.timeUsedSeconds >= 60) {

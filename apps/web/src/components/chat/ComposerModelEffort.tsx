@@ -548,7 +548,9 @@ function OptionMenuRow({
           {choices.map((choice) => (
             <MenuRadioItem key={choice.id} value={choice.id} closeOnClick>
               <span className="flex items-center gap-3">
-                <span className="min-w-0 flex-1 truncate">{t(choice.label)}</span>
+                <span dir="auto" className="min-w-0 flex-1 truncate">
+                  {t(choice.label)}
+                </span>
                 {choice.isDefault ? (
                   <span className="text-muted-foreground text-xs">{t("Default")}</span>
                 ) : null}

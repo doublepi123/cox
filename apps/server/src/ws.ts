@@ -322,6 +322,7 @@ import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
 import {
   parseSocketAckWindow,
@@ -337,6 +338,7 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
+const encodeSessionIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const isOrchestratorThreadAlreadyExistsError = Schema.is(
   Orchestrator.OrchestratorThreadAlreadyExistsError,
@@ -870,6 +872,7 @@ function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntries
 function projectFileFailureContext(
   error:
     | WorkspaceFileSystem.WorkspaceFileSystemError
+    | WorkspaceFileSystem.WorkspaceFileChangedError
     | WorkspacePaths.WorkspacePathOutsideRootError
     | KnownWorkspaces.UnknownWorkspaceError,
 ): {
@@ -900,6 +903,8 @@ function projectFileFailureContext(
       return { failure: "path_not_file", resolvedPath: error.resolvedPath };
     case "WorkspaceBinaryFileError":
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
+    case "WorkspaceFileChangedError":
+      return { failure: "changed_on_disk", resolvedPath: error.resolvedPath };
     default:
       return unexpectedCompatibilityError(error);
   }
@@ -1680,6 +1685,11 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   },
 );
 
+const captureBeforeCheckout = (operation: string, cwd: string) =>
+  Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
+    Effect.map((services) => assertCheckoutIdle(operation, cwd).pipe(Effect.provide(services))),
+  );
+
 export const runGitStackedActionStream = (
   input: GitRunStackedActionInput,
   deps: {
@@ -1718,7 +1728,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   httpUsageLimitSources = false,
-  /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
+  /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
   Layer.effectContext(
@@ -1984,6 +1994,53 @@ export const layerWsRpc = (
           nativeThreadId: input.sessionId,
         });
 
+      const findAcpSessionOwners = Effect.fn("ws.acpRegistry.findSessionOwners")(function* (input: {
+        readonly driver: ProviderDriverKind;
+        readonly instanceId: ProviderInstanceId;
+        readonly sessionIds: ReadonlyArray<string>;
+      }) {
+        const rows = yield* sql<{ readonly session_id: string; readonly thread_id: string }>`
+          SELECT wanted.value AS session_id, provider.thread_id
+          FROM json_each(${encodeSessionIds(input.sessionIds)}) AS wanted
+          CROSS JOIN orchestration_v2_projection_provider_threads AS provider
+          JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
+          WHERE provider.driver = ${input.driver}
+            AND provider.provider_instance_id = ${input.instanceId}
+            AND (
+              CASE
+                WHEN json_valid(provider.payload_json)
+                  THEN json_extract(provider.payload_json, '$.nativeThreadRef.nativeId')
+              END
+            ) = wanted.value
+            AND thread.deleted_at IS NULL
+          ORDER BY thread.updated_at DESC
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "session_import_failed",
+                message: "Could not inspect ACP session ownership.",
+                cause,
+              }),
+          ),
+        );
+        const owners = new Map<string, ThreadId>();
+        for (const row of rows) {
+          if (!owners.has(row.session_id)) owners.set(row.session_id, ThreadId.make(row.thread_id));
+        }
+        return owners;
+      });
+
+      const findAcpSessionOwner = Effect.fn("ws.acpRegistry.findSessionOwner")(function* (input: {
+        readonly driver: ProviderDriverKind;
+        readonly instanceId: ProviderInstanceId;
+        readonly sessionId: string;
+      }) {
+        const owners = yield* findAcpSessionOwners({ ...input, sessionIds: [input.sessionId] });
+        return owners.get(input.sessionId) ?? null;
+      });
+
       const listAcpRegistrySessions = Effect.fn("ws.acpRegistry.listSessions")(function* (
         input: AcpRegistryListSessionsInput,
       ) {
@@ -2000,31 +2057,44 @@ export const layerWsRpc = (
           cwd: project.workspaceRoot,
           ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         });
-        const sessions = yield* Effect.forEach(
-          listed.sessions,
-          (session) => {
-            const threadId = importedAcpThreadId({
+        if (listed.sessions.length === 0) return listed;
+        const owners = yield* findAcpSessionOwners({
+          driver: instance.driverKind,
+          instanceId: input.instanceId,
+          sessionIds: listed.sessions.map((session) => session.sessionId),
+        });
+        const candidates = listed.sessions.map((session) => ({
+          session,
+          threadId:
+            owners.get(session.sessionId) ??
+            importedAcpThreadId({
               driver: instance.driverKind,
               instanceId: input.instanceId,
               sessionId: session.sessionId,
-            });
-            return threadManagement.getThreadShell(threadId).pipe(
-              Effect.map((thread) => ({
-                ...session,
-                importedThreadId: thread === null ? null : threadId,
-              })),
-              Effect.mapError(
-                (cause) =>
-                  new AcpRegistryOperationError({
-                    reason: "session_import_failed",
-                    message: "Could not inspect existing imported ACP sessions.",
-                    cause,
-                  }),
-              ),
-            );
-          },
-          { concurrency: 16 },
+            }),
+        }));
+        const shellSnapshot = yield* threadManagement
+          .getShellSnapshot({ threadIds: candidates.map(({ threadId }) => threadId) })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new AcpRegistryOperationError({
+                  reason: "session_import_failed",
+                  message: "Could not inspect existing imported ACP sessions.",
+                  cause,
+                }),
+            ),
+          );
+        const shells = new Map(
+          [...shellSnapshot.threads, ...shellSnapshot.archivedThreads].map((thread) => [
+            thread.id,
+            thread,
+          ]),
         );
+        const sessions = candidates.map(({ session, threadId }) => {
+          const thread = shells.get(threadId);
+          return { ...session, importedThreadId: thread === undefined ? null : threadId };
+        });
         return { ...listed, sessions };
       });
 
@@ -2045,11 +2115,13 @@ export const layerWsRpc = (
                 message: "The ACP agent cannot load or resume native sessions.",
               });
             }
-            const threadId = importedAcpThreadId({
+            const sessionKey = {
               driver: instance.driverKind,
               instanceId: input.instanceId,
               sessionId: input.sessionId,
-            });
+            };
+            const owner = yield* findAcpSessionOwner(sessionKey);
+            const threadId = owner ?? importedAcpThreadId(sessionKey);
             const existing = yield* threadManagement.getThreadShell(threadId).pipe(
               Effect.mapError(
                 (cause) =>
@@ -2099,6 +2171,17 @@ export const layerWsRpc = (
               ),
             );
             if (Result.isFailure(launched)) {
+              const racedOwner = yield* findAcpSessionOwner(sessionKey).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AcpRegistryOperationError({
+                      reason: "session_import_failed",
+                      message: "Could not inspect the imported ACP session after launch failed.",
+                      cause,
+                    }),
+                ),
+              );
+              if (racedOwner !== null) return { threadId: racedOwner, imported: false } as const;
               const racedImport = yield* threadManagement.getThreadShell(threadId).pipe(
                 Effect.mapError(
                   (cause) =>
@@ -2135,11 +2218,12 @@ export const layerWsRpc = (
                 message: "The ACP agent does not advertise session deletion.",
               });
             }
-            const threadId = importedAcpThreadId({
+            const idInput = {
               driver: instance.driverKind,
               instanceId: input.instanceId,
               sessionId: input.sessionId,
-            });
+            };
+            const threadId = (yield* findAcpSessionOwner(idInput)) ?? importedAcpThreadId(idInput);
             const importedThread = yield* threadManagement.getThreadShell(threadId).pipe(
               Effect.mapError(
                 (cause) =>
@@ -4068,12 +4152,13 @@ export const layerWsRpc = (
         [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
         [WS_METHODS.gitPreparePullRequestThread]: (input) =>
           (input.mode === "local"
-            ? assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd)
-            : Effect.void
-          ).pipe(
-            Effect.andThen(gitWorkflow.preparePullRequestThread(input)),
-            Effect.tap(() => refreshGitStatus(input.cwd)),
-          ),
+            ? captureBeforeCheckout("GitWorkflowService.preparePullRequestThread", input.cwd).pipe(
+                Effect.flatMap((beforeCheckout) =>
+                  gitWorkflow.preparePullRequestThread(input, { beforeCheckout }),
+                ),
+              )
+            : gitWorkflow.preparePullRequestThread(input)
+          ).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
         [WS_METHODS.vcsListRefs]: (input) => gitWorkflow.listRefs(input),
         [WS_METHODS.vcsCreateWorktree]: (input) =>
           // A project that tracks repositories gets a task folder, as its new worktree threads do.
@@ -4121,10 +4206,13 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.vcsCreateRef]: (input) =>
           (input.switchRef
-            ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)
-            : Effect.void
+            ? captureBeforeCheckout("GitWorkflowService.createRef", input.cwd).pipe(
+                Effect.flatMap((beforeCheckout) =>
+                  gitWorkflow.createRef(input, { beforeCheckout }),
+                ),
+              )
+            : gitWorkflow.createRef(input)
           ).pipe(
-            Effect.andThen(gitWorkflow.createRef(input)),
             Effect.tap(() =>
               input.switchRef
                 ? vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)
@@ -4132,8 +4220,8 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.vcsSwitchRef]: (input) =>
-          assertCheckoutIdle("GitWorkflowService.switchRef", input.cwd).pipe(
-            Effect.andThen(gitWorkflow.switchRef(input)),
+          captureBeforeCheckout("GitWorkflowService.switchRef", input.cwd).pipe(
+            Effect.flatMap((beforeCheckout) => gitWorkflow.switchRef(input, { beforeCheckout })),
             Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)),
           ),
         [WS_METHODS.vcsInit]: (input) =>

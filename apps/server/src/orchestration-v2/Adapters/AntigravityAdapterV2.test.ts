@@ -2316,6 +2316,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
               type: "PLANNER_RESPONSE",
               status: "DONE",
               content: "The marker is present.",
+              model: "gemini-4-neon-high",
             },
           ]
             .map((line) => JSON.stringify(line))
@@ -2406,6 +2407,24 @@ describe("AntigravityAdapterV2 subagent reads", () => {
           withProcess: (_stop, task) => task,
           // @effect-diagnostics-next-line effectSucceedWithVoid:off - This optional result requires undefined, not the wider void type.
           defaultModel: Effect.succeed(undefined),
+          models: Effect.succeed([
+            {
+              slug: "gemini-4-neon",
+              name: "Gemini 4 Neon",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "thought_level",
+                    label: "Thinking",
+                    type: "select",
+                    role: "reasoning",
+                    options: [{ id: "high", label: "High" }],
+                  },
+                ],
+              },
+            },
+          ]),
         });
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
@@ -2479,6 +2498,18 @@ describe("AntigravityAdapterV2 subagent reads", () => {
         assert.equal(
           completed?.type === "provider_turn.updated" && completed.providerTurn.model,
           "gemini-test-high",
+        );
+        const childSubagent = events.find(
+          (event) =>
+            event.type === "subagent.updated" && event.subagent.modelSelection !== undefined,
+        );
+        assert.deepEqual(
+          childSubagent?.type === "subagent.updated" && childSubagent.subagent.modelSelection,
+          {
+            instanceId,
+            model: "gemini-4-neon",
+            options: [{ id: "thought_level", value: "high" }],
+          },
         );
         const idle = events.findIndex(
           (event) => event.type === "subagent.updated" && event.subagent.status === "idle",
@@ -2671,6 +2702,7 @@ describe("AntigravityAdapterV2 session system prompt", () => {
               type: "PLANNER_RESPONSE",
               status: "DONE",
               content: "The marker is present.",
+              model: "gemini-4-neon-high",
             },
           ]
             .map((line) => JSON.stringify(line))
@@ -2761,6 +2793,24 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           withProcess: (_stop, task) => task,
           // @effect-diagnostics-next-line effectSucceedWithVoid:off - This optional result requires undefined, not the wider void type.
           defaultModel: Effect.succeed(undefined),
+          models: Effect.succeed([
+            {
+              slug: "gemini-4-neon",
+              name: "Gemini 4 Neon",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "thought_level",
+                    label: "Thinking",
+                    type: "select",
+                    role: "reasoning",
+                    options: [{ id: "high", label: "High" }],
+                  },
+                ],
+              },
+            },
+          ]),
         });
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
@@ -2834,6 +2884,18 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         assert.equal(
           completed?.type === "provider_turn.updated" && completed.providerTurn.model,
           "gemini-test-high",
+        );
+        const childSubagent = events.find(
+          (event) =>
+            event.type === "subagent.updated" && event.subagent.modelSelection !== undefined,
+        );
+        assert.deepEqual(
+          childSubagent?.type === "subagent.updated" && childSubagent.subagent.modelSelection,
+          {
+            instanceId,
+            model: "gemini-4-neon",
+            options: [{ id: "thought_level", value: "high" }],
+          },
         );
         const idle = events.findIndex(
           (event) => event.type === "subagent.updated" && event.subagent.status === "idle",
@@ -3676,6 +3738,80 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       ),
     };
   });
+
+  it.effect("keeps a long reply final when a background wakeup runs tools before replying", () =>
+    Effect.gen(function* () {
+      const encode = {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_encode",
+        kind: "execute",
+        title: "node encode.mjs",
+        rawInput: { CommandLine: "node encode.mjs" },
+        status: "in_progress",
+      } as const;
+      const check = (id: string, command: string) =>
+        ({
+          sessionUpdate: "tool_call",
+          toolCallId: id,
+          kind: "execute",
+          title: command,
+          status: "completed",
+          rawInput: { CommandLine: command },
+          rawOutput: { output: "ok", exit_code: 0 },
+        }) as const;
+      const message = (text: string) =>
+        ({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text },
+        }) as const;
+      const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
+      const narration = `The log has the encode's result. ${"Reading it and its size tells whether every frame was written. ".repeat(3)}`;
+      const analysis = `## Codec tradeoffs\n\n${"AV1 keeps screen text sharp at the lowest bitrate. ".repeat(12)}`;
+      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          skipInitialReply: true,
+          skipInitialUsage: true,
+          initialToolCalls: [
+            encode,
+            message(analysis),
+            usage,
+            // agy reports a model step's usage before that step's tool calls.
+            usage,
+            check("call_ls", "ls -la"),
+            check("call_ps", "ps -ef"),
+            message("The encode is still running."),
+            usage,
+            {
+              ...encode,
+              sessionUpdate: "tool_call_update",
+              status: "completed",
+              rawOutput: { output: "done", exit_code: 0 },
+            },
+            message(narration),
+            usage,
+            check("call_cat", "cat encode.log"),
+            check("call_stat", "stat encode.log"),
+            message("The encode finished with no errors."),
+            usage,
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const events = yield* throughTerminal;
+      const finals = events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.type === "assistant_message" &&
+        event.turnItem.status === "completed"
+          ? [event.turnItem.text]
+          : [],
+      );
+      assert.include(finals, analysis);
+      assert.notInclude(finals, narration);
+    }).pipe(Effect.provide(layerSession)),
+  );
 
   it.effect(
     "detaches a running background command after reply end so queued turns run and its completion wakes",

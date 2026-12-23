@@ -329,6 +329,12 @@ describe("searchSettings", () => {
     expect(searchSettings("simlock")).toEqual([]);
   });
 
+  it("finds Opening threads by its section title", () => {
+    expect(searchSettings("opening threads", SETTINGS_SEARCH_ITEMS).map((item) => item.id)).toEqual(
+      ["open-threads-at-last-user-message"],
+    );
+  });
+
   it("finds where subagents and side chats open by any of its names", () => {
     for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
       expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");

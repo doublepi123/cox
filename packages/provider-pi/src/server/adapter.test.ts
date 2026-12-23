@@ -64,7 +64,7 @@ import {
   PiProviderCapabilitiesV2,
   type PiAdapterV2Options,
 } from "./adapter.ts";
-import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
+import { makePiRpcConnection, PiRpcTimeoutError, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import { buildPiRpcLaunch, materializePiT3McpExtension } from "./mcpInjection.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
@@ -665,6 +665,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
   nativeRuntime?: PiAdapterV2Options["runtime"],
+  piVersion?: PiAdapterV2Options["piVersion"],
 ) {
   const spawner =
     forkFake === undefined
@@ -695,6 +696,7 @@ const makeAdapter = Effect.fnUntraced(function* (
     settings: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
     environment: {},
     ...(nativeRuntime === undefined ? {} : { runtime: nativeRuntime }),
+    ...(piVersion === undefined ? {} : { piVersion }),
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });
 
@@ -707,8 +709,16 @@ const openRuntime = Effect.fnUntraced(function* (
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
   nativeRuntime?: PiAdapterV2Options["runtime"],
   backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
+  piVersion?: PiAdapterV2Options["piVersion"],
 ) {
-  const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests, nativeRuntime);
+  const adapter = yield* makeAdapter(
+    fake,
+    "",
+    forkFake,
+    continuationRequests,
+    nativeRuntime,
+    piVersion,
+  );
   const runtime = yield* adapter.openSession({
     backgroundCompaction,
     threadId,
@@ -6799,6 +6809,207 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("shows literal and matched file paths reported by Pi 1.11 tools", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Effect.succeed("1.11.0"),
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      const variantPatch = "--- existing file.ts\n+++ existing file.ts\n@@ -1 +1 @@\n-old\n+new\n";
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "edit-variant",
+        toolName: "edit",
+        args: { path: "existing\u00a0file.ts", edits: [{ oldText: "old", newText: "new" }] },
+      });
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "edit-variant",
+        toolName: "edit",
+        isError: false,
+        result: {
+          content: [
+            { type: "text", text: "Successfully replaced 1 block(s) in existing file.ts." },
+          ],
+          details: { diff: "-1 old\n+1 new", patch: variantPatch, firstChangedLine: 1 },
+        },
+      });
+      const variant = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "file_change" &&
+          event.turnItem.status === "completed",
+      );
+      assert.isTrue(
+        variant.type === "turn_item.updated" &&
+          variant.turnItem.type === "file_change" &&
+          variant.turnItem.fileName === "existing file.ts" &&
+          variant.turnItem.diffStr === variantPatch,
+      );
+
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "write-literal",
+        toolName: "write",
+        args: { path: "@@b.ts", content: "export {};\n" },
+      });
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "write-literal",
+        toolName: "write",
+        isError: false,
+        result: { content: [{ type: "text", text: "Successfully wrote to @@b.ts" }] },
+      });
+      const write = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "file_change" &&
+          event.turnItem.status === "completed",
+      );
+      assert.isTrue(
+        write.type === "turn_item.updated" &&
+          write.turnItem.type === "file_change" &&
+          write.turnItem.fileName === "@@b.ts" &&
+          write.turnItem.newStr === "export {};\n",
+      );
+
+      const literalPatch = "--- @a.ts\n+++ @a.ts\n@@ -1 +1 @@\n-old\n+new\n";
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "edit-literal",
+        toolName: "edit",
+        args: { path: "@a.ts", edits: [{ oldText: "old", newText: "new" }] },
+      });
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "edit-literal",
+        toolName: "edit",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "Successfully replaced 1 block(s) in @a.ts." }],
+          details: { diff: "-1 old\n+1 new", patch: literalPatch, firstChangedLine: 1 },
+        },
+      });
+      const literal = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "file_change" &&
+          event.turnItem.status === "completed",
+      );
+      assert.isTrue(
+        literal.type === "turn_item.updated" &&
+          literal.turnItem.type === "file_change" &&
+          literal.turnItem.fileName === "@a.ts" &&
+          literal.turnItem.diffStr === literalPatch,
+      );
+
+      const image = {
+        type: "image",
+        mimeType: "image/png",
+        data: Buffer.alloc(64, 0x61).toString("base64"),
+      };
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "read-variant",
+        toolName: "read",
+        args: { path: "existing\u00a0shot.png" },
+      });
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "read-variant",
+        toolName: "read",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "Read image file existing shot.png [image/png]" }, image],
+        },
+      });
+      const read = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.status === "completed" &&
+          event.turnItem.toolName === "read",
+      );
+      assert.isTrue(
+        read.type === "turn_item.updated" &&
+          read.turnItem.type === "dynamic_tool" &&
+          read.turnItem.viewedImagePath === "existing shot.png",
+      );
+
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "read-plain-text",
+        toolName: "read",
+        args: { path: "README.md" },
+      });
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "read-plain-text",
+        toolName: "read",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "Read image file other.png [image/png]\n# Project" }],
+        },
+      });
+      const plainText = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.status === "completed" &&
+          event.turnItem.toolName === "read",
+      );
+      assert.isTrue(
+        plainText.type === "turn_item.updated" &&
+          plainText.turnItem.type === "dynamic_tool" &&
+          plainText.turnItem.viewedImagePath === undefined,
+      );
+
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "read-plain-image-extension",
+        toolName: "read",
+        args: { path: "requested.png" },
+      });
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "read-plain-image-extension",
+        toolName: "read",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "Read image file other.png [image/png]\nnot an image" }],
+        },
+      });
+      const plainImageExtension = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.status === "completed" &&
+          event.turnItem.toolName === "read",
+      );
+      assert.isTrue(
+        plainImageExtension.type === "turn_item.updated" &&
+          plainImageExtension.turnItem.type === "dynamic_tool" &&
+          plainImageExtension.turnItem.viewedImagePath === "requested.png",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect.each([false, true])("follows an extension rewind with summarize=%s", (summarize) =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -11510,6 +11721,56 @@ describe("PiRpc framing", () => {
       ),
     );
   });
+
+  it.effect("fails the pending request when its response is oversized instead of timing out", () =>
+    Effect.gen(function* () {
+      const stdout = yield* Queue.unbounded<Uint8Array>();
+      const requested = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(FAKE_PID),
+            exitCode: Effect.never,
+            isRunning: Effect.succeed(true),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.forEach(() => Deferred.succeed(requested, undefined)),
+            stdout: Stream.fromQueue(stdout),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        ),
+      );
+      const connection = yield* makePiRpcConnection({
+        command: "pi",
+        args: ["--mode", "rpc"],
+        cwd: undefined,
+        env: {},
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      const listing = yield* connection
+        .request({ type: "get_entries" }, 15_000)
+        .pipe(Effect.exit, Effect.forkScoped);
+      yield* Deferred.await(requested);
+      const push = (text: string) =>
+        Queue.offer(stdout, new TextEncoder().encode(text)).pipe(Effect.asVoid);
+      yield* push(
+        '{"id":"t3-0","type":"response","command":"get_entries","success":true,"data":{"entries":[{"text":"',
+      );
+      const chunk = new TextEncoder().encode("x".repeat(8 * 1024 * 1024));
+      for (let i = 0; i < 32; i++) yield* Queue.offer(stdout, chunk);
+      yield* push('"}]}}\n{"type":"after_oversized"}\n');
+      assert.equal((yield* Queue.take(connection.events))["type"], "after_oversized");
+
+      yield* TestClock.adjust(Duration.millis(15_000));
+      const exit = yield* Fiber.join(listing);
+      assert.isTrue(Exit.isFailure(exit));
+      const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      assert.notInstanceOf(error, PiRpcTimeoutError);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("PiRpc early process exit", () => {

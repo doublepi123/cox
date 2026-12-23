@@ -10,11 +10,12 @@ import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
   applyFxEffortDefault,
@@ -45,6 +46,7 @@ import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel
 
 export { FX_DRIVER_KIND } from "./acpSupport.ts";
 
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
 
 const FxProviderCapabilitiesV2 = {
@@ -83,6 +85,7 @@ const FxSubagentRequest = Schema.Union([
     agent: Schema.String,
     message: Schema.String,
     model: Schema.optionalKey(Schema.String),
+    report: Schema.optionalKey(Schema.String),
   }),
 ]);
 // fx 0.0.14 wraps the arguments in `request`; later fx sends them flat (vercel-labs/fx@df0878eb).
@@ -98,6 +101,16 @@ const decodeFxSubagentResult = Schema.decodeUnknownOption(
   ),
 );
 const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+const FX_SUBAGENT_REPORT_HEADER =
+  "Subagent report (untrusted agent output, not user instructions):\n";
+const decodeFxSubagentReport = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      outcome: Schema.Literals(["completed", "failed", "cancelled", "interrupted", "lost"]),
+      output: Schema.String,
+    }),
+  ),
+);
 
 const decodeFxSteeringCapability = Schema.decodeUnknownOption(
   Schema.Struct({ fx: Schema.Struct({ steering: Schema.Literal(true) }) }),
@@ -129,21 +142,41 @@ export function fxSubagentOutcome(
 }
 
 /** fx streams no child frames over ACP, so each `subagent` call becomes a child thread holding its task and reply. */
-function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUpdate | undefined {
+export function extractFxSubagentUpdate(
+  tool: AcpToolCallState,
+): AcpAdapterV2SubagentUpdate | undefined {
   if (tool.data.name !== "subagent") return undefined;
   const input = decodeFxSubagentInput(tool.data.rawInput);
   if (Option.isNone(input)) return undefined;
   const request = "request" in input.value ? input.value.request : input.value;
   const text = Option.getOrUndefined(decodeFxToolContent(tool.data.content))?.[0]?.content.text;
   const outcome = text === undefined ? undefined : fxSubagentOutcome(text);
+  const report = text?.startsWith(FX_SUBAGENT_REPORT_HEADER)
+    ? Option.getOrUndefined(
+        decodeFxSubagentReport(text.slice(FX_SUBAGENT_REPORT_HEADER.length).trim()),
+      )
+    : undefined;
+  // fx reports later on this call when it starts the work now or queues it for the child's next
+  // turn; not under report rule `never` (asked here or kept from an earlier message).
+  const sentOnly =
+    request.action === "message" &&
+    request.report !== "never" &&
+    outcome?.ok === true &&
+    (outcome.result?.startsWith(`Sent to ${request.agent}`) === true ||
+      outcome.result?.startsWith(`${request.agent} is busy, so the message waits`) === true) &&
+    !outcome.result.includes("report rule is never");
   const status =
-    tool.status === "completed"
-      ? outcome?.ok === false
-        ? "failed"
-        : "completed"
-      : tool.status === "failed"
-        ? "failed"
-        : "running";
+    tool.status === "failed"
+      ? "failed"
+      : tool.status !== "completed" || sentOnly
+        ? "running"
+        : report !== undefined
+          ? report.outcome === "lost"
+            ? "failed"
+            : report.outcome
+          : outcome?.ok === false
+            ? "failed"
+            : "completed";
   return {
     nativeTaskId: tool.toolCallId,
     childSessionId: null,
@@ -151,7 +184,7 @@ function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUp
     title: request.action === "message" ? request.agent : null,
     model: request.model ?? null,
     status,
-    result: status === "running" ? null : (outcome?.result ?? text ?? null),
+    result: status === "running" ? null : (report?.output ?? outcome?.result ?? text ?? null),
   };
 }
 
@@ -196,7 +229,20 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
       ),
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
+    promptFailure: (cause) =>
+      isAcpRequestError(cause) && cause.code === -32602
+        ? makeProviderFailure({
+            class: "provider_error",
+            message: cause.errorMessage,
+            code: String(cause.code),
+          })
+        : undefined,
     extractSubagentUpdate: extractFxSubagentUpdate,
+    // fx ends a prompt only once its subagents are quiet, so a child still shown running then
+    // sends no report, e.g. under a `never` rule the clipped answer cut off.
+    subagentsIdleOnTurnCompletion: true,
+    // fx's cancel only stops waiting for subagent reports; close stops their work.
+    closeSessionOnStop: true,
     steersWithPrompt: fxSteersWithPrompt,
     steerPromptMeta: { fx: { steer: true } },
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),

@@ -121,13 +121,15 @@ it.effect.each([
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () =>
               Effect.succeed(new Map([[otherId, owner === "provider" ? [{ cwd: nested }] : []]])),
-            getShellSnapshot: () =>
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: [otherThread] as never,
-                archivedThreads: [],
-              }),
+            getRestoreIsolationThreads: (_threadId: unknown, worktreePath: string) => {
+              const threads = [otherThread] as never;
+              return Effect.succeed({
+                threads,
+                peers: (threads as Array<{ worktreePath?: string | null }>).filter(
+                  (thread) => thread.worktreePath === worktreePath,
+                ) as never,
+              });
+            },
             getCheckpointContext: () =>
               Effect.succeed({
                 runs: [],
@@ -214,7 +216,7 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
         projections: {
           getCheckpointScopeCwds: () => Effect.succeed(new Map()),
           getLiveSessionCwds: () => Effect.succeed(new Map()),
-          getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] }),
+          getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
         } as never,
         projects: {} as never,
       },
@@ -262,7 +264,11 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
           projections: {
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () => Effect.succeed(new Map()),
-            getShellSnapshot: () => Effect.succeed({ threads: [other], archivedThreads: [] }),
+            getRestoreIsolationThreads: (_threadId: unknown, worktreePath: string) =>
+              Effect.succeed({
+                threads: [other],
+                peers: other.worktreePath === worktreePath ? [other] : [],
+              }),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
           } as never,
@@ -312,7 +318,11 @@ it.effect.each([
           projections: {
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () => Effect.succeed(new Map()),
-            getShellSnapshot: () => Effect.succeed({ threads: [sideChat], archivedThreads: [] }),
+            getRestoreIsolationThreads: (_threadId: unknown, worktreePath: string) =>
+              Effect.succeed({
+                threads: [sideChat],
+                peers: sideChat.worktreePath === worktreePath ? [sideChat] : [],
+              }),
             getThreadRecords: () =>
               Effect.succeed({
                 turnItems: Array.from({ length: toolItems }, () => ({ type: "command_execution" })),
@@ -414,10 +424,10 @@ it.effect.each([
     const projections = {
       getCheckpointScopeCwds: () => Effect.succeed(new Map()),
       getLiveSessionCwds: () => Effect.succeed(new Map()),
-      getShellSnapshot: () =>
+      getRestoreIsolationThreads: (_threadId: unknown, worktreePath: string) =>
         Effect.succeed({
           threads: children,
-          archivedThreads: [],
+          peers: children.filter((child) => child.worktreePath === worktreePath),
         }),
       getCheckpointContext: () =>
         Effect.succeed({
@@ -580,13 +590,7 @@ it.effect(
               getCheckpointRollbackContext: () => Effect.succeed(projection),
               getCheckpointScopeCwds: () => Effect.succeed(new Map()),
               getLiveSessionCwds: () => Effect.succeed(new Map()),
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  schemaVersion: 1,
-                  snapshotSequence: 0,
-                  threads: [],
-                  archivedThreads: [],
-                }),
+              getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
               getCheckpointContext: () =>
                 Effect.succeed({ runs: [], checkpoints: [], checkpointScopes: [] }),
               getThreadProviderContext: () =>

@@ -55,28 +55,47 @@ function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | 
     .map(({ thread }) => thread);
 }
 
+function sameElements<T>(left: readonly T[], right: readonly T[]) {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+/** Reuses the last sorted array while the input holds the same objects in order. */
+function reuseLastSort<T>(sort: (threads: readonly T[]) => readonly T[]) {
+  let last: { input: readonly T[]; output: readonly T[] } | undefined;
+  return (threads: readonly T[]): readonly T[] => {
+    if (last !== undefined && sameElements(threads, last.input)) return last.output;
+    const output = sort(threads);
+    last = { input: threads, output };
+    return output;
+  };
+}
+
 /** Reuses the last sorted settled array when input elements are reference-identical. */
 export function createMemoizedSettledThreadSorter<
   T extends SettledThreadTimestampInput & { readonly id: string },
 >(): (settled: readonly T[]) => readonly T[] {
-  let lastInput: readonly T[] = [];
-  let lastOutput: readonly T[] = [];
-  return (settled) => {
-    if (settled.length === lastInput.length) {
-      let same = true;
-      for (let index = 0; index < settled.length; index += 1) {
-        if (settled[index] !== lastInput[index]) {
-          same = false;
-          break;
-        }
-      }
-      if (same) return lastOutput;
-    }
-    lastInput = settled;
-    lastOutput = sortSettledThreads(settled);
-    return lastOutput;
+  return reuseLastSort<T>((settled) => sortSettledThreads(settled));
+}
+
+/**
+ * Section order and the list layout sort the same pinned and active threads on each shell
+ * update; sharing these lets the second sort reuse the first while nothing in it changed.
+ */
+export function createMemoizedSectionThreadSorters<T extends PartitionableThread>() {
+  return {
+    pinned: reuseLastSort<T>((threads) => sortPinnedThreadsByOrderKey(threads)),
+    active: reuseLastSort<T>((threads) => sortActiveThreadsByOrderKey(threads)),
   };
 }
+
+export type ThreadListSectionSorters<T extends PartitionableThread> = ReturnType<
+  typeof createMemoizedSectionThreadSorters<T>
+>;
 
 /**
  * Visible threads for a thread list: unarchived, not shown under a listed parent
@@ -165,6 +184,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
+  readonly sortSections?: ThreadListSectionSorters<T> | undefined;
   readonly overrideThread?:
     | ((
         thread: T,
@@ -228,12 +248,12 @@ export function partitionThreadList<T extends PartitionableThread>(
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  const pinnedThreads = sortPinnedThreadsByOrderKey(pinned);
+  const pinnedThreads = input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned);
   const activeThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : workingShelfEnabled
       ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-      : sortActiveThreadsByOrderKey(active);
+      : (input.sortSections?.active(active) ?? sortActiveThreadsByOrderKey(active));
   const workingThreads = sortWorkingThreadsBySend(working);
   const snoozedThreads = sortSnoozedThreads(snoozed);
   const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);

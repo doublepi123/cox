@@ -180,6 +180,7 @@ const seedOwner = Effect.fn(function* (
 const makeImporter = Effect.fn(function* (
   candidates: ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>,
   beforeTransaction: Effect.Effect<void> = Effect.void,
+  lockOverride?: ThreadCommandExecutor.ThreadCommandExecutor["Service"],
 ) {
   const sql = yield* SqlClient.SqlClient;
   const events = yield* EventStore.EventStoreV2;
@@ -250,7 +251,9 @@ const makeImporter = Effect.fn(function* (
                   ),
                 ),
           }),
-          ThreadCommandExecutor.layer,
+          lockOverride === undefined
+            ? ThreadCommandExecutor.layer
+            : Layer.succeed(ThreadCommandExecutor.ThreadCommandExecutor, lockOverride),
         ),
       ),
     ),
@@ -680,6 +683,59 @@ it.effect("re-import waits for a deleted thread's queued teardown before bringin
       skippedCount: 0,
     });
     expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("re-import skips history when the thread is deleted while it loads", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const first = candidate(CODEX_MODEL_SELECTION, "deleted-while-loading");
+    const threadId = importId(first);
+    yield* (yield* makeImporter([first])).run;
+    const { thread } = yield* projections.getThreadRecords(threadId, []);
+    const second = candidate(CODEX_MODEL_SELECTION, first.source.providerSessionId);
+    second.source.size = 200;
+    second.source.mtimeMs = 3;
+    second.thread.messages.push({
+      role: "assistant",
+      text: "Changed outside Cox",
+      createdAt: timestamp,
+    });
+    const baseLock = yield* ThreadCommandExecutor.make;
+    let deleted = false;
+    const lock: ThreadCommandExecutor.ThreadCommandExecutor["Service"] = {
+      ...baseLock,
+      withLock: (key, effect) =>
+        Effect.gen(function* () {
+          if (!deleted && key === threadId) {
+            deleted = true;
+            yield* sink
+              .write({
+                events: [
+                  {
+                    id: EventId.make(`${threadId}:deleted`),
+                    type: "thread.deleted",
+                    threadId,
+                    providerInstanceId: thread.providerInstanceId,
+                    occurredAt: now,
+                    payload: { ...thread, deletedAt: now, updatedAt: now },
+                  },
+                ],
+              })
+              .pipe(Effect.orDie);
+          }
+          return yield* baseLock.withLock(key, effect);
+        }),
+    };
+    expect(yield* (yield* makeImporter([second], Effect.void, lock)).run).toEqual({
+      importedCount: 0,
+      skippedCount: 1,
+    });
+    const after = yield* projections.getThreadRecords(threadId, ["messages"]);
+    expect(after.thread.deletedAt).toEqual(now);
+    expect(after.thread.historyOrigin).toBe("v1_import");
+    expect(after.messages.map((message) => message.text)).toEqual(["Fix it", "Fixed"]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

@@ -23,7 +23,7 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import { OmpSettings } from "../settings.ts";
-import { isOmpBtwInjectVersion } from "./compatibility.ts";
+import { isOmpBtwInjectVersion, supportsOmpTodoUpdated } from "./compatibility.ts";
 import { prepareOmpConfiguration } from "./configuration.ts";
 import { buildOmpLaunch, materializeOmpExtension } from "./extension.ts";
 import { applyOmpSelectionOptions } from "./fastMode.ts";
@@ -109,16 +109,21 @@ export const createOmpAdapterV2 = (
       input.instanceId,
       host.isBaseDirShared ?? Effect.succeed(true),
     );
-    const btwInjectSupported = yield* Effect.cached(
+    const ompVersion = yield* Effect.cached(
       probeOmpVersion(configured.settings, environment).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.timeout(Duration.seconds(4)),
-        Effect.map((version) => isOmpBtwInjectVersion(version)),
-        Effect.orElseSucceed(() => false),
+        Effect.orElseSucceed(() => null),
       ),
     );
+    const btwInjectSupported = ompVersion.pipe(
+      Effect.map((version) => isOmpBtwInjectVersion(version)),
+    );
+    const todoUpdatedSupported = ompVersion.pipe(
+      Effect.map((version) => supportsOmpTodoUpdated(version)),
+    );
     const connect: typeof makeOmpRpcConnection = (spawnOptions) =>
-      makeOmpRpcConnection(spawnOptions, { btwInjectSupported });
+      makeOmpRpcConnection(spawnOptions, { btwInjectSupported, todoUpdatedSupported });
     const onCommandsUpdated = options.onCommandsUpdated;
     const buildLaunch: typeof buildOmpLaunch = (launchInput) =>
       buildOmpLaunch({

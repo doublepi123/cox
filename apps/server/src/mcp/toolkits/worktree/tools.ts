@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import * as FileSystem from "effect/FileSystem";
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -79,6 +80,7 @@ const WorktreeListTool = Tool.make("cox_worktree_list", {
     ThreadManagementService.ThreadManagementService,
     ProjectService.ProjectService,
     GitWorkflowService.GitWorkflowService,
+    FileSystem.FileSystem,
   ],
 })
   .annotate(Tool.Readonly, true)

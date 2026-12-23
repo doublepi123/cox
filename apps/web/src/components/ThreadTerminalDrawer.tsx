@@ -108,7 +108,7 @@ import { useEnvironmentScope } from "../state/session";
 import { openInSystemBrowser } from "../browser/openInSystemBrowser";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { threadShortcutContext } from "./Sidebar.logic";
-import { terminalInputWriter } from "./terminal/terminalInputWriter";
+import { isLegacyPlainWriteAbort, terminalInputWriter } from "./terminal/terminalInputWriter";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
 import { observeResize } from "../lib/observeResize";
@@ -826,7 +826,6 @@ function TerminalSessionViewport({
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
-        linkFolder: cwd,
         onLinkHover: (text, ...fallbacks) =>
           setHoveredLink(text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : null),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
@@ -1162,9 +1161,22 @@ function TerminalSessionViewport({
           // The attachment's PID stays with the paste even after the viewport detaches.
           async (bracketed) => {
             if (session.pid === null) return true;
+            const pidGuard = session.supportsConditionalWrites ? { expectedPid: session.pid } : {};
+            if (!bracketed) {
+              // A full resync advances lifecycleVersion even when the same PTY still holds the paste.
+              if (terminalRef.current === terminal) {
+                const current = appAtomRegistry.get(terminalSessionAtom);
+                if (current.version > 0) {
+                  if (current.status === "closed" || current.status === "exited") return true;
+                  if (current.pid !== null && current.pid !== session.pid) return true;
+                }
+              }
+              const result = await writeInputChunk("", { plainWrite: "abort", ...pidGuard });
+              if (result._tag === "Success" || isLegacyPlainWriteAbort(result)) return true;
+              return isTerminalProcessChanged(squashAtomCommandFailure(result));
+            }
             if (!canWriteInput()) return false;
             if (!session.supportsConditionalWrites) {
-              if (!bracketed) return true;
               const attached =
                 terminalRef.current === terminal ? appAtomRegistry.get(terminalSessionAtom) : null;
               if (attached && attached.version > 0) {
@@ -1187,10 +1199,10 @@ function TerminalSessionViewport({
               }
               if (current.status !== "running" || current.pid !== session.pid) return false;
             }
-            const pidGuard = session.supportsConditionalWrites ? { expectedPid: session.pid } : {};
-            const result = bracketed
-              ? await writeInputChunk("\x1b[201~", { bracketedPaste: "abort", ...pidGuard })
-              : await writeInputChunk("", { plainWrite: "abort", ...pidGuard });
+            const result = await writeInputChunk("\x1b[201~", {
+              bracketedPaste: "abort",
+              ...pidGuard,
+            });
             if (result._tag === "Success") return true;
             const error = squashAtomCommandFailure(result);
             if (isTerminalProcessChanged(error)) return true;

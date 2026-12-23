@@ -11,6 +11,7 @@ import {
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
   AuthEnvironmentScope,
+  AcpRegistryOperationError,
   type WorkflowRun,
   type WorkflowStep,
   CheckpointId,
@@ -30,6 +31,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
   RunId,
   WS_METHODS,
   WsServerRefreshProvidersRpc,
@@ -49,6 +51,7 @@ import {
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2StoredEvent,
@@ -120,6 +123,11 @@ import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderInstance,
+} from "@t3tools/provider-core/server/driver";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -4939,4 +4947,437 @@ it.effect(
       ),
       Effect.scoped,
     ),
+);
+
+const acpRegistryDriver = ProviderDriverKind.make("acpRegistry");
+const acpRegistryInstanceId = ProviderInstanceId.make("acp-registry-test");
+const acpRegistryProjectId = ProjectId.make("project:acp-registry-test");
+const acpRegistrySessionTags = [
+  WS_METHODS.serverListAcpRegistrySessions,
+  WS_METHODS.serverImportAcpRegistrySession,
+  WS_METHODS.serverDeleteAcpRegistrySession,
+] as const;
+const acpRegistrySessionRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof acpRegistrySessionTags)[number]
+    > => !(acpRegistrySessionTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+const acpRegistrySessionStores = Layer.mergeAll(
+  EventStore.layer,
+  OrchestrationEventStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
+).pipe(Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)));
+const layerAcpRegistrySessionTest = Layer.mergeAll(
+  EventSink.layer.pipe(Layer.provideMerge(Layer.fresh(acpRegistrySessionStores))),
+  Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+  Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+  Layer.mock(ServerBrowser.ServerBrowser)({}),
+);
+const seedAcpRegistryThread = Effect.fn("test.seedAcpRegistryThread")(function* (input: {
+  readonly sessionId: string;
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly nativeId?: string;
+  readonly archived?: boolean;
+  readonly deleted?: boolean;
+  readonly updatedAt?: string;
+}) {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = DateTime.makeUnsafe(input.updatedAt ?? "2026-10-23T00:00:00.000Z");
+  const thread: OrchestrationV2AppThread = {
+    createdBy: "user",
+    creationSource: "web",
+    id: input.threadId,
+    projectId: input.projectId,
+    title: input.sessionId,
+    providerInstanceId: input.instanceId,
+    modelSelection: { instanceId: input.instanceId, model: "default" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: input.threadId },
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+  };
+  const events: Array<OrchestrationV2DomainEvent> = [
+    {
+      id: EventId.make(`${input.threadId}:created`),
+      type: "thread.created",
+      threadId: input.threadId,
+      occurredAt: now,
+      payload: thread,
+    },
+  ];
+  if (input.archived === true) {
+    events.push({
+      id: EventId.make(`${input.threadId}:archived`),
+      type: "thread.archived",
+      threadId: input.threadId,
+      occurredAt: now,
+      payload: { ...thread, archivedAt: now },
+    });
+  }
+  if (input.deleted === true) {
+    events.push({
+      id: EventId.make(`${input.threadId}:deleted`),
+      type: "thread.deleted",
+      threadId: input.threadId,
+      occurredAt: now,
+      payload: { ...thread, deletedAt: now },
+    });
+  }
+  if (input.nativeId !== undefined) {
+    const providerThread: OrchestrationV2ProviderThread = {
+      id: ProviderThreadId.make(`${input.threadId}:provider-thread`),
+      appThreadId: input.threadId,
+      ownerNodeId: null,
+      driver: input.driver,
+      providerInstanceId: input.instanceId,
+      providerSessionId: null,
+      nativeThreadRef: { driver: input.driver, nativeId: input.nativeId, strength: "strong" },
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: null,
+      lastRunOrdinal: null,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    events.push({
+      id: EventId.make(`${input.threadId}:provider-thread`),
+      type: "provider-thread.updated",
+      threadId: input.threadId,
+      occurredAt: now,
+      payload: providerThread,
+    });
+  }
+  yield* sink.write({ events });
+});
+
+const makeAcpRegistrySessionClient = Effect.fn("test.makeAcpRegistrySessionClient")(
+  function* (input: {
+    readonly instance: ProviderInstance;
+    readonly launches: Array<unknown>;
+    readonly deleted: Array<string>;
+    readonly projectRoot: string;
+    readonly failOwnershipQuery?: boolean;
+  }) {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const guardedSql = input.failOwnershipQuery
+      ? new Proxy(sql, {
+          apply: (target, thisArg, args) => {
+            const first: unknown = args[0];
+            if (
+              Array.isArray(first) &&
+              first.some((part) => typeof part === "string") &&
+              first.join("?").includes("FROM json_each(")
+            ) {
+              return Effect.fail(
+                new AcpRegistryOperationError({
+                  reason: "session_import_failed",
+                  message: "simulated ownership query failure",
+                }),
+              );
+            }
+            return Reflect.apply(
+              target as unknown as (...callArgs: ReadonlyArray<unknown>) => unknown,
+              thisArg,
+              args,
+            );
+          },
+        })
+      : sql;
+    const projectionError = (cause: unknown) =>
+      new Orchestrator.OrchestratorProjectionError({
+        threadId: ThreadId.make("thread:acp-registry"),
+        cause,
+      });
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.fresh(layerConfigSources),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.die("unexpected provider listing"),
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(ProjectService.ProjectService)({
+        getById: (projectId) =>
+          Effect.succeedSome({
+            id: projectId,
+            title: "ACP Registry",
+            workspaceRoot: input.projectRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-10-23T00:00:00.000Z",
+            updatedAt: "2026-10-23T00:00:00.000Z",
+            deletedAt: null,
+          }),
+      }),
+      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        getInstance: () => Effect.succeed(input.instance),
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getShellSnapshot: (options) =>
+          projections.getShellSnapshot(options).pipe(Effect.mapError(projectionError)),
+        getThreadShell: (threadId) =>
+          projections
+            .getThreadShell(threadId)
+            .pipe(Effect.mapError((cause) => projectionError(cause))),
+      }),
+      Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+        enqueueCommand: (effect) =>
+          Effect.sync(() => input.launches.push(true)).pipe(Effect.andThen(effect)),
+      }),
+      Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
+        withSessionMutation: (effect) => effect,
+      }),
+      Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
+      Layer.succeed(SqlClient.SqlClient, guardedSql),
+    );
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    return yield* RpcTest.makeClient(acpRegistrySessionRpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("acp-registry-session-test"),
+            subject: "acp-registry-session-test",
+            method: "browser-session-cookie",
+            scopes,
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+        ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      ),
+    );
+  },
+);
+
+const makeAcpRegistryTestInstance = (input: {
+  readonly sessions: ReadonlyArray<string>;
+  readonly deleted: Array<string>;
+}): ProviderInstance => {
+  const provider: ServerProvider = {
+    instanceId: acpRegistryInstanceId,
+    driver: acpRegistryDriver,
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-10-23T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    nativeSessions: { canList: true, canLoad: true, canResume: true, canDelete: true },
+  };
+  const instance: ProviderInstance = {
+    instanceId: acpRegistryInstanceId,
+    driverKind: acpRegistryDriver,
+    continuationIdentity: defaultProviderContinuationIdentity({
+      driverKind: acpRegistryDriver,
+      instanceId: acpRegistryInstanceId,
+    }),
+    displayName: "ACP Registry Test",
+    enabled: true,
+    snapshot: {
+      getSnapshot: Effect.succeed(provider),
+    } as ProviderInstance["snapshot"],
+    orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+    textGeneration: {} as ProviderInstance["textGeneration"],
+    acpSessionManagement: {
+      listSessions: ({ cwd }) =>
+        Effect.succeed({
+          sessions:
+            cwd === "/workspace/acp"
+              ? input.sessions.map((sessionId) => ({
+                  sessionId,
+                  cwd: "/workspace/acp",
+                  additionalDirectories: [],
+                  title: null,
+                  updatedAt: null,
+                  importedThreadId: null,
+                }))
+              : [],
+          nextCursor: null,
+          canLoad: true,
+          canResume: true,
+          canDelete: true,
+        }),
+      deleteSession: ({ sessionId }) =>
+        Effect.sync(() => {
+          input.deleted.push(sessionId);
+        }),
+    },
+  };
+  return instance;
+};
+
+it.effect(
+  "ACP registry sessions reuse native owners for list, import and delete while filtering deleted owners",
+  () =>
+    Effect.gen(function* () {
+      const sessions = ["new", "owned-session", "archived-session", "derived-session"];
+      const deleted: Array<string> = [];
+      const launches: Array<unknown> = [];
+      const instance = makeAcpRegistryTestInstance({ sessions, deleted });
+      const derivedThreadId = IdAllocator.deriveThreadFromProviderThread({
+        driver: acpRegistryDriver,
+        providerInstanceId: acpRegistryInstanceId,
+        nativeThreadId: "derived-session",
+      });
+      const ownedThreadId = ThreadId.make("existing-t3-thread");
+      const archivedThreadId = ThreadId.make("archived-thread");
+      const base = {
+        projectId: acpRegistryProjectId,
+        instanceId: acpRegistryInstanceId,
+        driver: acpRegistryDriver,
+      };
+      yield* seedAcpRegistryThread({
+        ...base,
+        sessionId: "owned-session",
+        threadId: ownedThreadId,
+        nativeId: "owned-session",
+        updatedAt: "2026-10-23T00:00:00.000Z",
+      });
+      yield* seedAcpRegistryThread({
+        ...base,
+        sessionId: "owned-session",
+        threadId: ThreadId.make("a-stale-owner"),
+        nativeId: "owned-session",
+        updatedAt: "2026-10-22T00:00:00.000Z",
+      });
+      yield* seedAcpRegistryThread({
+        ...base,
+        sessionId: "owned-session",
+        threadId: ThreadId.make("deleted-owner"),
+        nativeId: "owned-session",
+        deleted: true,
+        updatedAt: "2026-10-24T00:00:00.000Z",
+      });
+      yield* seedAcpRegistryThread({
+        ...base,
+        sessionId: "archived-session",
+        threadId: archivedThreadId,
+        nativeId: "archived-session",
+        archived: true,
+      });
+      yield* seedAcpRegistryThread({
+        ...base,
+        sessionId: "derived-session",
+        threadId: derivedThreadId,
+        nativeId: "derived-session",
+      });
+
+      const client = yield* makeAcpRegistrySessionClient({
+        instance,
+        launches,
+        deleted,
+        projectRoot: "/workspace/acp",
+      });
+      const listed = yield* client[WS_METHODS.serverListAcpRegistrySessions]({
+        instanceId: acpRegistryInstanceId,
+        projectId: acpRegistryProjectId,
+      });
+      assert.deepEqual(
+        listed.sessions.map(({ sessionId, importedThreadId }) => [sessionId, importedThreadId]),
+        [
+          ["new", null],
+          ["owned-session", ownedThreadId],
+          ["archived-session", archivedThreadId],
+          ["derived-session", derivedThreadId],
+        ],
+      );
+
+      const reopened = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
+        instanceId: acpRegistryInstanceId,
+        projectId: acpRegistryProjectId,
+        sessionId: "owned-session",
+      });
+      assert.deepEqual(reopened, { threadId: ownedThreadId, imported: false });
+      const reopenedDerived = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
+        instanceId: acpRegistryInstanceId,
+        projectId: acpRegistryProjectId,
+        sessionId: "derived-session",
+      });
+      assert.deepEqual(reopenedDerived, { threadId: derivedThreadId, imported: false });
+      assert.deepEqual(launches, []);
+
+      for (const sessionId of ["owned-session", "derived-session"]) {
+        const refusal = yield* Effect.flip(
+          client[WS_METHODS.serverDeleteAcpRegistrySession]({
+            instanceId: acpRegistryInstanceId,
+            projectId: acpRegistryProjectId,
+            sessionId,
+          }),
+        );
+        assert.strictEqual(refusal._tag, "AcpRegistryOperationError");
+        assert.include(refusal.message, "Delete the imported T3 thread");
+      }
+      assert.deepEqual(deleted, []);
+
+      const deletedUnowned = yield* client[WS_METHODS.serverDeleteAcpRegistrySession]({
+        instanceId: acpRegistryInstanceId,
+        projectId: acpRegistryProjectId,
+        sessionId: "new",
+      });
+      assert.deepEqual(deletedUnowned, { deleted: true });
+      assert.deepEqual(deleted, ["new"]);
+    }).pipe(Effect.provide(Layer.fresh(layerAcpRegistrySessionTest)), Effect.scoped),
+);
+
+it.effect("ACP registry delete stops when native session ownership cannot be inspected", () =>
+  Effect.gen(function* () {
+    const deleted: Array<string> = [];
+    const launches: Array<unknown> = [];
+    const instance = makeAcpRegistryTestInstance({ sessions: ["owned-session"], deleted });
+    yield* seedAcpRegistryThread({
+      sessionId: "owned-session",
+      threadId: ThreadId.make("existing-t3-thread"),
+      projectId: acpRegistryProjectId,
+      instanceId: acpRegistryInstanceId,
+      driver: acpRegistryDriver,
+      nativeId: "owned-session",
+    });
+    const client = yield* makeAcpRegistrySessionClient({
+      instance,
+      launches,
+      deleted,
+      projectRoot: "/workspace/acp",
+      failOwnershipQuery: true,
+    });
+    const failure = yield* Effect.flip(
+      client[WS_METHODS.serverDeleteAcpRegistrySession]({
+        instanceId: acpRegistryInstanceId,
+        projectId: acpRegistryProjectId,
+        sessionId: "owned-session",
+      }),
+    );
+    assert.strictEqual(failure._tag, "AcpRegistryOperationError");
+    assert.include(failure.message, "Could not inspect ACP session ownership");
+    assert.deepEqual(deleted, []);
+  }).pipe(Effect.provide(Layer.fresh(layerAcpRegistrySessionTest)), Effect.scoped),
 );

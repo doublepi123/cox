@@ -112,6 +112,7 @@ it.effect.each(["initial", "waiting"])(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () => Effect.succeed(new Map()),
+            getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
             getThread,
             getCheckpointRollbackContext,
             getShellSnapshot: () =>
@@ -286,6 +287,7 @@ it.effect.each([
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () => Effect.succeed(new Map()),
+            getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
             getShellSnapshot: () =>
