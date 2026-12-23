@@ -800,6 +800,9 @@ try {
   console.log("Pair selection passed; requesting background origin permission.");
 
   const secureUrl = secureSite + "/document";
+  const grantedOrigins = () =>
+    worker.evaluate(async () => (await chrome.permissions.getAll()).origins ?? []);
+  assert.deepEqual(await grantedOrigins(), []);
   await popup.bringToFront();
   await popup.locator("#backgroundUrl").fill(secureUrl);
   assert.equal(await popup.locator("#sameOrigin").isChecked(), false);
@@ -810,6 +813,7 @@ try {
   await run("xdotool", ["key", "Return"], { timeout: 5_000 });
   await popup.getByText("Shared: " + secureSite, { exact: true }).waitFor({ timeout: 15_000 });
   assert.equal(broker.status("fixture-two").origin, secureSite);
+  assert.deepEqual(await grantedOrigins(), [secureSite + "/*"]);
   assert.equal(broker.status("fixture").origin, null);
   const secureTabs = await worker.evaluate(async (url) => {
     const tabs = await chrome.tabs.query({});

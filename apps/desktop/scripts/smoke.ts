@@ -61,9 +61,13 @@ assert.ok(
   ),
 );
 assert.deepEqual(browserLinkManifest.host_permissions ?? [], []);
-assert.deepEqual(browserLinkManifest.optional_host_permissions ?? [], []);
+assert.deepEqual(browserLinkManifest.optional_host_permissions?.toSorted(), [
+  "http://127.0.0.1/*",
+  "http://localhost/*",
+  "https://*/*",
+]);
 assert.deepEqual(browserLinkManifest.content_scripts ?? [], []);
-for (const file of ["popup.css", "popup.html", "popup.js", "worker.js"])
+for (const file of ["popup.css", "popup.html", "popup.js", "worker.js", "operate.js"])
   assert.ok(existsSync(join(resources, "browser-link-extension", file)));
 const node = join(
   resources,
