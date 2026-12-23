@@ -7,6 +7,10 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
+      use_macos_26:
+        description: Build Apple silicon packages on macOS 26 when macOS 15 runners are unavailable
+        type: boolean
+        default: false
       client_ref:
         description: Desktop source tag or branch (publishing requires desktop-v*)
         default: main
@@ -61,7 +65,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, windows-2025]
+        os:
+          - ${{ inputs.use_macos_26 && 'macos-26' || 'macos-15' }}
+          - macos-15-intel
+          - windows-2025
         flavor: ${{ fromJSON(needs.resolve.outputs.flavors) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
