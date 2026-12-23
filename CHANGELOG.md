@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.110 — 2026-12-23
+
+- Desktop 0.2.56: open the computer panel to see the target window, control owner, actions and progress. Pause, take over, resume or revoke access. Choose observation only, a single action, a task or a session when granting app access. Expired prompts no longer count as refusals.
+- Review the context and attachments passed to an isolated `/computer` task. Bounded programs can work across windows, verify results, wait for controls and preserve a receipt when the outcome is uncertain. Native actions include gestures, window management, menus and approved clipboard transfers.
+- Linked Chrome supports multiple pairings, opt-in same-origin navigation, background tabs, form controls and approved downloads. Capture an image, approve its insertion and verify the result separately. Reload the bundled extension in Chrome after updating Desktop.
+- The chat header groups the built-in browser and Linked Chrome. Computer diagnostics distinguish missing system permissions, tool support and image support. See [computer tasks](docs/user/computer-task-context.md) and [workflow verification](docs/user/computer-workflow-verification.md).
+
 - Cox Mobile 0.1.19: when you hold and drag a saved server, the card follows your finger without jumping or scrolling the page underneath it. Release to save the order. Cancelling the drag keeps the previous order.
 - The Oh My Pi model picker shows the actual default model instead of a separate **Oh My Pi default** entry.
 - On phones, the model picker keeps the favorites filter in reach as you scroll through providers. Oh My Pi groups Advisor, long context and automatic compaction under **Session options**, leaving more room for models and reasoning levels.
