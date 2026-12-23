@@ -9,17 +9,22 @@ const action = { kind: "fillForm", windowId: "42", fields, screenshot: true } as
 const window = { id: "42", pid: 10, app: "Settings", title: "Gateway", focused: false };
 const capture = { data: "cG5n", mimeType: "image/png", width: 120, height: 80 };
 
-function fixture() {
-  const nodes = [
-    { ref: "e1", title: null, description: "Gateway URL", value: null },
-    { ref: "e2", title: "Model ID", description: null, value: "old" },
-  ].map((node) => ({ ...node, enabled: true, role: "textfield", nativeRole: "AXTextField" }));
+function fixture(formFields: ReadonlyArray<{ title: string; value: string }> = fields) {
+  const nodes = formFields.map((field, index) => ({
+    ref: `e${index + 1}`,
+    title: null,
+    description: field.title,
+    value: index % 2 === 0 ? null : "old",
+    enabled: true,
+    role: "textfield",
+    nativeRole: "AXTextField",
+  }));
   const state = { windows: [window], active: false };
   const rpc = vi.fn(async (method: string, raw: unknown) => {
     const params = raw as { query?: { title: string }; ref?: string; value?: string };
     if (method === "windows") return state.windows;
     if (method === "ax.query")
-      return nodes.filter((n) => (n.title ?? n.description)?.includes(params.query?.title ?? ""));
+      return nodes.filter((n) => (n.title ?? n.description) === params.query?.title);
     if (method === "ax.node") return nodes.find((n) => n.ref === params.ref);
     if (method === "ax.setValue") {
       const node = nodes.find((n) => n.ref === params.ref)!;
@@ -112,6 +117,37 @@ describe("computer fill form", () => {
       failure: { code: "protected" },
     });
     expect(rpc.mock.calls.some(([method]) => method === "ax.setValue")).toBe(false);
+  });
+
+  it("fills all ten field values, verifies each, and enforces the limit", async () => {
+    const ten = Array.from({ length: 10 }, (_, index) => ({
+      title: `Field ${index + 1}`,
+      value: `value-${index + 1}`,
+    }));
+    const actionFor = (list: typeof ten) =>
+      ({ kind: "fillForm", windowId: "42", fields: list, screenshot: true }) as const;
+    const tenFixture = fixture(ten);
+    expect(await fillComputerForm(actionFor(ten), tenFixture.options)).toMatchObject({
+      status: "completed",
+      completed: 10,
+      remaining: 0,
+      capture,
+    });
+    expect(tenFixture.nodes.map((node) => node.value)).toEqual(ten.map((field) => field.value));
+    expect(tenFixture.rpc.mock.calls.filter(([method]) => method === "ax.setValue")).toHaveLength(
+      10,
+    );
+    expect(tenFixture.options.progress).toHaveBeenLastCalledWith(10, 10);
+
+    const elevenFixture = fixture(ten);
+    const eleven = [...ten, { title: "Field 11", value: "value-11" }];
+    expect(await fillComputerForm(actionFor(eleven), elevenFixture.options)).toMatchObject({
+      status: "blocked",
+      completed: 0,
+      remaining: 11,
+      failure: { code: "invalid" },
+    });
+    expect(elevenFixture.rpc).not.toHaveBeenCalled();
   });
 
   it("marks an unconfirmed write and does not apply the next one or capture", async () => {

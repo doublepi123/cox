@@ -1566,4 +1566,466 @@ describe("desktop computer host", () => {
     await expect(secondWrite).resolves.toMatchObject({ method: "click" });
     await client.close();
   });
+  it("routes native window commands through app approval and a prior foreground grant without stealing focus", async () => {
+    const identity = { windowNumber: "w", pid: 10, processStart: 5 };
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [];
+      let focused = "w";
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [
+          { id: "w", app: "Fixture", title: "Doc", pid: 10, focused: focused === "w", identity: ${JSON.stringify(identity)} },
+          { id: "other", app: "Other", title: "Notes", pid: 20, focused: focused === "other", identity: { windowNumber: "other", pid: 20, processStart: 6 } },
+        ];
+        if (m.method === "test.focus") { focused = m.params.id; result = null; }
+        if (m.method === "test.methods") result = methods;
+        if (m.method === "test.raiseCount") result = methods.filter((method) => method === "raiseWindow").length;
+        if (m.method === "menus.select" || m.method === "raiseWindow" || m.method === "control.grant") result = { method: m.method, params: m.params };
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    let confirmations = 0;
+    const approvals: Array<Record<string, unknown>> = [];
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      confirmForeground: async () => {
+        confirmations += 1;
+        return true;
+      },
+      confirmNative: async () => {
+        throw new Error("Menu writes must not ask for native approval");
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+      authorizeTarget: async (target) => {
+        approvals.push({ ...target });
+        return true;
+      },
+    });
+    const run = (threadId: string, action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId, threadTitle: "Thread", agent: "Agent", action });
+    try {
+      await expect(
+        run("t", {
+          kind: "native",
+          command: { op: "menu", windowId: "w", path: ["File", "Save"] },
+        }),
+      ).rejects.toMatchObject({ code: "control-required" });
+      expect(approvals[0]).toMatchObject({
+        windowId: "w",
+        app: "Fixture",
+        pid: 10,
+        processStart: 5,
+      });
+      expect(confirmations).toBe(0);
+      await run("t", { kind: "foreground", windowId: "w", reason: "Use the menu" });
+      await expect(
+        run("t", {
+          kind: "native",
+          command: { op: "menu", windowId: "w", path: ["File", "Save"] },
+        }),
+      ).resolves.toMatchObject({
+        method: "menus.select",
+        params: { windowId: "w", path: ["File", "Save"], deliveryMode: "foreground" },
+      });
+      expect(confirmations).toBe(1);
+      await client.request("test.focus", { id: "other" });
+      await executor.threadEvent("t", "completed");
+      expect(await client.request("test.raiseCount")).toBe(1);
+      const methods = await client.request<string[]>("test.methods");
+      expect(methods.filter((method) => method === "control.grant")).toHaveLength(1);
+      expect(methods.lastIndexOf("control.revoke")).toBeGreaterThan(
+        methods.lastIndexOf("menus.select"),
+      );
+      expect(methods.slice(methods.lastIndexOf("menus.select"))).not.toContain("raiseWindow");
+      await expect(
+        run("t2", {
+          kind: "native",
+          command: { op: "menu", windowId: "w", path: ["File", "Save"] },
+        }),
+      ).rejects.toMatchObject({ code: "control-required" });
+    } finally {
+      await client.close();
+    }
+  });
+  it("injects native confirmation and stops a cancelled native command before its side effect", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const captures = [];
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        let result = null;
+        if (m.method === "capture") { captures.push(m.params.target); result = { mimeType: "image/png", width: 4, height: 3, data: "fixture" }; }
+        if (m.method === "test.captures") result = captures;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    const details: string[] = [];
+    let mode: "decline" | "pending" | "allow" = "decline";
+    let pending: { promise: Promise<boolean>; resolve: (value: boolean) => void } | undefined;
+    let confirming!: () => void;
+    const confirmStarted = new Promise<void>((resolve) => {
+      confirming = resolve;
+    });
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      confirmForeground: async () => false,
+      confirmNative: async (detail) => {
+        details.push(detail);
+        if (mode === "decline") return false;
+        if (mode === "allow") return true;
+        const gate = Promise.withResolvers<boolean>();
+        pending = gate;
+        confirming();
+        return gate.promise;
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    try {
+      await expect(
+        executor.execute({
+          threadId: "t",
+          threadTitle: "Thread",
+          agent: "Agent",
+          action: { kind: "native", command: { op: "display_capture", displayId: "7" } },
+        }),
+      ).rejects.toMatchObject({ code: "declined" });
+      expect(details[0]).toContain("display 7");
+      await expect(client.request("test.captures")).resolves.toEqual([]);
+      mode = "pending";
+      const cancelled = executor.execute({
+        threadId: "t",
+        threadTitle: "Thread",
+        agent: "Agent",
+        action: { kind: "native", command: { op: "display_capture", displayId: "7" } },
+      });
+      await confirmStarted;
+      executor.cancelThread("t");
+      await expect(cancelled).rejects.toMatchObject({ code: "cancelled" });
+      pending!.resolve(true);
+      await Promise.resolve();
+      await expect(client.request("test.captures")).resolves.toEqual([]);
+      mode = "allow";
+      const result = await executor.execute({
+        threadId: "t2",
+        threadTitle: "Thread",
+        agent: "Agent",
+        action: { kind: "native", command: { op: "display_capture", displayId: "7" } },
+      });
+      expect(result).toMatchObject({ width: 4, height: 3 });
+      await expect(client.request("test.captures")).resolves.toEqual(["display:7"]);
+    } finally {
+      await client.close();
+    }
+  });
+  it("allows safe macOS AX writes to a different unfocused app while the user types", async () => {
+    const target = {
+      id: "w",
+      app: "Fixture",
+      title: "Doc",
+      pid: 10,
+      identity: { windowNumber: "w", pid: 10, processStart: 5 },
+    };
+    const other = {
+      id: "o",
+      app: "Typing",
+      title: "Notes",
+      pid: 20,
+      identity: { windowNumber: "o", pid: 20, processStart: 6 },
+    };
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [];
+      let focusedPid = 20;
+      const field = { ref: "e1", role: "AXTextField", nativeRole: "AXTextField", value: "before" };
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [
+          { ...${JSON.stringify(target)}, focused: focusedPid === 10 },
+          { ...${JSON.stringify(other)}, focused: focusedPid === 20 },
+        ];
+        if (m.method === "test.focus") { focusedPid = m.params.pid; result = null; }
+        if (m.method === "ax.query") result = [field];
+        if (m.method === "ax.node") result = field;
+        if (m.method === "test.methods") result = methods;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "darwin",
+      state: () => state(),
+      confirmForeground: async () => {
+        throw new Error("Background AX writes must not request foreground");
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+      authorizeTarget: async () => true,
+      userIdleMs: () => 0,
+      wait: async () => {},
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action });
+    try {
+      await run({ kind: "uiTree", windowId: "w" });
+      await expect(
+        run({ kind: "element", ref: "e1", action: "setValue", value: "after" }),
+      ).resolves.toBeNull();
+      const allowed = await client.request<string[]>("test.methods");
+      expect(allowed.filter((method) => method === "ax.setValue")).toHaveLength(1);
+      expect(allowed).not.toContain("control.grant");
+      expect(allowed).not.toContain("raiseWindow");
+      await client.request("test.focus", { pid: 10 });
+      await expect(
+        run({ kind: "element", ref: "e1", action: "setValue", value: "blocked" }),
+      ).rejects.toMatchObject({ code: "background-unavailable" });
+      const blocked = await client.request<string[]>("test.methods");
+      expect(blocked.filter((method) => method === "ax.setValue")).toHaveLength(1);
+      expect(blocked).not.toContain("control.grant");
+    } finally {
+      await client.close();
+    }
+  });
+  it("hands focus back on foreground release only while target and previous window stay unchanged", async () => {
+    const target = {
+      id: "w",
+      app: "Fixture",
+      title: "Doc",
+      pid: 10,
+      identity: { windowNumber: "w", pid: 10, processStart: 5 },
+    };
+    const previous = {
+      id: "p",
+      app: "Prev",
+      title: "Old",
+      pid: 30,
+      identity: { windowNumber: "p", pid: 30, processStart: 7 },
+    };
+    const other = {
+      id: "o",
+      app: "Other",
+      title: "Notes",
+      pid: 40,
+      identity: { windowNumber: "o", pid: 40, processStart: 9 },
+    };
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [];
+      const raises = [];
+      let focused = "p";
+      let previousStart = 7;
+      const target = ${JSON.stringify(target)};
+      const previous = ${JSON.stringify(previous)};
+      const other = ${JSON.stringify(other)};
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [
+          { ...previous, identity: { ...previous.identity, processStart: previousStart }, focused: focused === "p" },
+          { ...target, focused: focused === "w" },
+          { ...other, focused: focused === "o" },
+        ];
+        if (m.method === "raiseWindow") { focused = m.params.windowId; raises.push({ method: m.method, params: m.params }); result = { method: m.method, params: m.params }; }
+        if (m.method === "control.grant") result = { method: m.method, params: m.params };
+        if (m.method === "test.focus") { focused = m.params.id; result = null; }
+        if (m.method === "test.changePrevious") { previousStart = 99; result = null; }
+        if (m.method === "test.methods") result = methods;
+        if (m.method === "test.raises") result = raises;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "darwin",
+      state: () => state(),
+      confirmForeground: async () => true,
+      showOperation: () => {},
+      refreshState: async () => state(),
+      authorizeTarget: async () => true,
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action });
+    try {
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys" });
+      await executor.threadEvent("t", "completed");
+      const methods = await client.request<string[]>("test.methods");
+      const raisedWindows =
+        await client.request<Array<{ params: { windowId: string } }>>("test.raises");
+      expect(raisedWindows.map((entry) => entry.params.windowId)).toEqual(["w", "p"]);
+      expect(methods.lastIndexOf("control.revoke")).toBeGreaterThan(
+        methods.lastIndexOf("raiseWindow"),
+      );
+      expect(methods.lastIndexOf("raiseWindow")).toBeGreaterThan(methods.lastIndexOf("windows"));
+
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys" });
+      await client.request("test.focus", { id: "o" });
+      await executor.threadEvent("t", "completed");
+      expect(
+        (await client.request<Array<{ params: { windowId: string } }>>("test.raises")).map(
+          (entry) => entry.params.windowId,
+        ),
+      ).toEqual(["w", "p", "w"]);
+
+      await client.request("test.focus", { id: "p" });
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys" });
+      await client.request("test.changePrevious");
+      await executor.threadEvent("t", "completed");
+      expect(
+        (await client.request<Array<{ params: { windowId: string } }>>("test.raises")).map(
+          (entry) => entry.params.windowId,
+        ),
+      ).toEqual(["w", "p", "w", "w"]);
+    } finally {
+      await client.close();
+    }
+  });
+  it("blocks an active-user macOS AX write if target focus moves before dispatch", async () => {
+    const target = {
+      id: "w",
+      app: "Fixture",
+      title: "Doc",
+      pid: 10,
+      identity: { windowNumber: "w", pid: 10, processStart: 5 },
+    };
+    const other = {
+      id: "o",
+      app: "Typing",
+      title: "Notes",
+      pid: 20,
+      identity: { windowNumber: "o", pid: 20, processStart: 6 },
+    };
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [];
+      let focusedPid = 20;
+      const field = { ref: "e1", role: "AXTextField", nativeRole: "AXTextField", value: "before" };
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [
+          { ...${JSON.stringify(target)}, focused: focusedPid === 10 },
+          { ...${JSON.stringify(other)}, focused: focusedPid === 20 },
+        ];
+        if (m.method === "ax.query") result = [field];
+        if (m.method === "ax.node") result = field;
+        if (m.method === "test.focus") { focusedPid = m.params.pid; result = null; }
+        if (m.method === "test.methods") result = methods;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+      });
+    `);
+    let approvals = 0;
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "darwin",
+      state: () => state(),
+      confirmForeground: async () => {
+        throw new Error("Background AX writes must not request foreground");
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+      authorizeTarget: async () => {
+        approvals += 1;
+        if (approvals === 2) await client.request("test.focus", { pid: 10 });
+        return true;
+      },
+      userIdleMs: () => 0,
+      wait: async () => {},
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action });
+    try {
+      await run({ kind: "uiTree", windowId: "w" });
+      await expect(
+        run({ kind: "element", ref: "e1", action: "setValue", value: "blocked" }),
+      ).rejects.toMatchObject({ code: "user-intervened" });
+      const methods = await client.request<string[]>("test.methods");
+      expect(methods).not.toContain("ax.setValue");
+      expect(methods).not.toContain("control.grant");
+    } finally {
+      await client.close();
+    }
+  });
+  it("serializes native writes per target while different targets proceed", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const held = [];
+      const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      rl.on("line", line => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        if (m.method === "capabilities") {
+          write(m.id, { input: true, deliveryModes: ["background"], backgroundWindowInput: true, inputPermission: "granted", screenLocked: false });
+          return;
+        }
+        if (m.method === "moveMouse") {
+          held.push({ target: m.params.target, release: () => write(m.id, { method: "moveMouse", params: m.params }) });
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "test.moveHeld" }) + "\\n");
+          return;
+        }
+        if (m.method === "test.releaseMoves") {
+          for (const item of held.splice(0)) item.release();
+          write(m.id, null);
+          return;
+        }
+        write(m.id, null);
+      });
+    `);
+    const moveHeld = engineEvents(client, "test.moveHeld");
+    const started = new Set<string>();
+    const waiters = new Map<string, () => void>();
+    const waitStarted = (threadId: string) =>
+      started.has(threadId)
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            waiters.set(threadId, resolve);
+          });
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => state(),
+      confirmForeground: async () => true,
+      showOperation: (input) => {
+        if (input.threadId === "" || started.has(input.threadId)) return;
+        started.add(input.threadId);
+        waiters.get(input.threadId)?.();
+        waiters.delete(input.threadId);
+      },
+      refreshState: async () => state(),
+    });
+    const run = (threadId: string, windowId: string, x: number) =>
+      executor.execute({
+        threadId,
+        threadTitle: "Thread",
+        agent: "Agent",
+        action: {
+          kind: "native",
+          command: { op: "move", windowId, x, y: 2, frameId: "f", delivery: "background" },
+        },
+      });
+    const first = run("a", "w1", 1);
+    await waitStarted("a");
+    await moveHeld(1);
+    const blocked = run("b", "w1", 2);
+    const other = run("c", "w2", 3);
+    await waitStarted("c");
+    await moveHeld(2);
+    await Promise.resolve();
+    expect(started.has("b")).toBe(false);
+    await client.request("test.releaseMoves");
+    await expect(first).resolves.toMatchObject({ method: "moveMouse" });
+    await expect(other).resolves.toMatchObject({ method: "moveMouse" });
+    await waitStarted("b");
+    await moveHeld(3);
+    await client.request("test.releaseMoves");
+    await expect(blocked).resolves.toMatchObject({ method: "moveMouse" });
+    await client.close();
+  });
 });

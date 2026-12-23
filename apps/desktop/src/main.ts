@@ -1290,6 +1290,8 @@ async function start() {
   let computerPromptAbort = new AbortController();
   const browserLinkAvailable = () =>
     computerSupported && computerUseEnabled && !computerState.stopped && connectionMode === "local";
+  const nativeComputerAvailable = () =>
+    computerSupported && computerUseEnabled && !computerState.stopped && connectionMode === "local";
   const computerRequestInactive = (): DesktopComputerError | undefined => {
     if (!computerUseEnabled)
       return {
@@ -1528,6 +1530,7 @@ async function start() {
       workflow: true,
       workflowResume: true,
       browserLink: browserLinkAvailable(),
+      native: nativeComputerAvailable(),
       missing,
     });
     if (window && !window.isDestroyed() && connectionMode === "local")
@@ -1749,6 +1752,47 @@ async function start() {
                 ]
                   .filter(Boolean)
                   .join("\n"),
+                buttons: [text("Cancel"), text("Allow")],
+                cancelId: 0,
+                defaultId: 0,
+              }),
+            promptSignal,
+          );
+          if (
+            promptSignal.aborted ||
+            !computerPromptActive() ||
+            approvalWindow !== window ||
+            approvalWindow.isDestroyed()
+          )
+            throw computerPromptCancelled();
+          return response === 1;
+        },
+        confirmNative: async (detail) => {
+          const promptSignal = computerPromptAbort.signal;
+          if (promptSignal.aborted || !computerPromptActive()) throw computerPromptCancelled();
+          const approvalWindow = window;
+          if (!approvalWindow || approvalWindow.isDestroyed()) throw computerPromptCancelled();
+          const meta = computerOverlayState;
+          if (!approvalWindow.isFocused() && meta)
+            publishComputerOverlay({
+              ...meta,
+              state: "waiting-confirmation",
+              step: "open-cox-to-approve",
+            });
+          await waitForComputerApprovalFocus(approvalWindow, promptSignal);
+          if (
+            promptSignal.aborted ||
+            !computerPromptActive() ||
+            approvalWindow !== window ||
+            approvalWindow.isDestroyed()
+          )
+            throw computerPromptCancelled();
+          const response = await computerPromptResponse(
+            () =>
+              dialog.showMessageBox(approvalWindow, {
+                type: "question",
+                message: text("Cox permission"),
+                detail: detail.slice(0, 2000),
                 buttons: [text("Cancel"), text("Allow")],
                 cancelId: 0,
                 defaultId: 0,
@@ -2906,6 +2950,7 @@ async function start() {
         workflow: true,
         workflowResume: true,
         browserLink: browserLinkAvailable(),
+        native: nativeComputerAvailable(),
         missing: Object.entries(computerState.permissions)
           .filter(([, status]) => status !== "granted")
           .map(([permission]) => permission),

@@ -79,6 +79,7 @@ export * from "./browserUi.ts";
 export { DesktopUpdateProgress } from "./desktopShell.ts";
 export * from "./desktopComputer.ts";
 export * from "./desktopBrowserLink.ts";
+export * from "./desktopNative.ts";
 export type {
   DesktopShellBridge,
   DesktopWindowState,

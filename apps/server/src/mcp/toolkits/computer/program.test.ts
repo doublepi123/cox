@@ -1,0 +1,440 @@
+import { expect, it } from "@effect/vitest";
+import type {
+  DesktopComputerAction,
+  DesktopComputerImage,
+  DesktopNativeCommand,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+import { ComputerProgramToolkit } from "./program.ts";
+import {
+  ComputerProgramInput,
+  executeProgram,
+  type ProgramDeps,
+  type SavedScreenshot,
+} from "./programRuntime.ts";
+
+const decode = Schema.decodeUnknownSync(ComputerProgramInput);
+
+const windowRecord = (overrides: Record<string, unknown> = {}) => ({
+  id: "w1",
+  app: "Fixture",
+  title: "Form",
+  pid: 10,
+  focused: false,
+  identity: { windowNumber: "w1", pid: 10, processStart: 5 },
+  ...overrides,
+});
+
+const nodeRecord = (overrides: Record<string, unknown> = {}) => ({
+  ref: "r1",
+  role: "AXButton",
+  nativeRole: "AXButton",
+  title: "Save",
+  value: null,
+  enabled: true,
+  ...overrides,
+});
+
+const image: DesktopComputerImage = {
+  mimeType: "image/png",
+  data: "iVBORw0KGgo=",
+  width: 2,
+  height: 1,
+  frameId: "f1",
+};
+
+interface FakeOptions {
+  readonly threadId?: string;
+  readonly windows?: () => unknown;
+  readonly nodes?: () => unknown;
+  readonly formResult?: () => unknown;
+  readonly clipboardText?: string;
+  readonly artifact?: SavedScreenshot;
+}
+
+let nextThread = 0;
+
+const makeFake = (options: FakeOptions = {}) => {
+  const actions: Array<DesktopComputerAction> = [];
+  const natives: Array<DesktopNativeCommand> = [];
+  const saved: Array<DesktopComputerImage> = [];
+  const deps: ProgramDeps = {
+    threadId: options.threadId ?? `program-thread-${(nextThread += 1)}`,
+    action: (action) => {
+      actions.push(action);
+      switch (action.kind) {
+        case "windows":
+          return Effect.succeed({ result: options.windows?.() ?? [windowRecord()] });
+        case "uiTree":
+          return Effect.succeed({ result: options.nodes?.() ?? [nodeRecord()] });
+        case "fillForm":
+          return Effect.succeed({
+            result: options.formResult?.() ?? {
+              status: "completed",
+              completed: action.fields.length,
+              remaining: 0,
+              window: { id: action.windowId },
+            },
+          });
+        case "screenshot":
+          return Effect.succeed({ result: {}, image });
+        default:
+          return Effect.succeed({ result: "ok" });
+      }
+    },
+    native: (command) => {
+      natives.push(command);
+      if (command.op === "clipboard_read")
+        return Effect.succeed({ result: options.clipboardText ?? "clip" });
+      return Effect.succeed({ result: "ok" });
+    },
+    saveScreenshot: (captured) => {
+      saved.push(captured);
+      return Effect.succeed(
+        options.artifact ?? {
+          artifactId: "a1",
+          sha256: "hash",
+          screenshotPath: "/tmp/a.png",
+        },
+      );
+    },
+  };
+  return { deps, actions, natives, saved };
+};
+
+it("exposes a bounded flat computer program schema", () => {
+  expect(ComputerProgramToolkit.tools["computer_program"]).toBeDefined();
+  const set = { op: "set", var: "a", value: 1 };
+  expect(() => decode({ program: Array.from({ length: 41 }, () => set) })).toThrow();
+  expect(() => decode({ program: [{ op: "goto", to: 0 }] })).toThrow();
+  expect(() => decode({ program: [set, { op: "goto", to: 2 }] })).toThrow();
+  expect(() => decode({ program: [{ op: "clipboard_write" }] })).toThrow();
+  expect(() => decode({ program: [{ op: "set", var: "1bad", value: 1 }] })).toThrow();
+  expect(() =>
+    decode({
+      program: [
+        {
+          op: "wait",
+          condition: { kind: "var_equals", var: "a", value: 1 },
+          timeout_ms: 5001,
+        },
+      ],
+    }),
+  ).toThrow();
+});
+
+it.effect("keeps writes uncertain until asserted and resumes without replay", () =>
+  Effect.gen(function* () {
+    let title = "Home";
+    const fake = makeFake({ windows: () => [windowRecord({ title })] });
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        { op: "click", window: { window_var: "w" }, x: 5, y: 5 },
+        {
+          op: "assert",
+          condition: { kind: "window_title", window: { window_var: "w" }, title: "Form" },
+        },
+      ],
+    });
+    const first = yield* executeProgram(program, fake.deps);
+    expect(first.status).toBe("uncertain");
+    expect(first.receipts).toHaveLength(1);
+    expect(first.receipts[0]).toMatchObject({
+      step: 1,
+      op: "click",
+      status: "uncertain",
+    });
+    const token = first.continuationToken;
+    if (token === undefined) throw new TypeError("Expected a continuation token.");
+    expect(fake.actions.filter((action) => action.kind === "click")).toHaveLength(1);
+
+    title = "Form";
+    const second = yield* executeProgram({ ...program, resume_token: token }, fake.deps);
+    expect(second.status).toBe("verified");
+    expect(second.continuationToken).toBeUndefined();
+    expect(second.receipts[0]).toMatchObject({ status: "verified" });
+    expect(fake.actions.filter((action) => action.kind === "click")).toHaveLength(1);
+
+    const reused = yield* executeProgram({ ...program, resume_token: token }, fake.deps);
+    expect(reused).toMatchObject({ status: "blocked", failure: { code: "stale-ref" } });
+    expect(fake.actions.filter((action) => action.kind === "click")).toHaveLength(1);
+  }),
+);
+
+it.effect("rechecks window identity before reusing a bound window", () =>
+  Effect.gen(function* () {
+    let windowsCalls = 0;
+    const fake = makeFake({
+      windows: () => {
+        windowsCalls += 1;
+        const pid = windowsCalls === 1 ? 10 : 11;
+        return [
+          windowRecord({
+            pid,
+            identity: { windowNumber: "w1", pid, processStart: 5 },
+          }),
+        ];
+      },
+    });
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        { op: "click", window: { window_var: "w" }, x: 5, y: 5 },
+      ],
+    });
+    const out = yield* executeProgram(program, fake.deps);
+    expect(out).toMatchObject({ status: "blocked", failure: { code: "stale-ref" } });
+    expect(fake.actions.filter((action) => action.kind === "click")).toHaveLength(0);
+  }),
+);
+
+it.effect("treats a partially applied form as uncertain and never replays it", () =>
+  Effect.gen(function* () {
+    const fake = makeFake({
+      formResult: () => ({
+        status: "blocked",
+        completed: 0,
+        remaining: 1,
+        mayHaveChanged: true,
+        failure: { code: "ax-action-failed", message: "The app did not reflect the value." },
+      }),
+    });
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        { op: "form", window: { window_var: "w" }, fields: [{ title: "Name", value: "Ada" }] },
+        {
+          op: "assert",
+          condition: { kind: "window_title", window: { window_var: "w" }, title: "Form" },
+        },
+      ],
+    });
+    const first = yield* executeProgram(program, fake.deps);
+    expect(first.status).toBe("uncertain");
+    expect(first.failure?.code).toBe("ax-action-failed");
+    expect(first.receipts[0]).toMatchObject({ step: 1, op: "form", status: "uncertain" });
+    const token = first.continuationToken;
+    if (token === undefined) throw new TypeError("Expected a continuation token.");
+    expect(fake.actions.filter((action) => action.kind === "fillForm")).toHaveLength(1);
+
+    const second = yield* executeProgram({ ...program, resume_token: token }, fake.deps);
+    expect(second.status).toBe("verified");
+    expect(fake.actions.filter((action) => action.kind === "fillForm")).toHaveLength(1);
+  }),
+);
+
+it.effect("never retains sensitive clipboard text and scopes continuation tokens", () =>
+  Effect.gen(function* () {
+    let title = "Home";
+    const fake = makeFake({
+      windows: () => [windowRecord({ title })],
+      clipboardText: "hunter2-secret",
+    });
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        { op: "clipboard_read", var: "secret" },
+        { op: "clipboard_write", text: { var: "secret" } },
+        {
+          op: "assert",
+          condition: { kind: "window_title", window: { window_var: "w" }, title: "Form" },
+        },
+      ],
+    });
+    const first = yield* executeProgram(program, fake.deps);
+    expect(first.status).toBe("uncertain");
+    expect(JSON.stringify(first)).not.toContain("hunter2-secret");
+    const token = first.continuationToken;
+    if (token === undefined) throw new TypeError("Expected a continuation token.");
+    expect(fake.natives.filter((command) => command.op === "clipboard_write")).toHaveLength(1);
+
+    const wrongThread = yield* executeProgram(
+      { ...program, resume_token: token },
+      { ...fake.deps, threadId: "other-thread" },
+    );
+    expect(wrongThread).toMatchObject({ status: "blocked", failure: { code: "stale-ref" } });
+    expect(fake.natives.filter((command) => command.op === "clipboard_write")).toHaveLength(1);
+
+    title = "Form";
+    const second = yield* executeProgram({ ...program, resume_token: token }, fake.deps);
+    expect(second.status).toBe("verified");
+    expect(fake.natives.filter((command) => command.op === "clipboard_write")).toHaveLength(1);
+  }),
+);
+
+it.effect("branches and enforces loop limits", () =>
+  Effect.gen(function* () {
+    const fake = makeFake();
+    const skip = decode({
+      program: [
+        { op: "set", var: "go", value: true },
+        {
+          op: "branch",
+          when: { kind: "var_equals", var: "go", value: true },
+          to: 3,
+        },
+        { op: "set", var: "skipped", value: 1 },
+        { op: "assert", condition: { kind: "var_equals", var: "go", value: true } },
+      ],
+    });
+    expect((yield* executeProgram(skip, fake.deps)).status).toBe("verified");
+
+    const loop = decode({
+      program: [
+        { op: "set", var: "x", value: 0 },
+        { op: "goto", to: 2 },
+        { op: "goto", to: 1 },
+      ],
+    });
+    const out = yield* executeProgram(loop, fake.deps);
+    expect(out.status).toBe("blocked");
+    expect(out.failure?.code).toBe("invalid");
+    expect(out.executed).toBeLessThanOrEqual(256);
+  }),
+);
+
+it.effect("stops at the program deadline", () =>
+  Effect.gen(function* () {
+    const fake = makeFake();
+    const program = decode({
+      timeout_ms: 1000,
+      program: [
+        {
+          op: "wait",
+          condition: { kind: "window_title", window: { window_id: "w1" }, title: "Missing" },
+          timeout_ms: 5000,
+        },
+      ],
+    });
+    const fiber = yield* Effect.forkChild(executeProgram(program, fake.deps));
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("2000 millis");
+    const out = yield* Fiber.join(fiber);
+    expect(out).toMatchObject({ status: "blocked", failure: { code: "timeout" } });
+  }),
+);
+
+it.effect("saves screenshots through the artifact callback without retaining image data", () =>
+  Effect.gen(function* () {
+    const fake = makeFake();
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        { op: "screenshot", window: { window_var: "w" }, var: "shot" },
+        {
+          op: "assert",
+          condition: { kind: "var_equals", var: "shot", value: "a1" },
+        },
+      ],
+    });
+    const out = yield* executeProgram(program, fake.deps);
+    expect(out.status).toBe("verified");
+    expect(fake.saved).toHaveLength(1);
+    expect(out.artifacts).toEqual([
+      {
+        step: 1,
+        status: "saved",
+        artifactId: "a1",
+        sha256: "hash",
+        screenshotPath: "/tmp/a.png",
+      },
+    ]);
+    expect(JSON.stringify(out)).not.toContain("iVBORw0KGgo");
+  }),
+);
+
+it.effect("records a failed screenshot save without retaining image data", () =>
+  Effect.gen(function* () {
+    const fake = makeFake({ artifact: { saveError: "quota" } });
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        { op: "screenshot", window: { window_var: "w" }, var: "shot" },
+      ],
+    });
+    const out = yield* executeProgram(program, fake.deps);
+    expect(out.status).toBe("blocked");
+    expect(out.failure?.code).toBe("capture-failed");
+    expect(out.artifacts).toEqual([{ step: 1, status: "failed", saveError: "quota" }]);
+    expect(JSON.stringify(out)).not.toContain("iVBORw0KGgo");
+  }),
+);
+
+it.effect("does not verify an unasserted write even when resumed", () =>
+  Effect.gen(function* () {
+    const fake = makeFake();
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        { op: "click", window: { window_var: "w" }, x: 5, y: 5 },
+      ],
+    });
+    const first = yield* executeProgram(program, fake.deps);
+    expect(first.status).toBe("uncertain");
+    expect(first.failure?.message).toContain("unverified writes");
+    const token = first.continuationToken;
+    if (token === undefined) throw new TypeError("Expected a continuation token.");
+    const second = yield* executeProgram({ ...program, resume_token: token }, fake.deps);
+    expect(second.status).toBe("uncertain");
+    expect(fake.actions.filter((action) => action.kind === "click")).toHaveLength(1);
+  }),
+);
+
+it.effect("keeps writes uncertain when postconditions do not read target state", () =>
+  Effect.gen(function* () {
+    const fake = makeFake();
+    const program = decode({
+      program: [
+        { op: "set", var: "flag", value: true },
+        { op: "window", var: "w", app: "Fixture" },
+        {
+          op: "click",
+          window: { window_var: "w" },
+          x: 5,
+          y: 5,
+          expect: { kind: "var_equals", var: "flag", value: true },
+        },
+        { op: "assert", condition: { kind: "var_equals", var: "flag", value: true } },
+      ],
+    });
+    const out = yield* executeProgram(program, fake.deps);
+    expect(out.status).toBe("uncertain");
+    expect(out.receipts[0]).toMatchObject({ step: 2, op: "click", status: "uncertain" });
+  }),
+);
+
+it.effect("resolves bound controls with a fresh reference", () =>
+  Effect.gen(function* () {
+    let uiCalls = 0;
+    const fake = makeFake({
+      nodes: () => {
+        uiCalls += 1;
+        return [nodeRecord({ ref: `r${uiCalls}` })];
+      },
+    });
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        {
+          op: "control",
+          var: "save",
+          query: { window: { window_var: "w" }, role: "AXButton", title: "Save" },
+        },
+        { op: "element", control: { control_var: "save" }, action: "click" },
+        {
+          op: "assert",
+          condition: { kind: "control_exists", control: { control_var: "save" } },
+        },
+      ],
+    });
+    const out = yield* executeProgram(program, fake.deps);
+    expect(out.status).toBe("verified");
+    const element = fake.actions.find((action) => action.kind === "element");
+    expect(element).toMatchObject({ kind: "element", ref: "r2", action: "click" });
+    expect(fake.actions.filter((action) => action.kind === "uiTree")).toHaveLength(3);
+  }),
+);

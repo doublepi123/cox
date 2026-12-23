@@ -4,6 +4,7 @@ import {
   type DesktopComputerAction,
   type DesktopComputerImage,
   type DesktopComputerPermission,
+  type DesktopComputerRegion,
   type DesktopComputerReply,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -13,6 +14,11 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { saveScreenshot } from "./ScreenshotArtifacts.ts";
+import {
+  applyScreenshotMaxWidth,
+  applyScreenshotPolicy,
+  numberUiTargets,
+} from "./screenshotPolicy.ts";
 import { ComputerScreenshotToolkit, ComputerToolkit } from "./tools.ts";
 
 const PERMISSION_NAMES: Record<DesktopComputerPermission, string> = {
@@ -183,7 +189,11 @@ export const layer = McpToolAccess.toLayer(ComputerToolkit, {
       ...(input.value === undefined ? {} : { value: input.value }),
       ...(input.limit === undefined ? {} : { limit: input.limit }),
       ...(input.include_native_id === true ? { includeNativeId: true } : {}),
-    }),
+    }).pipe(
+      Effect.map((reply) =>
+        input.number_refs === true ? { result: numberUiTargets(reply.result) } : reply,
+      ),
+    ),
   ),
   computer_click: McpToolAccess.actsAsCaller((input) =>
     result({
@@ -244,6 +254,15 @@ const pngScreenshot = (image: DesktopComputerImage) =>
     ? { mimeType: "image/png" as const, data: image.data, width: image.width, height: image.height }
     : undefined;
 
+const screenshotKey = (
+  invocation: McpInvocationContext.McpInvocationScope,
+  windowId: string,
+  region: DesktopComputerRegion | undefined,
+): string =>
+  `${McpInvocationContext.pendingUploadOwner(invocation)}:${windowId}:${
+    region === undefined ? "full" : `${region.x},${region.y},${region.width},${region.height}`
+  }`;
+
 export const layerScreenshot = McpToolAccess.toLayer(ComputerScreenshotToolkit, {
   computer_zoom: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
@@ -266,28 +285,79 @@ export const layerScreenshot = McpToolAccess.toLayer(ComputerScreenshotToolkit, 
           message: "Saving computer screenshots is only available to internal Cox threads.",
         });
       }
-      const reply = yield* run({ kind: "screenshot", windowId: input.window_id });
+      if (input.region !== undefined) {
+        if (invocation.client !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Regional computer crops are only available to internal Cox threads.",
+          });
+        }
+        if (DesktopComputerLink.computerAvailability().zoom !== true) {
+          return yield* new DesktopComputerToolFailure({
+            code: "unavailable",
+            message: "Regional crops are not available on this Cox Desktop.",
+            recovery: "Capture the full window instead, or update Cox Desktop.",
+          });
+        }
+      }
+      const reply = yield* run(
+        input.region === undefined
+          ? { kind: "screenshot", windowId: input.window_id }
+          : { kind: "zoom", windowId: input.window_id, region: input.region },
+      );
       const image = reply.image;
       const screenshot = image === undefined ? undefined : pngScreenshot(image);
       if (image === undefined || screenshot === undefined)
         return yield* new DesktopComputerToolFailure({
           code: "capture-failed",
-          message: "The window could not be captured.",
+          message:
+            input.region === undefined
+              ? "The window could not be captured."
+              : "No verified window crop was returned.",
           recovery:
-            "Call computer_windows again; the window may be minimized, on another Space or closed.",
+            input.region === undefined
+              ? "Call computer_windows again; the window may be minimized, on another Space or closed."
+              : "Take a fresh computer_screenshot and use coordinates inside that image.",
         });
+      if (input.region !== undefined && image.frameId !== null)
+        return yield* new DesktopComputerToolFailure({
+          code: "capture-failed",
+          message: "No verified window crop was returned.",
+        });
+      const delivered =
+        input.max_width === undefined ? image : applyScreenshotMaxWidth(image, input.max_width);
+      if (delivered === undefined)
+        return yield* new DesktopComputerToolFailure({
+          code: "capture-failed",
+          message: "The screenshot could not be resized.",
+          recovery: "Retry without max_width or capture the window again.",
+        });
+      const deliveredScreenshot = pngScreenshot(delivered);
+      if (deliveredScreenshot === undefined)
+        return yield* new DesktopComputerToolFailure({
+          code: "capture-failed",
+          message: "The window could not be captured.",
+        });
+      const { sha256, unchanged } = applyScreenshotPolicy(
+        screenshotKey(invocation, input.window_id, input.region),
+        delivered,
+        input,
+      );
       return {
-        frameId: image.frameId,
+        frameId: input.region === undefined ? delivered.frameId : null,
         width: image.width,
         height: image.height,
-        screenshot,
         ...(input.save === true ? yield* saveScreenshot(image) : {}),
+        sha256,
+        ...(unchanged ? { unchanged: true as const } : { screenshot: deliveredScreenshot }),
       };
     }),
   ),
   computer_fill_form: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const capture = input.screenshot === true || input.save === true;
+      const invocation = yield* McpInvocationContext.McpInvocationContext;
+      const preview = input.screenshot === true && input.include_image !== false;
+      const capture = preview || input.save === true;
       const reply = yield* run({
         kind: "fillForm",
         windowId: input.window_id,
@@ -296,14 +366,42 @@ export const layerScreenshot = McpToolAccess.toLayer(ComputerScreenshotToolkit, 
       });
       const image = capture ? reply.image : undefined;
       const screenshot = image === undefined ? undefined : pngScreenshot(image);
+      const delivered =
+        image === undefined || screenshot === undefined
+          ? undefined
+          : input.max_width === undefined
+            ? image
+            : applyScreenshotMaxWidth(image, input.max_width);
+      const deliveredScreenshot = delivered === undefined ? undefined : pngScreenshot(delivered);
+      const policy =
+        delivered === undefined || deliveredScreenshot === undefined
+          ? undefined
+          : applyScreenshotPolicy(
+              screenshotKey(invocation, input.window_id, undefined),
+              delivered,
+              input,
+            );
+      const saved = input.save === true ? yield* saveScreenshot(image) : {};
       return {
         result: reply.result,
-        ...(image === undefined || screenshot === undefined
+        ...saved,
+        ...(image === undefined || delivered === undefined || policy === undefined
           ? {}
-          : { screenshot, frameId: image.frameId }),
-        ...(input.save === true ? yield* saveScreenshot(image) : {}),
+          : {
+              frameId: delivered.frameId,
+              width: image.width,
+              height: image.height,
+              sha256: policy.sha256,
+            }),
+        ...(deliveredScreenshot === undefined || policy === undefined || policy.unchanged
+          ? {}
+          : { screenshot: deliveredScreenshot }),
+        ...(policy?.unchanged === true ? { unchanged: true as const } : {}),
         ...(capture && screenshot === undefined
           ? { captureError: "No PNG screenshot was captured." }
+          : {}),
+        ...(image !== undefined && screenshot !== undefined && delivered === undefined
+          ? { captureError: "The screenshot could not be resized." }
           : {}),
       };
     }),

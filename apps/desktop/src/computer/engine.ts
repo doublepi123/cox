@@ -162,7 +162,7 @@ export class EngineClient {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
-  private readonly activeTags = new Map<string, number>();
+  private readonly activeTags = new Map<string, Set<number>>();
   private readonly listeners = new Set<(method: string, params: unknown) => void>();
   private readonly closeListeners = new Set<(error: Error) => void>();
   private closed = false;
@@ -215,8 +215,10 @@ export class EngineClient {
       this.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
   }
   cancel(tag: string) {
-    const id = this.activeTags.get(tag);
-    if (id !== undefined) this.notify("$/cancel", { id });
+    const ids = this.activeTags.get(tag);
+    if (ids === undefined) return;
+    for (const id of ids) this.notify("$/cancel", { id });
+    this.activeTags.delete(tag);
   }
   request<T>(
     method: string,
@@ -230,23 +232,34 @@ export class EngineClient {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        if (tag !== undefined && this.activeTags.get(tag) === id) this.activeTags.delete(tag);
+        this.untag(id);
         if (cancelOnTimeout) this.notify("$/cancel", { id });
         reject(new Error(`Computer engine request timed out: ${method}`));
       }, timeoutMs);
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
-      if (tag) this.activeTags.set(tag, id);
+      if (tag) {
+        const ids = this.activeTags.get(tag) ?? new Set<number>();
+        ids.add(id);
+        this.activeTags.set(tag, ids);
+      }
       this.child.stdin?.write(
         `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
         (error) => {
           if (error) {
             clearTimeout(timer);
             this.pending.delete(id);
+            this.untag(id);
             reject(error);
           }
         },
       );
     });
+  }
+  private untag(id: number) {
+    for (const [tag, ids] of this.activeTags) {
+      if (!ids.delete(id)) continue;
+      if (ids.size === 0) this.activeTags.delete(tag);
+    }
   }
   private receive(message: RpcMessage) {
     if (message.method) {
@@ -258,7 +271,7 @@ export class EngineClient {
     if (!pending) return;
     this.pending.delete(message.id);
     clearTimeout(pending.timer);
-    for (const [tag, id] of this.activeTags) if (id === message.id) this.activeTags.delete(tag);
+    this.untag(message.id);
     if (message.error)
       pending.reject(
         new EngineRpcError(message.error.code, message.error.message, message.error.data),
@@ -274,6 +287,7 @@ export class EngineClient {
       request.reject(error);
     }
     this.pending.clear();
+    this.activeTags.clear();
   }
   async close() {
     if (this.closed) return;
@@ -286,6 +300,7 @@ export class EngineClient {
       request.reject(error);
     }
     this.pending.clear();
+    this.activeTags.clear();
   }
 }
 

@@ -27,6 +27,7 @@ export interface DesktopComputerAvailabilityState {
   readonly workflow?: boolean;
   readonly workflowResume?: boolean;
   readonly browserLink?: boolean;
+  readonly native?: boolean;
 }
 
 const unavailableState: DesktopComputerAvailabilityState = {
@@ -115,6 +116,7 @@ export const makeLink = (
             workflow: availability.value.workflow ?? false,
             workflowResume: availability.value.workflowResume ?? false,
             browserLink: availability.value.browserLink ?? false,
+            native: availability.value.native ?? false,
           };
           return;
         }
@@ -144,6 +146,7 @@ export const makeLink = (
         if (
           channel === undefined ||
           !currentAvailability.enabled ||
+          (call.action.kind === "native" && currentAvailability.native !== true) ||
           (call.action.kind === "browserLink" && currentAvailability.browserLink !== true) ||
           (call.action.kind === "fillForm" && currentAvailability.formFill !== true) ||
           (call.action.kind === "zoom" && currentAvailability.zoom !== true) ||

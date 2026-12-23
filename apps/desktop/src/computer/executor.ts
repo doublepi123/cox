@@ -7,8 +7,10 @@ import type {
   DesktopComputerRegion,
   DesktopComputerUseState,
   DesktopComputerWorkflowIdentity,
+  DesktopNativeCommand,
 } from "@t3tools/contracts";
 import { EngineRpcError, type EngineClient } from "./engine.ts";
+import { executeNative, type NativeContext } from "./native.ts";
 import {
   readWindowsProcessStarts,
   validProcessId,
@@ -63,6 +65,12 @@ type AuthorizedWindow = {
   threadId: string;
   identity: DesktopComputerWorkflowIdentity;
 };
+type ForegroundHandback = {
+  targetWindowId: string;
+  target: DesktopComputerWorkflowIdentity;
+  previousWindowId: string;
+  previous: DesktopComputerWorkflowIdentity;
+};
 
 export type ComputerExecutorOptions = {
   state(): DesktopComputerUseState;
@@ -75,6 +83,7 @@ export type ComputerExecutorOptions = {
     title?: string;
     signal?: AbortSignal;
   }): Promise<boolean>;
+  confirmNative?(detail: string): Promise<boolean>;
   showOperation(input: {
     threadId: string;
     threadTitle: string;
@@ -110,6 +119,20 @@ export const WINDOW_SETTLE_MS = 200;
 const USER_PAUSE_POLL_MS = 250;
 const FORM_RPC_LIMIT_MS = 8_000;
 const backgroundInput = new Set(["click", "type", "press", "scroll", "element"]);
+const nativeReadOps = new Set([
+  "apps",
+  "displays",
+  "display_capture",
+  "clipboard_read",
+  "inspect_delivery",
+  "wait_window",
+  "wait_change",
+]);
+const ORDINARY_TEXT_ROLE = /^(?:ax)?(?:text ?field|text ?area|text ?box|edit)$/i;
+
+function nativeWindowId(command: DesktopNativeCommand): string | undefined {
+  return "windowId" in command ? command.windowId : undefined;
+}
 
 export type ComputerKeyWindow = { app: string; pid: number | null; windowId: string } | null;
 
@@ -315,6 +338,7 @@ export class ComputerExecutor {
   private stopped = false;
   private frames = new Map<string, CaptureFrame>();
   private foregroundWindows = new Map<string, Set<string>>();
+  private foregroundHandbacks = new Map<string, ForegroundHandback>();
   private foregroundOwner: { threadId: string } | undefined;
   private foregroundAttempt:
     | { threadId: string; reserved: boolean; owner: { threadId: string } }
@@ -339,6 +363,7 @@ export class ComputerExecutor {
     this.stopped = true;
     const threads = new Set([...this.scheduler.threadIds(), ...this.activeCancels.keys()]);
     this.foregroundWindows.clear();
+    this.foregroundHandbacks.clear();
     this.foregroundOwner = undefined;
     this.foregroundAttempt = undefined;
     this.approvedWindows.clear();
@@ -395,7 +420,69 @@ export class ComputerExecutor {
     if (this.foregroundOwner?.threadId !== threadId) return;
     this.foregroundOwner = undefined;
     if (!this.foregroundWindows.delete(threadId)) return;
-    await this.client.request("control.revoke", {}).catch(() => undefined);
+    const handback = this.foregroundHandbacks.get(threadId);
+    this.foregroundHandbacks.delete(threadId);
+    try {
+      if (handback) await this.handBackForeground(threadId, handback);
+    } finally {
+      await this.client.request("control.revoke", {}).catch(() => undefined);
+    }
+  }
+  private async captureForegroundHandback(
+    threadId: string,
+    windowId: string,
+    identity?: DesktopComputerWorkflowIdentity,
+  ): Promise<ForegroundHandback | undefined> {
+    try {
+      const windows = await this.rpc(threadId, "windows", {});
+      if (!Array.isArray(windows)) return undefined;
+      const target = readComputerTarget(windows, windowId) ?? identity;
+      if (!target) return undefined;
+      const focused = windows.map(asComputerRecord).filter((window) => window?.focused === true);
+      if (focused.length !== 1) return undefined;
+      const previousWindowId = focused[0]?.id;
+      if (
+        typeof previousWindowId !== "string" ||
+        previousWindowId === windowId ||
+        !previousWindowId
+      )
+        return undefined;
+      const previous = readComputerTarget(windows, previousWindowId);
+      if (!previous) return undefined;
+      return { targetWindowId: windowId, target, previousWindowId, previous };
+    } catch {
+      const context = this.executions.get(threadId);
+      if (context?.controller.signal.aborted) throw context.reason();
+      return undefined;
+    }
+  }
+  private async handBackForeground(threadId: string, handback: ForegroundHandback): Promise<void> {
+    try {
+      const windows = await this.client.request<unknown>("windows", {}, 5_000, threadId, false);
+      if (!Array.isArray(windows)) return;
+      const focused = windows.map(asComputerRecord).filter((window) => window?.focused === true);
+      if (focused.length !== 1 || focused[0]?.id !== handback.targetWindowId) return;
+      if (
+        !sameComputerTarget(readComputerTarget(windows, handback.targetWindowId), handback.target)
+      )
+        return;
+      if (
+        !sameComputerTarget(
+          readComputerTarget(windows, handback.previousWindowId),
+          handback.previous,
+        )
+      )
+        return;
+      await this.client.request(
+        "raiseWindow",
+        { windowId: handback.previousWindowId },
+        5_000,
+        threadId,
+        false,
+      );
+    } catch {
+      return;
+    }
   }
   private now() {
     return this.options.now?.() ?? performance.now();
@@ -495,6 +582,11 @@ export class ComputerExecutor {
     threadId: string,
     action: DesktopComputerAction,
   ): ComputerSchedulerRequest {
+    if (action.kind === "native") {
+      const target = nativeWindowId(action.command);
+      if (nativeReadOps.has(action.command.op)) return { threadId, mode: "read", target };
+      return { threadId, mode: "write", target: target ?? "*" };
+    }
     if (readOnly.has(action.kind)) {
       if (action.kind === "screenshot" || action.kind === "zoom" || action.kind === "uiTree")
         return { threadId, mode: "read", target: action.windowId };
@@ -613,6 +705,21 @@ export class ComputerExecutor {
         message: "This accessibility reference has no verified target for this thread.",
         recovery: "Read computer_ui_tree again and use a fresh reference.",
       };
+    if (action.kind === "native") {
+      const windowId = nativeWindowId(action.command);
+      if (windowId === undefined) {
+        guard();
+        return undefined;
+      }
+      const identity = await this.currentTarget(caller.threadId, windowId);
+      if (!identity)
+        throw { code: "not-found", message: "Cox could not identify the selected window." };
+      const target = { windowId, identity, threadId: caller.threadId };
+      await this.approveTarget(caller, windowId, identity);
+      await this.verifyAuthorizedWindow(target, guard);
+      this.approvedWindows.set(windowId, target);
+      return target;
+    }
     const windowId = action.kind === "element" ? known!.windowId : action.windowId;
     const identity = known?.identity ?? (await this.currentTarget(caller.threadId, windowId));
     if (!identity)
@@ -758,7 +865,10 @@ export class ComputerExecutor {
         if (budget.remainingMs() <= 0) throw this.timeoutFailure();
       };
       try {
-        if (backgroundInput.has(request.action.kind)) {
+        if (
+          backgroundInput.has(request.action.kind) &&
+          !(await this.safeMacActiveElementWrite(request, checkLive))
+        ) {
           const paused = await this.idleWait(request.threadId, () =>
             this.waitForUserPause(request, () => cancelled),
           );
@@ -916,7 +1026,11 @@ export class ComputerExecutor {
           resolveOnce({ ...result, timing: timing.finish() });
         } else {
           const target = await this.authorizeAction(request, request.action, checkLive);
-          if (target && backgroundInput.has(request.action.kind)) {
+          if (
+            target &&
+            backgroundInput.has(request.action.kind) &&
+            !(await this.safeMacBackgroundWrite(request, target, checkLive))
+          ) {
             const paused = await this.idleWait(request.threadId, () =>
               this.waitForUserPause(request, () => cancelled),
             );
@@ -931,7 +1045,7 @@ export class ComputerExecutor {
             if (target) await this.verifyAuthorizedWindow(target, checkLive);
             checkLive();
           };
-          resolveOnce(await this.traced(request, target, verify));
+          resolveOnce(await this.traced(request, target, verify, checkLive));
         }
       } catch (error) {
         if (cancelled && !activeForm) {
@@ -1131,6 +1245,179 @@ export class ComputerExecutor {
     const target = focused.length === 1 ? asComputerRecord(focused[0]) : undefined;
     if (target?.id !== windowId || target?.pid !== pid) throw denied;
   }
+  private async safeMacActiveElementWrite(
+    request: {
+      threadId: string;
+      threadTitle: string;
+      agent: string;
+      action: DesktopComputerAction;
+    },
+    guard: () => void,
+  ): Promise<boolean> {
+    const action = request.action;
+    if (
+      (this.options.platform ?? process.platform) !== "darwin" ||
+      action.kind !== "element" ||
+      action.action !== "setValue" ||
+      action.delivery === "foreground"
+    )
+      return false;
+    const target = this.elementWindows.get(action.ref);
+    if (!target || target.threadId !== request.threadId) return false;
+    return this.safeMacBackgroundWrite(request, target, guard);
+  }
+  private async safeMacBackgroundWrite(
+    request: {
+      threadId: string;
+      threadTitle: string;
+      agent: string;
+      action: DesktopComputerAction;
+    },
+    target: AuthorizedWindow,
+    guard: () => void,
+  ): Promise<boolean> {
+    const action = request.action;
+    if (
+      (this.options.platform ?? process.platform) !== "darwin" ||
+      action.kind !== "element" ||
+      action.action !== "setValue" ||
+      action.delivery === "foreground" ||
+      (this.options.userIdleMs?.() ?? Infinity) >= USER_PAUSE_MS
+    )
+      return false;
+    guard();
+    const node = asComputerRecord(await this.rpc(request.threadId, "ax.node", { ref: action.ref }));
+    guard();
+    if (
+      !node ||
+      node.ref !== action.ref ||
+      isProtectedComputerNode(node) ||
+      ![node.role, node.nativeRole].some(
+        (role) => typeof role === "string" && ORDINARY_TEXT_ROLE.test(role),
+      )
+    )
+      return false;
+    return this.macWriteTargetIsUnfocused(request.threadId, target, guard);
+  }
+  private async macWriteTargetIsUnfocused(
+    threadId: string,
+    target: AuthorizedWindow,
+    guard: () => void,
+  ): Promise<boolean> {
+    guard();
+    const windows = await this.rpc(threadId, "windows", {});
+    guard();
+    if (!Array.isArray(windows)) return false;
+    const focused = windows.map(asComputerRecord).filter((window) => window?.focused === true);
+    return !focused.some(
+      (window) => window?.id === target.windowId || window?.pid === target.identity.pid,
+    );
+  }
+  private async requireNativeForeground(
+    threadId: string,
+    windowId: string,
+    guard: () => void,
+  ): Promise<void> {
+    guard();
+    if (!this.foregroundWindows.get(threadId)?.has(windowId))
+      throw {
+        code: "control-required",
+        message: "A current user-approved foreground grant for the target window is required.",
+        recovery:
+          "Ask the user to approve foreground control for this exact window before retrying.",
+      };
+    guard();
+  }
+  private async confirmNativeAction(
+    threadId: string,
+    detail: string,
+    guard: () => void,
+  ): Promise<boolean> {
+    guard();
+    const confirm = this.options.confirmNative;
+    if (!confirm) return false;
+    const context = this.executions.get(threadId);
+    const signal = context?.signal;
+    const answer = confirm(detail);
+    let allowed: boolean;
+    if (signal === undefined) {
+      allowed = await answer;
+    } else if (signal.aborted) {
+      throw context!.reason();
+    } else {
+      const racing = Promise.withResolvers<boolean>();
+      const abort = () => racing.reject(context!.reason());
+      signal.addEventListener("abort", abort, { once: true });
+      answer.then(
+        (value) => {
+          signal.removeEventListener("abort", abort);
+          if (signal.aborted) racing.reject(context!.reason());
+          else racing.resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", abort);
+          racing.reject(signal.aborted ? context!.reason() : error);
+        },
+      );
+      allowed = await racing.promise;
+    }
+    guard();
+    return allowed === true;
+  }
+  private async runNative(
+    request: { threadId: string; threadTitle: string; agent: string },
+    action: Extract<DesktopComputerAction, { kind: "native" }>,
+    verify: () => Promise<void>,
+    guard: () => void,
+  ): Promise<unknown> {
+    const command = action.command;
+    const windowId = nativeWindowId(command);
+    const pngBase64 = action.pngBase64;
+    const nativeGuard = () => {
+      guard();
+      if (!this.options.state().ready)
+        throw {
+          code: "permission",
+          message: "Computer control is no longer ready.",
+          recovery: PERMISSION_RECOVERY,
+        };
+    };
+    const context: NativeContext = {
+      threadId: request.threadId,
+      ...(pngBase64 === undefined ? {} : { pngBase64 }),
+      platform: this.options.platform ?? process.platform,
+      guard: nativeGuard,
+      verify: async () => {
+        await verify();
+        nativeGuard();
+      },
+      requireForeground: async () => {
+        if (windowId === undefined)
+          throw {
+            code: "control-required",
+            message: "Foreground control requires a window-scoped native command.",
+            recovery: "Use a window-scoped native command or ask the user.",
+          };
+        await this.requireNativeForeground(request.threadId, windowId, nativeGuard);
+      },
+      rpc: (method, params) => this.rpc(request.threadId, method, params),
+      confirm: (detail) => this.confirmNativeAction(request.threadId, detail, nativeGuard),
+      state: () => this.options.state(),
+      windows: async () => {
+        nativeGuard();
+        const windows = await this.identifyWindows(
+          await this.rpc(request.threadId, "windows", {}),
+          windowId,
+        );
+        nativeGuard();
+        return windows;
+      },
+    };
+    nativeGuard();
+    await verify();
+    nativeGuard();
+    return executeNative(command, context);
+  }
   private async elementRole(threadId: string, ref: string) {
     const known = this.roles.get(ref);
     if (known !== undefined) return known;
@@ -1189,10 +1476,12 @@ export class ComputerExecutor {
     },
     target: AuthorizedWindow | undefined,
     verify: () => Promise<void>,
+    guard: () => void,
   ) {
     const trace = this.options.trace;
     const action = request.action;
-    if (!trace || !tracedKinds.has(action.kind)) return this.perform(request, target, verify);
+    if (!trace || !tracedKinds.has(action.kind))
+      return this.perform(request, target, verify, guard);
     const started = performance.now();
     const keyWindowBefore = await this.keyWindow(request.threadId);
     const role =
@@ -1218,7 +1507,7 @@ export class ComputerExecutor {
         outcome,
       });
     try {
-      const result = await this.perform(request, target, verify);
+      const result = await this.perform(request, target, verify, guard);
       await finish("ok");
       return result;
     } catch (error) {
@@ -1293,12 +1582,27 @@ export class ComputerExecutor {
       });
       attempted = true;
       await verify();
+      const handback = await this.captureForegroundHandback(request.threadId, windowId, identity);
       const result = await this.rpc(request.threadId, "raiseWindow", { windowId });
       const granted = this.foregroundWindows.get(request.threadId) ?? new Set<string>();
       granted.add(windowId);
       this.foregroundWindows.set(request.threadId, granted);
+      if (handback) {
+        const previous = this.foregroundHandbacks.get(request.threadId);
+        this.foregroundHandbacks.set(
+          request.threadId,
+          previous
+            ? {
+                ...previous,
+                targetWindowId: handback.targetWindowId,
+                target: handback.target,
+              }
+            : handback,
+        );
+      }
       return result;
     } catch (error) {
+      if (attempted) this.foregroundHandbacks.delete(request.threadId);
       const revoked = attempted && this.foregroundWindows.delete(request.threadId);
       if (revoked) await this.client.request("control.revoke", {}).catch(() => undefined);
       if (this.foregroundOwner === owner && (reserved || revoked)) this.foregroundOwner = undefined;
@@ -1369,6 +1673,7 @@ export class ComputerExecutor {
     },
     authorized: AuthorizedWindow | undefined,
     verify: () => Promise<void>,
+    guard: () => void,
   ) {
     const action = request.action;
     if (action.kind === "status") return { state: this.options.state() };
@@ -1395,6 +1700,13 @@ export class ComputerExecutor {
     )
       throw { code: "invalid", message: "This request does not use the direct action dispatcher." };
     await verify();
+    if (action.kind === "native")
+      return this.runNative(
+        { threadId: request.threadId, threadTitle: request.threadTitle, agent: request.agent },
+        action,
+        verify,
+        guard,
+      );
     if (action.kind === "screenshot") {
       const result = await this.rpc(request.threadId, "capture", { target: action.windowId });
       const image = captureImage(result);
@@ -1559,9 +1871,7 @@ export class ComputerExecutor {
           };
         if (authorized) {
           const ordinaryText = [node.role, node.nativeRole].some(
-            (role) =>
-              typeof role === "string" &&
-              /^(?:ax)?(?:text ?field|text ?area|text ?box|edit)$/i.test(role),
+            (role) => typeof role === "string" && ORDINARY_TEXT_ROLE.test(role),
           );
           const requiresForeground =
             action.action === "focus" ||
@@ -1590,6 +1900,21 @@ export class ComputerExecutor {
               authorized.identity.pid,
             );
           await verify();
+          if (
+            platform === "darwin" &&
+            action.action === "setValue" &&
+            action.delivery !== "foreground" &&
+            ordinaryText &&
+            (this.options.userIdleMs?.() ?? Infinity) < USER_PAUSE_MS
+          ) {
+            if (!(await this.macWriteTargetIsUnfocused(request.threadId, authorized, guard)))
+              throw {
+                code: "user-intervened",
+                message: "The user is active in the target app, so Cox did not write to it.",
+                recovery: "Wait for the user to pause, then re-read the window before retrying.",
+              };
+            await verify();
+          }
         }
         if (action.action === "focus") {
           if (!authorized)

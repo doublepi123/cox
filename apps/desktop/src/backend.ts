@@ -80,6 +80,7 @@ export interface BackendOptions {
     readonly workflow?: boolean;
     readonly workflowResume?: boolean;
     readonly browserLink?: boolean;
+    readonly native?: boolean;
   };
 }
 
@@ -369,6 +370,7 @@ export class BackendProcess {
     readonly workflow?: boolean;
     readonly workflowResume?: boolean;
     readonly browserLink?: boolean;
+    readonly native?: boolean;
   }): void {
     if (this.child?.connected && !this.stopping)
       this.child.send({ type: "cox:computer-availability", ...state }, () => {});

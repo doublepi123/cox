@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   ThreadId,
+  type DesktopComputerImage,
   type DesktopComputerRequest,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -15,6 +16,11 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as ComputerHandlers from "./handlers.ts";
+import {
+  applyScreenshotMaxWidth,
+  applyScreenshotPolicy,
+  numberUiTargets,
+} from "./screenshotPolicy.ts";
 import { ComputerToolkit, computerToolsVisible } from "./tools.ts";
 
 const fakeDesktop = () => {
@@ -230,6 +236,59 @@ it("describes computer control gaps in each platform's own terms", () => {
   });
   expect(elevated.missing).toBeUndefined();
   expect(elevated.message).toContain("administrator");
+});
+
+it("suppresses only explicitly repeated screenshot hashes and numbers requested targets", () => {
+  const image: DesktopComputerImage = {
+    mimeType: "image/png",
+    data: Buffer.from("pixels").toString("base64"),
+    width: 2,
+    height: 1,
+    frameId: null,
+  };
+  const first = applyScreenshotPolicy("handler-policy-key", image, { suppress_unchanged: true });
+  expect(first.unchanged).toBe(false);
+  expect(applyScreenshotPolicy("handler-policy-key", image, { suppress_unchanged: true })).toEqual({
+    sha256: first.sha256,
+    unchanged: true,
+  });
+  expect(
+    applyScreenshotPolicy("handler-policy-key", image, { if_sha256: "0".repeat(64) }).unchanged,
+  ).toBe(false);
+
+  expect(applyScreenshotPolicy("other-key", image, { suppress_unchanged: true }).unchanged).toBe(
+    false,
+  );
+  expect(
+    numberUiTargets({
+      ref: "e1",
+      role: "AXWindow",
+      children: [{ ref: "e2", role: "AXButton", title: "Save" }],
+    }),
+  ).toEqual({
+    ref: "e1",
+    number: 1,
+    role: "AXWindow",
+    children: [{ ref: "e2", number: 2, role: "AXButton", title: "Save" }],
+  });
+});
+
+it("scales screenshots to max_width without exposing a clickable frame", () => {
+  const image: DesktopComputerImage = {
+    mimeType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAHklEQVR4AWNkYJD7b8PAwGDDwMBgw8DAwMJQwYACADqoAk/WdTMXAAAAAElFTkSuQmCC",
+    width: 4,
+    height: 2,
+    frameId: "f2",
+  };
+  const scaled = applyScreenshotMaxWidth(image, 2);
+  expect(scaled).toMatchObject({ width: 2, height: 1, frameId: null });
+  expect(scaled?.data).not.toBe(image.data);
+  expect(applyScreenshotMaxWidth(image, 4)).toBe(image);
+  expect(applyScreenshotMaxWidth(image, 8)).toBe(image);
+  expect(
+    applyScreenshotMaxWidth({ ...image, data: Buffer.from("not png").toString("base64") }, 2),
+  ).toBeUndefined();
 });
 
 it("passes engine state through and keeps Labs recovery to settings problems", () => {

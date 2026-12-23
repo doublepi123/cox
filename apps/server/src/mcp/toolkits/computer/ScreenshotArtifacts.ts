@@ -43,6 +43,7 @@ const Capture = Schema.Struct({
   height: Schema.Number,
   frameId: Schema.NullOr(Schema.String),
   createdAt: Schema.Number,
+  bytes: Schema.optional(Schema.Number),
 });
 const Input = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list"), document: Schema.optional(Reference) }),
@@ -68,6 +69,15 @@ const Input = Schema.Union([
     ...Destination.fields,
     attachment: Reference,
     verification: Reference,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("delete"),
+    artifact_id: ArtifactId,
+    confirm: Schema.Literal(true),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("clear"),
+    confirm: Schema.Literal(true),
   }),
 ]);
 
@@ -95,15 +105,25 @@ const Description = Schema.Struct({
   ]),
   operationKey: Schema.String,
 });
+const Quota = Schema.Struct({
+  maxArtifacts: Schema.Number,
+  maxBytes: Schema.Number,
+  ttlMs: Schema.Number,
+  usedArtifacts: Schema.Number,
+  usedBytes: Schema.Number,
+});
 const Output = Schema.Struct({
   artifact: Schema.optional(Description),
   artifacts: Schema.optional(Schema.Array(Description)),
   mayInsert: Schema.optional(Schema.Boolean),
   screenshot: Schema.optional(Screenshot),
+  quota: Schema.optional(Quota),
+  deleted: Schema.optional(Schema.Array(ArtifactId)),
+  skipped: Schema.optional(Schema.Array(ArtifactId)),
 });
 export const ArtifactTool = Tool.make("computer_screenshot_artifact", {
   description:
-    "Resume an explicitly saved screenshot or its document checkpoint. List recent artifacts (optionally by canonical document ID), or get one by artifact ID; set include_image to true only when you need the preview. For a user-authorized document insertion, begin binds the canonical document and insertion-target identifiers and claims the first attempt. Give the document connector operationKey as its idempotency key or stable marker if supported. If begin returns mayInsert:false or a previous attempt is interrupted, read that same target using the document tool first. If the exact attachment is already there, record inserted (or verified after document read-back) with its stable reference; do not insert again. When no attachment can be found and the previous outcome is unknown, stop unless the connector can guarantee deduplication with the same operationKey. Never record verified without independent read-back at the same target. This tool never uploads or edits a document.",
+    "Resume an explicitly saved screenshot or its document checkpoint. List recent artifacts (optionally by canonical document ID), or get one by artifact ID; set include_image to true only when you need the preview. For a user-authorized document insertion, begin binds the canonical document and insertion-target identifiers and claims the first attempt. Give the document connector operationKey as its idempotency key or stable marker if supported. If begin returns mayInsert:false or a previous attempt is interrupted, read that same target using the document tool first. If the exact attachment is already there, record inserted (or verified after document read-back) with its stable reference; do not insert again. When no attachment can be found and the previous outcome is unknown, stop unless the connector can guarantee deduplication with the same operationKey. Never record verified without independent read-back at the same target. Delete or clear only after the user explicitly permits deleting private screenshots; artifacts with an in-progress document write are protected. This tool never uploads or edits a document.",
   parameters: Input,
   success: Output,
   failure: OrchestratorMcpFailure,
@@ -114,7 +134,7 @@ export const ArtifactTool = Tool.make("computer_screenshot_artifact", {
     ThreadManagementService.ThreadManagementService,
   ],
 })
-  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, () => {
     const fiber = Fiber.getCurrent();
     const scope =
@@ -124,15 +144,20 @@ export const ArtifactTool = Tool.make("computer_screenshot_artifact", {
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_CHECKPOINT_BYTES = 32 * 1024;
+const MAX_ARTIFACTS = 50;
+const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+const ARTIFACT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const validPng = (bytes: Buffer) =>
   bytes.length <= MAX_BYTES && bytes.subarray(0, PNG.length).equals(PNG);
-const contentHash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+export const contentHash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const isFsError = (error: unknown, code: string) =>
   typeof error === "object" && error !== null && "code" in error && error.code === code;
 
 const failure = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
+class ArtifactError extends Error {}
+class QuotaExceededError extends Error {}
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const authority = Effect.gen(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -249,6 +274,80 @@ const describe = async (root: string, id: string): Promise<typeof Description.Ty
   };
 };
 
+type StoredArtifact = { readonly artifact: typeof Description.Type; readonly bytes: number };
+const inProgress = (artifact: typeof Description.Type): boolean =>
+  artifact.checkpoint.state === "inserting" || artifact.checkpoint.state === "inserted";
+const expired = (artifact: typeof Description.Type, now: number): boolean =>
+  now - artifact.createdAt >= ARTIFACT_TTL_MS;
+const quotaFor = (entries: ReadonlyArray<StoredArtifact>, usedBytes: number) => ({
+  maxArtifacts: MAX_ARTIFACTS,
+  maxBytes: MAX_TOTAL_BYTES,
+  ttlMs: ARTIFACT_TTL_MS,
+  usedArtifacts: entries.length,
+  usedBytes,
+});
+const artifactBytes = async (root: string, artifact: typeof Description.Type): Promise<number> => {
+  if (artifact.bytes !== undefined && artifact.bytes >= 0) return artifact.bytes;
+  const stat = await fs.stat(imagePath(pathFor(root, artifact.artifactId), artifact.artifactId));
+  if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error("Unexpected artifact file");
+  return stat.size;
+};
+const removeArtifact = async (root: string, id: string) => {
+  await fs.rm(pathFor(root, id), { recursive: true, force: true });
+  await syncDirectory(root);
+};
+const scan = async (
+  root: string,
+  now: number,
+): Promise<{ entries: Array<StoredArtifact>; usedBytes: number }> => {
+  try {
+    await requirePrivateDirectory(dirname(root));
+    await requirePrivateDirectory(root);
+  } catch (error) {
+    if (isFsError(error, "ENOENT")) return { entries: [], usedBytes: 0 };
+    throw error;
+  }
+  const directory = await fs.opendir(root).catch((error: unknown) => {
+    if (isFsError(error, "ENOENT")) return undefined;
+    throw error;
+  });
+  if (!directory) return { entries: [], usedBytes: 0 };
+  const names: Array<string> = [];
+  for await (const entry of directory) {
+    if (entry.isDirectory() && isArtifactId(entry.name)) names.push(entry.name);
+  }
+  const entries: Array<StoredArtifact> = [];
+  let usedBytes = 0;
+  for (const name of names) {
+    const artifact = await describe(root, name).catch(() => undefined);
+    if (!artifact) continue;
+    const bytes = await artifactBytes(root, artifact).catch(() => undefined);
+    if (bytes === undefined) continue;
+    if (expired(artifact, now) && !inProgress(artifact)) {
+      await removeArtifact(root, artifact.artifactId);
+      continue;
+    }
+    entries.push({ artifact, bytes });
+    usedBytes += bytes;
+  }
+  entries.sort((left, right) => right.artifact.createdAt - left.artifact.createdAt);
+  return { entries, usedBytes };
+};
+const makeRoom = async (root: string, now: number, incomingBytes: number) => {
+  const { entries } = await scan(root, now);
+  let count = entries.length;
+  let bytes = entries.reduce((total, entry) => total + entry.bytes, 0);
+  const removable = entries.filter((entry) => !inProgress(entry.artifact)).reverse();
+  for (const entry of removable) {
+    if (count < MAX_ARTIFACTS && bytes + incomingBytes <= MAX_TOTAL_BYTES) break;
+    await removeArtifact(root, entry.artifact.artifactId);
+    count -= 1;
+    bytes -= entry.bytes;
+  }
+  if (count >= MAX_ARTIFACTS || bytes + incomingBytes > MAX_TOTAL_BYTES)
+    throw new QuotaExceededError();
+};
+
 export const saveScreenshot = Effect.fn("ComputerToolkit.saveScreenshot")(function* (
   image: DesktopComputerImage | undefined,
 ) {
@@ -269,6 +368,7 @@ export const saveScreenshot = Effect.fn("ComputerToolkit.saveScreenshot")(functi
       await ensureDirectory(root);
       await syncDirectory(dirname(dirname(root)));
       await syncDirectory(dirname(root));
+      await makeRoom(root, createdAt, bytes.length);
       const artifactId = randomUUID();
       const directory = pathFor(root, artifactId);
       const temp = await fs.mkdtemp(join(root, ".capture-"));
@@ -281,6 +381,7 @@ export const saveScreenshot = Effect.fn("ComputerToolkit.saveScreenshot")(functi
           height: image.height,
           frameId: image.frameId,
           createdAt,
+          bytes: bytes.length,
         };
         await writeNew(join(temp, "capture.json"), encodeJson(capture));
         await syncDirectory(temp);
@@ -291,52 +392,76 @@ export const saveScreenshot = Effect.fn("ComputerToolkit.saveScreenshot")(functi
       }
       return { artifactId, sha256, screenshotPath: imagePath(directory, artifactId) };
     },
-    catch: () => ({ saveError: "Could not save a private screenshot artifact." }),
+    catch: (error) => ({
+      saveError:
+        error instanceof QuotaExceededError
+          ? "The private screenshot quota for this thread is full."
+          : "Could not save a private screenshot artifact.",
+    }),
   }).pipe(Effect.catch((error) => Effect.succeed(error)));
 });
 
 const sameDestination = (left: Destination, right: Destination) =>
   left.document === right.document && left.target === right.target;
 
-const list = async (root: string, document: string | undefined) => {
-  try {
-    await requirePrivateDirectory(dirname(root));
-    await requirePrivateDirectory(root);
-  } catch (error) {
-    if (isFsError(error, "ENOENT")) return [];
-    throw error;
-  }
-  const directory = await fs.opendir(root).catch((error: unknown) => {
-    if (isFsError(error, "ENOENT")) return undefined;
-    throw error;
-  });
-  if (!directory) return [];
-  const artifacts: Array<typeof Description.Type> = [];
-  for await (const entry of directory) {
-    if (!entry.isDirectory() || !isArtifactId(entry.name)) continue;
-    const artifact = await describe(root, entry.name).catch(() => undefined);
-    if (!artifact) continue;
-    if (
-      document !== undefined &&
-      (artifact.checkpoint.state === "captured" || artifact.checkpoint.document !== document)
+const list = async (root: string, now: number, document: string | undefined) => {
+  const { entries, usedBytes } = await scan(root, now);
+  const artifacts = entries
+    .map((entry) => entry.artifact)
+    .filter(
+      (artifact) =>
+        document === undefined ||
+        (artifact.checkpoint.state !== "captured" && artifact.checkpoint.document === document),
     )
-      continue;
-    artifacts.push(artifact);
-    artifacts.sort((left, right) => right.createdAt - left.createdAt);
-    if (artifacts.length > 50) artifacts.pop();
-  }
-  return artifacts;
+    .slice(0, MAX_ARTIFACTS);
+  return { artifacts, quota: quotaFor(entries, usedBytes) };
 };
 
 export const handleArtifact = Effect.fn("ComputerToolkit.screenshotArtifact")(function* (
   input: Input,
 ) {
   const root = yield* authority;
+  const now = yield* Clock.currentTimeMillis;
   return yield* Effect.tryPromise({
     try: async (): Promise<typeof Output.Type> => {
-      if (input.action === "list") return { artifacts: await list(root, input.document) };
+      if (input.action === "list") return list(root, now, input.document);
+      if (input.action === "clear") {
+        const { entries } = await scan(root, now);
+        const deleted: Array<string> = [];
+        const skipped: Array<string> = [];
+        for (const { artifact } of entries) {
+          if (inProgress(artifact)) {
+            skipped.push(artifact.artifactId);
+            continue;
+          }
+          await removeArtifact(root, artifact.artifactId);
+          deleted.push(artifact.artifactId);
+        }
+        const remaining = await scan(root, now);
+        return {
+          deleted,
+          ...(skipped.length > 0 ? { skipped } : {}),
+          quota: quotaFor(remaining.entries, remaining.usedBytes),
+        };
+      }
       const artifact = await describe(root, input.artifact_id);
       const directory = pathFor(root, input.artifact_id);
+      if (input.action === "delete") {
+        if (inProgress(artifact))
+          throw new ArtifactError(
+            "The screenshot artifact has an in-progress document write and cannot be deleted.",
+          );
+        await removeArtifact(root, input.artifact_id);
+        const remaining = await scan(root, now);
+        return {
+          deleted: [artifact.artifactId],
+          quota: quotaFor(remaining.entries, remaining.usedBytes),
+        };
+      }
+      if (expired(artifact, now) && !inProgress(artifact)) {
+        await removeArtifact(root, input.artifact_id);
+        throw new ArtifactError("The screenshot artifact has expired.");
+      }
       if (input.action === "get") {
         if (input.include_image !== true) return { artifact };
         const bytes = await read(imagePath(directory, input.artifact_id), MAX_BYTES);
@@ -404,8 +529,12 @@ export const handleArtifact = Effect.fn("ComputerToolkit.screenshotArtifact")(fu
       }
       return { artifact: await describe(root, input.artifact_id) };
     },
-    catch: () =>
-      failure("The private artifact is unavailable or the document checkpoint does not match."),
+    catch: (error) =>
+      failure(
+        error instanceof ArtifactError
+          ? error.message
+          : "The private artifact is unavailable or the document checkpoint does not match.",
+      ),
   });
 });
 

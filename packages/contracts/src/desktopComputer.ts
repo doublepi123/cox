@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { DesktopBrowserLinkAction } from "./desktopBrowserLink.ts";
+import { DesktopNativeCommand } from "./desktopNative.ts";
 
 export const DesktopComputerPermission = Schema.Literals([
   "screenRecording",
@@ -68,7 +69,7 @@ export const DesktopComputerFormFields = Schema.Array(
     role: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80))),
     value: Schema.String.check(Schema.isMaxLength(2048)),
   }),
-).check(Schema.isMinLength(1), Schema.isMaxLength(6));
+).check(Schema.isMinLength(1), Schema.isMaxLength(10));
 
 const WorkflowLabel = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
 const WorkflowValue = Schema.String.check(Schema.isMaxLength(2048));
@@ -258,6 +259,11 @@ export const DesktopComputerAction = Schema.Union([
     delivery: Schema.optional(DesktopComputerDelivery),
   }),
   Schema.Struct({
+    kind: Schema.Literal("native"),
+    command: DesktopNativeCommand,
+    pngBase64: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
     kind: Schema.Literal("foreground"),
     windowId: WindowId,
     reason: Schema.String,
@@ -382,6 +388,7 @@ export const DesktopComputerAvailability = Schema.Struct({
   workflow: Schema.optional(Schema.Boolean),
   workflowResume: Schema.optional(Schema.Boolean),
   browserLink: Schema.optional(Schema.Boolean),
+  native: Schema.optional(Schema.Boolean),
 });
 export type DesktopComputerAvailability = typeof DesktopComputerAvailability.Type;
 

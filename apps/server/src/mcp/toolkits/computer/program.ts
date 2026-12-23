@@ -1,0 +1,121 @@
+import {
+  DesktopComputerToolFailure,
+  OrchestratorMcpFailure,
+  type DesktopComputerAction,
+  type DesktopComputerImage,
+  type DesktopNativeCommand,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as DesktopComputerLink from "../../../computer/DesktopComputerLink.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { run } from "./handlers.ts";
+import { runNative } from "./native.ts";
+import {
+  ComputerProgramInput,
+  ProgramOutcome,
+  executeProgram,
+  type ProgramFailure,
+  type ProgramStepReply,
+} from "./programRuntime.ts";
+import { saveScreenshot } from "./ScreenshotArtifacts.ts";
+import { computerToolsVisible } from "./tools.ts";
+
+const computerProgramVisible = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  const availability = DesktopComputerLink.computerAvailability();
+  const native = "native" in availability && availability.native === true;
+  return (
+    computerToolsVisible() &&
+    native &&
+    availability.workflowResume === true &&
+    scope?.client === undefined
+  );
+};
+
+const shared = {
+  failure: Schema.Union([DesktopComputerToolFailure, OrchestratorMcpFailure]),
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    DesktopComputerLink.DesktopComputerLink,
+    ThreadManagementService.ThreadManagementService,
+    ServerConfig.ServerConfig,
+    FileSystem.FileSystem,
+    Path.Path,
+  ],
+};
+
+const ProgramTool = Tool.make("computer_program", {
+  ...shared,
+  description:
+    "Run one bounded flat program of native and accessibility operations in this thread. Locate unique windows and controls into variables, then use waits, branches and bounded loops, pointer and key input, element operations, forms, app and window actions, clipboard and file dialogs, and saved screenshots. Writes stay uncertain until a postcondition is asserted, either with expect on the write or a later assert or wait. On interruption, deadline or an unverified write, returns uncertain or blocked with a scoped continuation token: pass the same program and token to resume; already dispatched writes are never replayed, and uncertain ones must be verified first. Never includes arbitrary scripts, shell, direct filesystem or credentials. Internal Cox threads only.",
+  parameters: ComputerProgramInput,
+  success: ProgramOutcome,
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, computerProgramVisible);
+
+export const ComputerProgramToolkit = Toolkit.make(ProgramTool);
+
+const toFailure = (error: unknown): ProgramFailure => {
+  const source =
+    typeof error === "object" && error !== null ? (error as Record<string, unknown>) : undefined;
+  const code = typeof source?.code === "string" ? source.code : "engine";
+  const message =
+    typeof source?.message === "string" ? source.message : "The computer action failed.";
+  const recovery = typeof source?.recovery === "string" ? source.recovery : undefined;
+  return { code, message, ...(recovery === undefined ? {} : { recovery }) };
+};
+
+const actionExecutor = (action: DesktopComputerAction) =>
+  run(action).pipe(
+    Effect.map((reply): ProgramStepReply => ({
+      result: reply.result,
+      ...(reply.image === undefined ? {} : { image: reply.image }),
+    })),
+    Effect.mapError(toFailure),
+  );
+
+const nativeExecutor = (command: DesktopNativeCommand) =>
+  runNative(command).pipe(
+    Effect.map((reply): ProgramStepReply => ({
+      result: reply.result,
+      ...(reply.image === undefined ? {} : { image: reply.image }),
+    })),
+    Effect.mapError(toFailure),
+  );
+
+export const layerComputerProgram = McpToolAccess.toLayer(ComputerProgramToolkit, {
+  computer_program: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const invocation = yield* McpInvocationContext.McpInvocationContext;
+      if (invocation.client !== undefined)
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Computer programs are only available to internal Cox threads.",
+        });
+      const { thread } = yield* McpInvocationContext.requireThreadScope(
+        invocation,
+        "Computer programs",
+      );
+      return yield* executeProgram(input, {
+        threadId: thread.threadId,
+        action: actionExecutor,
+        native: nativeExecutor,
+        saveScreenshot: (image: DesktopComputerImage) =>
+          saveScreenshot(image).pipe(Effect.mapError(toFailure)),
+      });
+    }),
+  ),
+});

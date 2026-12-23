@@ -100,6 +100,8 @@ import { MCP_HTTP_PATH } from "../httpCors.ts";
 import * as DesktopComputerLink from "../computer/DesktopComputerLink.ts";
 import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
 import { BrowserLinkToolkit, layerBrowserLink } from "./toolkits/computer/browserLink.ts";
+import { NativeToolkit, layerNative } from "./toolkits/computer/native.ts";
+import { ComputerProgramToolkit, layerComputerProgram } from "./toolkits/computer/program.ts";
 import * as ScreenshotArtifacts from "./toolkits/computer/ScreenshotArtifacts.ts";
 import {
   ComputerScreenshotToolkit,
@@ -1423,6 +1425,8 @@ const registerScreenshotArtifacts = Effect.fn("McpHttpServer.registerScreenshotA
 export const layerComputerToolkit = Layer.mergeAll(
   toolkitRegistration(ComputerToolkit, ComputerHandlers.layer),
   toolkitRegistration(BrowserLinkToolkit, layerBrowserLink),
+  toolkitRegistration(NativeToolkit, layerNative),
+  toolkitRegistration(ComputerProgramToolkit, layerComputerProgram),
   imageToolRegistration(registerComputerImages(), ComputerHandlers.layerScreenshot),
   imageToolRegistration(registerScreenshotArtifacts(), ScreenshotArtifacts.layerArtifact),
 );

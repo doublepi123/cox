@@ -17,6 +17,7 @@ import * as DesktopComputerLink from "../../../computer/DesktopComputerLink.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { MAX_UI_TREE_LIMIT } from "./screenshotPolicy.ts";
 
 export const computerToolsVisible = (): boolean =>
   DesktopComputerLink.computerAvailability().enabled &&
@@ -101,12 +102,35 @@ const ScreenshotImage = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
 });
+const ScreenshotSha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)).annotate({
+  description: "SHA-256 of a previous PNG capture; when it matches, the repeated image is omitted.",
+});
+const ScreenshotSuppression = {
+  if_sha256: Schema.optional(ScreenshotSha256),
+  suppress_unchanged: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "When true, omit the image if this window's last opt-in capture had the same pixels. The first opt-in capture returns the image and its sha256.",
+    }),
+  ),
+};
+const ScreenshotScaling = {
+  max_width: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThan(0)).annotate({
+      description:
+        "Optional maximum width in pixels for the embedded image; larger captures are downscaled proportionally. A scaled image has no clickable frameId, while width and height still report the captured dimensions.",
+    }),
+  ),
+};
 const SavedScreenshot = {
   artifactId: Schema.optional(
     Schema.String.annotate({ description: "Private ID for computer_screenshot_artifact." }),
   ),
   sha256: Schema.optional(
-    Schema.String.annotate({ description: "SHA-256 of the saved PNG, for exact read-back." }),
+    Schema.String.annotate({
+      description:
+        "SHA-256 of the captured PNG. Pass it back as if_sha256 to skip an unchanged image.",
+    }),
   ),
   screenshotPath: Schema.optional(
     Schema.String.annotate({
@@ -127,7 +151,7 @@ export const ScreenshotTool = Tool.make("computer_screenshot", {
   ...shared,
   dependencies: imageToolDependencies,
   description:
-    "Capture one window by id and return the image with its frameId and pixel size. Later clicks use pixels of this image. If the user wants the screenshot in a document, request save, use computer_screenshot_artifact to begin its checkpoint, then insert from screenshotPath and verify before continuing. The capture tool does not upload or write to the document.",
+    "Capture one window by id and return the image with its frameId and pixel size. The returned width and height are the exact coordinate space for later clicks and scrolls, even if the host clamps or scales the image. Pass max_width to downscale the embedded image; a scaled image has no clickable frameId and width and height still report the captured size. Set if_sha256 from a previous result, or suppress_unchanged true, to omit an unchanged repeat. Pass region for a read-only inspection crop via computer_zoom; a crop has no clickable frameId. If the user wants the screenshot in a document, request save, use computer_screenshot_artifact to begin its checkpoint, then insert from screenshotPath and verify before continuing. The capture tool does not upload or write to the document.",
   parameters: Schema.Struct({
     window_id: WindowId,
     save: Schema.optional(
@@ -141,12 +165,27 @@ export const ScreenshotTool = Tool.make("computer_screenshot", {
           "Set to false to return metadata without embedding the image. Defaults to true.",
       }),
     ),
+    region: Schema.optional(
+      DesktopComputerRegion.annotate({
+        description:
+          "Optional inspection crop in pixels of a recent full-window screenshot. Uses computer_zoom and returns no clickable frameId.",
+      }),
+    ),
+    ...ScreenshotSuppression,
+    ...ScreenshotScaling,
   }),
   success: Schema.Struct({
     frameId: Schema.NullOr(Schema.String),
-    width: Schema.Number,
-    height: Schema.Number,
+    width: Schema.Number.annotate({
+      description:
+        "Pixel width of the captured window; pointer coordinates use this space even when max_width scales the image.",
+    }),
+    height: Schema.Number.annotate({
+      description:
+        "Pixel height of the captured window; pointer coordinates use this space even when max_width scales the image.",
+    }),
     screenshot: Schema.optional(ScreenshotImage),
+    unchanged: Schema.optional(Schema.Literal(true)),
     ...SavedScreenshot,
   }),
 })
@@ -158,7 +197,7 @@ export const FillFormTool = Tool.make("computer_fill_form", {
   ...shared,
   dependencies: imageToolDependencies,
   description:
-    "Fill one to six text fields in a single window by exact accessibility title (description if untitled) and optional role. Use computer_ui_tree to verify unique field titles. Stops at the first field it cannot verify. If mayHaveChanged is true, check the affected field before retrying. Does not click, press keys, or submit. Set screenshot to true for an inline preview or save to true for a private artifact. If the user requested a screenshot in a document, use computer_screenshot_artifact to begin its checkpoint, then insert from screenshotPath and verify before continuing.",
+    "Fill one to ten text fields in a single window by exact accessibility title (description if untitled) and optional role. Use computer_ui_tree to verify unique field titles. Stops at the first field it cannot verify. If mayHaveChanged is true, check the affected field before retrying. Does not click, press keys, or submit. Set screenshot to true for an inline preview or save to true for a private artifact. Pass max_width to downscale the preview; a scaled preview has no clickable frameId and width and height still report the captured size. Pass if_sha256 from a previous result, or suppress_unchanged true, to omit an unchanged preview. If the user requested a screenshot in a document, use computer_screenshot_artifact to begin its checkpoint, then insert from screenshotPath and verify before continuing.",
   parameters: Schema.Struct({
     window_id: WindowId,
     fields: DesktopComputerFormFields,
@@ -169,11 +208,16 @@ export const FillFormTool = Tool.make("computer_fill_form", {
         description: "Set to false to omit the embedded preview even when screenshot is requested.",
       }),
     ),
+    ...ScreenshotSuppression,
+    ...ScreenshotScaling,
   }),
   success: Schema.Struct({
     result: Schema.Unknown,
     frameId: Schema.optional(Schema.NullOr(Schema.String)),
+    width: Schema.optional(Schema.Number),
+    height: Schema.optional(Schema.Number),
     screenshot: Schema.optional(ScreenshotImage),
+    unchanged: Schema.optional(Schema.Literal(true)),
     ...SavedScreenshot,
   }),
 })
@@ -183,11 +227,11 @@ export const FillFormTool = Tool.make("computer_fill_form", {
 export const ZoomTool = Tool.make("computer_zoom", {
   ...shared,
   description:
-    "Read only: return an unscaled crop from a fresh screenshot of one authorized window. Use coordinates within a recent full-window screenshot. The crop is for inspection only; its pixels are not click coordinates. For any later pointer action use a fresh full-window screenshot and its frameId.",
+    "Read only: return an unscaled crop from a fresh screenshot of one authorized window. Use coordinates within a recent full-window screenshot. The returned width and height are the crop's own pixels and are not click coordinates; no frameId is returned. For any later pointer action use a fresh full-window screenshot and its frameId.",
   parameters: Schema.Struct({ window_id: WindowId, region: DesktopComputerRegion }),
   success: Schema.Struct({
-    width: Schema.Number,
-    height: Schema.Number,
+    width: Schema.Number.annotate({ description: "Pixel width of the returned crop." }),
+    height: Schema.Number.annotate({ description: "Pixel height of the returned crop." }),
     screenshot: ScreenshotImage,
   }),
 })
@@ -230,17 +274,30 @@ const WorkflowStatusTool = Tool.make("computer_workflow_status", {
 const UiTreeTool = Tool.make("computer_ui_tree", {
   ...shared,
   description:
-    "Read a window's accessibility tree, or query it by role, title or value. Nodes carry refs for computer_element. Prefer this over pixel input.",
+    "Read a window's accessibility tree, or query it by role, title or value. Nodes carry refs for computer_element. Prefer a narrow role, title or value query with a small limit over a full snapshot. Set number_refs true to add a 1-based number beside each node's ref.",
   parameters: Schema.Struct({
     window_id: WindowId,
     role: Schema.optional(Schema.String),
     title: Schema.optional(Schema.String),
     value: Schema.optional(Schema.String),
-    limit: Schema.optional(Schema.Number),
+    limit: Schema.optional(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(1),
+        Schema.isLessThanOrEqualTo(MAX_UI_TREE_LIMIT),
+      ).annotate({
+        description: `Maximum nodes to return (1-${MAX_UI_TREE_LIMIT}). Keep it small unless a wider query is needed.`,
+      }),
+    ),
     include_native_id: Schema.optional(
       Schema.Boolean.annotate({
         description:
           "Add a stable native identifier when available and up to four labeled ancestors, for at most 12 matching nodes. Prefer a narrow role or title query.",
+      }),
+    ),
+    number_refs: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Add a 1-based number to each target node while keeping the ref needed by computer_element.",
       }),
     ),
   }),

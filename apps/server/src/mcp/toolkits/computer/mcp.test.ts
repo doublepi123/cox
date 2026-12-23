@@ -8,8 +8,10 @@ import {
   ThreadId,
   type DesktopComputerRequest,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -24,6 +26,7 @@ import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { applyScreenshotMaxWidth } from "./screenshotPolicy.ts";
 
 const threadId = ThreadId.make("computer-mcp-thread");
 const invocation: McpInvocationContext.McpInvocationScope = {
@@ -69,6 +72,15 @@ const image = {
   height: 1,
   frameId: "f1",
 };
+const widePng =
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAHklEQVR4AWNkYJD7b8PAwGDDwMBgw8DAwMJQwYACADqoAk/WdTMXAAAAAElFTkSuQmCC";
+const wideImage = {
+  mimeType: "image/png",
+  data: widePng,
+  width: 4,
+  height: 2,
+  frameId: "f-wide",
+};
 const channel: DesktopComputerLink.DesktopComputerChannel = {
   send: (message) => {
     sent.push(message);
@@ -103,8 +115,16 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
                 type: "cox:computer-reply",
                 id: request.id,
                 ok: true,
-                result: { frameId: "f1", width: 2, height: 1 },
-                image: request.action.kind === "zoom" ? { ...image, frameId: null } : image,
+                result:
+                  windowId === "wide"
+                    ? { frameId: "f-wide", width: 4, height: 2 }
+                    : { frameId: "f1", width: 2, height: 1 },
+                image:
+                  request.action.kind === "zoom"
+                    ? { ...(windowId === "wide" ? wideImage : image), frameId: null }
+                    : windowId === "wide"
+                      ? wideImage
+                      : image,
               }
             : request.action.kind === "fillForm"
               ? {
@@ -126,9 +146,25 @@ const channel: DesktopComputerLink.DesktopComputerChannel = {
                           remaining: 0,
                           status: "completed",
                         },
-                  ...(request.action.screenshot ? { image } : {}),
+                  ...(request.action.screenshot
+                    ? { image: request.action.windowId === "wide" ? wideImage : image }
+                    : {}),
                 }
-              : { type: "cox:computer-reply", id: request.id, ok: true, result: "typed" },
+              : request.action.kind === "uiTree"
+                ? {
+                    type: "cox:computer-reply",
+                    id: request.id,
+                    ok: true,
+                    result: [
+                      {
+                        ref: "e1",
+                        role: "AXWindow",
+                        title: "Form",
+                        children: [{ ref: "e2", role: "AXButton", title: "Save" }],
+                      },
+                    ],
+                  }
+                : { type: "cox:computer-reply", id: request.id, ok: true, result: "typed" },
       );
     });
     return true;
@@ -205,6 +241,197 @@ it.effect("serves computer tools over MCP only while the desktop enables them", 
     expect(shot.content.map((part) => part.type)).toEqual(["text", "image"]);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("suppresses unchanged screenshot repeats and reuses zoom for requested crops", () =>
+  Effect.gen(function* () {
+    for (const listener of listeners)
+      listener({
+        type: "cox:computer-availability",
+        enabled: true,
+        ready: true,
+        missing: [],
+        formFill: true,
+        zoom: true,
+      });
+    const first = yield* call("computer_screenshot", { window_id: "42" });
+    expect(first.isError).not.toBe(true);
+    expect(first.content.map((part) => part.type)).toEqual(["text", "image"]);
+    const firstMetadata =
+      typeof first.structuredContent === "object" && first.structuredContent !== null
+        ? first.structuredContent
+        : {};
+    const sha256 = "sha256" in firstMetadata ? firstMetadata.sha256 : undefined;
+    expect(sha256).toMatch(/^[a-f0-9]{64}$/u);
+    const repeated = yield* call("computer_screenshot", {
+      window_id: "42",
+      if_sha256: sha256,
+    });
+    expect(repeated.isError).not.toBe(true);
+    expect(repeated.content.map((part) => part.type)).toEqual(["text"]);
+    expect(repeated.structuredContent).toMatchObject({
+      frameId: "f1",
+      width: 2,
+      height: 1,
+      sha256,
+      unchanged: true,
+    });
+    expect(repeated.structuredContent).not.toHaveProperty("screenshot");
+    const changed = yield* call("computer_screenshot", {
+      window_id: "42",
+      if_sha256: "0".repeat(64),
+    });
+    expect(changed.content.map((part) => part.type)).toEqual(["text", "image"]);
+    const stateful = yield* call("computer_screenshot", {
+      window_id: "stateful-window",
+      suppress_unchanged: true,
+    });
+    expect(stateful.content.map((part) => part.type)).toEqual(["text", "image"]);
+    const suppressed = yield* call("computer_screenshot", {
+      window_id: "stateful-window",
+      suppress_unchanged: true,
+    });
+    expect(suppressed.content.map((part) => part.type)).toEqual(["text"]);
+    expect(suppressed.structuredContent).toMatchObject({ unchanged: true });
+    const region = { x: 0, y: 0, width: 2, height: 1 };
+    const crop = yield* call("computer_screenshot", { window_id: "42", region });
+    expect(crop.isError).not.toBe(true);
+    expect(crop.content.map((part) => part.type)).toEqual(["text", "image"]);
+    expect(crop.structuredContent).toMatchObject({ frameId: null, width: 2, height: 1 });
+    expect(sent.at(-1)).toMatchObject({
+      action: { kind: "zoom", windowId: "42", region },
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("scales screenshots to max_width and keeps the original coordinate space", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    const shot = yield* call("computer_screenshot", { window_id: "wide", max_width: 2 });
+    expect(shot.isError).not.toBe(true);
+    expect(shot.content.map((part) => part.type)).toEqual(["text", "image"]);
+    expect(shot.structuredContent).toMatchObject({
+      frameId: null,
+      width: 4,
+      height: 2,
+      screenshot: { mimeType: "image/png", width: 2, height: 1 },
+    });
+    const metadata =
+      typeof shot.structuredContent === "object" && shot.structuredContent !== null
+        ? shot.structuredContent
+        : {};
+    const sha256 = "sha256" in metadata ? metadata.sha256 : undefined;
+    expect(sha256).toMatch(/^[a-f0-9]{64}$/u);
+    const repeated = yield* call("computer_screenshot", {
+      window_id: "wide",
+      max_width: 2,
+      if_sha256: sha256,
+    });
+    expect(repeated.content.map((part) => part.type)).toEqual(["text"]);
+    expect(repeated.structuredContent).toMatchObject({
+      frameId: null,
+      width: 4,
+      height: 2,
+      sha256,
+      unchanged: true,
+    });
+    expect(repeated.structuredContent).not.toHaveProperty("screenshot");
+    const rescaled = yield* call("computer_screenshot", {
+      window_id: "wide",
+      max_width: 3,
+      if_sha256: sha256,
+    });
+    expect(rescaled.content.map((part) => part.type)).toEqual(["text", "image"]);
+    expect(rescaled.structuredContent).toMatchObject({
+      frameId: null,
+      width: 4,
+      height: 2,
+      screenshot: { mimeType: "image/png", width: 3, height: 2 },
+    });
+    const unscaled = yield* call("computer_screenshot", { window_id: "wide", max_width: 8 });
+    expect(unscaled.content.map((part) => part.type)).toEqual(["text", "image"]);
+    expect(unscaled.structuredContent).toMatchObject({
+      frameId: "f-wide",
+      width: 4,
+      height: 2,
+      screenshot: { mimeType: "image/png", width: 4, height: 2 },
+    });
+    const before = sent.length;
+    expect((yield* call("computer_screenshot", { window_id: "wide", max_width: 0 })).isError).toBe(
+      true,
+    );
+    expect(sent).toHaveLength(before);
+    const form = yield* call("computer_fill_form", {
+      window_id: "wide",
+      fields,
+      screenshot: true,
+      max_width: 2,
+    });
+    expect(form.isError).not.toBe(true);
+    expect(form.structuredContent).toMatchObject({
+      result: { status: "completed", completed: 1, remaining: 0 },
+      frameId: null,
+      width: 4,
+      height: 2,
+      screenshot: { mimeType: "image/png", width: 2, height: 1 },
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("numbers requested UI targets and keeps UI query limits narrow", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    const numbered = yield* call("computer_ui_tree", {
+      window_id: "42",
+      role: "AXButton",
+      limit: 5,
+      number_refs: true,
+    });
+    expect(numbered.isError).not.toBe(true);
+    expect(numbered.structuredContent).toMatchObject({
+      result: [
+        {
+          ref: "e1",
+          number: 1,
+          children: [{ ref: "e2", number: 2 }],
+        },
+      ],
+    });
+    expect(sent.at(-1)).toMatchObject({
+      action: { kind: "uiTree", windowId: "42", role: "AXButton", limit: 5 },
+    });
+    const before = sent.length;
+    for (const limit of [0, 201, 1.5]) {
+      const exit = yield* Effect.exit(call("computer_ui_tree", { window_id: "42", limit }));
+      const reason = Exit.isFailure(exit) ? exit.cause.reasons[0] : undefined;
+      expect(
+        reason !== undefined && Cause.isFailReason(reason) ? reason.error : undefined,
+      ).toMatchObject({ _tag: "InvalidParams" });
+    }
+    expect(sent).toHaveLength(before);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it("bounds screenshot PNG decoding against oversized or inconsistent captures", () => {
+  const base = {
+    mimeType: "image/png" as const,
+    data: widePng,
+    width: 4,
+    height: 2,
+    frameId: "f-png",
+  };
+  const withHeader = (width: number, height: number) => {
+    const bytes = Buffer.from(widePng, "base64");
+    bytes.writeUInt32BE(width, 16);
+    bytes.writeUInt32BE(height, 20);
+    return { ...base, data: bytes.toString("base64"), width, height };
+  };
+  expect(applyScreenshotMaxWidth(withHeader(1_000_000, 1_000_000), 2)).toBeUndefined();
+  expect(applyScreenshotMaxWidth(withHeader(16_384, 16_384), 2)).toBeUndefined();
+  expect(applyScreenshotMaxWidth(withHeader(2, 1), 1)).toBeUndefined();
+  const oversized = "A".repeat(Math.ceil((20 * 1024 * 1024) / 3) * 4 + 4);
+  expect(applyScreenshotMaxWidth({ ...base, data: oversized }, 2)).toBeUndefined();
+  expect(applyScreenshotMaxWidth(base, 2)).toMatchObject({ width: 2, height: 1 });
+});
 
 it.effect("advertises and routes window crops only to a compatible local desktop", () =>
   Effect.gen(function* () {
@@ -373,13 +600,66 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("accepts ten form fields and avoids capturing a preview that is not wanted", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    const tenFields = Array.from({ length: 10 }, (_, index) => ({
+      ...fields[0]!,
+      title: `Field ${index + 1}`,
+    }));
+    const filled = yield* call("computer_fill_form", { window_id: "42", fields: tenFields });
+    expect(filled.isError).not.toBe(true);
+    expect(filled.structuredContent).toMatchObject({
+      result: { completed: 10, remaining: 0, status: "completed" },
+    });
+    expect(sent.at(-1)).toMatchObject({
+      action: { kind: "fillForm", windowId: "42", fields: tenFields },
+    });
+
+    const preview = yield* call("computer_fill_form", { window_id: "preview", fields });
+    expect(preview.content.map((part) => part.type)).toEqual(["text"]);
+    expect((sent.at(-1) as DesktopComputerRequest).action).not.toHaveProperty("screenshot");
+    const wanted = yield* call("computer_fill_form", {
+      window_id: "preview",
+      fields,
+      screenshot: true,
+    });
+    expect(wanted.content.map((part) => part.type)).toEqual(["text", "image"]);
+    const wantedMetadata =
+      typeof wanted.structuredContent === "object" && wanted.structuredContent !== null
+        ? wanted.structuredContent
+        : {};
+    const sha256 = "sha256" in wantedMetadata ? wantedMetadata.sha256 : undefined;
+    expect(sha256).toMatch(/^[a-f0-9]{64}$/u);
+    const suppressed = yield* call("computer_fill_form", {
+      window_id: "preview",
+      fields,
+      screenshot: true,
+      if_sha256: sha256,
+    });
+    expect(suppressed.content.map((part) => part.type)).toEqual(["text"]);
+    expect(suppressed.structuredContent).toMatchObject({ unchanged: true, frameId: "f1" });
+    expect(suppressed.structuredContent).not.toHaveProperty("screenshot");
+
+    const skipped = yield* call("computer_fill_form", {
+      window_id: "no-preview",
+      fields,
+      screenshot: true,
+      include_image: false,
+    });
+    expect(skipped.content.map((part) => part.type)).toEqual(["text"]);
+    expect(skipped.structuredContent).not.toHaveProperty("screenshot");
+    expect((sent.at(-1) as DesktopComputerRequest).action).not.toHaveProperty("screenshot");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("does not send invalid or external form calls to desktop", () =>
   Effect.gen(function* () {
     enableComputer();
     const count = sent.length;
     const invalid = [
       [],
-      Array.from({ length: 7 }, () => fields[0]!),
+      Array.from({ length: 11 }, () => fields[0]!),
       [{ ...fields[0], title: "" }],
       [{ ...fields[0], title: "a".repeat(161) }],
       [{ ...fields[0], role: "a".repeat(81) }],

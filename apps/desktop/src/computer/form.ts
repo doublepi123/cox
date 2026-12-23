@@ -21,6 +21,7 @@ type Node = {
 };
 
 const fieldRoles = new Set(["textfield", "textarea", "edit", "axtextfield", "axtextarea"]);
+const maxFormFields = 10;
 const maxQueryMatches = 60;
 const object = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -138,6 +139,8 @@ export async function fillComputerForm(
   };
 
   try {
+    if (action.fields.length < 1 || action.fields.length > maxFormFields)
+      stop("invalid", "Provide between 1 and 10 form fields.");
     const titles = action.fields.map((field) => field.title.trim());
     if (titles.some((title) => !title) || new Set(titles).size !== titles.length)
       stop("invalid", "Provide distinct, non-empty form field labels.");
