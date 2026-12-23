@@ -44,7 +44,6 @@ type PoolStatus = "active" | "completed" | "failed" | "cancelled";
 interface ErrorInfo {
   readonly code: string;
   readonly message: string;
-  readonly clipped: boolean;
 }
 
 interface ParsedWorkpool {
@@ -72,7 +71,6 @@ interface BatchState {
   parentToolCallId: string | undefined;
   parentOwner: ToolCallOwner | "ambiguous" | undefined;
   parentFromAssignment: boolean;
-  clipped: boolean;
 }
 
 interface ToolCallOwner {
@@ -146,8 +144,8 @@ function normalizeTime(value: unknown): number {
   return Math.min(maxTime, Math.floor(value));
 }
 
-function clipBytes(value: string, maxBytes: number) {
-  if (textBytes(value) <= maxBytes) return { text: value, clipped: false };
+function clipBytes(value: string, maxBytes: number): string {
+  if (textBytes(value) <= maxBytes) return value;
   let text = "";
   let bytes = 0;
   for (const character of value) {
@@ -156,10 +154,10 @@ function clipBytes(value: string, maxBytes: number) {
     bytes += width;
     text += character;
   }
-  return { text, clipped: true };
+  return text;
 }
 
-function boundedText(value: string, maxBytes: number) {
+function boundedText(value: string, maxBytes: number): string {
   return clipBytes(redactOmpSensitiveText(value), maxBytes);
 }
 
@@ -184,9 +182,8 @@ function errorInfo(code: string, message: string): ErrorInfo {
   );
   const cleanMessage = boundedText(message, errorMessageBytes);
   return {
-    code: cleanCode.text.length > 0 ? cleanCode.text : "error",
-    message: cleanMessage.text,
-    clipped: cleanCode.clipped || cleanMessage.clipped,
+    code: cleanCode.length > 0 ? cleanCode : "error",
+    message: cleanMessage,
   };
 }
 
@@ -598,13 +595,13 @@ export class OmpWorkflow {
     const base = clipBytes(
       identity(redacted, nodeIdBytes) ?? `batch:${hash(preferred)}`,
       nodeIdBytes,
-    ).text;
+    );
     const safeBase = base.trim().length > 0 ? base : `batch:${hash(preferred)}`;
     let candidate = safeBase;
     let suffix = 2;
     while (run.usedNodeIds.has(candidate)) {
       const marker = `#${suffix++}`;
-      candidate = `${clipBytes(safeBase, Math.max(1, nodeIdBytes - textBytes(marker))).text}${marker}`;
+      candidate = `${clipBytes(safeBase, Math.max(1, nodeIdBytes - textBytes(marker)))}${marker}`;
     }
     run.usedNodeIds.add(candidate);
     return candidate;
@@ -776,12 +773,11 @@ export class OmpWorkflow {
     const model = nonEmpty(progress.resolvedModelIdentity) ?? nonEmpty(progress.resolvedModel);
     if (model !== undefined) {
       const bounded = boundedText(model, modelBytes);
-      if (bounded.text.trim().length > 0 && worker.model !== bounded.text) {
-        worker.model = bounded.text;
+      if (bounded.trim().length > 0 && worker.model !== bounded) {
+        worker.model = bounded;
         const active = this.activeBatch(worker);
-        if (active !== undefined && active.batch.model !== bounded.text) {
-          active.batch.model = bounded.text;
-          if (bounded.clipped) active.batch.clipped = true;
+        if (active !== undefined && active.batch.model !== bounded) {
+          active.batch.model = bounded;
           this.touch(active.run);
         }
       }
@@ -791,9 +787,8 @@ export class OmpWorkflow {
     const active = this.activeBatch(worker);
     if (stage !== undefined && active !== undefined) {
       const bounded = boundedText(stage, progressBytes);
-      if (active.batch.progress !== bounded.text) {
-        active.batch.progress = bounded.text;
-        if (bounded.clipped) active.batch.clipped = true;
+      if (active.batch.progress !== bounded) {
+        active.batch.progress = bounded;
         this.touch(active.run);
       }
     }
@@ -860,7 +855,6 @@ export class OmpWorkflow {
     );
     if (!sameError(batch.lastError, error)) {
       batch.lastError = error;
-      if (error.clipped) batch.clipped = true;
       changed = true;
     }
     if (kind === "start" && batch.progress === undefined) {
@@ -868,12 +862,10 @@ export class OmpWorkflow {
         typeof retry.maxAttempts === "number" && Number.isSafeInteger(retry.maxAttempts)
           ? retry.maxAttempts
           : undefined;
-      const bounded = boundedText(
+      batch.progress = boundedText(
         `Retrying (attempt ${validAttempt}${max === undefined ? "" : `/${max}`})`,
         progressBytes,
       );
-      batch.progress = bounded.text;
-      if (bounded.clipped) batch.clipped = true;
       changed = true;
     }
     if (changed) this.touch(run);
@@ -916,10 +908,7 @@ export class OmpWorkflow {
       let match: BatchState | undefined;
       for (const candidate of run.batches.values()) {
         if (candidate.agentId !== worker.agentId) continue;
-        if (
-          candidate.prompt === prompt.text &&
-          (match === undefined || candidate.order > match.order)
-        )
+        if (candidate.prompt === prompt && (match === undefined || candidate.order > match.order))
           match = candidate;
       }
       if (match !== undefined) batchId = match.batchId;
@@ -955,8 +944,8 @@ export class OmpWorkflow {
         agentId: worker.agentId,
         order: ++this.batchOrder,
         nodeId: this.allocateNodeId(run, batchId),
-        prompt: prompt.text,
-        label: label.text.trim().length > 0 ? label.text : batchId,
+        prompt,
+        label: label.trim().length > 0 ? label : batchId,
         status: "running",
         attempt: 1,
         startedAt,
@@ -968,7 +957,6 @@ export class OmpWorkflow {
         parentToolCallId: pendingParentToolCallId,
         parentFromAssignment: reportedParent !== undefined,
         parentOwner: undefined,
-        clipped: prompt.clipped || label.clipped,
       };
       this.bindBatchParent(batch);
       run.batches.set(key, batch);
@@ -990,11 +978,10 @@ export class OmpWorkflow {
       batch.attempt = 1;
       changed = true;
     }
-    if (batch.prompt !== prompt.text) {
-      batch.prompt = prompt.text;
+    if (batch.prompt !== prompt) {
+      batch.prompt = prompt;
       const label = boundedText(subagentTaskTitle(null, source) ?? batch.batchId, labelBytes);
-      batch.label = label.text.trim().length > 0 ? label.text : batch.batchId;
-      if (prompt.clipped || label.clipped) batch.clipped = true;
+      batch.label = label.trim().length > 0 ? label : batch.batchId;
       changed = true;
     }
     if (batch.model === undefined && worker.model !== undefined) {
@@ -1160,7 +1147,6 @@ export class OmpWorkflow {
       }
     } else if (completion.error !== undefined && batch.lastError === undefined) {
       batch.lastError = completion.error;
-      if (completion.error.clipped) batch.clipped = true;
       changed = true;
     }
     if (isTerminalStatus(batch.status) && batch.completedAt === undefined) {
@@ -1183,7 +1169,6 @@ export class OmpWorkflow {
         if (currentTarget === "failed") {
           const message = currentLines.map((line) => line.trim()).find((line) => line.length > 0);
           error = errorInfo("batch_failed", message ?? "Workpool batch failed");
-          if (error.clipped) currentBatch.clipped = true;
         }
         this.terminalizeBatch(currentRun, currentBatch, currentTarget, at, error);
       }
@@ -1347,12 +1332,11 @@ export class OmpWorkflow {
                 : modelRaw,
               modelBytes,
             );
-            if (bounded.text.trim().length > 0 && worker.model !== bounded.text) {
-              worker.model = bounded.text;
+            if (bounded.trim().length > 0 && worker.model !== bounded) {
+              worker.model = bounded;
               const active = this.activeBatch(worker);
-              if (active !== undefined && active.batch.model !== bounded.text) {
-                active.batch.model = bounded.text;
-                if (bounded.clipped) active.batch.clipped = true;
+              if (active !== undefined && active.batch.model !== bounded) {
+                active.batch.model = bounded;
                 this.touch(active.run);
               }
             }
@@ -1422,7 +1406,6 @@ export class OmpWorkflow {
     const error = errorInfo("item_failed", message);
     if (sameError(active.batch.failedItem, error)) return;
     active.batch.failedItem = error;
-    if (error.clipped) active.batch.clipped = true;
     this.touch(active.run);
   }
 
@@ -1430,7 +1413,6 @@ export class OmpWorkflow {
     const active = this.activeBatch(worker);
     if (active === undefined || sameError(active.batch.lastError, error)) return;
     active.batch.lastError = error;
-    if (error.clipped) active.batch.clipped = true;
     this.touch(active.run);
   }
 
@@ -1463,7 +1445,6 @@ export class OmpWorkflow {
         errorInfo("subagent_failed", "Subagent failed");
       if (!sameError(batch.lastError, failure)) {
         batch.lastError = failure;
-        if (failure.clipped) batch.clipped = true;
         changed = true;
       }
     } else if (batch.status === "completed" && batch.lastError !== undefined) {
@@ -1488,8 +1469,6 @@ export class OmpWorkflow {
     let truncated = false;
     const batches = all.length > maxNodes ? all.slice(all.length - maxNodes) : all;
     if (batches.length !== all.length) truncated = true;
-    if (run.poolError?.clipped === true) truncated = true;
-    for (const batch of batches) if (batch.clipped) truncated = true;
     const selected = new Map(batches.map((batch) => [batch.nodeId, batch]));
     const exportedOwnerNodes = new Map<string, Set<string>>();
     const ownerNodeIds = (ownerRun: PoolRun): Set<string> => {

@@ -8,6 +8,18 @@ import { OmpWorkflow, parseOmpWorkpoolPrompt } from "./workflow.ts";
 const decodeGraph = Schema.decodeUnknownSync(OrchestrationV2WorkflowGraph);
 const decodeWorkflow = Schema.decodeUnknownSync(OrchestrationV2SubagentWorkflow);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+
+function expectBoundedText(value: string | undefined, maxBytes: number): number {
+  if (value === undefined) throw new Error("Expected bounded text");
+  const bytes = utf8Encoder.encode(value).byteLength;
+  expect(bytes).toBeLessThanOrEqual(maxBytes);
+  expect(bytes).toBeGreaterThan(maxBytes - 4);
+  expect(utf8Decoder.decode(utf8Encoder.encode(value))).toBe(value);
+  expect(value).not.toContain("\uFFFD");
+  return bytes;
+}
 
 function workpoolPrompt(pool: string, batch: string, items: ReadonlyArray<string>): string {
   return [
@@ -116,6 +128,20 @@ function onlyCoordinator(
   if (entries.length !== 1) throw new Error(`Expected one coordinator, got ${entries.length}`);
   const entry = entries[0];
   if (entry === undefined) throw new Error("Missing workflow coordinator");
+  return entry;
+}
+
+function onlyUntruncatedCoordinator(
+  workflow: OmpWorkflow,
+  nativeThreadId = "/parent",
+): {
+  readonly coordinator: PiRpcRecord;
+  readonly workflow: OrchestrationV2SubagentWorkflow;
+  readonly graph: OrchestrationV2WorkflowGraph;
+} {
+  const entry = onlyCoordinator(workflow, nativeThreadId);
+  expect(entry.graph.truncated).toBeUndefined();
+  expect(encodeJson(entry.coordinator.messages)).not.toContain("[truncated]");
   return entry;
 }
 
@@ -258,6 +284,100 @@ describe("OMP native Workpool/Workflowz graph", () => {
     });
     expect(workflow.snapshotResults("/parent")).toHaveLength(1);
   });
+
+  it("keeps four-batch graphs complete and untruncated when an assignment is clipped to 4096 UTF-8 bytes", () => {
+    const workflow = new OmpWorkflow();
+    const oversizedItem = "🧪".repeat(1200);
+    workflow.observe(batchCard("review", "review-1", "review-1-b1", ["Inspect auth"]), 100);
+    workflow.observe(batchCard("review", "review-2", "review-2-b1", ["Inspect billing"]), 110);
+    workflow.observe(batchCard("review", "review-3", "review-3-b1", ["Inspect sessions"]), 120);
+    workflow.observe(batchCard("review", "review-4", "review-4-b1", [oversizedItem]), 130);
+    workflow.observe(lifecycle("review-1", "started"), 140);
+    workflow.observe(lifecycle("review-2", "started"), 141);
+    workflow.observe(lifecycle("review-3", "started"), 142);
+    workflow.observe(lifecycle("review-4", "started"), 143);
+    workflow.observe(lifecycle("review-1", "completed"), 300);
+    workflow.observe(lifecycle("review-2", "completed"), 301);
+    const entry = onlyUntruncatedCoordinator(workflow);
+    expect(entry.graph.status).toBe("running");
+    expect(entry.graph.nodes.map((node) => node.id)).toEqual([
+      "review-1-b1",
+      "review-2-b1",
+      "review-3-b1",
+      "review-4-b1",
+    ]);
+    expect(entry.graph.nodes.map((node) => node.state)).toEqual([
+      "completed",
+      "completed",
+      "running",
+      "running",
+    ]);
+    const prompt = entry.graph.nodes[3]?.prompt;
+    expectBoundedText(prompt, 4_096);
+    expect(prompt).toContain("## Item 1\n🧪");
+    expect(prompt?.endsWith("🧪")).toBe(true);
+    expect(prompt).not.toContain(oversizedItem);
+    expect(encodeJson(entry.coordinator.messages)).toContain(
+      "review: running (2 completed, 2 running)",
+    );
+  });
+
+  it.each(["progress", "model", "retry", "failure"] as const)(
+    "independently bounds oversized %s text without marking the graph truncated",
+    (kind) => {
+      const workflow = new OmpWorkflow();
+      const oversized = "界".repeat(700);
+      workflow.observe(batchCard("audit", "audit-1", "audit-1-b1", ["Audit"]), 100);
+      workflow.observe(lifecycle("audit-1", "started"), 110);
+      if (kind === "failure") {
+        workflow.observe(
+          asyncResult(
+            [
+              "Pool `audit` · agent `audit-1` · batch `audit-1-b1` failed (1 item(s)):",
+              "- [audit#1] failed — Audit",
+              oversized,
+              "Transcript: history://audit-1 · full output: agent://audit-1",
+            ].join("\n"),
+            [{ jobId: "audit-1-b1", type: "task", status: "failed", agentId: "audit-1" }],
+          ),
+          200,
+        );
+      } else {
+        const fields =
+          kind === "progress"
+            ? { stage: oversized }
+            : kind === "model"
+              ? { resolvedModelIdentity: oversized }
+              : {
+                  retryState: {
+                    attempt: 1,
+                    maxAttempts: 3,
+                    delayMs: 100,
+                    errorMessage: oversized,
+                  },
+                };
+        workflow.observe(progress("audit-1", fields), 200);
+      }
+      const entry = onlyUntruncatedCoordinator(workflow);
+      const node = entry.graph.nodes[0]!;
+      if (kind === "progress") {
+        expect(expectBoundedText(node.progress, 512)).toBe(510);
+        expect(node.state).toBe("running");
+        expect(node.model).toBeUndefined();
+        expect(node.lastError).toBeUndefined();
+      } else if (kind === "model") {
+        expect(expectBoundedText(node.model, 256)).toBe(255);
+        expect(node.state).toBe("running");
+        expect(node.progress).toBeUndefined();
+        expect(node.lastError).toBeUndefined();
+      } else {
+        expect(node.lastError?.code).toBe(kind === "retry" ? "auto_retry" : "batch_failed");
+        expect(expectBoundedText(node.lastError?.message, 1_024)).toBe(1_023);
+        expect(node.state).toBe(kind === "failure" ? "failed" : "running");
+        expect(node.model).toBeUndefined();
+      }
+    },
+  );
 
   it("keeps unrelated pools as independent runs, chains reused workers only within a pool and ignores agent mentions", () => {
     const workflow = new OmpWorkflow();
@@ -786,11 +906,13 @@ describe("OMP native Workpool/Workflowz graph", () => {
     expect(entries[0]?.graph.nodes).toHaveLength(96);
     expect(entries[0]?.graph.nodes.map((node) => node.id)).not.toContain("parent-b1");
     expect(entries[0]?.graph.truncated).toBe(true);
+    expect(encodeJson(entries[0]?.coordinator.messages)).toContain("[truncated]");
     const child = entries.find((entry) => entry.coordinator.taskRef === "child");
     expect(child?.graph.nodes[0]?.id).toBe("child-b1");
     expect(child?.graph.nodes[0]?.upstreamTask).toBeUndefined();
     expect(child?.graph.lastSeq).toBe((linkedSeq ?? 0) + 1);
     expect(child?.graph.truncated).toBe(true);
+    expect(encodeJson(child?.coordinator.messages)).toContain("[truncated]");
   });
 
   it("emits observable child revision updates for late parent ownership without extending completed groups", () => {
