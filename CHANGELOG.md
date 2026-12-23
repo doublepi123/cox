@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cox Mobile 0.1.19: when you hold and drag a saved server, the card follows your finger without jumping or scrolling the page underneath it. Release to save the order. Cancelling the drag keeps the previous order.
 - The Oh My Pi model picker shows the actual default model instead of a separate **Oh My Pi default** entry.
 - On phones, the model picker keeps the favorites filter in reach as you scroll through providers. Oh My Pi groups Advisor, long context and automatic compaction under **Session options**, leaving more room for models and reasoning levels.
 

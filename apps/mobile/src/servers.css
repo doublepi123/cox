@@ -30,16 +30,15 @@
   border-radius: var(--radius-lg);
   transition:
     background-color var(--dur-fast) var(--ease-out),
-    box-shadow 180ms var(--ease-spring),
-    transform 180ms var(--ease-spring);
+    box-shadow 180ms var(--ease-spring);
+}
+.server-list[data-reordering] .server-card:not([data-dragging]) {
+  transition: transform 180ms var(--ease-spring);
 }
 .server-card[data-dragging="true"] {
-  z-index: 4;
+  z-index: 7;
   background: var(--bg-elevated);
-  transform: translateY(var(--drag-dy, 0px)) scale(1.035);
   box-shadow: 0 16px 36px rgb(18 23 18 / 18%);
-  transition: box-shadow 160ms var(--ease-spring);
-  touch-action: none;
 }
 .server-card-main {
   display: grid;
@@ -56,7 +55,10 @@
   user-select: none;
   -webkit-touch-callout: none;
 }
-.server-card-main:active:not(:disabled) {
+.server-card[data-dragging] .server-card-main {
+  cursor: grabbing;
+}
+.server-card:not([data-dragging]) .server-card-main:active:not(:disabled) {
   transform: scale(0.985);
 }
 .server-card-main[data-connecting="true"] {
@@ -179,7 +181,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .server-card,
-  .server-card-main:active:not(:disabled),
+  .server-list[data-reordering] .server-card:not([data-dragging]),
+  .server-card:not([data-dragging]) .server-card-main:active:not(:disabled),
   .server-card-main[data-connecting="true"] .server-connect-state::before {
     transform: none;
     animation: none;

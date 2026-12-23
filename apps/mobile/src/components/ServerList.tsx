@@ -1,17 +1,96 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { SavedServerProfile } from "../connections/store";
 import { hapticTick } from "../haptics";
 import type { Translator } from "../i18n";
 
 const HOLD_TO_REORDER_MS = 280;
+const HOLD_SLOP = 10;
 const SCROLL_EDGE = 72;
 
 interface DragState {
   readonly id: string;
+  readonly index: number;
+  readonly button: HTMLButtonElement;
   readonly pointerId: number;
   readonly timer: number;
-  readonly anchorY: number;
-  active: boolean;
+  readonly startX: number;
+  readonly startY: number;
+  preview: ReturnType<typeof previewReorder> | null;
+}
+
+function previewReorder(list: HTMLUListElement, card: HTMLElement, from: number, startY: number) {
+  const { top, bottom, height } = card.getBoundingClientRect();
+  const step = height + Number.parseFloat(getComputedStyle(list).rowGap);
+  const slots = Array.from(list.querySelectorAll<HTMLElement>(".server-card"), (item) => {
+    const rect = item.getBoundingClientRect();
+    return { item, midpoint: rect.top + rect.height / 2 };
+  });
+  const listTop = list.getBoundingClientRect().top;
+  const headerBottom = document.querySelector(".app-header")?.getBoundingClientRect().bottom ?? 0;
+  const edge = Math.min(SCROLL_EDGE, (window.innerHeight - headerBottom) / 2);
+  const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  let target = from;
+  let clientY = startY;
+  let lastDy = 0;
+  let frame = 0;
+  let scrollStep = 0;
+
+  const place = () => {
+    const dy = clientY - startY + listTop - list.getBoundingClientRect().top;
+    if (dy === lastDy) return;
+    lastDy = dy;
+    card.style.transform = `translateY(${dy}px)`;
+    const direction = dy > 0 ? 1 : -1;
+    const leadingEdge = (dy > 0 ? bottom : top) + dy;
+    let next = from;
+    let neighbor = slots[next + direction];
+    while (
+      neighbor &&
+      (dy > 0 ? leadingEdge >= neighbor.midpoint : leadingEdge <= neighbor.midpoint)
+    ) {
+      next += direction;
+      neighbor = slots[next + direction];
+    }
+    if (next === target) return;
+    target = next;
+    for (const [index, { item }] of slots.entries()) {
+      if (index > from && index <= target) item.style.transform = `translateY(${-step}px)`;
+      else if (index < from && index >= target) item.style.transform = `translateY(${step}px)`;
+      else if (item !== card) item.style.removeProperty("transform");
+    }
+    hapticTick();
+  };
+
+  const scroll = () => {
+    frame = 0;
+    const before = window.scrollY;
+    const next = Math.max(0, Math.min(maxScroll, before + scrollStep));
+    if (next === before) return;
+    window.scrollTo(0, next);
+    if (window.scrollY === before) return;
+    place();
+    frame = requestAnimationFrame(scroll);
+  };
+
+  window.addEventListener("scroll", place);
+  return {
+    move(y: number) {
+      clientY = y;
+      place();
+      scrollStep = 0;
+      if (maxScroll && Math.abs(y - startY) > HOLD_SLOP) {
+        if (y < headerBottom + edge && window.scrollY > 0) scrollStep = -14;
+        else if (y > window.innerHeight - edge && window.scrollY < maxScroll) scrollStep = 14;
+      }
+      if (scrollStep && !frame) frame = requestAnimationFrame(scroll);
+      return target;
+    },
+    stop() {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", place);
+      for (const { item } of slots) item.style.removeProperty("transform");
+    },
+  };
 }
 
 interface ServerListProps {
@@ -27,41 +106,49 @@ interface ServerListProps {
 export function ServerList(props: ServerListProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const dragRef = useRef<DragState | null>(null);
-  const suppressClick = useRef(false);
-  const positions = useRef(new Map<string, number>());
+  const suppressClick = useRef<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
   const t = props.t;
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  useEffect(
-    () => () => {
-      if (dragRef.current) clearTimeout(dragRef.current.timer);
-    },
-    [],
-  );
+  const stopDrag = useCallback((tap: boolean) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    clearTimeout(drag.timer);
+    if (!tap) suppressClick.current = drag.id;
+    if (drag.button.hasPointerCapture(drag.pointerId)) {
+      drag.button.releasePointerCapture(drag.pointerId);
+    }
+    if (drag.preview) {
+      drag.preview.stop();
+      setDraggingId(null);
+    }
+  }, []);
 
   useLayoutEffect(() => {
-    const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-server-row]") ?? [];
-    for (const row of rows) {
-      const id = row.dataset.serverId;
-      if (!id) continue;
-      const next = row.getBoundingClientRect().top;
-      const previous = positions.current.get(id);
-      if (
-        previous !== undefined &&
-        Math.abs(previous - next) > 1 &&
-        id !== draggingId &&
-        !reducedMotion
-      ) {
-        row.animate(
-          [{ transform: `translateY(${previous - next}px)` }, { transform: "translateY(0)" }],
-          { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-        );
-      }
-      positions.current.set(id, next);
-    }
-  });
+    const list = listRef.current;
+    if (!list || props.busyId !== null || props.profiles.length < 2) return;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const cancel = () => stopDrag(false);
+    const preventScroll = (event: TouchEvent) => {
+      if (dragRef.current?.preview && event.cancelable) event.preventDefault();
+    };
+    const cancelOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") cancel();
+    };
+    list.addEventListener("touchmove", preventScroll, { passive: false, signal });
+    window.addEventListener("pointerdown", cancel, { capture: true, signal });
+    window.addEventListener("blur", cancel, { signal });
+    window.addEventListener("resize", cancel, { signal });
+    document.addEventListener("visibilitychange", cancel, { signal });
+    window.addEventListener("keydown", cancelOnEscape, { signal });
+    return () => {
+      listeners.abort();
+      cancel();
+    };
+  }, [props.busyId, props.profiles, stopDrag]);
 
   if (props.profiles.length === 0) {
     return (
@@ -72,97 +159,54 @@ export function ServerList(props: ServerListProps) {
     );
   }
 
-  const rows = () =>
-    Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-server-row]") ?? []);
-
-  const targetIndex = (clientY: number): number => {
-    for (const [index, row] of rows().entries()) {
-      const rect = row.getBoundingClientRect();
-      if (clientY < rect.top + rect.height / 2) return index;
-    }
-    return Math.max(0, rows().length - 1);
-  };
-
-  const placeDragged = (clientY: number) => {
-    const drag = dragRef.current;
-    if (!drag?.active) return;
-    const card = listRef.current?.querySelector<HTMLElement>(
-      `[data-server-id="${CSS.escape(drag.id)}"] .server-card`,
-    );
-    if (!card) return;
-    const current = Number.parseFloat(card.style.getPropertyValue("--drag-dy") || "0");
-    const layoutTop = card.getBoundingClientRect().top - current;
-    card.style.setProperty("--drag-dy", `${clientY - drag.anchorY - layoutTop}px`);
-  };
-
-  const autoScroll = (clientY: number) => {
-    if (clientY < SCROLL_EDGE) window.scrollBy(0, -14);
-    else if (clientY > window.innerHeight - SCROLL_EDGE) window.scrollBy(0, 14);
-  };
-
-  const cardOf = (node: HTMLElement) => node.closest<HTMLElement>(".server-card");
-
-  const startDrag = (event: PointerEvent<HTMLElement>, id: string) => {
-    if (event.button !== 0 || props.busyId !== null || props.profiles.length < 2) return;
-    const card = cardOf(event.currentTarget);
-    const top = card?.getBoundingClientRect().top ?? event.clientY;
+  const startDrag = (event: PointerEvent<HTMLButtonElement>, id: string, index: number) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressClick.current = null;
+    if (props.busyId !== null || props.profiles.length < 2) return;
+    const button = event.currentTarget;
     const timer = window.setTimeout(() => {
-      if (dragRef.current?.id !== id) return;
-      dragRef.current.active = true;
-      suppressClick.current = true;
+      const drag = dragRef.current;
+      const list = listRef.current;
+      const card = button.closest<HTMLElement>(".server-card");
+      if (!drag || !list || !card) return;
+      drag.preview = previewReorder(list, card, index, drag.startY);
       setMenuId(null);
       setDraggingId(id);
       hapticTick();
     }, HOLD_TO_REORDER_MS);
     dragRef.current = {
       id,
+      index,
+      button,
       pointerId: event.pointerId,
       timer,
-      anchorY: event.clientY - top,
-      active: false,
+      startX: event.clientX,
+      startY: event.clientY,
+      preview: null,
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    button.setPointerCapture(event.pointerId);
   };
 
   const moveDrag = (event: PointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    if (!drag.active) {
-      const card = cardOf(event.currentTarget);
-      const top = card?.getBoundingClientRect().top ?? event.clientY;
-      if (Math.abs(event.clientY - (top + drag.anchorY)) > 10) {
-        clearTimeout(drag.timer);
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        dragRef.current = null;
-      }
-      return;
-    }
-    event.preventDefault();
-    placeDragged(event.clientY);
-    autoScroll(event.clientY);
-    const next = targetIndex(event.clientY);
-    const current = props.profiles.findIndex((profile) => profile.id === drag.id);
-    if (current >= 0 && next !== current) {
-      props.onMove(drag.id, next);
-      hapticTick();
+    if (drag.preview) {
+      drag.preview.move(event.clientY);
+    } else if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > HOLD_SLOP) {
+      stopDrag(false);
     }
   };
 
   const finishDrag = (event: PointerEvent<HTMLElement>, commit: boolean) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    clearTimeout(drag.timer);
-    if (commit && drag.active) props.onMove(drag.id, targetIndex(event.clientY));
-    cardOf(event.currentTarget)?.style.removeProperty("--drag-dy");
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    dragRef.current = null;
-    setDraggingId(null);
+    const next = commit ? drag.preview?.move(event.clientY) : undefined;
+    stopDrag(commit && !drag.preview);
+    if (next !== undefined && next !== drag.index) props.onMove(drag.id, next);
   };
 
   return (
-    <ul className="server-list" ref={listRef}>
+    <ul className="server-list" ref={listRef} data-reordering={draggingId !== null || undefined}>
       {props.profiles.map((profile, index) => {
         const menuOpen = menuId === profile.id;
         return (
@@ -178,14 +222,15 @@ export function ServerList(props: ServerListProps) {
                 aria-label={t("connect")}
                 disabled={props.busyId !== null}
                 data-connecting={props.busyId === profile.id ? "true" : undefined}
-                onPointerDown={(event) => startDrag(event, profile.id)}
+                onPointerDown={(event) => startDrag(event, profile.id, index)}
                 onPointerMove={moveDrag}
                 onPointerUp={(event) => finishDrag(event, true)}
                 onPointerCancel={(event) => finishDrag(event, false)}
+                onLostPointerCapture={(event) => finishDrag(event, false)}
                 onContextMenu={(event) => event.preventDefault()}
-                onClick={() => {
-                  if (suppressClick.current) {
-                    suppressClick.current = false;
+                onClick={(event) => {
+                  if (event.detail !== 0 && suppressClick.current === profile.id) {
+                    suppressClick.current = null;
                     return;
                   }
                   setMenuId(null);
