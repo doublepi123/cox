@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { seedThread } from "./lib/smoke-fixtures.mjs";
-import { addServer, assertServerIsolation } from "./lib/smoke-connections.mjs";
+import {
+  addServer,
+  assertServerIsolation,
+  exerciseServerReorder,
+} from "./lib/smoke-connections.mjs";
 import {
   httpServers,
   startCloudflareAccessProxy,
@@ -169,6 +173,9 @@ try {
     });
   }
   await shot(launcher, "launcher-servers.png");
+  await step("Long-press touch reorder cancels or persists on drop without connecting", () =>
+    exerciseServerReorder(launcher),
+  );
   const workspaceA = await step("Connect Server A invokes native navigation", () =>
     native.connect("Server A"),
   );
