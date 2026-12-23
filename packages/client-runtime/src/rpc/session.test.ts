@@ -272,6 +272,18 @@ const awaitSocket = Effect.fn("TestRpcSessionFactory.awaitSocket")(function* (
   }
 });
 
+const withDelayedSleeps = (baseClock: Clock.Clock, extraDelays: number[]): Clock.Clock => ({
+  ...baseClock,
+  sleep: (duration) => {
+    const millis = Duration.toMillis(duration);
+    if (extraDelays.length > 0 && Number.isFinite(millis)) {
+      const extra = extraDelays.shift()!;
+      return baseClock.sleep(Duration.millis(millis + extra));
+    }
+    return baseClock.sleep(duration);
+  },
+});
+
 const awaitRequest = Effect.fn("TestRpcSessionFactory.awaitRequest")(function* (
   socket: TestWebSocket,
   index = 0,
@@ -1376,6 +1388,124 @@ describe("RpcSessionFactory", () => {
             "Test environment stopped responding for 15s. It may be overloaded, asleep, or off the network.",
         });
       }),
+  );
+
+  it.effect("replaces an outstanding Ping after a stalled timer wake without poisoning RTT", () =>
+    Effect.gen(function* () {
+      const baseClock = yield* Clock.Clock;
+      const extraDelays: number[] = [];
+      const { factory, sockets } = yield* makeFactory({ pingInterval: "10 seconds" });
+      const session = yield* factory
+        .connect(PREPARED)
+        .pipe(Effect.provideService(Clock.Clock, withDelayedSleeps(baseClock, extraDelays)));
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+      yield* TestClock.adjust(0);
+
+      const sentPings = () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}');
+      yield* TestClock.adjust("5 seconds");
+      extraDelays.push(16_000);
+      yield* TestClock.adjust("5 seconds");
+      expect(sentPings()).toHaveLength(1);
+      expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+      yield* TestClock.adjust("21 seconds");
+      expect(sentPings()).toHaveLength(2);
+      expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+      socket.serverMessage(encodeJson({ _tag: "Pong" }));
+      yield* TestClock.adjust(0);
+      expect(closedFiber.pollUnsafe()).toBeUndefined();
+      expect(yield* session.retransmissionTimeoutMillis!).toBeLessThan(1000);
+      expect(yield* session.livenessTimeoutMillis!).toBe(15_000);
+
+      yield* TestClock.adjust("15 seconds");
+      expect(yield* Fiber.join(closedFiber)).toMatchObject({
+        _tag: "ConnectionTransientError",
+        reason: "transport",
+        detail:
+          "Test environment stopped responding for 15s. It may be overloaded, asleep, or off the network.",
+      });
+    }),
+  );
+
+  it.effect(
+    "times out after one stalled-wake Ping recovery when throttling repeats without a response",
+    () =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        const extraDelays: number[] = [];
+        const { factory, sockets } = yield* makeFactory({ pingInterval: "10 seconds" });
+        const session = yield* factory
+          .connect(PREPARED)
+          .pipe(Effect.provideService(Clock.Clock, withDelayedSleeps(baseClock, extraDelays)));
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(readyFiber);
+        yield* TestClock.adjust(0);
+
+        const sentPings = () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}');
+        yield* TestClock.adjust("5 seconds");
+        extraDelays.push(16_000, 16_000);
+        yield* TestClock.adjust("5 seconds");
+        expect(sentPings()).toHaveLength(1);
+
+        yield* TestClock.adjust("21 seconds");
+        expect(sentPings()).toHaveLength(2);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("4 seconds");
+        expect(sentPings()).toHaveLength(2);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("1 second");
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("16 seconds");
+        expect(sentPings()).toHaveLength(2);
+        expect(closedFiber.pollUnsafe()).toBeDefined();
+        expect(yield* Fiber.join(closedFiber)).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail:
+            "Test environment stopped responding for 15s. It may be overloaded, asleep, or off the network.",
+        });
+      }),
+  );
+
+  it.effect("times out a silent link on timely ping ticks without stall recovery", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+      yield* TestClock.adjust(0);
+
+      const sentPings = () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}');
+      yield* TestClock.adjust("5 seconds");
+      expect(sentPings()).toHaveLength(1);
+      yield* TestClock.adjust("9 seconds");
+      expect(closedFiber.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect(sentPings().length).toBeGreaterThanOrEqual(2);
+      expect(yield* Fiber.join(closedFiber)).toMatchObject({
+        _tag: "ConnectionTransientError",
+        reason: "transport",
+        detail:
+          "Test environment stopped responding for 15s. It may be overloaded, asleep, or off the network.",
+      });
+    }),
   );
 
   it.effect(

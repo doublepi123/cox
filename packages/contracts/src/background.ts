@@ -80,6 +80,22 @@ export type ClientActivityReportInput = typeof ClientActivityReportInput.Type;
 
 const NonNegativeMillis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
+export const ClientConnectionLossProbe = Schema.Struct({
+  trigger: Schema.Literals([
+    "application-active",
+    "application-active-probe",
+    "application-active-long",
+    "network-changed",
+    "retry",
+    "request-unanswered",
+    "liveness",
+  ]),
+  timeoutMs: NonNegativeMillis,
+  elapsedMs: NonNegativeMillis,
+  replacement: Schema.Literals(["none", "pending", "ready", "failed"]),
+});
+export type ClientConnectionLossProbe = typeof ClientConnectionLossProbe.Type;
+
 export const ClientConnectionLossReport = Schema.Struct({
   reason: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   detail: Schema.String.check(Schema.isMaxLength(512)),
@@ -88,6 +104,7 @@ export const ClientConnectionLossReport = Schema.Struct({
   connectedMs: NonNegativeMillis,
   lastInboundAgeMs: NonNegativeMillis,
   retransmissionTimeoutMs: Schema.optionalKey(NonNegativeMillis),
+  probe: Schema.optionalKey(ClientConnectionLossProbe),
   lostAt: Schema.DateTimeUtc,
 });
 export type ClientConnectionLossReport = typeof ClientConnectionLossReport.Type;

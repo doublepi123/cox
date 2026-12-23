@@ -30,7 +30,6 @@ import {
 import * as RpcSession from "../rpc/session.ts";
 import { PING_TIMEOUT } from "../rpc/protocol.ts";
 import { probeTimeoutMillis } from "../rpc/roundTrip.ts";
-import { UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -63,7 +62,23 @@ const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const BACKOFF_RESET_AFTER_MS = 30_000;
 const MAX_PENDING_LOSS_REPORTS = 8;
 
-type ReplacementCause = "replacement-ready" | "silent-socket" | "long-resume" | "probe-timeout";
+type ReplacementCause = "replacement-ready" | "probe-timeout";
+type ConnectionLossProbe = NonNullable<ClientConnectionLossReport["probe"]>;
+
+interface ObservedProbe {
+  readonly trigger: ConnectionLossProbe["trigger"];
+  timeoutMs: number;
+  readonly startedAtNanos: bigint;
+  replacement: ConnectionLossProbe["replacement"];
+}
+
+interface ProbeObservation {
+  current: ObservedProbe | undefined;
+}
+
+interface LivenessGate {
+  probedKey: string | undefined;
+}
 
 interface SupervisorIntent {
   readonly desired: boolean;
@@ -77,7 +92,10 @@ type SupervisorSignal =
   | { readonly _tag: "NetworkChanged"; readonly network: NetworkStatus }
   | { readonly _tag: "Wakeup"; readonly reason: ConnectionWakeups.ConnectionWakeup };
 
-type ConnectedLeaseSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
+type ConnectedLeaseSignal =
+  | SupervisorSignal
+  | { readonly _tag: "RequestUnanswered" }
+  | { readonly _tag: "LivenessCheck"; readonly key: string };
 
 interface PendingRetryTrace {
   readonly previousAttempt: Tracer.Span;
@@ -511,7 +529,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectedLeaseEnd = (next: ConnectedLeaseSignal) =>
     Effect.succeed(next._tag === "DisconnectRequested" ? ("end" as const) : undefined);
 
-  const adaptiveTimeoutNanos = Effect.fnUntraced(function* (
+  const adaptiveTimeout = Effect.fnUntraced(function* (
     lease: ConnectionDriver.EnvironmentConnectionLease,
     timeout: Duration.Input,
   ) {
@@ -519,7 +537,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       lease.session.retransmissionTimeoutMillis === undefined
         ? undefined
         : yield* lease.session.retransmissionTimeoutMillis;
-    return BigInt(probeTimeoutMillis(Duration.toMillis(timeout), rto)) * 1_000_000n;
+    const timeoutMs = Math.max(0, Math.round(probeTimeoutMillis(Duration.toMillis(timeout), rto)));
+    return { timeoutMs, timeoutNanos: BigInt(timeoutMs) * 1_000_000n };
   });
 
   const isLongResume = (signal: ConnectedLeaseSignal) =>
@@ -533,6 +552,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     switch (next._tag) {
       case "RequestUnanswered":
       case "RetryRequested":
+      case "LivenessCheck":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
       case "NetworkChanged":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
@@ -550,6 +570,26 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           return undefined;
         }
         return QUICK_CONNECTION_PROBE_TIMEOUT;
+      case "ConnectRequested":
+      case "DisconnectRequested":
+        return undefined;
+    }
+  };
+
+  const probeTriggerFor = (
+    next: ConnectedLeaseSignal,
+  ): ConnectionLossProbe["trigger"] | undefined => {
+    switch (next._tag) {
+      case "RequestUnanswered":
+        return "request-unanswered";
+      case "RetryRequested":
+        return "retry";
+      case "NetworkChanged":
+        return "network-changed";
+      case "LivenessCheck":
+        return "liveness";
+      case "Wakeup":
+        return next.reason === "credentials-changed" ? undefined : next.reason;
       case "ConnectRequested":
       case "DisconnectRequested":
         return undefined;
@@ -578,14 +618,28 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const frameArrives = Effect.sleep(FRAME_CHECK_EVERY).pipe(
       Effect.andThen(socketSilent),
       Effect.repeat({ while: (silent) => silent }),
-      Effect.as("alive" as const),
+      Effect.as({ status: "alive" as const }),
     );
     const hostAnswers = Effect.gen(function* () {
       while ((yield* driver.checkHost(lease.prepared)) !== "answered")
         yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
-      return (yield* socketSilent) ? ("silent" as const) : ("alive" as const);
+      return (yield* socketSilent)
+        ? ({ status: "silent" as const, frames: framesBefore } as const)
+        : ({ status: "alive" as const } as const);
     });
     return yield* Effect.race(hostAnswers, frameArrives);
+  });
+
+  const awaitSocketAlive = Effect.fnUntraced(function* (
+    lease: ConnectionDriver.EnvironmentConnectionLease,
+    framesBefore: number,
+  ) {
+    for (;;) {
+      yield* Effect.sleep(FRAME_CHECK_EVERY);
+      if ((yield* lease.session.inboundFrames) !== framesBefore) {
+        return { status: "alive" as const };
+      }
+    }
   });
 
   // Returning to the app, an explicit retry, and the network reporting offline
@@ -595,6 +649,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const monitorConnectedLease = Effect.fnUntraced(function* (
     lease: ConnectionDriver.EnvironmentConnectionLease,
     generation: number,
+    observation: ProbeObservation,
+    livenessGate: LivenessGate,
+    livenessCheck: Effect.Effect<{ readonly _tag: "LivenessCheck"; readonly key: string }>,
   ) {
     // A probe answers an explicit retry here, so the retry must not also reset
     // the backoff of a later, unrelated failure.
@@ -620,35 +677,44 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         awaitingAtFrames = (yield* lease.session.awaitingReply) ? frames : undefined;
       }
     });
+    type SocketCheck =
+      | { readonly status: "alive" }
+      | { readonly status: "silent"; readonly frames: number };
     for (;;) {
-      const next = yield* Effect.raceFirst(takeSignal, requestUnanswered);
+      const next: ConnectedLeaseSignal = yield* Effect.raceAllFirst([
+        takeSignal,
+        requestUnanswered,
+        livenessCheck,
+      ]);
+      if (next._tag === "LivenessCheck") livenessGate.probedKey = next.key;
       const end = yield* connectedLeaseEnd(next);
       if (end !== undefined) {
         return false;
       }
       const probeTimeout = probeTimeoutFor(next);
-      if (probeTimeout === undefined) {
+      const probeTrigger = probeTriggerFor(next);
+      if (probeTimeout === undefined || probeTrigger === undefined) {
         continue;
       }
       yield* Ref.set(probeUnanswered, true);
       // Scoped to the attempt: a monitor that ends the attempt need not wait for
       // the probe to acknowledge its interrupt, because the attempt's scope interrupts it.
-      let probe = yield* Effect.forkScoped(lease.session.probe);
-      let silentSocket: Fiber.Fiber<"silent" | "alive"> | undefined;
+      const probe = yield* Effect.forkScoped(lease.session.probe);
+      let socketWatcher: Fiber.Fiber<SocketCheck> | undefined;
       // A signal during a running check, such as a network change that kills
       // the socket, needs a fresh check only if the running one sees a frame.
       let recheck = false;
       let longResume = isLongResume(next);
       let probeTimedOut = false;
       const startSilentSocketCheck = Effect.gen(function* () {
-        silentSocket = yield* Effect.forkChild(awaitSilentSocket(lease));
+        socketWatcher = yield* Effect.forkChild(awaitSilentSocket(lease));
         recheck = false;
       });
       // A short return to the app allows a busy host 3 seconds.
       // A busy host can answer a fresh request before a queued probe.
       const armSilentSocketCheck = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (signal._tag === "Wakeup" && signal.reason === "application-active") return;
-        if (silentSocket !== undefined) {
+        if (socketWatcher !== undefined) {
           recheck = true;
           return;
         }
@@ -662,159 +728,207 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
       });
       yield* armReplacement(next);
-      const stopSilentSocketCheck = Effect.suspend(() =>
-        silentSocket ? Fiber.interrupt(silentSocket) : Effect.void,
-      );
+      const stopSocketWatcher = Effect.suspend(() => {
+        const watcher = socketWatcher;
+        socketWatcher = undefined;
+        return watcher === undefined ? Effect.void : Fiber.interrupt(watcher);
+      });
+      const stopReplacementDue = Effect.suspend(() => {
+        const due = replacementDue;
+        replacementDue = undefined;
+        return due === undefined ? Effect.void : Fiber.interrupt(due);
+      });
       const startReplacement = Effect.gen(function* () {
+        if (replacement !== undefined) return;
         yield* Ref.set(replacementSynchronizedRoutes, 0);
+        const observed = observation.current;
+        if (observed !== undefined) observed.replacement = "pending";
         // Uninterruptible: an interrupt between forking the replacement and
         // recording it would leave a connected session that nothing owns.
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             replacement = yield* connectReplacement(generation).pipe(
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  if (observed === undefined) return;
+                  if (Exit.isSuccess(exit)) {
+                    observed.replacement = "ready";
+                  } else if (!Cause.hasInterruptsOnly(exit.cause)) {
+                    observed.replacement = "failed";
+                  }
+                }),
+              ),
               Effect.forkIn(supervisorScope),
             );
           }),
         );
       });
-      let longResumeStartedAt = yield* Clock.monotonicTimeNanos;
-      let deadline =
-        longResumeStartedAt +
-        (longResume
-          ? Duration.toNanosUnsafe(probeTimeout)
-          : yield* adaptiveTimeoutNanos(lease, probeTimeout));
-      for (;;) {
-        const remaining = deadline - (yield* Clock.monotonicTimeNanos);
-        const probeEvent = yield* Effect.raceAllFirst([
-          Fiber.await(probe).pipe(
-            Effect.map((exit) => ({ _tag: "ProbeCompleted" as const, exit })),
-          ),
-          takeSignal.pipe(Effect.map((signal) => ({ _tag: "Signal" as const, signal }))),
-          Effect.sleep(Duration.nanos(remaining > 0n ? remaining : 0n)).pipe(
-            Effect.as({ _tag: "TimedOut" as const }),
-          ),
-          (silentSocket ? Fiber.join(silentSocket) : Effect.never).pipe(
-            Effect.map((check) =>
-              check === "silent"
-                ? { _tag: "SocketSilent" as const }
-                : { _tag: "SocketAlive" as const },
+      const probeStartedAt = yield* Clock.monotonicTimeNanos;
+      let longResumeStartedAt = probeStartedAt;
+      const initialTiming = yield* adaptiveTimeout(lease, probeTimeout);
+      let deadline = probeStartedAt + initialTiming.timeoutNanos;
+      const observedProbe: ObservedProbe = {
+        trigger: probeTrigger,
+        timeoutMs: initialTiming.timeoutMs,
+        startedAtNanos: probeStartedAt,
+        replacement: "none",
+      };
+      observation.current = observedProbe;
+      const probeLoop = Effect.gen(function* () {
+        for (;;) {
+          const remaining = deadline - (yield* Clock.monotonicTimeNanos);
+          const probeEvent = yield* Effect.raceAllFirst([
+            Fiber.await(probe).pipe(
+              Effect.map((exit) => ({ _tag: "ProbeCompleted" as const, exit })),
             ),
-          ),
-          (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
-            Effect.as({ _tag: "ReplacementDue" as const }),
-          ),
-          // A replacement that fails decides nothing until the probe has timed out.
-          (replacement ? Fiber.await(replacement) : Effect.never).pipe(
-            Effect.flatMap(
-              (
-                exit,
-              ): Effect.Effect<
-                { readonly _tag: "ReplacementReady" } | { readonly _tag: "ReplacementFailed" }
-              > =>
-                Exit.isSuccess(exit)
-                  ? Effect.succeed({ _tag: "ReplacementReady" as const })
-                  : probeTimedOut
-                    ? Effect.succeed({ _tag: "ReplacementFailed" as const })
-                    : Effect.never,
+            takeSignal.pipe(Effect.map((signal) => ({ _tag: "Signal" as const, signal }))),
+            Effect.sleep(Duration.nanos(remaining > 0n ? remaining : 0n)).pipe(
+              Effect.as({ _tag: "TimedOut" as const }),
             ),
-          ),
-        ]);
-        if (probeEvent._tag === "ReplacementDue") {
-          replacementDue = undefined;
-          yield* startReplacement;
-          continue;
-        }
-        if (probeEvent._tag === "ReplacementReady") {
-          yield* stopSilentSocketCheck;
-          replacementReady = true;
-          return "replacement-ready" satisfies ReplacementCause;
-        }
-        if (probeEvent._tag === "ReplacementFailed") {
-          yield* stopSilentSocketCheck;
-          return yield* new ConnectionTransientError({
-            reason: "timeout",
-            detail: healthCheckTimeoutDetail,
-          });
-        }
-        if (probeEvent._tag === "SocketAlive") {
-          silentSocket = undefined;
-          if (replacementDue !== undefined) {
-            yield* Fiber.interrupt(replacementDue);
+            (socketWatcher ? Fiber.join(socketWatcher) : Effect.never).pipe(
+              Effect.map((check) =>
+                check.status === "silent"
+                  ? { _tag: "SocketSilent" as const, frames: check.frames }
+                  : { _tag: "SocketAlive" as const },
+              ),
+            ),
+            (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
+              Effect.as({ _tag: "ReplacementDue" as const }),
+            ),
+            // A replacement that fails decides nothing until the probe has timed out.
+            (replacement ? Fiber.await(replacement) : Effect.never).pipe(
+              Effect.flatMap(
+                (
+                  exit,
+                ): Effect.Effect<
+                  { readonly _tag: "ReplacementReady" } | { readonly _tag: "ReplacementFailed" }
+                > =>
+                  Exit.isSuccess(exit)
+                    ? Effect.succeed({ _tag: "ReplacementReady" as const })
+                    : probeTimedOut && !Cause.hasInterruptsOnly(exit.cause)
+                      ? Effect.succeed({ _tag: "ReplacementFailed" as const })
+                      : Effect.never,
+              ),
+            ),
+          ]);
+          if (probeEvent._tag === "ReplacementDue") {
             replacementDue = undefined;
-          }
-          yield* cancelLosingReplacement;
-          // A frame shows the socket still works, so its probe gets the usual resume time.
-          if (longResume) {
-            const aliveDeadline =
-              longResumeStartedAt +
-              (yield* adaptiveTimeoutNanos(lease, QUICK_CONNECTION_PROBE_TIMEOUT));
-            if (aliveDeadline > deadline) deadline = aliveDeadline;
-          }
-          if (recheck) yield* startSilentSocketCheck;
-          continue;
-        }
-        if (probeEvent._tag === "SocketSilent") {
-          // The host is reachable, so replace the socket at once, even while
-          // the network reports offline.
-          yield* stopSilentSocketCheck;
-          return "silent-socket" satisfies ReplacementCause;
-        }
-        if (probeEvent._tag === "TimedOut") {
-          // A long suspension leaves the socket suspect even when the network
-          // reports offline, so it is replaced like a silent one.
-          if (longResume) {
-            yield* stopSilentSocketCheck;
-            return "long-resume" satisfies ReplacementCause;
-          }
-          if (!probeTimedOut) {
-            probeTimedOut = true;
-            if (replacementDue !== undefined) {
-              yield* Fiber.interrupt(replacementDue);
-              replacementDue = undefined;
-            }
-            if (replacement === undefined) yield* startReplacement;
-            deadline = (yield* Clock.monotonicTimeNanos) + establishmentTimeoutNanos;
+            yield* startReplacement;
             continue;
           }
-          yield* stopSilentSocketCheck;
-          if (replacement !== undefined) return "probe-timeout" satisfies ReplacementCause;
-          return yield* new ConnectionTransientError({
-            reason: "timeout",
-            detail: healthCheckTimeoutDetail,
-          });
-        }
-        if (probeEvent._tag === "ProbeCompleted") {
-          if (silentSocket) yield* Fiber.interrupt(silentSocket);
-          if (Exit.isSuccess(probeEvent.exit)) {
-            yield* Ref.set(probeUnanswered, false);
+          if (probeEvent._tag === "ReplacementReady") {
+            replacementReady = true;
+            return "replacement-ready" satisfies ReplacementCause;
+          }
+          if (probeEvent._tag === "ReplacementFailed") {
+            return yield* new ConnectionTransientError({
+              reason: "timeout",
+              detail: healthCheckTimeoutDetail,
+            });
+          }
+          if (probeEvent._tag === "SocketAlive") {
+            socketWatcher = undefined;
+            yield* stopReplacementDue;
             yield* cancelLosingReplacement;
+            if (observation.current !== undefined && observation.current.replacement !== "failed") {
+              observation.current.replacement = "none";
+            }
+            // A frame shows the socket still works, so its probe gets the usual resume time.
+            if (longResume && !probeTimedOut) {
+              const aliveTiming = yield* adaptiveTimeout(lease, QUICK_CONNECTION_PROBE_TIMEOUT);
+              const aliveDeadline = longResumeStartedAt + aliveTiming.timeoutNanos;
+              if (aliveDeadline > deadline) {
+                deadline = aliveDeadline;
+                observedProbe.timeoutMs = Math.max(
+                  0,
+                  Math.round(Number(deadline - probeStartedAt) / 1_000_000),
+                );
+              }
+            }
+            if (recheck) yield* startSilentSocketCheck;
+            continue;
           }
-          yield* probeEvent.exit;
-          break;
-        }
-        const endDuringProbe = yield* connectedLeaseEnd(probeEvent.signal);
-        if (endDuringProbe !== undefined) {
-          // The lease ends on request, and a replacement would outlive its session.
-          yield* dropReplacement;
-          yield* stopSilentSocketCheck;
-          return false;
-        }
-        const signalTimeout = probeTimeoutFor(probeEvent.signal);
-        if (signalTimeout !== undefined) {
-          if (isLongResume(probeEvent.signal) && !longResume) {
-            longResume = true;
-            longResumeStartedAt = yield* Clock.monotonicTimeNanos;
+          if (probeEvent._tag === "SocketSilent") {
+            socketWatcher = undefined;
+            yield* stopReplacementDue;
+            yield* startReplacement;
+            socketWatcher = yield* Effect.forkChild(awaitSocketAlive(lease, probeEvent.frames));
+            continue;
           }
-          yield* armSilentSocketCheck(probeEvent.signal);
-          yield* armReplacement(probeEvent.signal);
-          const signalDeadline =
-            (yield* Clock.monotonicTimeNanos) +
-            (isLongResume(probeEvent.signal)
-              ? Duration.toNanosUnsafe(signalTimeout)
-              : yield* adaptiveTimeoutNanos(lease, signalTimeout));
-          if (signalDeadline < deadline) deadline = signalDeadline;
+          if (probeEvent._tag === "TimedOut") {
+            // A long suspension leaves the socket suspect even when the network
+            // reports offline, so it is replaced like a silent one.
+            if (!probeTimedOut) {
+              probeTimedOut = true;
+              yield* stopReplacementDue;
+              if (replacement === undefined) {
+                yield* startReplacement;
+              } else {
+                const exit = replacement.pollUnsafe();
+                if (
+                  exit !== undefined &&
+                  Exit.isFailure(exit) &&
+                  !Cause.hasInterruptsOnly(exit.cause)
+                ) {
+                  return yield* new ConnectionTransientError({
+                    reason: "timeout",
+                    detail: healthCheckTimeoutDetail,
+                  });
+                }
+              }
+              deadline = (yield* Clock.monotonicTimeNanos) + establishmentTimeoutNanos;
+              continue;
+            }
+            if (replacement !== undefined) return "probe-timeout" satisfies ReplacementCause;
+            return yield* new ConnectionTransientError({
+              reason: "timeout",
+              detail: healthCheckTimeoutDetail,
+            });
+          }
+          if (probeEvent._tag === "ProbeCompleted") {
+            if (Exit.isSuccess(probeEvent.exit)) {
+              yield* Ref.set(probeUnanswered, false);
+              observation.current = undefined;
+              yield* cancelLosingReplacement;
+              return "continue" as const;
+            }
+            yield* probeEvent.exit;
+            return "continue" as const;
+          }
+          const endDuringProbe = yield* connectedLeaseEnd(probeEvent.signal);
+          if (endDuringProbe !== undefined) {
+            // The lease ends on request, and a replacement would outlive its session.
+            yield* dropReplacement;
+            return false;
+          }
+          const signalTimeout = probeTimeoutFor(probeEvent.signal);
+          if (signalTimeout !== undefined) {
+            if (isLongResume(probeEvent.signal) && !longResume) {
+              longResume = true;
+              longResumeStartedAt = yield* Clock.monotonicTimeNanos;
+            }
+            yield* armSilentSocketCheck(probeEvent.signal);
+            yield* armReplacement(probeEvent.signal);
+            if (!probeTimedOut) {
+              const signalNow = yield* Clock.monotonicTimeNanos;
+              const signalTiming = yield* adaptiveTimeout(lease, signalTimeout);
+              const signalDeadline = signalNow + signalTiming.timeoutNanos;
+              if (signalDeadline < deadline) {
+                deadline = signalDeadline;
+                observedProbe.timeoutMs = Math.max(
+                  0,
+                  Math.round(Number(deadline - probeStartedAt) / 1_000_000),
+                );
+              }
+            }
+          }
         }
-      }
+      });
+      const probeResult = yield* probeLoop.pipe(
+        Effect.ensuring(Effect.all([stopSocketWatcher, stopReplacementDue], { discard: true })),
+      );
+      if (probeResult === "continue") continue;
+      return probeResult;
     }
   });
 
@@ -833,7 +947,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     // One that already failed decides nothing, so this attempt connects afresh.
     const pendingExit = pending?.pollUnsafe();
-    const adopting = pendingExit !== undefined && Exit.isFailure(pendingExit) ? undefined : pending;
+    const adopting =
+      pendingExit !== undefined &&
+      Exit.isFailure(pendingExit) &&
+      !Cause.hasInterruptsOnly(pendingExit.cause)
+        ? undefined
+        : pending;
     if (!seamless) {
       yield* SubscriptionRef.set(prepared, Option.none());
       if (adopting !== undefined) {
@@ -960,17 +1079,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         Effect.forkScoped,
       );
     }
-    const watchForegroundLiveness = Effect.gen(function* () {
+    const observation: ProbeObservation = { current: undefined };
+    const livenessGate: LivenessGate = { probedKey: undefined };
+    const livenessCheck = Effect.gen(function* () {
       for (;;) {
         yield* Effect.sleep(LIVENESS_CHECK_EVERY);
         const timeoutMs = yield* readLivenessTimeout;
-        const age = (yield* Clock.currentTimeMillis) - (yield* readLastInboundFrameAt);
-        if (age > timeoutMs) {
-          return yield* new ConnectionTransientError({
-            reason: "timeout",
-            detail: `${target.label} stopped responding for ${Math.round(timeoutMs / 1000)}s. ${UNRESPONSIVE_HOST_HINT}`,
-          });
-        }
+        const lastInboundAt = yield* readLastInboundFrameAt;
+        if ((yield* Clock.currentTimeMillis) - lastInboundAt <= timeoutMs) continue;
+        const frames = yield* active.lease.session.inboundFrames;
+        const key = `${lastInboundAt}:${frames}`;
+        if (livenessGate.probedKey === key) continue;
+        return { _tag: "LivenessCheck" as const, key };
       }
     });
     const connectedExit = yield* Effect.raceFirst(
@@ -980,19 +1100,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           attemptSpan: active.attemptSpan,
         })),
       ),
-      Effect.raceFirst(
-        monitorConnectedLease(active.lease, generation).pipe(
-          Effect.mapError((error): TracedAttemptFailure => ({
-            error,
-            attemptSpan: active.attemptSpan,
-          })),
-        ),
-        watchForegroundLiveness.pipe(
-          Effect.mapError((error): TracedAttemptFailure => ({
-            error,
-            attemptSpan: active.attemptSpan,
-          })),
-        ),
+      monitorConnectedLease(
+        active.lease,
+        generation,
+        observation,
+        livenessGate,
+        livenessCheck,
+      ).pipe(
+        Effect.mapError((error): TracedAttemptFailure => ({
+          error,
+          attemptSpan: active.attemptSpan,
+        })),
       ),
     ).pipe(exitUnlessInterrupted);
     const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
@@ -1006,6 +1124,32 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ? undefined
           : yield* active.lease.session.retransmissionTimeoutMillis;
       const lastInboundAgeMs = (yield* Clock.currentTimeMillis) - (yield* readLastInboundFrameAt);
+      const observedProbe = observation.current;
+      let probe: ConnectionLossProbe | undefined;
+      if (observedProbe !== undefined) {
+        let replacementOutcome = observedProbe.replacement;
+        if (replacementReady) {
+          replacementOutcome = "ready";
+        } else if (replacement !== undefined) {
+          const exit = replacement.pollUnsafe();
+          if (exit !== undefined) {
+            replacementOutcome = Exit.isSuccess(exit)
+              ? "ready"
+              : Cause.hasInterruptsOnly(exit.cause)
+                ? replacementOutcome
+                : "failed";
+          }
+        } else if (replacementOutcome !== "failed") {
+          replacementOutcome = "none";
+        }
+        const elapsedNanos = (yield* Clock.monotonicTimeNanos) - observedProbe.startedAtNanos;
+        probe = {
+          trigger: observedProbe.trigger,
+          timeoutMs: Math.max(0, Math.round(observedProbe.timeoutMs)),
+          elapsedMs: Math.max(0, Math.round(Number(elapsedNanos) / 1_000_000)),
+          replacement: replacementOutcome,
+        };
+      }
       return {
         reason: reason.slice(0, 64),
         detail: detail.slice(0, 512),
@@ -1014,6 +1158,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         connectedMs: Math.max(0, Math.round(connectedForMs)),
         lastInboundAgeMs: Math.max(0, Math.round(lastInboundAgeMs)),
         ...(rto === undefined ? {} : { retransmissionTimeoutMs: Math.round(rto) }),
+        ...(probe === undefined ? {} : { probe }),
         lostAt: yield* DateTime.now,
       } satisfies ClientConnectionLossReport;
     });

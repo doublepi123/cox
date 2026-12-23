@@ -1,6 +1,36 @@
+import type { ClientConnectionLossReport } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
+
+export type ConnectionLossTraceAttributes = Readonly<Record<string, string | number>>;
+
+export function connectionLossTraceAttributes(
+  input: ClientConnectionLossReport,
+): ConnectionLossTraceAttributes {
+  const { probe } = input;
+  return {
+    "connection.loss.reason": input.reason,
+    "connection.loss.detail": input.detail,
+    "connection.loss.recovery": input.recovery,
+    "connection.loss.network": input.network,
+    "connection.loss.connected_ms": input.connectedMs,
+    "connection.loss.last_inbound_age_ms": input.lastInboundAgeMs,
+    "connection.loss.lost_at": DateTime.formatIso(input.lostAt),
+    ...(input.retransmissionTimeoutMs === undefined
+      ? {}
+      : { "connection.loss.rto_ms": input.retransmissionTimeoutMs }),
+    ...(probe === undefined
+      ? {}
+      : {
+          "connection.loss.probe_trigger": probe.trigger,
+          "connection.loss.probe_timeout_ms": probe.timeoutMs,
+          "connection.loss.probe_elapsed_ms": probe.elapsedMs,
+          "connection.loss.replacement": probe.replacement,
+        }),
+  };
+}
 
 export interface SocketCloseSummary {
   readonly initiator: "peer" | "server" | "error";

@@ -245,7 +245,11 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
-import { type SocketCloseSummary, withSocketCloseTrace } from "./socketCloseTrace.ts";
+import {
+  type SocketCloseSummary,
+  connectionLossTraceAttributes,
+  withSocketCloseTrace,
+} from "./socketCloseTrace.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -3648,18 +3652,7 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.serverReportConnectionLoss]: (input) =>
-          Effect.annotateCurrentSpan({
-            "connection.loss.reason": input.reason,
-            "connection.loss.detail": input.detail,
-            "connection.loss.recovery": input.recovery,
-            "connection.loss.network": input.network,
-            "connection.loss.connected_ms": input.connectedMs,
-            "connection.loss.last_inbound_age_ms": input.lastInboundAgeMs,
-            "connection.loss.lost_at": DateTime.formatIso(input.lostAt),
-            ...(input.retransmissionTimeoutMs === undefined
-              ? {}
-              : { "connection.loss.rto_ms": input.retransmissionTimeoutMs }),
-          }),
+          Effect.annotateCurrentSpan(connectionLossTraceAttributes(input)),
         [WS_METHODS.pullRequestsList]: (input) => pullRequests.list(input),
         [WS_METHODS.pullRequestsListStats]: (input) => pullRequests.listStats(input),
         [WS_METHODS.pullRequestsFilterOptions]: (input) => pullRequests.filterOptions(input),

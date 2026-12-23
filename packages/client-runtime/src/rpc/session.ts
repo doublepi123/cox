@@ -71,6 +71,7 @@ const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
 const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
 const MIN_COALESCED_PING_IDLE_NANOS = Duration.toNanosUnsafe("1 second");
+const TIMER_STALL_LATENESS_NANOS = Duration.toNanosUnsafe("1 second");
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
 const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
@@ -112,6 +113,8 @@ function withIdleOnlyClientPings(
       let lastInboundNanos = clock.monotonicTimeNanosUnsafe();
       let firstPingSentNanos: bigint | undefined;
       let lastPingSentNanos: bigint | undefined;
+      let silenceStallRecovered = false;
+      let scheduledWakeAtNanos: bigint | undefined;
       let closed = false;
       let coalescedPingRequested = false;
       let pingWakeup: ((effect: Effect.Effect<void>) => void) | undefined;
@@ -198,6 +201,7 @@ function withIdleOnlyClientPings(
           }
           firstPingSentNanos = undefined;
           lastPingSentNanos = undefined;
+          silenceStallRecovered = false;
           if (consumerWaiter !== undefined) {
             const resume = consumerWaiter;
             consumerWaiter = undefined;
@@ -216,8 +220,18 @@ function withIdleOnlyClientPings(
       const pingLoop = Effect.gen(function* () {
         while (!closed) {
           const now = clock.monotonicTimeNanosUnsafe();
+          const expectedWakeAt = scheduledWakeAtNanos;
+          scheduledWakeAtNanos = undefined;
+          const timerStalled =
+            expectedWakeAt !== undefined && now - expectedWakeAt > TIMER_STALL_LATENESS_NANOS;
           const coalesced = coalescedPingRequested;
           coalescedPingRequested = false;
+          if (timerStalled && firstPingSentNanos !== undefined && !silenceStallRecovered) {
+            silenceStallRecovered = true;
+            firstPingSentNanos = now;
+            yield* sendPing(now, false);
+            continue;
+          }
           if (firstPingSentNanos !== undefined) {
             const timeoutAt = maxBigInt(
               lastInboundNanos + BigInt(options.livenessTimeoutMillis()) * 1_000_000n,
@@ -247,18 +261,23 @@ function withIdleOnlyClientPings(
               yield* sendPing(now, due);
               continue;
             }
-            yield* sleepForPing(minBigInt(timeoutAt, nextPingAt) - now);
+            const delayNanos = minBigInt(timeoutAt, nextPingAt) - now;
+            scheduledWakeAtNanos = now + delayNanos;
+            yield* sleepForPing(delayNanos);
             continue;
           }
 
           const nextPingAt = lastInboundNanos + intervalNanos;
           const due = now >= nextPingAt;
           if (due || (coalesced && now - lastInboundNanos >= minCoalescedIdleNanos)) {
+            if (timerStalled) silenceStallRecovered = true;
             firstPingSentNanos = now;
             yield* sendPing(now, due);
             continue;
           }
-          yield* sleepForPing(nextPingAt - now);
+          const delayNanos = nextPingAt - now;
+          scheduledWakeAtNanos = now + delayNanos;
+          yield* sleepForPing(delayNanos);
         }
       });
 

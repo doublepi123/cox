@@ -1,11 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
+import type { ClientConnectionLossReport } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 
-import { type SocketCloseSummary, withSocketCloseTrace } from "./socketCloseTrace.ts";
+import {
+  type SocketCloseSummary,
+  connectionLossTraceAttributes,
+  withSocketCloseTrace,
+} from "./socketCloseTrace.ts";
 
 const socketReading = (
   pulls: ReadonlyArray<Effect.Effect<readonly [string], Socket.SocketError>>,
@@ -19,6 +25,59 @@ const socketReading = (
     writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
   });
 };
+
+describe("connectionLossTraceAttributes", () => {
+  const baseReport: ClientConnectionLossReport = {
+    reason: "inbound_silence",
+    detail: "no frames received",
+    recovery: "reconnected",
+    network: "online",
+    connectedMs: 12_000,
+    lastInboundAgeMs: 3_500,
+    lostAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+  };
+
+  it("maps legacy reports without probe or rto attributes", () => {
+    assert.deepStrictEqual(connectionLossTraceAttributes(baseReport), {
+      "connection.loss.reason": "inbound_silence",
+      "connection.loss.detail": "no frames received",
+      "connection.loss.recovery": "reconnected",
+      "connection.loss.network": "online",
+      "connection.loss.connected_ms": 12_000,
+      "connection.loss.last_inbound_age_ms": 3_500,
+      "connection.loss.lost_at": "2026-01-01T00:00:00.000Z",
+    });
+  });
+
+  it("maps probe and retransmission diagnostics when present", () => {
+    assert.deepStrictEqual(
+      connectionLossTraceAttributes({
+        ...baseReport,
+        retransmissionTimeoutMs: 3_000,
+        probe: {
+          trigger: "network-changed",
+          timeoutMs: 3_000,
+          elapsedMs: 250,
+          replacement: "pending",
+        },
+      }),
+      {
+        "connection.loss.reason": "inbound_silence",
+        "connection.loss.detail": "no frames received",
+        "connection.loss.recovery": "reconnected",
+        "connection.loss.network": "online",
+        "connection.loss.connected_ms": 12_000,
+        "connection.loss.last_inbound_age_ms": 3_500,
+        "connection.loss.lost_at": "2026-01-01T00:00:00.000Z",
+        "connection.loss.rto_ms": 3_000,
+        "connection.loss.probe_trigger": "network-changed",
+        "connection.loss.probe_timeout_ms": 3_000,
+        "connection.loss.probe_elapsed_ms": 250,
+        "connection.loss.replacement": "pending",
+      },
+    );
+  });
+});
 
 describe("withSocketCloseTrace", () => {
   it.effect("reports the peer's close code and the silence before it", () =>
