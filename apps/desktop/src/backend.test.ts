@@ -74,10 +74,6 @@ server.listen(0, '127.0.0.1', async () => {
     setTimeout(() => process.send?.(request('after')), 250);
   }
   if (mode === 'computer-pending') setTimeout(() => process.send?.(request('req')), 50);
-  if (mode === 'computer-exit') {
-    setTimeout(() => process.send?.(request('req')), 150);
-    setTimeout(() => process.exit(9), 300);
-  }
   if (mode === 'timeout') { console.log('FIXTURE_WAITING'); return; }
   const announce = () => {
     process.stdout.write('Local UR');
@@ -254,7 +250,7 @@ describe("desktop backend supervisor", () => {
     expect(signal.aborted).toBe(true);
 
     const exited = Promise.withResolvers<AbortSignal>();
-    const exitBackend = await createBackend("computer-exit", {
+    const exitBackend = await createBackend("computer-pending", {
       onComputerRequest: async (request, signal) => {
         exited.resolve(signal);
         await new Promise<void>((resolve) => {
@@ -264,8 +260,10 @@ describe("desktop backend supervisor", () => {
         return { type: "cox:computer-reply", id: request.id, ok: true, result: "late" };
       },
     });
-    await exitBackend.backend.start();
+    const origin = await exitBackend.backend.start();
     const exitSignal = await exited.promise;
+    expect(exitSignal.aborted).toBe(false);
+    await fetch(`${origin}/crash`);
     await vi.waitFor(() => expect(exitSignal.aborted).toBe(true));
   });
 

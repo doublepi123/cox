@@ -2676,6 +2676,7 @@ describe("desktop computer host", () => {
     const second = await twoWriteEngine();
     const secondHeld = engineEvents(second.client, "test.queryHeld");
     const timedExecutor = new ComputerExecutor(second.client, "resume", {
+      platform: "linux",
       now: () => clock,
       state: () => state(),
       authorizeTarget: async () => true,
