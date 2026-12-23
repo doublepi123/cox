@@ -176,6 +176,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         <p className="text-sm text-muted-foreground">{scope.message}</p>
       </SettingsPageContainer>
     );
+  if (pathname === "/settings/providers") return children;
   if (scope.kind === "environment" && configPending) {
     return (
       <SettingsPageContainer>
@@ -205,13 +206,14 @@ export function SettingsContentLayout() {
   const navigate = useNavigate();
   const { search, environment } = useSettingsScope();
   const contentScopeKey =
-    pathname === "/settings/diagnostics" ||
-    pathname === "/settings/providers" ||
-    pathname === "/settings/notifications" ||
-    pathname === "/settings/model-services" ||
-    pathname === "/settings/tools"
-      ? environment?.environmentId
-      : JSON.stringify(search);
+    pathname === "/settings/providers"
+      ? search.machine
+      : pathname === "/settings/diagnostics" ||
+          pathname === "/settings/notifications" ||
+          pathname === "/settings/model-services" ||
+          pathname === "/settings/tools"
+        ? environment?.environmentId
+        : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
   const [menuSnapshot, setMenuSnapshot] = useState<SettingsMenuSnapshot | null>(null);
   const isPhoneLayout = useMediaQuery("max-sm");

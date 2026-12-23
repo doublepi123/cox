@@ -1,5 +1,12 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
@@ -11,13 +18,13 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import * as Duration from "effect/Duration";
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { setLanguagePreference } from "../../i18n";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
@@ -31,6 +38,7 @@ const state = vi.hoisted(() => ({
   canWriteSettings: true,
   searchTargetId: null as string | null,
   environments: null as unknown[] | null,
+  environmentListeners: new Set<() => void>(),
   readEnvironmentIds: [] as string[],
   updateEnvironmentIds: [] as string[],
   mutationEnvironmentIds: [] as string[],
@@ -146,16 +154,29 @@ vi.mock(import("../../state/session"), async (original) => {
     ...(await original()),
     useEnvironmentScope: scope as never,
     readEnvironmentScope: scope as never,
+    useEnvironmentSessionState: (() => ({
+      data: {
+        authenticated: true,
+        scopes: state.canManageProviders ? ["providers:manage"] : [],
+      },
+      hasError: false,
+      isPending: false,
+    })) as never,
   };
 });
 vi.mock(import("../../state/environments"), async (original) => {
   const actual = await original();
+  const subscribe = (listener: () => void) => {
+    state.environmentListeners.add(listener);
+    return () => state.environmentListeners.delete(listener);
+  };
   return {
     ...actual,
-    useEnvironments: (() =>
-      state.environments === null
-        ? actual.useEnvironments()
-        : { isReady: true, environments: state.environments }) as never,
+    useEnvironments: function useEnvironments() {
+      const live = actual.useEnvironments();
+      const environments = useSyncExternalStore(subscribe, () => state.environments);
+      return environments === null ? live : { isReady: true, environments };
+    } as never,
     usePrimaryEnvironmentId: (() =>
       state.environments === null ? actual.usePrimaryEnvironmentId() : null) as never,
   };
@@ -205,6 +226,9 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { Route as providersRoute } from "../../routes/_chat.settings.providers";
+import { SettingsContentLayout } from "../../routes/_chat.settings";
+import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { providerClients } from "./providerDriverMeta";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
@@ -301,6 +325,97 @@ async function phoneViewport() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("keeps the selected provider and expanded roles mounted across a remote reconnect", async () => {
+    await setup();
+    using _desktop = stubGlobal("coxDesktop", { windowKind: "settings" });
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex") },
+        [ProviderInstanceId.make("omp")]: { driver: ProviderDriverKind.make("omp") },
+      },
+      providerInstanceOrder: [codexId, ProviderInstanceId.make("omp")],
+    };
+    const setConnection = (phase: string, loaded = true) =>
+      act(() => {
+        state.environments = [
+          {
+            environmentId,
+            label: "Remote device",
+            displayUrl: "https://remote.example",
+            entry: { target: { _tag: "PrimaryConnectionTarget", label: "Remote device" } },
+            connection: { phase, error: null, traceId: null },
+            serverConfig: loaded
+              ? {
+                  settings: state.settings,
+                  environment: { platform: { os: "linux", machine: "server" }, capabilities: {} },
+                }
+              : null,
+          },
+        ];
+        for (const listener of state.environmentListeners) listener();
+      });
+    await setConnection("connecting", false);
+    const root = createRootRoute({
+      component: () => (
+        <SettingsScopeProvider search={{}} singleEnvironment onChange={vi.fn()}>
+          <SettingsContentLayout />
+        </SettingsScopeProvider>
+      ),
+    });
+    const route = providersRoute.update({
+      path: "/settings/providers",
+      getParentRoute: () => root,
+    } as never);
+    const general = createRoute({
+      getParentRoute: () => root,
+      path: "/settings/general",
+      component: () => <h2>General settings</h2>,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([route, general]),
+      history: createMemoryHistory({ initialEntries: ["/settings/providers"] }),
+    });
+    await router.load();
+    await using _screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <RouterProvider router={router} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    await expect.element(page.getByText("Loading…", { exact: true })).toBeVisible();
+    await setConnection("connected", false);
+    await expect.element(page.getByText("Loading…", { exact: true })).toBeVisible();
+    await setConnection("connected");
+    await page.getByRole("button", { name: "Select Oh My Pi" }).click();
+    const roles = page.getByRole("button", { name: "Toggle Role models" });
+    await roles.click();
+    const toggle = page.getByRole("switch", { name: "Enable Oh My Pi" }).first();
+    await expect.element(toggle).toBeEnabled();
+    for (const phase of ["connecting", "reconnecting"]) {
+      await setConnection(phase);
+      await expect.element(page.getByText("Reconnecting...", { exact: true })).toBeVisible();
+      await expect.element(roles).toHaveAttribute("aria-expanded", "true");
+      await expect.element(toggle).toBeDisabled();
+    }
+    await setConnection("connected");
+    await expect.element(toggle).toBeEnabled();
+    await expect.element(roles).toHaveAttribute("aria-expanded", "true");
+    await act(() => router.navigate({ to: "/settings/general" }));
+    await expect.element(page.getByText("General settings")).toBeVisible();
+    await setConnection("connecting");
+    await act(() => router.navigate({ to: "/settings/providers" }));
+    await expect.element(toggle).toBeDisabled();
+    await expect.element(page.getByText("Loading…", { exact: true })).not.toBeInTheDocument();
+    await setConnection("offline");
+    await expect.element(roles).not.toBeInTheDocument();
+    await expect.element(page.getByText("Provider settings are unavailable")).toBeVisible();
+    state.canManageProviders = false;
+    await setConnection("connected");
+    await expect.element(page.getByText("Limited permissions")).toBeVisible();
+    await expect.element(toggle).toBeDisabled();
+  });
+
   it("commits the provider health interval on Enter and preserves input focus", async () => {
     await setup();
     await using _screen = await render(panel());

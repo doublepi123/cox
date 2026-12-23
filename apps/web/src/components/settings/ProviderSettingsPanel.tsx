@@ -128,6 +128,7 @@ import {
 import {
   PolicyTooltip,
   SettingResetButton,
+  SettingsLoadingNotice,
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
@@ -140,7 +141,6 @@ import {
   isProviderSettingsEnvironmentAvailable,
   providerInstanceFieldsDropped,
   type ProviderEnvironmentAccess,
-  type ProviderOperateAccess,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
@@ -483,36 +483,20 @@ function RemoteSessionGatedProviderSettings({
     isPending: sessionState.isPending,
     hasError: sessionState.hasError,
   });
-  return (
-    <AccessGatedProviderSettings
-      environment={environment}
-      operateAccess={operateAccess}
-      deviceTabs={deviceTabs}
-      targetInstanceId={targetInstanceId}
-      projectIds={projectIds}
-    />
-  );
-}
-
-function AccessGatedProviderSettings({
-  environment,
-  operateAccess,
-  deviceTabs,
-  targetInstanceId,
-  projectIds,
-}: {
-  readonly environment: EnvironmentPresentation;
-  readonly operateAccess: ProviderOperateAccess;
-  readonly deviceTabs?: ReactNode;
-  readonly targetInstanceId?: ProviderInstanceId | undefined;
-  readonly projectIds: readonly ProjectId[];
-}) {
   const access = classifyProviderEnvironmentAccess({
     connectionPhase: environment.connection.phase,
     hasServerConfig: environment.serverConfig !== null,
     operateAccess,
   });
-  if (access.kind !== "editable" && access.kind !== "read-only") {
+  const reconnecting =
+    environment.serverConfig !== null &&
+    sessionState.data?.authenticated === true &&
+    (environment.connection.phase === "connecting" ||
+      environment.connection.phase === "reconnecting");
+  if (environment.connection.phase === "connecting" && !reconnecting && !deviceTabs) {
+    return <SettingsLoadingNotice />;
+  }
+  if (!reconnecting && access.kind !== "editable" && access.kind !== "read-only") {
     return (
       <EnvironmentUnavailablePlaceholder
         environment={environment}
@@ -525,7 +509,8 @@ function AccessGatedProviderSettings({
     <EnvironmentProviderSettings
       environmentId={environment.environmentId}
       environmentLabel={environment.label}
-      readOnly={access.kind === "read-only"}
+      readOnly={access.kind !== "editable"}
+      reconnecting={reconnecting}
       deviceTabs={deviceTabs}
       targetInstanceId={targetInstanceId}
       projectIds={projectIds}
@@ -540,6 +525,7 @@ export function EnvironmentProviderSettings({
   environmentId,
   environmentLabel,
   readOnly = false,
+  reconnecting = false,
   deviceTabs,
   targetInstanceId,
   projectIds = NO_PROJECT_IDS,
@@ -550,11 +536,13 @@ export function EnvironmentProviderSettings({
   readonly targetInstanceId?: ProviderInstanceId | undefined;
   readonly projectIds?: readonly ProjectId[];
   readonly readOnly?: boolean;
+  readonly reconnecting?: boolean;
 }) {
   const { t } = useTranslation();
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
-  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canWriteSettings =
+    useEnvironmentScope(environmentId, AuthSettingsWriteScope) && !reconnecting;
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
@@ -810,6 +798,7 @@ export function EnvironmentProviderSettings({
       typeof buildProviderInstanceUpdatePatch
     >[0]["textGenerationModelSelection"],
   ) => {
+    if (readOnly) return false;
     const { providerInstances: _providerInstances, ...patch } = buildProviderInstanceUpdatePatch({
       settings,
       instanceId,
@@ -1042,13 +1031,19 @@ export function EnvironmentProviderSettings({
         }
         headerAction={
           <div className="flex min-w-0 max-w-full items-center gap-2">
-            <ProviderUpdatesAction />
+            {reconnecting ? (
+              <span role="status" className="text-xs text-muted-foreground">
+                {t("Reconnecting...")}
+              </span>
+            ) : (
+              <ProviderUpdatesAction />
+            )}
             <SharedTooltipTrigger
               render={
                 <Button
                   size="xs"
                   variant="ghost-muted"
-                  disabled={isRefreshingProviders || !canRefreshProviders}
+                  disabled={reconnecting || isRefreshingProviders || !canRefreshProviders}
                   aria-busy={isRefreshingProviders}
                   onClick={() => void refreshProviders()}
                 >
@@ -1072,7 +1067,7 @@ export function EnvironmentProviderSettings({
         {deviceTabs ? (
           <div className="flex min-h-11 min-w-0 items-center gap-2 px-3 sm:px-4">{deviceTabs}</div>
         ) : null}
-        {readOnly ? (
+        {readOnly && !reconnecting ? (
           <SettingsGroup divided={false} className="overflow-hidden">
             <SettingsRow
               title={t("Limited permissions")}

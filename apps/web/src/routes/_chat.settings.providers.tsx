@@ -16,9 +16,10 @@ const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 
 function SettingsProvidersRoute() {
   const target = Route.useSearch();
-  const { environment, scope, configPending } = useSettingsScope();
+  const { environments, scope, configPending, search } = useSettingsScope();
+  const environment = environments.find((entry) => entry.environmentId === search.machine);
   const { t } = useTranslation();
-  if (!environment && configPending) {
+  if (!environment?.serverConfig && configPending) {
     return (
       <SettingsPageContainer>
         <SettingsLoadingNotice />
