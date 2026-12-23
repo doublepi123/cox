@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -11,7 +11,19 @@ import { PanelLayoutControls, WorkspaceTitlebarControls } from "./PanelLayoutCon
 
 const threadPanelPopoverHandle = PopoverCreateHandle();
 
-function Controls() {
+function Controls({
+  browserAvailable = false,
+  browserOpen = false,
+  browserOpening = false,
+  onToggleBrowser,
+  compactMenuItems = null,
+}: {
+  browserAvailable?: boolean;
+  browserOpen?: boolean;
+  browserOpening?: boolean;
+  onToggleBrowser?: () => void;
+  compactMenuItems?: ReactNode;
+} = {}) {
   return (
     <div className="fixed top-0 right-0 h-13">
       <PanelLayoutControls
@@ -25,6 +37,11 @@ function Controls() {
         rightPanelAvailable
         rightPanelOpen={false}
         rightPanelShortcutLabel={null}
+        browserAvailable={browserAvailable}
+        browserOpen={browserOpen}
+        browserOpening={browserOpening}
+        onToggleBrowser={onToggleBrowser}
+        compactMenuItems={compactMenuItems}
         onToggleTerminal={vi.fn()}
         onToggleThreadPanel={vi.fn()}
         onToggleRightPanel={vi.fn()}
@@ -79,6 +96,73 @@ describe("panel layout controls", () => {
     }
     await userEvent.keyboard("{Escape}");
     await expect.element(tools).toHaveFocus();
+  });
+
+  it("offers a pressed browser menu checkbox before compact items with a 44px target at 390px", async () => {
+    await page.viewport(390, 740);
+    const onToggleBrowser = vi.fn();
+    await using screen = await render(
+      <Controls
+        browserAvailable
+        browserOpen
+        onToggleBrowser={onToggleBrowser}
+        compactMenuItems={
+          <div role="menuitem" aria-label="Project knowledge">
+            Project knowledge
+          </div>
+        }
+      />,
+      { router: false },
+    );
+    await screen.getByRole("button", { name: "Tools", exact: true }).click();
+    const browserItem = page.getByRole("menuitemcheckbox", { name: "Browser", exact: true });
+    const knowledgeItem = page.getByRole("menuitem", {
+      name: "Project knowledge",
+      exact: true,
+    });
+    await expect.element(browserItem).toBeVisible();
+    await expect.element(knowledgeItem).toBeVisible();
+    const box = browserItem.element().getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(390);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(browserItem.element().querySelector("svg")).not.toBeNull();
+    expect(
+      browserItem.element().compareDocumentPosition(knowledgeItem.element()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await expect.element(browserItem).toHaveAttribute("aria-checked", "true");
+    await browserItem.click();
+    expect(onToggleBrowser).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables the compact browser item while opening", async () => {
+    await page.viewport(390, 740);
+    const onToggleBrowser = vi.fn();
+    await using screen = await render(
+      <Controls browserAvailable browserOpening onToggleBrowser={onToggleBrowser} />,
+      { router: false },
+    );
+    await screen.getByRole("button", { name: "Tools", exact: true }).click();
+    const browserItem = page.getByRole("menuitemcheckbox", { name: "Browser", exact: true });
+    await expect.element(browserItem).toBeVisible();
+    await expect.element(browserItem).toHaveAttribute("aria-busy", "true");
+    await expect.element(browserItem).toHaveAttribute("aria-disabled", "true");
+    await expect.element(browserItem).toBeDisabled();
+    await browserItem.click({ force: true });
+    expect(onToggleBrowser).not.toHaveBeenCalled();
+  });
+
+  it("hides the compact browser item when unavailable", async () => {
+    await page.viewport(390, 740);
+    await using screen = await render(<Controls browserAvailable={false} />, { router: false });
+    await screen.getByRole("button", { name: "Tools", exact: true }).click();
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: "Thread details", exact: true }))
+      .toBeVisible();
+    expect(
+      page.getByRole("menuitemcheckbox", { name: "Browser", exact: true }),
+    ).not.toBeInTheDocument();
   });
 
   it.each([641, 1280])("keeps controls separate and reachable at %ipx", async (width) => {

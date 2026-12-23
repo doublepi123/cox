@@ -19,7 +19,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ChevronDownIcon, MonitorIcon } from "lucide-react";
+import { ChevronDownIcon, Globe2, MonitorIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   memo,
@@ -61,7 +61,9 @@ import {
 } from "../../lib/desktopComputerUse";
 import { MobileBranchOverflowTrigger } from "../BranchToolbar";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useIsCompactPhoneViewport } from "~/mobile/mobileShellBridge";
 import { KnowledgeLauncher } from "../knowledge/KnowledgeLauncher";
+import { Button } from "../ui/button";
 import { LinkedChromeButton } from "./LinkedChromeButton";
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -80,6 +82,13 @@ interface ChatHeaderProps {
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
   computerControlAgentSupported?: boolean | undefined;
+  browserAvailable?: boolean | undefined;
+  canOperatePreview?: boolean | undefined;
+  browserOpen?: boolean | undefined;
+  browserOpening?: boolean | undefined;
+  browserShortcutLabel?: string | null | undefined;
+  onToggleBrowser?: (() => void) | undefined;
+  embedded?: boolean | undefined;
 }
 function resolveRenameCommit(input: { readonly title: string; readonly originalTitle: string }):
   | {
@@ -119,11 +128,19 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenProjectSettings,
   onFindInThread,
   computerControlAgentSupported = false,
+  browserAvailable = false,
+  canOperatePreview = false,
+  browserOpen = false,
+  browserOpening = false,
+  browserShortcutLabel = null,
+  onToggleBrowser,
+  embedded = false,
 }: ChatHeaderProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const computer = useDesktopComputerUse();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const compact = useIsCompactPhoneViewport();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
   const activeProjectName = activeProject
@@ -518,6 +535,37 @@ export const ChatHeader = memo(function ChatHeader({
           <MobileBranchOverflowTrigger />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {!compact &&
+      !embedded &&
+      browserAvailable &&
+      canOperatePreview &&
+      onToggleBrowser !== undefined ? (
+        <SharedTooltipTrigger
+          side="bottom"
+          label={
+            browserShortcutLabel
+              ? t("{label} ({shortcut})", {
+                  label: t("Browser"),
+                  shortcut: browserShortcutLabel,
+                })
+              : t("Browser")
+          }
+          render={
+            <Button
+              variant={browserOpen ? "secondary" : "ghost-muted"}
+              size="sidebar-trigger"
+              aria-label={t("Browser")}
+              aria-pressed={browserOpen}
+              aria-busy={browserOpening || undefined}
+              disabled={browserOpening}
+              onClick={() => onToggleBrowser()}
+              data-browser-toggle
+            />
+          }
+        >
+          <Globe2 aria-hidden />
+        </SharedTooltipTrigger>
+      ) : null}
       {activeProject &&
       !activeProject.isScratch &&
       activeProject.environmentId === activeThreadEnvironmentId ? (

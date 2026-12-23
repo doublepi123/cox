@@ -2279,6 +2279,8 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef?.environmentId ?? null,
     AuthPreviewOperateScope,
   );
+  const browserLauncherAvailable =
+    !embedded && activeThreadRef !== null && activeEnvironmentServerBrowser && canOperatePreview;
   const shownPreviewMiniPlayer =
     activeThreadRef && activePreviewMiniPlayer && previewMiniPlayerVisible && canOperatePreview
       ? activePreviewMiniPlayer
@@ -2791,6 +2793,7 @@ export default function ChatView(props: ChatViewProps) {
     addPullRequestsSurfaceStable,
     closePreviewPanelWithoutFloatingStable,
     addSubagentsSurfaceStable,
+    browserOpening,
     copyRightPanelFilePathStable,
     createBrowserSurface,
     createBrowserSurfaceStable,
@@ -2800,6 +2803,7 @@ export default function ChatView(props: ChatViewProps) {
     onOpenToolDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    togglePreviewPanelStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
@@ -3958,6 +3962,7 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   ) : null;
+  const browserShortcutLabel = shortcutLabelForCommand(keybindings, "preview.toggle");
   const panelToggleControlProps = {
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
@@ -3969,6 +3974,10 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelAvailable: activeProject !== null,
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
+    browserAvailable: browserLauncherAvailable,
+    browserOpen: previewPanelOpen,
+    browserOpening,
+    onToggleBrowser: togglePreviewPanelStable,
     onToggleTerminal: toggleTerminalVisibilityStable,
     onToggleThreadPanel: toggleThreadPanelStable,
     onToggleRightPanel: toggleRightPanelStable,
@@ -4072,6 +4081,13 @@ export default function ChatView(props: ChatViewProps) {
               computerControlAgentSupported={
                 activeProviderSession?.capabilities.tools.supportsMcpTools === true
               }
+              browserAvailable={activeThreadRef !== null && activeEnvironmentServerBrowser}
+              canOperatePreview={canOperatePreview}
+              browserOpen={previewPanelOpen}
+              browserOpening={browserOpening}
+              browserShortcutLabel={browserShortcutLabel}
+              onToggleBrowser={togglePreviewPanelStable}
+              embedded={embedded}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}

@@ -1,7 +1,7 @@
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 import { useTranslation } from "../../i18n";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { PanelBottomIcon, PanelRightIcon, SquareMenuIcon, WrenchIcon } from "lucide-react";
+import { Globe2, PanelBottomIcon, PanelRightIcon, SquareMenuIcon, WrenchIcon } from "lucide-react";
 import { Maximize2, Minimize2 } from "lucide";
 import { MorphIcon } from "~/components/MorphIcon";
 import { memo, useRef, type ReactNode } from "react";
@@ -32,6 +32,10 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  browserAvailable?: boolean;
+  browserOpen?: boolean;
+  browserOpening?: boolean;
+  onToggleBrowser?: (() => void) | undefined;
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
@@ -53,6 +57,10 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  browserAvailable = false,
+  browserOpen = false,
+  browserOpening = false,
+  onToggleBrowser,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
@@ -108,6 +116,22 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               {t("Right panel")}
             </span>
           </MenuCheckboxItem>
+          {browserAvailable && onToggleBrowser ? (
+            <MenuCheckboxItem
+              indicatorPlacement="end"
+              checked={browserOpen}
+              disabled={browserOpening}
+              aria-busy={browserOpening || undefined}
+              onCheckedChange={() => onToggleBrowser()}
+              closeOnClick
+              data-browser-toggle
+            >
+              <span className="flex min-h-9 items-center gap-2">
+                <Globe2 aria-hidden />
+                {t("Browser")}
+              </span>
+            </MenuCheckboxItem>
+          ) : null}
           {compactMenuItems}
         </MenuPopup>
       </Menu>

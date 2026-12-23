@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
+  openExternal: vi.fn(async (_url: string): Promise<void> => undefined),
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -132,6 +133,10 @@ vi.mock(import("~/state/environments"), async (original) => ({
   useEnvironmentHttpBaseUrl: () => "http://172.25.85.75:3773",
   usePrimaryEnvironmentId: () => null,
 }));
+vi.mock(import("~/localApi"), async (original) => ({
+  ...(await original()),
+  readLocalApi: () => ({ shell: { openExternal: mocks.openExternal } }) as never,
+}));
 vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
   ...(await original()),
   useDiscoveredLocalServers: () => mocks.servers,
@@ -188,6 +193,7 @@ function setup() {
   mocks.servers = [];
   mocks.recordingTabIds = new Set();
   mocks.recordingRuntimeTabId = null;
+  mocks.openExternal.mockReset().mockResolvedValue(undefined);
   useComposerDraftStore.setState({
     addPreviewAnnotation: mocks.addPreviewAnnotation,
     addImage: mocks.addImage,
@@ -250,6 +256,85 @@ describe("PreviewView", () => {
       .toBeEnabled();
   });
 
+  it("places local servers below the idle server control strip without reserving space elsewhere", async () => {
+    setup();
+    mocks.idleServerTab = true;
+    mocks.servers = Array.from({ length: 6 }, (_, index) => {
+      const port = 3000 + index;
+      const url = `http://localhost:${port}`;
+      return {
+        host: "localhost",
+        port,
+        url,
+        requestedUrl: url,
+        processName: `server-${index}`,
+        pid: 1000 + index,
+        terminal: null,
+        source: "scanner" as const,
+      };
+    });
+    const container = document.createElement("div");
+    container.style.cssText = "width: 390px; height: 260px; display: flex;";
+    await using screen = await render(view(), { container });
+
+    const controller = screen.container.querySelector<HTMLElement>("[data-browser-controller]")!;
+    await expect.element(page.getByRole("status")).toBeVisible();
+    expect(getComputedStyle(controller).visibility).toBe("visible");
+    const controllerBottom = controller.getBoundingClientRect().bottom;
+
+    const heading = screen.getByRole("heading", { name: "Local servers" });
+    const firstServer = screen.getByRole("button", { name: /localhost:3000/ });
+    const headingElement = heading.element();
+    const firstServerElement = firstServer.element();
+    expect(headingElement.getBoundingClientRect().top).toBeGreaterThanOrEqual(controllerBottom);
+    expect(firstServerElement.getBoundingClientRect().top).toBeGreaterThanOrEqual(controllerBottom);
+    expect(getComputedStyle(headingElement).visibility).toBe("visible");
+    expect(getComputedStyle(firstServerElement).visibility).toBe("visible");
+    const firstServerRect = firstServerElement.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      firstServerRect.left + firstServerRect.width / 2,
+      firstServerRect.top + firstServerRect.height / 2,
+    );
+    expect(hit).not.toBeNull();
+    await expect.element(firstServer).toBeDisabled();
+    expect(hit).toBe(firstServerElement.parentElement);
+
+    const scroller = [...screen.container.querySelectorAll<HTMLElement>("div")].find(
+      (element) => getComputedStyle(element).overflowY === "auto",
+    );
+    expect(scroller).toBeDefined();
+    const scrollerTop = scroller!.getBoundingClientRect().top;
+    expect(scrollerTop).toBeGreaterThanOrEqual(controllerBottom);
+    expect(scroller!.scrollHeight).toBeGreaterThan(scroller!.clientHeight);
+    scroller!.scrollTop = 80;
+    expect(scroller!.scrollTop).toBeGreaterThan(0);
+    expect(scroller!.getBoundingClientRect().top).toBeGreaterThanOrEqual(controllerBottom);
+
+    mocks.idleServerTab = false;
+    mocks.showEmptyState = true;
+    await screen.rerender(view());
+    expect(screen.container.querySelector("[data-browser-controller]")).toBeNull();
+    const otherScroller = [...screen.container.querySelectorAll<HTMLElement>("div")].find(
+      (element) => getComputedStyle(element).overflowY === "auto",
+    );
+    expect(otherScroller).toBeDefined();
+    const otherHeading = screen.getByRole("heading", { name: "Local servers" });
+    const otherFirstServer = screen.getByRole("button", { name: /localhost:3000/ });
+    expect(otherScroller!.getBoundingClientRect().top).toBeLessThan(scrollerTop);
+    expect(otherHeading.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      otherScroller!.getBoundingClientRect().top,
+    );
+    expect(getComputedStyle(otherHeading.element()).visibility).toBe("visible");
+    expect(getComputedStyle(otherFirstServer.element()).visibility).toBe("visible");
+    const otherFirstServerRect = otherFirstServer.element().getBoundingClientRect();
+    const otherHit = document.elementFromPoint(
+      otherFirstServerRect.left + otherFirstServerRect.width / 2,
+      otherFirstServerRect.top + otherFirstServerRect.height / 2,
+    );
+    expect(otherHit).not.toBeNull();
+    expect(otherFirstServer.element().contains(otherHit)).toBe(true);
+  });
+
   it("focuses the address bar each time the focus-url shortcut fires", async () => {
     setup();
     await using _screen = await render(view());
@@ -262,5 +347,102 @@ describe("PreviewView", () => {
     await expect.element(address).not.toHaveFocus();
     act(() => dispatchPreviewAction("focus-url"));
     await expect.element(address).toHaveFocus();
+  });
+
+  it("offers Copy URL and Open in system browser from the Preview menu for a live page", async () => {
+    setup();
+    mocks.nativeServerTab = true;
+    mocks.readEnvironmentScope.mockReturnValue(false);
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await using screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+
+    expect(
+      screen.container.querySelector('button[aria-label="Open in system browser"]'),
+    ).not.toBeNull();
+
+    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+    const copyItem = page.getByRole("menuitem", { name: "Copy URL" });
+    await expect.element(copyItem).toBeEnabled();
+    await userEvent.click(copyItem);
+    expect(write).toHaveBeenCalledWith("http://example.com/");
+    await expect.element(page.getByText("Copied", { exact: true })).toBeVisible();
+    expect(page.getByText("Copied", { exact: true }).elements()).toHaveLength(1);
+    await page.getByRole("button", { name: "Dismiss notification" }).click();
+
+    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Open in system browser" }));
+    expect(mocks.openExternal).toHaveBeenCalledWith("http://example.com/");
+  });
+
+  it("hides page actions for an idle preview without removing the Preview menu", async () => {
+    setup();
+    mocks.idleServerTab = true;
+    await using screen = await render(view());
+
+    expect(
+      screen.container.querySelector('button[aria-label="Open in system browser"]'),
+    ).toBeNull();
+
+    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+    await expect.element(page.getByRole("menuitem", { name: "Hard reload" })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Copy URL" }).query()).toBeNull();
+    expect(page.getByRole("menuitem", { name: "Open in system browser" }).query()).toBeNull();
+  });
+
+  it("reports copy and system-browser failures once and lets the user retry", async () => {
+    setup();
+    mocks.nativeServerTab = true;
+    using write = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new DOMException("Clipboard access denied", "NotAllowedError"))
+      .mockResolvedValue(undefined);
+    await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+
+    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Copy URL" }));
+    const failedToast = page.getByRole("dialog", { name: "Failed to copy" });
+    await expect.element(page.getByText("Failed to copy", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByText("Failed to copy browser URL to the clipboard."))
+      .toBeVisible();
+    expect(page.getByText("Failed to copy", { exact: true }).elements()).toHaveLength(1);
+    await failedToast.getByRole("button", { name: "Dismiss notification" }).click();
+    await expect.element(failedToast).not.toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Copy URL" }));
+    const copiedToast = page.getByRole("dialog", { name: "Copied" });
+    await expect.element(page.getByText("Copied", { exact: true })).toBeVisible();
+    expect(write).toHaveBeenCalledTimes(2);
+    await copiedToast.getByRole("button", { name: "Dismiss notification" }).click();
+    await expect.element(copiedToast).not.toBeInTheDocument();
+
+    mocks.openExternal.mockRejectedValueOnce(new Error("Unable to open link."));
+    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Open in system browser" }));
+    await expect.element(page.getByText("Unable to open link in browser")).toBeVisible();
+    await expect.element(page.getByText("Unable to open link.")).toBeVisible();
+    expect(page.getByText("Unable to open link in browser").elements()).toHaveLength(1);
+  });
+
+  it("keeps page actions usable from the Preview menu on narrow screens", async () => {
+    setup();
+    mocks.nativeServerTab = true;
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    await page.viewport(390, 740);
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+
+    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+    const copy = page.getByRole("menuitem", { name: "Copy URL" });
+    await expect.element(copy).toBeVisible();
+    const rect = copy.element().getBoundingClientRect();
+    expect(rect.left).toBeGreaterThanOrEqual(0);
+    expect(rect.right).toBeLessThanOrEqual(390);
+    await userEvent.click(copy);
+    expect(write).toHaveBeenCalledWith("http://example.com/");
   });
 });

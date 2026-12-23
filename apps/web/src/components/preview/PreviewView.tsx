@@ -31,8 +31,8 @@ import {
 } from "~/browserHistoryStore";
 import { type ComposerImageAttachment } from "~/composerDraftStore";
 
-import { ensureLocalApi } from "~/localApi";
 import { getClientSettings } from "~/hooks/useSettings";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { textDirection } from "~/textDirection";
 import {
   rememberPreviewUrl,
@@ -52,7 +52,12 @@ import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "./PreviewEmptyState";
-import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
+import {
+  PreviewMoreMenu,
+  type PreviewMoreMenuActions,
+  type PreviewMoreMenuPageActions,
+} from "./PreviewMoreMenu";
+import { openInSystemBrowser } from "~/browser/openInSystemBrowser";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
@@ -60,7 +65,6 @@ import { lockedViewportAspectRatio } from "~/browser/browserDeviceToolbarState";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-import { BrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 
 import { shouldShowPreviewEmptyState } from "./previewEmptyStateLogic";
@@ -97,7 +101,6 @@ function previewProfileName(
 ): string {
   return profiles.find((profile) => profile.id === profileId)?.name ?? t("Removed profile");
 }
-const localApi = typeof window === "undefined" ? null : ensureLocalApi();
 function ServerTabFileNotShown(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
@@ -107,7 +110,17 @@ function ServerTabFileNotShown(props: {
     readonly fileName: string;
   };
 }) {
+  const { t } = useTranslation();
   const access = usePreviewStreamAccess(props.threadRef.environmentId);
+  const handleOpen = () => {
+    void openInSystemBrowser(props.threadRef.environmentId, props.url).catch((cause: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: t("Unable to open link in browser"),
+        description: cause instanceof Error ? cause.message : t("An error occurred."),
+      });
+    });
+  };
   return (
     <PreviewFileNotShown
       url={props.url}
@@ -120,7 +133,7 @@ function ServerTabFileNotShown(props: {
             )
           : null
       }
-      onOpen={() => void localApi?.shell.openExternal(props.url).catch(() => undefined)}
+      onOpen={handleOpen}
     />
   );
 }
@@ -149,7 +162,7 @@ export function PreviewView({
   );
 
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
-  const open = useAtomCommand(previewEnvironment.open);
+  const open = useAtomCommand(previewEnvironment.open, { reportFailure: false });
 
   const adjust = useAtomCommand(previewEnvironment.adjust, "preview appearance or zoom");
   usePreviewSession(threadRef);
@@ -161,7 +174,6 @@ export function PreviewView({
   const snapshot = tabId ? (previewState.sessions[tabId] ?? null) : null;
   const isServerTab = snapshot?.runtime === "server";
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
-  const serverSurfaceBoxRef = useRef<HTMLDivElement | null>(null);
   const [serverAspectRatio, setServerAspectRatio] = useState<number | null>(null);
   const [serverToolbarWidth, setServerToolbarWidth] = useState(0);
   const serverToolbarShown =
@@ -180,15 +192,27 @@ export function PreviewView({
   const [serverFrameTabId, setServerFrameTabId] = useState<string | null>(null);
   const navStatus = snapshot?.navStatus ?? { _tag: "Idle" as const };
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
+  const pageUrl = (() => {
+    const address = url.trim();
+    if (navStatus._tag === "Idle" || address.length === 0) return null;
+    try {
+      normalizePreviewUrl(address);
+      return address;
+    } catch {
+      return null;
+    }
+  })();
   const loading = navStatus._tag === "Loading";
   const canGoBack = snapshot?.canGoBack ?? false;
   const canGoForward = snapshot?.canGoForward ?? false;
   const refreshDisabled = navStatus._tag === "Idle";
   const isUnreachable = navStatus._tag === "LoadFailed";
   const showEmptyState = shouldShowPreviewEmptyState(snapshot);
+  const serverSurfaceShown = Boolean(runtimeTabId && snapshot && isServerTab);
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverFrameTabId !== runtimeTabId;
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
+  const serverDeviceToolbarShown = viewport._tag !== "fill" && !showEmptyState && !isUnreachable;
   const serverLockedAspectRatio = lockedViewportAspectRatio(serverAspectRatio, viewport);
   if (viewport._tag !== "fill" && serverLockedAspectRatio !== serverAspectRatio) {
     setServerAspectRatio(serverLockedAspectRatio);
@@ -212,13 +236,11 @@ export function PreviewView({
       useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      if (error instanceof BrowserSettingsReadError) {
-        toastManager.add({
-          type: "error",
-          title: t("Unable to open browser"),
-          description: error.message,
-        });
-      }
+      toastManager.add({
+        type: "error",
+        title: t("Unable to open browser"),
+        description: error instanceof Error ? error.message : t("An error occurred."),
+      });
     }
     return result._tag === "Success";
   };
@@ -323,9 +345,33 @@ export function PreviewView({
   const handleForward = () => {
     if (isServerTab) serverSurfaceRef.current?.history(1);
   };
+  const openPageInSystemBrowser = (targetUrl: string) => {
+    void openInSystemBrowser(threadRef.environmentId, targetUrl).catch((cause: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: t("Unable to open link in browser"),
+        description: cause instanceof Error ? cause.message : t("An error occurred."),
+      });
+    });
+  };
+  const handleCopyUrl = (targetUrl: string) => {
+    void writeTextToClipboard(targetUrl, "browser URL").then(
+      (didCopy) => {
+        if (!didCopy) return;
+        toastManager.add({ type: "success", title: t("Copied") });
+      },
+      (cause: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: t("Failed to copy"),
+          description: cause instanceof Error ? cause.message : t("An error occurred."),
+        });
+      },
+    );
+  };
   const handleOpenInBrowser = () => {
-    if (!localApi || !url) return;
-    void localApi.shell.openExternal(url).catch(() => undefined);
+    if (pageUrl === null) return;
+    openPageInSystemBrowser(pageUrl);
   };
   const handlePictureInPicture = () => {
     if (!tabId) return;
@@ -343,6 +389,13 @@ export function PreviewView({
         clearCache: () => void adjustServerTab({ clear: "cache" }),
       }
     : null;
+  const pageActions: PreviewMoreMenuPageActions | undefined =
+    pageUrl === null
+      ? undefined
+      : {
+          copyUrl: () => handleCopyUrl(pageUrl),
+          openInSystemBrowser: () => openPageInSystemBrowser(pageUrl),
+        };
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-background"
@@ -360,7 +413,7 @@ export function PreviewView({
         onForward={handleForward}
         onRefresh={handleRefresh}
         onSubmit={(next) => void handleSubmitUrl(next)}
-        onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
+        onOpenInBrowser={pageUrl !== null ? handleOpenInBrowser : undefined}
         onPictureInPicture={tabId && isServerTab ? handlePictureInPicture : undefined}
         pictureInPictureDisabled={showEmptyState || isUnreachable}
         leadingActions={
@@ -378,10 +431,11 @@ export function PreviewView({
           ) : null
         }
         trailingActions={
-          moreMenuActions ? (
+          moreMenuActions !== null || pageActions !== undefined ? (
             <PreviewMoreMenu
               enabled={runtimeTabId !== null && isServerTab}
-              actions={moreMenuActions}
+              actions={moreMenuActions ?? undefined}
+              pageActions={pageActions}
               profileName={activeProfileName}
               zoomFactor={serverZoomFactor}
               colorScheme={snapshot?.colorScheme ?? "system"}
@@ -400,7 +454,7 @@ export function PreviewView({
       <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
         {runtimeTabId && snapshot && isServerTab ? (
           <>
-            {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
+            {serverDeviceToolbarShown ? (
               <div className="absolute inset-x-0 top-0 z-10">
                 <BrowserDeviceToolbar
                   setting={viewport}
@@ -418,7 +472,7 @@ export function PreviewView({
             ) : null}
             <div
               className="absolute inset-x-0 bottom-0"
-              style={{ top: viewport._tag !== "fill" ? BROWSER_DEVICE_TOOLBAR_HEIGHT : 0 }}
+              style={{ top: serverDeviceToolbarShown ? BROWSER_DEVICE_TOOLBAR_HEIGHT : 0 }}
             >
               <ServerBrowserSurface
                 key={runtimeTabId}
@@ -444,16 +498,31 @@ export function PreviewView({
                   "absolute inset-0 h-full w-full",
                   (showEmptyState || isUnreachable) && "invisible",
                 )}
-              />
+              >
+                {showEmptyState ? (
+                  <PreviewEmptyState
+                    threadRef={threadRef}
+                    environmentId={threadRef.environmentId}
+                    configuredUrls={configuredUrls}
+                    recentEntries={recentHistoryEntries}
+                    disabled={serverInputDisabled}
+                    onFocusAddress={() => urlInputRef.current?.focus()}
+                    onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
+                    onOpenUrl={(next) => void handleOpenServerUrl(next)}
+                  />
+                ) : null}
+              </ServerBrowserSurface>
             </div>
           </>
         ) : null}
-        {showEmptyState ? (
+        {showEmptyState && !serverSurfaceShown ? (
           <PreviewEmptyState
             threadRef={threadRef}
             environmentId={threadRef.environmentId}
             configuredUrls={configuredUrls}
             recentEntries={recentHistoryEntries}
+            disabled={serverInputDisabled}
+            onFocusAddress={() => urlInputRef.current?.focus()}
             onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
           />

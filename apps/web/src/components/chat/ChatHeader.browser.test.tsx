@@ -50,7 +50,9 @@ vi.mock("../knowledge/useProjectKnowledge", () => ({
 
 import { act, render, stubGlobal } from "../../../test/render";
 import { openKnowledge, useKnowledgeRequest } from "../knowledge/knowledgeEvents";
-import { setLanguagePreference } from "../../i18n";
+import { setLanguagePreference, translateCurrent } from "../../i18n";
+import { formatShortcutLabel } from "../../keybindings";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ChatHeader } from "./ChatHeader";
 
 function englishLanguage() {
@@ -116,14 +118,25 @@ async function closePinnedNote() {
   await expect.element(sheet).not.toBeInTheDocument();
 }
 
+interface BrowserHeaderOptions {
+  readonly available?: boolean;
+  readonly operate?: boolean;
+  readonly open?: boolean;
+  readonly opening?: boolean;
+  readonly shortcut?: string | null;
+  readonly onToggle?: () => void;
+  readonly embedded?: boolean;
+}
+
 function header(
   title: string,
   computerControlAgentSupported = false,
   activeProject: EnvironmentProject | null = null,
   isServerThread = true,
+  browser: BrowserHeaderOptions = {},
 ) {
   return (
-    <>
+    <SharedTooltipProvider>
       <ChatHeader
         activeThreadEnvironmentId={
           activeProject?.environmentId ?? EnvironmentId.make("environment")
@@ -137,9 +150,16 @@ function header(
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
         computerControlAgentSupported={computerControlAgentSupported}
+        browserAvailable={browser.available ?? false}
+        canOperatePreview={browser.operate ?? false}
+        browserOpen={browser.open ?? false}
+        browserOpening={browser.opening ?? false}
+        browserShortcutLabel={browser.shortcut ?? null}
+        onToggleBrowser={browser.onToggle}
+        embedded={browser.embedded ?? false}
       />
       <div tabIndex={0}>Outside rename</div>
-    </>
+    </SharedTooltipProvider>
   );
 }
 
@@ -191,6 +211,17 @@ it("opens knowledge from a link without title bar buttons on a compact phone", a
   await closePinnedNote();
 });
 
+it("keeps the browser toggle out of the compact phone header", async () => {
+  using _language = englishLanguage();
+  await using _session = knowledgeSession();
+  await page.viewport(390, 844);
+  const onToggle = vi.fn();
+  await using screen = await render(
+    header("Compact", false, project, true, { available: true, operate: true, onToggle }),
+  );
+  expect(screen.getByRole("button", { name: "Browser", exact: true })).not.toBeInTheDocument();
+});
+
 it("lists pinned titles on a noncompact phone and hides thread pins on a draft", async () => {
   using _language = englishLanguage();
   await using _session = knowledgeSession();
@@ -207,6 +238,88 @@ it("lists pinned titles on a noncompact phone and hides thread pins on a draft",
   await screen.rerender(header("Draft", false, project, false));
   await expect.element(pins).not.toBeInTheDocument();
   await expect.element(page.getByText(pin.title)).not.toBeInTheDocument();
+});
+
+it("toggles the browser panel before project knowledge with a pressed busy state", async () => {
+  using _language = englishLanguage();
+  await using _session = knowledgeSession();
+  await page.viewport(1280, 800);
+  const onToggle = vi.fn();
+  const shortcut = formatShortcutLabel({
+    key: "j",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: true,
+    altKey: false,
+    modKey: true,
+  });
+  const browser: BrowserHeaderOptions = {
+    available: true,
+    operate: true,
+    shortcut,
+    onToggle,
+  };
+  await using screen = await render(header("Browser", false, project, true, browser));
+  const trigger = screen.getByRole("button", { name: "Browser", exact: true });
+  const knowledge = screen.getByRole("button", { name: "Project knowledge", exact: true });
+  await expect.element(trigger).toBeVisible();
+  await expect.element(knowledge).toBeVisible();
+  expect(trigger.element().nextElementSibling).toBe(knowledge.element());
+  await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
+  await trigger.click();
+  expect(onToggle).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(header("Browser", false, project, true, { ...browser, open: true }));
+  await expect.element(trigger).toHaveAttribute("aria-pressed", "true");
+  await knowledge.hover();
+  await trigger.hover();
+  await expect
+    .element(
+      page.getByText(
+        translateCurrent("{label} ({shortcut})", {
+          label: translateCurrent("Browser"),
+          shortcut,
+        }),
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+
+  const opening = vi.fn();
+  await screen.rerender(
+    header("Browser", false, project, true, {
+      ...browser,
+      open: true,
+      opening: true,
+      onToggle: opening,
+    }),
+  );
+  const busy = screen.getByRole("button", { name: "Browser", exact: true });
+  await expect.element(busy).toBeDisabled();
+  await expect.element(busy).toHaveAttribute("aria-busy", "true");
+  await busy.click({ force: true });
+  expect(opening).not.toHaveBeenCalled();
+});
+
+it("hides the browser toggle without preview capability, operate scope or an embedded panel", async () => {
+  using _language = englishLanguage();
+  await using _session = knowledgeSession();
+  await page.viewport(1280, 800);
+  const onToggle = vi.fn();
+  const browser: BrowserHeaderOptions = { available: true, operate: true, onToggle };
+  await using screen = await render(
+    header("No browser", false, project, true, { ...browser, available: false }),
+  );
+  expect(screen.getByRole("button", { name: "Browser", exact: true })).not.toBeInTheDocument();
+  await screen.rerender(header("No scope", false, project, true, { ...browser, operate: false }));
+  expect(screen.getByRole("button", { name: "Browser", exact: true })).not.toBeInTheDocument();
+  await screen.rerender(header("Embedded", false, project, true, { ...browser, embedded: true }));
+  expect(screen.getByRole("button", { name: "Browser", exact: true })).not.toBeInTheDocument();
+  await screen.rerender(header("Scratch", false, { ...project, isScratch: true }, true, browser));
+  await expect.element(screen.getByRole("button", { name: "Browser", exact: true })).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Project knowledge", exact: true }),
+  ).not.toBeInTheDocument();
 });
 
 it.each(["blur", "Enter"] as const)(

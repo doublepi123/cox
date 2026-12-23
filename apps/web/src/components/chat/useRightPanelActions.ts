@@ -9,16 +9,11 @@ import { translateCurrent } from "../../i18n";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type ScopedThreadRef, type PreviewSessionSnapshot } from "@t3tools/contracts";
 
-import { useEffect } from "react";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { useEffect, useRef, useState } from "react";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectActiveRightPanel,
-  selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   type RightPanelSurface,
@@ -27,12 +22,11 @@ import {
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
-import { BrowserSettingsReadError } from "../../browser/openFileInPreview";
-import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
 import { subscribePreviewAction } from "../preview/previewActionBus";
 import { closeRightPanel } from "../../lib/closeRightPanel";
-import { dockFloatingPreviewInPanel, panelBrowserTabId } from "../preview/agentOpenedPreviews";
+import { dockFloatingPreviewInPanel } from "../preview/agentOpenedPreviews";
+import { openBrowserSurface, toggleBrowserPanel } from "./browserOpening";
 import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { previewEnvironment } from "../../state/preview";
@@ -96,6 +90,19 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   } = input;
 
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const [browserOpeningThreadKeys, setBrowserOpeningThreadKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const pendingBrowserToggleThreadKeysRef = useRef(new Set<string>());
+  const setThreadBrowserOpening = (threadKey: string, opening: boolean) => {
+    setBrowserOpeningThreadKeys((current) => {
+      if (current.has(threadKey) === opening) return current;
+      const next = new Set(current);
+      if (opening) next.add(threadKey);
+      else next.delete(threadKey);
+      return next;
+    });
+  };
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
     const { byThreadKey, toggle } = useRightPanelStore.getState();
@@ -112,26 +119,19 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     toggle(activeThreadRef, "diff");
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
-  const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
-    if (!activeThreadRef || !canOperatePreview) return;
-    void addBrowserSurface({
+  const openBrowserTab = (
+    profileId?: string,
+    duplicateFrom?: PreviewSessionSnapshot,
+  ): Promise<void> =>
+    openBrowserSurface({
       threadRef: activeThreadRef,
+      canOperatePreview,
       openPreview,
       ...(profileId === undefined ? {} : { profileId }),
       ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
-    }).then((result) => {
-      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-      const error = squashAtomCommandFailure(result);
-      if (error instanceof BrowserSettingsReadError) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: translateCurrent("Unable to open browser"),
-            description: error.message,
-          }),
-        );
-      }
     });
+  const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
+    void openBrowserTab(profileId, duplicateFrom);
   };
   const duplicateBrowserSurface = (surface: RightPanelSurface) => {
     if (!activeThreadRef || surface.kind !== "preview" || !surface.resourceId) return;
@@ -184,26 +184,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     closePreviewPanelWithoutFloating,
   );
   const togglePreviewPanel = () => {
-    if (!activeThreadRef || !browserAvailable) return;
-    if (previewPanelOpen) {
-      closePreviewPanel();
-      return;
-    }
-    if (!canOperatePreview) return;
-    const panelSurface = selectSelectedRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
-      activeThreadRef,
-    );
-    const tabId = panelBrowserTabId(
-      readThreadPreviewState(activeThreadRef),
-      panelSurface?.kind === "preview" ? panelSurface.resourceId : null,
-    );
-    if (tabId) {
-      useRightPanelStore.getState().openBrowser(activeThreadRef, tabId);
-      dockFloatingPreviewInPanel(activeThreadRef);
-    } else {
-      createBrowserSurface();
-    }
+    toggleBrowserPanel({
+      threadRef: activeThreadRef,
+      browserAvailable,
+      canOperatePreview,
+      previewPanelOpen,
+      close: closePreviewPanel,
+      openPreview,
+      pendingThreadKeys: pendingBrowserToggleThreadKeysRef.current,
+      onOpeningChange: setThreadBrowserOpening,
+    });
   };
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
   const activateRightPanelSurface = (surface: RightPanelSurface) => {
@@ -332,6 +322,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     [embedded, togglePreviewPanelStable],
   );
 
+  const browserOpening =
+    activeThreadRef !== null && browserOpeningThreadKeys.has(scopedThreadKey(activeThreadRef));
   const shortcuts = {
     "rightPanel.toggle": () => toggleRightPanel(),
     "rightPanel.toggleMaximized": ({ event }) => {
@@ -361,8 +353,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onToggleDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    togglePreviewPanelStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
+    browserOpening,
   };
 }

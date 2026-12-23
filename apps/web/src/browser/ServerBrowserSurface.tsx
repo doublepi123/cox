@@ -29,6 +29,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type Ref,
   useEffect,
   useEffectEvent,
@@ -205,6 +206,7 @@ export function ServerBrowserSurface(props: {
   readonly className?: string;
   readonly pdfUrl?: string | null;
   readonly ref?: Ref<ServerBrowserHandle>;
+  readonly children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const {
@@ -222,6 +224,7 @@ export function ServerBrowserSurface(props: {
     className,
     pdfUrl = null,
     ref,
+    children,
   } = props;
   const captureStatus = useEffectEvent((status: "recording" | "failed") => {
     toastManager.add({
@@ -1057,6 +1060,7 @@ export function ServerBrowserSurface(props: {
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         />
+        {children ? <div className="visible absolute inset-0">{children}</div> : null}
         {!pdfUrl && agentCursor && control?.controller !== "you" ? (
           <AgentCursorMark
             {...agentCursor}
