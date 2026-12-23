@@ -7261,7 +7261,7 @@ it.layer(layer)("model service gateway", (it) => {
         ]);
         const snapshot = yield* buildInitialOmpProviderSnapshot({ ...decoded, enabled: true });
         expect(snapshot.enabled).toBe(true);
-        expect(snapshot.models.map((model) => model.slug)).toEqual(["default", "cox/Vendor/Exact"]);
+        expect(snapshot.models.map((model) => model.slug)).toEqual(["cox/Vendor/Exact"]);
         expect(
           parseYaml(yield* fs.readFileString(String(decoded.agentDir) + "/models.yml")),
         ).toMatchObject({

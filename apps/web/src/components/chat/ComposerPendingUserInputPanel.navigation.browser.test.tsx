@@ -203,8 +203,8 @@ function MobileChatComposerFixture({
                     checkedAt: "2026-12-21T00:00:00.000Z",
                     models: [
                       {
-                        slug: "default",
-                        name: "Oh My Pi default",
+                        slug: "openai/gpt-5",
+                        name: "GPT-5",
                         isCustom: false,
                         capabilities: null,
                       },

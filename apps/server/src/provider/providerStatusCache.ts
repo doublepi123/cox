@@ -18,13 +18,18 @@ const decodeProviderStatusCache = Schema.decodeUnknownEffect(
 
 const mergeProviderModels = (
   fallbackModels: ReadonlyArray<ServerProvider["models"][number]>,
-  cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
+  cachedProvider: ServerProvider,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
   const fallbackSlugs = new Set(fallbackModels.map((model) => model.slug));
   // Settings already supply current custom models; cached rows could resurrect removed ones.
   return [
     ...fallbackModels,
-    ...cachedModels.filter((model) => !model.isCustom && !fallbackSlugs.has(model.slug)),
+    ...cachedProvider.models.filter(
+      (model) =>
+        !model.isCustom &&
+        !fallbackSlugs.has(model.slug) &&
+        !(cachedProvider.driver === "omp" && model.slug === "default"),
+    ),
   ];
 };
 
@@ -85,7 +90,7 @@ export const hydrateCachedProvider = (input: {
     input.fallbackProvider.modelCatalogSource === "model-service" ||
     input.cachedProvider.modelCatalogSource === "model-service"
       ? input.fallbackProvider.models
-      : mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
+      : mergeProviderModels(input.fallbackProvider.models, input.cachedProvider);
   const models = input.fallbackProvider.auth.subscriptionSharing
     ? mergedModels.map((model) =>
         model.supportsAudioInput ? { ...model, supportsAudioInput: false } : model,

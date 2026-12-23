@@ -74,16 +74,9 @@ function recordString(input: unknown, key: string): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-const OMP_DEFAULT_MODEL: ServerProviderModel = {
-  slug: "default",
-  name: "Oh My Pi default",
-  isCustom: false,
-  capabilities: EMPTY_PI_MODEL_CAPABILITIES,
-};
-
 interface OmpDiscovery extends Pick<OmpDiscoveredCommands, "slashCommands" | "skills"> {
   readonly models: ReadonlyArray<ServerProviderModel>;
-  readonly defaultModelCapabilities: NonNullable<ServerProviderModel["capabilities"]>;
+  readonly customModelCapabilities: ModelCapabilities;
   readonly authenticated: boolean;
   readonly unavailableActiveModel: { readonly provider: string; readonly id: string } | undefined;
 }
@@ -126,17 +119,12 @@ function withOmpControls(
 function ompModelsFromSettings(
   customModels: ReadonlyArray<CustomModelSetting> | undefined,
   discovered: ReadonlyArray<ServerProviderModel> = [],
-  defaultModelCapabilities: NonNullable<
-    ServerProviderModel["capabilities"]
-  > = OMP_DEFAULT_MODEL.capabilities ?? EMPTY_PI_MODEL_CAPABILITIES,
+  customModelCapabilities: ModelCapabilities = EMPTY_PI_MODEL_CAPABILITIES,
 ): ReadonlyArray<ServerProviderModel> {
-  const models = providerModelsFromSettings(
-    [{ ...OMP_DEFAULT_MODEL, capabilities: defaultModelCapabilities }, ...discovered],
-    customModels ?? [],
-    defaultModelCapabilities,
-  );
-  const controls = defaultModelCapabilities.optionDescriptors;
-  if (!customModels?.length || !controls?.length) return models;
+  if (!customModels?.length) return discovered;
+  const models = providerModelsFromSettings(discovered, customModels, customModelCapabilities);
+  const controls = customModelCapabilities.optionDescriptors;
+  if (!controls?.length) return models;
   return models.map((model) => {
     const capabilities = withOmpControls(
       model.capabilities ?? EMPTY_PI_MODEL_CAPABILITIES,
@@ -189,6 +177,7 @@ export function parseOmpDiscoveredModels(
       name: recordString(model, "name") ?? slug,
       subProvider: provider,
       isCustom: false,
+      ...(isActive ? { isDefault: true } : {}),
       capabilities: withOmpControls(
         piModelCapabilities(
           liveLevelMap === undefined
@@ -269,7 +258,7 @@ const discoverOmpViaRpc = Effect.fn("OmpProviderStatus.discoverOmpViaRpc")(funct
   const activeModelId = recordString(activeModel, "id");
   return {
     models: discoveredModels,
-    defaultModelCapabilities: withOmpControls(EMPTY_PI_MODEL_CAPABILITIES, ompControls(stateData)),
+    customModelCapabilities: withOmpControls(EMPTY_PI_MODEL_CAPABILITIES, ompControls(stateData)),
     slashCommands: withOmpBuiltinSlashCommands(slashCommands),
     skills,
     authenticated: discoveredModels.length > 0,
@@ -556,7 +545,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
   const models = ompModelsFromSettings(
     ompSettings.customModels,
     discovery.models,
-    discovery.defaultModelCapabilities,
+    discovery.customModelCapabilities,
   );
   const message = !discovery.authenticated
     ? "Oh My Pi has no usable models. Configure a model provider and API key in Cox settings, or run `omp` in a terminal and use its login flow."

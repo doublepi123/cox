@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Oh My Pi model picker shows the actual default model instead of a separate **Oh My Pi default** entry.
 ## 0.2.109 — 2026-12-23
 
 - Project knowledge: schedule project memory maintenance daily, weekly or after 20 new memories. Preview suggestions, review changes and undo the latest batch. Local exact deduplication needs no model. Scheduling and automatic application are off by default.

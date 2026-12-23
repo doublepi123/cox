@@ -48,6 +48,9 @@ describe("parseOmpDiscoveredModels", () => {
       "anthropic/claude-sonnet-4",
       "openai/gpt-5",
     ]);
+    expect(models.filter((model) => model.isDefault).map((model) => model.slug)).toEqual([
+      "anthropic/claude-sonnet-4",
+    ]);
     const thinking = models[0]?.capabilities?.optionDescriptors?.find(
       (descriptor) => descriptor.id === "thinking" && descriptor.type === "select",
     );
@@ -167,7 +170,7 @@ describe("buildInitialOmpProviderSnapshot", () => {
       status: "disabled",
       message: "Oh My Pi is disabled in Cox settings.",
     });
-    expect(snapshot.models.map((model) => model.slug)).toEqual(["default"]);
+    expect(snapshot.models).toEqual([]);
   });
 
   it("announces a pending check for enabled providers", async () => {
@@ -180,6 +183,7 @@ describe("buildInitialOmpProviderSnapshot", () => {
       enabled: true,
       installed: true,
       status: "warning",
+      models: [],
     });
   });
 });

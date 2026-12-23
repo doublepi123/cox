@@ -134,6 +134,19 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     );
   });
 
+  it("drops only the old Oh My Pi placeholder when restoring cached models", () => {
+    const placeholder = { slug: "default", name: "Default", isCustom: false, capabilities: null };
+    const model = { ...placeholder, slug: "vendor/default" };
+    for (const driver of ["omp", "pi"]) {
+      const provider = makeProvider(ProviderDriverKind.make(driver));
+      const hydrated = hydrateCachedProvider({
+        fallbackProvider: provider,
+        cachedProvider: { ...provider, models: [placeholder, model] },
+      });
+      assert.deepStrictEqual(hydrated.models, driver === "omp" ? [model] : [placeholder, model]);
+    }
+  });
+
   it("does not resurrect cached custom models that settings no longer declare", () => {
     const builtIn = {
       slug: "gpt-5.4",
