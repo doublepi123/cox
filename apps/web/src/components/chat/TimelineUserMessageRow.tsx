@@ -44,6 +44,7 @@ import {
   Redo2Icon,
   PencilIcon,
   WorkflowIcon,
+  ZapIcon,
 } from "lucide-react";
 import { Link as LinkIconNode } from "lucide";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -1235,14 +1236,16 @@ function UserMessageWorkflowMarker({ workflow }: { readonly workflow: ComposerWo
   const marks =
     workflow === "omo-parallel"
       ? [{ id: workflow, icon: WorkflowIcon, label: t("Parallel workflow") }]
-      : [
-          ...(workflow === "omp-workflowz"
-            ? []
-            : [{ id: "omp-orchestrate", icon: NetworkIcon, label: t("Orchestrate") }]),
-          ...(workflow === "omp-orchestrate"
-            ? []
-            : [{ id: "omp-workflowz", icon: WorkflowIcon, label: t("Workflowz") }]),
-        ];
+      : workflow === "omo-ulw"
+        ? [{ id: workflow, icon: ZapIcon, label: t("Ultrawork") }]
+        : [
+            ...(workflow === "omp-workflowz"
+              ? []
+              : [{ id: "omp-orchestrate", icon: NetworkIcon, label: t("Orchestrate") }]),
+            ...(workflow === "omp-orchestrate"
+              ? []
+              : [{ id: "omp-workflowz", icon: WorkflowIcon, label: t("Workflowz") }]),
+          ];
   return (
     <div
       className="me-1 flex items-center justify-end gap-2 text-xs leading-none text-muted-foreground"

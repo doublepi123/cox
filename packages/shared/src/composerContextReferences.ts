@@ -474,11 +474,14 @@ export function workflowForProvider(
   workflow: ComposerWorkflow | undefined,
 ): ComposerWorkflow | undefined {
   if (workflow === undefined) return undefined;
-  return driver === (workflow === "omo-parallel" ? "omo" : "omp") ? workflow : undefined;
+  return driver === (workflow.startsWith("omo-") ? "omo" : "omp") ? workflow : undefined;
 }
 
 function workflowPrompt(text: string, workflow: ComposerWorkflow): string {
   if (/^\s*\//.test(text)) return text;
+  if (workflow === "omo-ulw") {
+    return /^\s*(?:mass[ \t]+)?ulw(?:\s|$)/i.test(text) ? text : `ulw ${text}`;
+  }
   if (workflow === "omo-parallel") {
     return /^\s*mass[ \t]+ulw(?:\s|$)/i.test(text) ? text : `mass ulw ${text}`;
   }

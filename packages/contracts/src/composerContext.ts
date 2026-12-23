@@ -298,6 +298,7 @@ export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
 export const ComposerWorkflow = Schema.Literals([
   "omo-parallel",
+  "omo-ulw",
   "omp-orchestrate",
   "omp-workflowz",
   "omp-both",

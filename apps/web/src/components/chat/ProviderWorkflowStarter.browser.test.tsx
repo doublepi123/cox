@@ -42,6 +42,16 @@ it.each(["omo", "omp"] as const)(
       await expect.element(second).toHaveAttribute("aria-pressed", "true");
     } else {
       await expect.element(second).not.toBeInTheDocument();
+      const ulw = screen.getByRole("button", { name: "Ultrawork" });
+      await ulw.click();
+      await expect.element(ulw).toHaveAttribute("aria-pressed", "true");
+      await expect.element(first).toHaveAttribute("aria-pressed", "false");
+      await ulw.click();
+      await expect.element(ulw).toHaveAttribute("aria-pressed", "false");
+      await ulw.click();
+      await first.click();
+      await expect.element(ulw).toHaveAttribute("aria-pressed", "false");
+      await expect.element(first).toHaveAttribute("aria-pressed", "true");
     }
     await first.click();
     await expect.element(first).toHaveAttribute("aria-pressed", "false");

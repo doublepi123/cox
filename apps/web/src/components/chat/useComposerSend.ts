@@ -1029,13 +1029,7 @@ export function useComposerSend(input: ComposerSendInput) {
             promptRef.current = snapshot.prompt;
             composerTerminalContextsRef.current = [...snapshot.terminalContexts];
           },
-          writePrompt: (prompt) => {
-            setComposerDraftPrompt(composerDraftTarget, prompt, execution);
-            if (nativeWorkflow)
-              useComposerDraftStore
-                .getState()
-                .setNativeWorkflow(composerDraftTarget, nativeWorkflow);
-          },
+          writePrompt: (prompt) => setComposerDraftPrompt(composerDraftTarget, prompt, execution),
           writeTerminalContexts: (contexts) =>
             setComposerDraftTerminalContexts(composerDraftTarget, [...contexts]),
           writeReviewComments: (comments) =>
@@ -1908,8 +1902,6 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         if (execution) setComposerDraftPrompt(composerDraftTarget, messageTextForSend, execution);
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
-        if (nativeWorkflow)
-          useComposerDraftStore.getState().setNativeWorkflow(composerDraftTarget, nativeWorkflow);
         const cursor = collapseExpandedComposerCursor(
           messageTextForSend,
           messageTextForSend.length,

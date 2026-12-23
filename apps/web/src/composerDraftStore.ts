@@ -2284,7 +2284,9 @@ function stripLegacyModelSeedsFromEmptyDraftSessions(
         modelSelectionExplicit: _modelSelectionExplicit,
         ...retained
       } = draft;
-      return retained.runtimeMode || retained.interactionMode ? [[threadKey, retained]] : [];
+      return retained.runtimeMode || retained.interactionMode || retained.nativeWorkflow
+        ? [[threadKey, retained]]
+        : [];
     }),
   );
 }
@@ -2358,7 +2360,7 @@ export function partializeComposerDraftStoreState(
     if (
       draft.prompt.length === 0 &&
       attachments.length === 0 &&
-      draft.nativeWorkflow === undefined &&
+      live?.nativeWorkflow === undefined &&
       draft.files.length === 0 &&
       draft.terminalContexts.length === 0 &&
       draft.previewAnnotations.length === 0 &&
@@ -2373,7 +2375,7 @@ export function partializeComposerDraftStoreState(
     }
     const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
       prompt: draft.prompt,
-      ...(draft.nativeWorkflow ? { nativeWorkflow: draft.nativeWorkflow } : {}),
+      ...(live?.nativeWorkflow ? { nativeWorkflow: live.nativeWorkflow } : {}),
       ...(draft.knowledgeExecution ? { knowledgeExecution: draft.knowledgeExecution } : {}),
       attachments,
       ...(draft.files.length > 0
@@ -4505,7 +4507,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           composerDraftClearedKeys.add(threadKey);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
-            nativeWorkflow: undefined,
             knowledgeExecution: undefined,
             prompt: "",
             images: [],
@@ -4559,7 +4560,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
-              nativeWorkflow: undefined,
               knowledgeExecution: undefined,
               prompt: ensureInlineContextReferences("", [
                 ...current.terminalContexts.map(terminalContextReference),

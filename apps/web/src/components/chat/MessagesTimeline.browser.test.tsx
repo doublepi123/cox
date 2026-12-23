@@ -2729,12 +2729,18 @@ describe("MessagesTimeline attachments", () => {
         { context: { version: 1, nativeWorkflow: "omp-workflowz", records: [] } },
         "workflowz",
       ),
+      message(
+        "Implement the plan",
+        { context: { version: 1, nativeWorkflow: "omo-ulw", records: [] } },
+        "ulw",
+      ),
       message("Plain message", {}, "plain"),
     ]);
     const markers = document.querySelectorAll("[data-user-message-workflow]");
     expect(Array.from(markers, (marker) => marker.textContent)).toEqual([
       "OrchestrateWorkflowz",
       "Workflowz",
+      "Ultrawork",
     ]);
     await expect.element(screen.getByText("Plain message")).toBeVisible();
   });

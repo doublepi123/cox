@@ -3062,11 +3062,13 @@ export default function ChatView(props: ChatViewProps) {
           ]
         : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
+    const extensionProvider = providerInstanceEntries.find(
+      (entry) => entry.instanceId === serverProjection?.thread.modelSelection.instanceId,
+    );
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
-      providerInstanceEntries.find(
-        (entry) => entry.instanceId === serverProjection?.thread.modelSelection.instanceId,
-      )?.displayName,
+      extensionProvider?.driverKind ?? activeProviderSession?.driver,
+      extensionProvider?.displayName,
     );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
     const omoWidgetItems = (activeProviderSession?.extensionWidgets ?? []).flatMap((widget) => {

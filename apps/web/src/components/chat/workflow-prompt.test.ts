@@ -30,6 +30,16 @@ describe("provider workflow delivery", () => {
     }
   });
 
+  it("adds only the standalone ULW trigger for OMO and respects typed commands", () => {
+    const input = { driver: "omo", nativeWorkflow: "omo-ulw" as const, records: [], text: draft };
+    expect(projectComposerContextForProvider(input)).toBe(`ulw ${draft}`);
+    expect(projectComposerContextForProvider({ ...input, driver: "omp" })).toBe(draft);
+    for (const text of ["  ULW work", "ulw", "mass ulw work", " /compact"]) {
+      expect(projectComposerContextForProvider({ ...input, text })).toBe(text);
+    }
+    expect(projectComposerContextForProvider({ ...input, text: "ulw.ts" })).toBe("ulw ulw.ts");
+  });
+
   it("keeps the OMO keyword out of other providers, without duplicating typed triggers", () => {
     const input = {
       driver: "omo",

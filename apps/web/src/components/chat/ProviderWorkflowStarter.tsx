@@ -1,5 +1,5 @@
 import type { ComposerWorkflow } from "@t3tools/contracts";
-import { CheckIcon, NetworkIcon, WorkflowIcon } from "lucide-react";
+import { CheckIcon, NetworkIcon, WorkflowIcon, ZapIcon } from "lucide-react";
 
 import { useTranslation } from "../../i18n";
 import { toggleOmpWorkflow } from "./workflow-prompt";
@@ -32,23 +32,29 @@ export function ProviderWorkflowStarter({
       ? ([
           {
             id: "omp-orchestrate",
-            label: "Orchestrate",
+            label: t("Orchestrate"),
             icon: NetworkIcon,
-            hint: t("Coordinate subagents with Oh My Pi's task tool for this message"),
+            hint: t("Coordinate subagents with Oh My Pi's task tool in this thread"),
           },
           {
             id: "omp-workflowz",
-            label: "Workflowz",
+            label: t("Workflowz"),
             icon: WorkflowIcon,
-            hint: t("Use Oh My Pi's task and eval tools for this message"),
+            hint: t("Use Oh My Pi's task and eval tools in this thread"),
           },
         ] as const)
       : ([
           {
+            id: "omo-ulw",
+            label: t("Ultrawork"),
+            icon: ZapIcon,
+            hint: t("Use OMO's Ultrawork mode in this thread"),
+          },
+          {
             id: "omo-parallel",
             label: t("Start a parallel workflow"),
             icon: WorkflowIcon,
-            hint: t("Use OMO's parallel workflow for this message"),
+            hint: t("Use OMO's parallel workflow in this thread"),
           },
         ] as const);
   return controls.map(({ id, label, icon, hint }) => {
@@ -64,7 +70,11 @@ export function ProviderWorkflowStarter({
         title={disabled ? t("Workflow options do not apply to slash commands") : hint}
         onClick={() =>
           onChange(
-            id === "omo-parallel" ? (selected ? undefined : id) : toggleOmpWorkflow(value, id),
+            id === "omo-parallel" || id === "omo-ulw"
+              ? selected
+                ? undefined
+                : id
+              : toggleOmpWorkflow(value, id),
           )
         }
       >

@@ -808,10 +808,12 @@ describe("composerDraftStore context persistence", () => {
 
   beforeEach(resetComposerDraftStore);
 
-  it("scopes workflow choices to one draft, persists them independently of text and clears them on send", () => {
+  it("keeps workflow choices per thread across sends and reloads until manually cleared", () => {
     const store = useComposerDraftStore.getState();
     const other = scopeThreadRef(threadRef.environmentId, ThreadId.make("another-draft"));
     store.setNativeWorkflow(threadRef, "omp-both");
+    store.setPrompt(threadRef, "Send this");
+    store.clearComposerContent(threadRef);
     store.setPrompt(other, "Keep my draft");
     store.setNativeWorkflow(other, "omo-parallel");
     const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
@@ -827,11 +829,32 @@ describe("composerDraftStore context persistence", () => {
       prompt: "Keep my draft",
       nativeWorkflow: "omo-parallel",
     });
-    store.clearComposerContent(threadRef);
-    expect(store.getComposerDraft(threadRef)?.nativeWorkflow).toBeUndefined();
+    store.clearComposerPromptAndImages(threadRef);
+    expect(store.getComposerDraft(threadRef)?.nativeWorkflow).toBe("omp-both");
     expect(store.getComposerDraft(other)?.nativeWorkflow).toBe("omo-parallel");
     store.setNativeWorkflow(other, undefined);
+    expect(store.getComposerDraft(other)?.nativeWorkflow).toBeUndefined();
     expect(store.getComposerDraft(other)?.prompt).toBe("Keep my draft");
+  });
+
+  it("saves the latest workflow choice alongside an in-flight message", async () => {
+    const store = useComposerDraftStore.getState();
+    const upload = uploadGate();
+    store.setNativeWorkflow(threadRef, "omo-parallel");
+    store.setPrompt(threadRef, "Uploading");
+    store.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
+    const saved = () =>
+      partializeComposerDraftStoreState(useComposerDraftStore.getState()).draftsByThreadKey[
+        scopedThreadKey(threadRef)
+      ];
+    store.setNativeWorkflow(threadRef, "omo-ulw");
+    expect(saved()).toMatchObject({ prompt: "Uploading", nativeWorkflow: "omo-ulw" });
+    store.setNativeWorkflow(threadRef, undefined);
+    expect(saved()?.prompt).toBe("Uploading");
+    expect(saved()?.nativeWorkflow).toBeUndefined();
+    upload.resolve();
+    await upload.promise;
+    expect(saved()).toBeUndefined();
   });
 
   it("preserves snapshots and inline positions through repeated persistence and hydration", () => {
@@ -1748,7 +1771,9 @@ describe("composerDraftStore project draft thread mapping", () => {
   it("moves composer edits made during promotion to the canonical thread", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setNativeWorkflow(draftId, "omo-ulw");
     markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
+    store.clearComposerContent(draftId);
     store.setPrompt(draftId, "typed during setup");
 
     finalizePromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
@@ -1757,6 +1782,7 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(useComposerDraftStore.getState().getDraftThread(draftId)).toBeNull();
     expect(draftByKey(draftId)).toBeUndefined();
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("typed during setup");
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.nativeWorkflow).toBe("omo-ulw");
   });
 
   it("finalizes a matching materialized draft even when promotion was not pre-marked", () => {

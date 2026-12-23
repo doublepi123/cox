@@ -99,11 +99,15 @@ function memoryStatusText(text: string): MemoryStatusText | null {
   return null;
 }
 
-export function visibleExtensionStatuses(
+function visibleExtensionStatuses(
   statuses: ExtensionStatuses,
+  driver: ProviderDriverKind | undefined,
 ): ReadonlyArray<VisibleExtensionStatus> {
   return statuses.flatMap((status): ReadonlyArray<VisibleExtensionStatus> => {
-    if (status.key.trim() === "omo-native") return [];
+    const key = status.key.trim();
+    if (key === "omo-native" || (driver === "omo" && (key === "goal" || key === "goal-wait"))) {
+      return [];
+    }
     if (status.key !== "memory") return [{ kind: "raw", key: status.key, text: status.text }];
     const text = memoryStatusText(status.text);
     return text === null ? [] : [{ kind: "memory", key: status.key, text }];
@@ -225,9 +229,10 @@ function ExtensionStatusDisclosure({
 
 export function extensionStatusBannerItem(
   statuses: ExtensionStatuses,
+  driver: ProviderDriverKind | undefined,
   providerLabel = "Pi",
 ): ComposerBannerStackItem | null {
-  const visible = visibleExtensionStatuses(statuses);
+  const visible = visibleExtensionStatuses(statuses, driver);
   if (visible.length === 0) return null;
   return {
     id: "provider-extension-status",

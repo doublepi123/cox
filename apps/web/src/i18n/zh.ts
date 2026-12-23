@@ -2095,7 +2095,7 @@ export const zh = {
     "原为排队消息，后来提升为引导当前轮次",
   "Steered the active turn": "已引导当前轮次",
   Orchestrate: "编排",
-  Workflowz: "Workflowz",
+  Workflowz: "工作流",
   "Retry upload for {name}": "重试上传 {name}",
   "Play {name}": "播放 {name}",
   "Attach again": "重新附加",
@@ -2792,13 +2792,15 @@ export const zh = {
   "Could not stop browser.": "无法停止浏览器。",
   "Stop browser": "停止浏览器",
   "Memory recall": "记忆召回",
+  Ultrawork: "全力模式",
   "Start a parallel workflow": "启动并行工作流",
   "Parallel workflow": "并行工作流",
-  "Coordinate subagents with Oh My Pi's task tool for this message":
-    "本条消息使用 Oh My Pi 的 task 工具编排子代理",
-  "Use Oh My Pi's task and eval tools for this message":
-    "本条消息使用 Oh My Pi 的 task 和 eval 工具执行工作流",
-  "Use OMO's parallel workflow for this message": "本条消息使用 OMO 并行工作流",
+  "Coordinate subagents with Oh My Pi's task tool in this thread":
+    "在本会话中使用 Oh My Pi 的 task 工具编排子代理",
+  "Use Oh My Pi's task and eval tools in this thread":
+    "在本会话中使用 Oh My Pi 的 task 和 eval 工具执行工作流",
+  "Use OMO's parallel workflow in this thread": "在本会话中使用 OMO 并行工作流",
+  "Use OMO's Ultrawork mode in this thread": "在本会话中使用 OMO 全力模式",
   "Workflow options do not apply to slash commands": "工作流选项不适用于斜杠命令",
   "Open workflow subagent": "打开工作流子 Agent",
   "OmO subagent console": "OmO 子 Agent 控制台",

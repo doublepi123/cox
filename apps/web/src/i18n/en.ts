@@ -2914,13 +2914,15 @@ export const en = {
   "Could not stop browser.": "Could not stop browser.",
   "Stop browser": "Stop browser",
   "Memory recall": "Memory recall",
+  Ultrawork: "Ultrawork",
   "Start a parallel workflow": "Start a parallel workflow",
   "Parallel workflow": "Parallel workflow",
-  "Coordinate subagents with Oh My Pi's task tool for this message":
-    "Coordinate subagents with Oh My Pi's task tool for this message",
-  "Use Oh My Pi's task and eval tools for this message":
-    "Use Oh My Pi's task and eval tools for this message",
-  "Use OMO's parallel workflow for this message": "Use OMO's parallel workflow for this message",
+  "Coordinate subagents with Oh My Pi's task tool in this thread":
+    "Coordinate subagents with Oh My Pi's task tool in this thread",
+  "Use Oh My Pi's task and eval tools in this thread":
+    "Use Oh My Pi's task and eval tools in this thread",
+  "Use OMO's parallel workflow in this thread": "Use OMO's parallel workflow in this thread",
+  "Use OMO's Ultrawork mode in this thread": "Use OMO's Ultrawork mode in this thread",
   "Workflow options do not apply to slash commands":
     "Workflow options do not apply to slash commands",
   "Open workflow subagent": "Open workflow subagent",

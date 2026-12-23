@@ -1284,8 +1284,9 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
 it.each([
   { driver: "omp", buttons: ["Orchestrate", "Workflowz"], workflow: "omp-both" },
   { driver: "omo", buttons: ["Start a parallel workflow"], workflow: "omo-parallel" },
+  { driver: "omo", buttons: ["Ultrawork"], workflow: "omo-ulw" },
 ])(
-  "keeps $driver workflow triggers out of the editor and the submitted message text",
+  "keeps $workflow workflow triggers out of the editor and the submitted message text",
   async ({ driver, buttons, workflow }) => {
     await using _viewport = await withTestViewport(1400, 900);
     using _styles = withAppStyles();
@@ -1312,7 +1313,7 @@ it.each([
       await button.click();
       await expect.element(button).toHaveAttribute("aria-pressed", "true");
       await expect.element(editor).toHaveTextContent(text);
-      expect(editor.element().textContent).not.toMatch(/mass ulw|orchestrate|workflowz/);
+      expect(editor.element().textContent).not.toMatch(/ulw|ultrawork|orchestrate|workflowz/i);
     }
     await page.getByRole("button", { name: "Submit message", exact: true }).click();
     await vi.waitFor(() =>
@@ -1325,10 +1326,13 @@ it.each([
         }),
       ),
     );
-    for (const name of buttons)
-      await expect
-        .element(page.getByRole("button", { name, exact: true }))
-        .toHaveAttribute("aria-pressed", "false");
+    await expect.element(editor).not.toHaveTextContent(text);
+    for (const name of buttons) {
+      const button = page.getByRole("button", { name, exact: true });
+      await expect.element(button).toHaveAttribute("aria-pressed", "true");
+      await button.click();
+      await expect.element(button).toHaveAttribute("aria-pressed", "false");
+    }
   },
 );
 

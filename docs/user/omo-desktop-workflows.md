@@ -8,9 +8,9 @@ Open **Thread details → Subagents**, then expand an OmO subagent. The console 
 
 Use **Send to subagent** to give just this subagent a correction, or **Stop only this subagent** to cancel it without stopping the main conversation or siblings. Cox checks that the child is active before sending. If it finishes at the moment the engine receives the send, OmO may continue its native session. Cox does not treat that as a confirmed steer and does not resend automatically. If an action is not confirmed, refresh details before trying again. Historical, unavailable, and unsupported sessions remain read-only.
 
-## Start and follow a parallel workflow
+## Choose Ultrawork or a parallel workflow
 
-Use **Start a parallel workflow** in an OmO conversation. Cox adds the `mass ulw` starter to the draft without submitting it or replacing existing text. Describe the job and send when ready. OmO, not Cox's separate scripted Workflows feature, plans the dependencies and runs independent tasks in parallel.
+Choose **Ultrawork** (`ulw`) or **Start a parallel workflow** (`mass ulw`) to let OmO plan dependencies and run independent tasks in parallel. Cox remembers your selection for this conversation until you switch modes or click the selected button again to turn it off. Cox adds the keyword only when sending to OmO, leaving your draft unchanged. Neither mode applies to slash commands.
 
 Open the OmO task graph in thread details to follow status, attempts, and dependencies. When the engine has assigned a subagent to a node, use **Open workflow subagent** to inspect that attempt. After a retry the link follows the newly assigned task.
 
