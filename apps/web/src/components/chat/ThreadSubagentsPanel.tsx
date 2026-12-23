@@ -53,6 +53,7 @@ import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environmen
 import { serverEnvironment } from "../../state/server";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
+import { AgentTaskPrompt } from "./AgentTaskPrompt";
 import { formatContextWindowCost } from "./ContextWindowMeter.logic";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
 import { subagentInstanceSupportsNativeConsole } from "./nativeProviderFeatures.logic";
@@ -128,20 +129,8 @@ function NativeSubagentDetails({
   return (
     <dl className="space-y-2 px-2.5 pb-2 pl-9 text-2xs">
       <SubagentDetail label={agent.objective ? t("Objective") : t("Task")}>
-        {agent.objective ?? agent.prompt}
+        <AgentTaskPrompt prompt={agent.prompt} objective={agent.objective} />
       </SubagentDetail>
-      {agent.objective && agent.prompt !== agent.objective ? (
-        <SubagentDetail label={t("Full prompt")}>
-          <details>
-            <summary className="min-h-6 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {t("Show full prompt")}
-            </summary>
-            <pre className="mt-1 min-w-0 max-w-full whitespace-pre-wrap break-words font-sans [overflow-wrap:anywhere]">
-              {agent.prompt}
-            </pre>
-          </details>
-        </SubagentDetail>
-      ) : null}
       {agent.role ? <SubagentDetail label={t("Role")}>{agent.role}</SubagentDetail> : null}
       {omp && modelLabel ? (
         <SubagentDetail label={agent.isFallback ? t("Fallback model") : t("Model")}>
@@ -268,6 +257,12 @@ function SubagentInstanceRow({
   });
   const displayedModel = modelSlug ? modelLabel : null;
   const title = formatSubagentDisplayTitle(agent.title) || t("Untitled subagent");
+  const metadata = [
+    agent.role && agent.role !== title ? agent.role : null,
+    entry?.displayName ?? agent.driver,
+    displayedModel,
+    agent.driver === "omp" && agent.effort ? agent.effort : null,
+  ].filter((part): part is string => part !== null);
   const running = agent.status === "running";
   const waiting = agent.status === "waiting";
   const terminal = isTerminalSubagentStatus(agent.status);
@@ -364,11 +359,7 @@ function SubagentInstanceRow({
             className="min-w-0 flex-1 truncate"
             title={entry?.displayName ?? agent.driver}
           >
-            {agent.role && agent.role !== title ? `${agent.role} · ` : null}
-            {entry?.displayName ?? agent.driver}
-            {" · "}
-            {agent.model ? modelLabel : t("Model not reported")}
-            {agent.driver === "omp" && agent.effort ? ` · ${agent.effort}` : null}
+            {metadata.join(" · ")}
           </span>
           {agent.startedAt ? (
             terminal ? (

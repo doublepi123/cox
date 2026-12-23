@@ -87,6 +87,27 @@ const longLabel =
   "Build an extraordinarily long dependency node label_without-natural-breaks-<script>raw</script>";
 const longPrompt =
   "Preserve this provider-owned prompt exactly.\n/path/to/source.ts:42\n<raw-output>do not translate</raw-output>";
+const longOmpObjective =
+  "Improve the LightPolish right sidebar task details so the Task label and parsed workpool objective are immediately readable in the narrow 260px graph column: keep the compact title and state visible, clamp the objective to four lines, reset disclosure and scroll state between nodes and retries, preserve the folded raw prompt on demand, and record apps/web/src/components/chat/OmoDagPanel.tsx plus apps/web/src/components/chat/OmoDagPanel.browser.test.tsx without horizontal overflow or duplicate placeholders.";
+const bareOmpWorkpoolPrompt = [
+  '<workpool pool="LightPolish" batch="LightPolish-1-b1">',
+  "You are a worker in pool `LightPolish`. Complete every item below in order.",
+  "After EACH item, call `yield` once as `{ key, data }` or `{ key, error }`:",
+  "- `key`: the item's 1-based number.",
+  "- `data`: its self-contained outcome/evidence value.",
+  "",
+  "Keep raw text like <raw-output>do not translate</raw-output> literal.",
+  "## Item 1",
+  "",
+  longOmpObjective,
+  "</workpool>",
+].join("\n");
+const malformedOmpWorkpoolPrompt = [
+  '<workpool pool="LightPolish" batch="LightPolish-1-b2">',
+  "You are a worker in pool `LightPolish`. Complete every item below in order.",
+  "This wrapper never closes and has no item heading.",
+  "<script>window.__lightPolishInjected = true</script>",
+].join("\n");
 
 function graph(
   overrides: Partial<OrchestrationV2WorkflowGraph> = {},
@@ -286,6 +307,43 @@ function ompTask(
     nativeTaskRef: { driver: ompDriver, nativeId: taskId, strength: "strong" },
     workflow: undefined,
     ...overrides,
+  });
+}
+
+function polishGraph(attempt: number): OrchestrationV2WorkflowGraph {
+  return ompGraph({
+    runId: "LightPolish",
+    name: "LightPolish",
+    nodes: [
+      {
+        id: "worker",
+        label: "Polish task details",
+        prompt: bareOmpWorkpoolPrompt,
+        state: "running",
+        attempt,
+        taskId: "polish-worker",
+        model: solSlug,
+        progress: "Clamping task details",
+      },
+      {
+        id: "malformed",
+        label: "Malformed wrapper",
+        prompt: malformedOmpWorkpoolPrompt,
+        state: "failed",
+        attempt: 2,
+        taskId: "polish-malformed",
+        lastError: {
+          code: "worker_failed",
+          message: "Raw <script>alert('worker')</script> failure",
+        },
+      },
+    ],
+    edges: [],
+    waves: [
+      { index: 0, nodeIds: ["worker"] },
+      { index: 1, nodeIds: ["malformed"] },
+    ],
+    criticalPath: ["worker"],
   });
 }
 
@@ -1461,6 +1519,331 @@ it("mixes OMO and OMP pools and gives identifier-only OMP pools a useful node-ba
   expect(ompGroup?.textContent).toContain("Oh My Pi");
   expect(screen.container.textContent).toContain("Native OMO");
   expect(ompGroup?.querySelectorAll("[data-omo-dag-edge]")).toHaveLength(1);
+});
+
+it("renders a compact OMP pool graph at 276px without overflow or wheel capture", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280, 900);
+  state.providers = [ompProvider];
+  const longPathLabel =
+    "Target apps/web/src/components/chat/themePalette.ts, apps/web/src/components/chat/themePalette.test.ts, apps/web/src/components/themePalette.ts";
+  state.subagents = [
+    poolCoordinator(
+      "finish",
+      poolGraph({
+        runId: "LightFinish",
+        name: "LightFinish",
+        states: ["completed", "completed", "running"],
+        labels: [longPathLabel, "Inspect light theme tokens", "Polish input shadow"],
+        updatedAt: 5_000,
+      }),
+      { omp: true, title: "LightFinish" },
+    ),
+    poolCoordinator(
+      "polish",
+      poolGraph({
+        runId: "LightPolish",
+        name: "LightPolish",
+        states: ["completed"],
+        updatedAt: 4_000,
+      }),
+      { omp: true, title: "LightPolish" },
+    ),
+  ];
+  const container = document.createElement("div");
+  container.style.width = "276px";
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+    { container },
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Session tasks" })).toBeVisible();
+  const poolButton = screen.getByRole("button", { name: "Open task pool LightFinish" });
+  await expect.element(poolButton).toBeVisible();
+  const titleMatches = Array.from(poolButton.element().querySelectorAll("*")).filter(
+    (element) => element.textContent?.trim() === "LightFinish",
+  );
+  expect(titleMatches.length).toBeGreaterThan(0);
+  expect(titleMatches.some((element) => parseFloat(getComputedStyle(element).fontSize) >= 12)).toBe(
+    true,
+  );
+
+  const panel = screen.container.querySelector<HTMLElement>("[data-omo-dag-panel]")!;
+  expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
+  expect(panel.getBoundingClientRect().right).toBeLessThanOrEqual(276 + 1);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(1280);
+
+  const filterGroup = screen.getByRole("group", { name: "Filter tasks by status" }).element();
+  expect(filterGroup.scrollWidth).toBeLessThanOrEqual(filterGroup.clientWidth + 1);
+  const filterBounds = filterGroup.getBoundingClientRect();
+  const chips = Array.from(filterGroup.querySelectorAll<HTMLElement>("button"));
+  expect(chips).toHaveLength(7);
+  for (const chip of chips) {
+    const bounds = chip.getBoundingClientRect();
+    expect(bounds.width).toBeGreaterThan(0);
+    expect(bounds.left).toBeGreaterThanOrEqual(filterBounds.left - 1);
+    expect(bounds.right).toBeLessThanOrEqual(filterBounds.right + 1);
+  }
+
+  const group = screen.container.querySelector<HTMLElement>(
+    '[data-omo-dag-run="finish:LightFinish"]',
+  )!;
+  expect(group.textContent).toContain("Oh My Pi");
+  await expect.poll(() => group.querySelector("[data-omo-dag-compact]") !== null).toBe(true);
+  const region = group.querySelector<HTMLElement>(
+    '[role="region"][aria-label="Interactive dependency graph"]',
+  )!;
+  await expect.poll(() => region.getBoundingClientRect().height).toBeGreaterThan(0);
+  expect(region.hasAttribute("data-omo-dag-viewport")).toBe(true);
+  const regionBounds = region.getBoundingClientRect();
+  expect(regionBounds.width).toBeGreaterThan(180);
+  expect(regionBounds.height).toBeLessThanOrEqual(280);
+  expect(regionBounds.right).toBeLessThanOrEqual(276 + 1);
+
+  const nodes = Array.from(group.querySelectorAll<HTMLElement>("[data-omo-dag-node]"));
+  expect(nodes.map((element) => element.getAttribute("data-omo-dag-node"))).toEqual([
+    "node-1",
+    "node-2",
+    "node-3",
+  ]);
+  for (const node of nodes) {
+    const bounds = node.getBoundingClientRect();
+    expect(bounds.width).toBeGreaterThanOrEqual(160);
+    expect(bounds.height).toBeGreaterThanOrEqual(32);
+    expect(bounds.height).toBeLessThanOrEqual(52);
+    expect(bounds.left).toBeGreaterThanOrEqual(regionBounds.left - 1);
+    expect(bounds.right).toBeLessThanOrEqual(regionBounds.right + 1);
+  }
+  const nodeTop = Math.min(...nodes.map((node) => node.getBoundingClientRect().top));
+  const nodeBottom = Math.max(...nodes.map((node) => node.getBoundingClientRect().bottom));
+  expect(regionBounds.height).toBeLessThanOrEqual(nodeBottom - nodeTop + 100);
+
+  const edges = Array.from(group.querySelectorAll("[data-omo-dag-edge]"));
+  expect(edges).toHaveLength(2);
+  for (const edge of edges) {
+    expect(edge).toBeInstanceOf(SVGElement);
+  }
+
+  const wheel = new WheelEvent("wheel", {
+    deltaX: 12,
+    deltaY: 80,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    region.dispatchEvent(wheel);
+  });
+  expect(wheel.defaultPrevented).toBe(false);
+
+  await screen
+    .getByRole("button", { name: "Select graph node Inspect light theme tokens" })
+    .click();
+  await expect
+    .element(screen.getByRole("button", { name: "Select graph node Inspect light theme tokens" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(screen.container.querySelector("[data-omo-dag-details]")?.textContent).toContain(
+    "Inspect light theme tokens",
+  );
+
+  await screen.getByRole("button", { name: "Expand graph" }).click();
+  const dialog = page.getByRole("dialog", { name: "LightFinish" });
+  await expect.element(dialog).toBeVisible();
+  expect(dialog.element().querySelector("[data-omo-dag-compact]")).toBeNull();
+  await expect
+    .element(dialog.getByRole("region", { name: "Interactive dependency graph" }))
+    .toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Zoom graph in" })).toBeVisible();
+  expect(dialog.element().querySelectorAll("[data-omo-dag-node]")).toHaveLength(3);
+  expect(dialog.element().querySelectorAll("[data-omo-dag-edge]")).toHaveLength(2);
+  await expect
+    .element(dialog.getByRole("button", { name: "Select graph node Inspect light theme tokens" }))
+    .toHaveAttribute("aria-pressed", "true");
+});
+
+it("keeps nodes visible when wheel-panning a wide interactive graph to extremes", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280, 900);
+  state.subagents = [coordinator(graph())];
+  const container = document.createElement("div");
+  container.style.width = "720px";
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+    { container },
+  );
+
+  const region = screen.getByRole("region", { name: "Interactive dependency graph" });
+  await expect.element(region).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Zoom graph in" })).toBeVisible();
+  expect(screen.container.querySelector("[data-omo-dag-compact]")).toBeNull();
+  const viewport = region.element();
+  expect(viewport.querySelectorAll("[data-omo-dag-node]")).toHaveLength(5);
+  const hasVisibleNode = () => {
+    const bounds = viewport.getBoundingClientRect();
+    return Array.from(viewport.querySelectorAll<HTMLElement>("[data-omo-dag-node]")).some(
+      (node) => {
+        const rect = node.getBoundingClientRect();
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.right > bounds.left &&
+          rect.left < bounds.right &&
+          rect.bottom > bounds.top &&
+          rect.top < bounds.bottom
+        );
+      },
+    );
+  };
+  expect(hasVisibleNode()).toBe(true);
+
+  for (const delta of [200_000, -400_000]) {
+    const wheel = new WheelEvent("wheel", {
+      deltaX: delta,
+      deltaY: delta,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => {
+      viewport.dispatchEvent(wheel);
+    });
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(Number.isFinite(Number(viewport.getAttribute("data-pan-x")))).toBe(true);
+    expect(Number.isFinite(Number(viewport.getAttribute("data-pan-y")))).toBe(true);
+    expect(hasVisibleNode()).toBe(true);
+  }
+});
+
+it("shows bare OMP workpool tasks at 260px and resets disclosure between nodes and retries", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  state.providers = [ompProvider];
+  state.subagents = [ompCoordinator(polishGraph(1))];
+  const container = document.createElement("div");
+  container.style.width = "260px";
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+    { container },
+  );
+  await expect.element(screen.getByRole("heading", { name: "Dependency graph" })).toBeVisible();
+  const details = () => screen.container.querySelector<HTMLElement>("[data-omo-dag-details]");
+  await expect.element(screen.getByText("Task", { exact: true })).toBeVisible();
+  const objective = screen.getByText(longOmpObjective, { exact: true });
+  await expect.element(objective).toBeVisible();
+  const detailsElement = details()!;
+  const detailsRect = detailsElement.getBoundingClientRect();
+  const objectiveRect = objective.element().getBoundingClientRect();
+  expect(detailsRect.width).toBeGreaterThan(0);
+  expect(detailsRect.width).toBeLessThanOrEqual(260);
+  expect(objectiveRect.width).toBeGreaterThan(0);
+  expect(objectiveRect.width).toBeLessThanOrEqual(detailsRect.width + 1);
+  expect(objectiveRect.right).toBeLessThanOrEqual(detailsRect.right + 1);
+  expect(detailsElement.scrollWidth).toBeLessThanOrEqual(detailsElement.clientWidth + 1);
+  expect(screen.container.scrollWidth).toBeLessThanOrEqual(260 + 1);
+  expect(detailsElement.textContent).toContain("Running");
+  expect(detailsElement.textContent).toContain("GPT-6.1 Sol");
+  expect(detailsElement.textContent).toContain("Clamping task details");
+  expect(detailsElement.textContent).toContain("Critical path");
+  expect(detailsElement.textContent).not.toContain("No dependencies");
+  const attemptLabel = Array.from(detailsElement.querySelectorAll("dt")).find(
+    (label) => label.textContent === "Attempt",
+  );
+  expect(attemptLabel?.nextElementSibling?.textContent).toBe("1");
+
+  const showMore = screen.getByRole("button", { name: "Show more" });
+  await expect.element(showMore).toBeVisible();
+  await showMore.click();
+  await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
+  await expect.element(screen.getByText(/Keep raw text like/)).not.toBeVisible();
+  await screen.getByText("Show full prompt", { exact: true }).click();
+  await expect.element(screen.getByText(/Keep raw text like/)).toBeVisible();
+  expect(detailsElement.querySelector("raw-output")).toBeNull();
+  expect(detailsElement.querySelector("script")).toBeNull();
+  await screen.getByText("Show full prompt", { exact: true }).click();
+  await expect.element(screen.getByText(/Keep raw text like/)).not.toBeVisible();
+
+  state.subagents = [ompCoordinator(polishGraph(2))];
+  await screen.rerender(<OmoDagPanel environmentId={environmentId} threadId={threadId} />);
+  await expect.element(screen.getByText(longOmpObjective, { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Show more" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Show less" }).query()).toBeNull();
+  await expect.element(screen.getByText(/Keep raw text like/)).not.toBeVisible();
+  const retriedAttempt = Array.from(details()!.querySelectorAll("dt")).find(
+    (label) => label.textContent === "Attempt",
+  );
+  expect(retriedAttempt?.nextElementSibling?.textContent).toBe("2");
+
+  await screen.getByRole("button", { name: "Show more" }).click();
+  await screen.getByRole("button", { name: "Select graph node Malformed wrapper" }).click();
+  const malformedDetails = details()!;
+  expect(malformedDetails.textContent).toContain("Malformed wrapper");
+  expect(malformedDetails.textContent).toContain("Failed");
+  expect(malformedDetails.textContent).toContain("Error (worker_failed)");
+  expect(malformedDetails.textContent).toContain("Raw <script>alert('worker')</script> failure");
+  expect(malformedDetails.textContent).not.toContain("Model not reported");
+  expect(malformedDetails.textContent).not.toContain("Not reported");
+  expect(screen.getByRole("button", { name: "Show more" }).query()).toBeNull();
+  await expect.element(screen.getByText(/This wrapper never closes/)).not.toBeVisible();
+  await screen.getByText("Show full prompt", { exact: true }).click();
+  await expect.element(screen.getByText(/This wrapper never closes/)).toBeVisible();
+  expect(malformedDetails.querySelector("script")).toBeNull();
+  expect(malformedDetails.textContent).toContain(
+    "<script>window.__lightPolishInjected = true</script>",
+  );
+
+  await screen.getByRole("button", { name: "Select graph node Polish task details" }).click();
+  await expect.element(screen.getByRole("button", { name: "Show more" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Show less" }).query()).toBeNull();
+  await expect.element(screen.getByText(/Keep raw text like/)).not.toBeVisible();
+});
+
+it("resets expanded graph task disclosure and scroll between nodes and retries", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280, 480);
+  state.providers = [ompProvider];
+  state.subagents = [ompCoordinator(polishGraph(1))];
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  await screen.getByRole("button", { name: "Expand graph" }).click();
+  const dialog = page.getByRole("dialog", { name: "LightPolish" });
+  await expect.element(dialog).toBeVisible();
+  const expandedDetails = () =>
+    dialog.element().querySelector<HTMLElement>("[data-omo-dag-details]");
+  await expect
+    .element(dialog.getByRole("button", { name: "Select graph node Polish task details" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("button", { name: "Show more" }).click();
+  await expect.element(dialog.getByRole("button", { name: "Show less" })).toBeVisible();
+  await dialog.getByText("Show full prompt", { exact: true }).click();
+  await expect.element(dialog.getByText(/Keep raw text like/)).toBeVisible();
+  await expect
+    .poll(() => {
+      const details = expandedDetails();
+      return details !== null && details.scrollHeight > details.clientHeight + 80;
+    })
+    .toBe(true);
+  expandedDetails()!.scrollTop = 40;
+  expect(expandedDetails()!.scrollTop).toBeGreaterThan(0);
+
+  await dialog.getByRole("button", { name: "Select graph node Malformed wrapper" }).click();
+  await expect
+    .element(dialog.getByRole("button", { name: "Select graph node Malformed wrapper" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => expandedDetails()?.scrollTop ?? -1).toBe(0);
+  expect(dialog.getByRole("button", { name: "Show less" }).query()).toBeNull();
+  await expect.element(dialog.getByText(/This wrapper never closes/)).not.toBeVisible();
+
+  await dialog.getByRole("button", { name: "Select graph node Polish task details" }).click();
+  await expect.element(dialog.getByRole("button", { name: "Show more" })).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Show less" }).query()).toBeNull();
+  await expect.element(dialog.getByText(/Keep raw text like/)).not.toBeVisible();
+  await dialog.getByRole("button", { name: "Show more" }).click();
+  await expect.element(dialog.getByRole("button", { name: "Show less" })).toBeVisible();
+
+  state.subagents = [ompCoordinator(polishGraph(3))];
+  await screen.rerender(<OmoDagPanel environmentId={environmentId} threadId={threadId} />);
+  await expect.element(dialog.getByRole("button", { name: "Show more" })).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Show less" }).query()).toBeNull();
+  await expect.element(dialog.getByText(/Keep raw text like/)).not.toBeVisible();
 });
 
 it.each([

@@ -24,8 +24,17 @@ export function latestOmoDagTurnId(
   )?.id;
 }
 
+function isIdentifierOnlyRunName(name: string, runId: string): boolean {
+  if (name.length === 0 || name !== runId) return false;
+  if (!/^[a-z0-9]+(?:[-_.:/][a-z0-9]+)*$/u.test(name)) return false;
+  return /[0-9]/u.test(name) || /[-_.:/]/u.test(name);
+}
+
 export function omoDagRunTitle(run: OmoDagRun): string {
   const displayTitle = run.displayTitle?.trim();
+  const name = run.name.trim();
+  const identifierOnly = isIdentifierOnlyRunName(name, run.runId);
+  if (name.length > 0 && name === run.runId && !identifierOnly) return name;
   if (
     displayTitle !== undefined &&
     displayTitle.length > 0 &&
@@ -33,6 +42,7 @@ export function omoDagRunTitle(run: OmoDagRun): string {
   ) {
     return displayTitle;
   }
+  if (name.length > 0 && !identifierOnly) return name;
   const firstMeaningfulNode = run.nodes.find((node) => node.label.trim().length > 0);
   if (firstMeaningfulNode === undefined) return run.name;
   const label = firstMeaningfulNode.label.trim();

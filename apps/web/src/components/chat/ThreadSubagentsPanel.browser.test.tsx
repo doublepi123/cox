@@ -203,6 +203,49 @@ it("uses the timeline task title and secondary role while keeping the full promp
   await expect.element(screen.getByText(/Complete assignment thoroughly/)).toBeVisible();
 });
 
+it("shows a missing model without a placeholder or dangling separator", async () => {
+  using _language = languageScope();
+  state.subagents = [
+    nativeAgent({
+      title: "scout",
+      prompt: "Review the changes",
+      model: null,
+      status: "completed",
+      completedAt: DateTime.makeUnsafe("2026-11-01T00:01:00Z"),
+    }),
+  ];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  const toggle = screen.getByRole("button", { name: "Details for subagent Review the changes" });
+  await expect.element(toggle).toHaveAccessibleDescription("Completed scout · Native OMO");
+  const model = screen.container.querySelector('[id$="-model"]');
+  expect(model?.textContent).toBe("scout · Native OMO");
+  expect(screen.container.textContent).not.toContain("Model not reported");
+  await expect.element(screen.getByText("Completed", { exact: true })).toBeVisible();
+  expect(screen.container.querySelector('[aria-label="Elapsed: 1m"]')).not.toBeNull();
+});
+
+it("folds an unparsed workpool template without exposing it by default", async () => {
+  using _language = languageScope();
+  const prompt = `Complete assignment thoroughly:\n<workpool pool="LightPolish" batch="LightPolish-1-b1">\nYou are a worker in pool \`LightPolish\`.\n## Item 1\n</workpool>`;
+  state.subagents = [nativeAgent({ title: "atlas", prompt, model: null })];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  const toggle = screen.getByRole("button", { name: "Details for subagent atlas" });
+  await toggle.click();
+  const details = document.getElementById(toggle.element().getAttribute("aria-controls")!)!;
+  expect(Array.from(details.querySelectorAll("dt"), (term) => term.textContent)).toContain("Task");
+  await expect.element(screen.getByText(/Complete assignment thoroughly/)).not.toBeVisible();
+  await expect.element(screen.getByText(/You are a worker in pool/)).not.toBeVisible();
+  const disclosure = screen.getByText("Show full prompt", { exact: true });
+  await expect.element(disclosure).toBeVisible();
+  await disclosure.click();
+  await expect.element(screen.getByText(/Complete assignment thoroughly/)).toBeVisible();
+  await expect.element(screen.getByText(/You are a worker in pool/)).toBeVisible();
+});
+
 it("reuses operation titles and localized tool objects in the right panel", async () => {
   using _language = languageScope();
   const prompt = `Complete assignment thoroughly:\n<workpool pool="audit">\nFollow instructions.\n## Item 1\n\n# Target\n- src/auth.go\n# Change\n1. Modify authorization validation logic.\n</workpool>`;

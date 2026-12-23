@@ -15,6 +15,7 @@ import {
   CornerUpLeftIcon,
   LayersIcon,
   ListIcon,
+  TriangleAlertIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { useId, type ReactNode } from "react";
@@ -88,7 +89,7 @@ export function RunStatusPill({ status }: { readonly status: OmoDagRunStatus }) 
   return (
     <span
       className={cn(
-        "shrink-0 rounded-full px-1.5 py-0.5 text-3xs font-medium",
+        "inline-flex shrink-0 items-center rounded-full px-1.5 py-px text-3xs font-medium whitespace-nowrap",
         RUN_STATUS_TONE[status],
       )}
     >
@@ -124,7 +125,7 @@ export function GraphPresentationToggle({
 }) {
   const { t } = useTranslation();
   const buttonClass =
-    "inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-1 rounded px-3 text-2xs outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-6 sm:flex-none sm:px-1.5";
+    "inline-flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded px-3 text-2xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring sm:size-7 sm:flex-none sm:gap-0 sm:px-0";
   return (
     <div
       className={cn("flex shrink-0 rounded-md bg-muted/65 p-0.5", className)}
@@ -135,25 +136,33 @@ export function GraphPresentationToggle({
         type="button"
         className={cn(
           buttonClass,
-          view === "graph" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
+          view === "graph"
+            ? "bg-card text-foreground shadow-xs"
+            : "text-muted-foreground hover:text-foreground",
         )}
+        aria-label={t("Graph view")}
+        title={t("Graph view")}
         aria-pressed={view === "graph"}
         onClick={() => onChange("graph")}
       >
-        <WorkflowIcon aria-hidden className="size-3" />
-        {t("Graph view")}
+        <WorkflowIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="sm:sr-only">{t("Graph view")}</span>
       </button>
       <button
         type="button"
         className={cn(
           buttonClass,
-          view === "list" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
+          view === "list"
+            ? "bg-card text-foreground shadow-xs"
+            : "text-muted-foreground hover:text-foreground",
         )}
+        aria-label={t("List view")}
+        title={t("List view")}
         aria-pressed={view === "list"}
         onClick={() => onChange("list")}
       >
-        <ListIcon aria-hidden className="size-3" />
-        {t("List view")}
+        <ListIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="sm:sr-only">{t("List view")}</span>
       </button>
     </div>
   );
@@ -205,7 +214,7 @@ function StatusFilters({
   const { t } = useTranslation();
   return (
     <div
-      className="-mx-1 flex max-w-full gap-1 overflow-x-auto px-1 py-1 [scrollbar-width:thin]"
+      className="flex min-w-0 flex-wrap items-center gap-1 py-0.5"
       role="group"
       aria-label={t("Filter tasks by status")}
     >
@@ -216,7 +225,7 @@ function StatusFilters({
             key={candidate}
             type="button"
             className={cn(
-              "inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring sm:min-h-7 sm:px-2.5",
+              "inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6 sm:px-2",
               filter === candidate
                 ? "border-foreground/20 bg-foreground text-background shadow-xs"
                 : "border-border/70 bg-card/60 text-muted-foreground hover:border-foreground/20 hover:text-foreground",
@@ -249,25 +258,26 @@ function SessionProgress({
   const completed = omoDagCompletedCount(runs);
   const percentage = counts.total === 0 ? 0 : Math.round((completed / counts.total) * 100);
   return (
-    <div className="relative overflow-hidden rounded-xl border border-border/65 bg-gradient-to-br from-primary/[0.055] via-card to-info/[0.035] px-3 py-3 shadow-xs">
-      <div className="flex min-w-0 items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-2xs font-medium text-muted-foreground">{t("Session progress")}</p>
-          <p className="mt-0.5 text-2xs text-muted-foreground">
-            {t("Task pools")}
-            <span className="ml-1.5 tabular-nums text-foreground">{poolCount}</span>
-          </p>
-        </div>
-        <p className="shrink-0 text-right text-2xs text-muted-foreground">
-          <span className="mr-1 text-xl font-semibold tracking-tight tabular-nums text-foreground">
-            {completed}
-          </span>
-          <span className="tabular-nums">/ {counts.total}</span>
-          <span className="ml-1">{t("Completed")}</span>
+    <div className="relative overflow-hidden rounded-lg border border-border/65 bg-gradient-to-br from-primary/[0.055] via-card to-info/[0.035] px-2.5 py-2 shadow-xs">
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-2xs font-medium text-muted-foreground">
+          {t("Session progress")}
+        </p>
+        <p className="shrink-0 text-3xs text-muted-foreground">
+          {t("Task pools")}
+          <span className="ml-1 tabular-nums text-foreground">{poolCount}</span>
         </p>
       </div>
+      <p className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-2xs text-muted-foreground">
+        <span className="shrink-0 text-lg font-semibold leading-none tracking-tight tabular-nums text-foreground">
+          {completed}
+        </span>
+        <span className="shrink-0 tabular-nums">/ {counts.total}</span>
+        <span className="min-w-0 truncate">{t("Completed")}</span>
+        <span className="ml-auto shrink-0 tabular-nums text-3xs">{percentage}%</span>
+      </p>
       <div
-        className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted"
+        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
         role="progressbar"
         aria-label={t("Session progress")}
         aria-valuemin={0}
@@ -323,7 +333,7 @@ function RunGroup({
       data-omo-dag-run={run.id}
       data-state={run.status}
     >
-      <div className="min-w-0 px-3 pt-3 pb-2.5">
+      <div className="min-w-0 px-2.5 pt-2.5 pb-2">
         <div className="flex min-w-0 items-start gap-2">
           <ProviderInstanceIcon
             driverKind={provider?.driver ?? run.driver}
@@ -335,21 +345,22 @@ function RunGroup({
             className="mt-0.5 size-6 shrink-0"
             iconClassName="size-5"
           />
-          <button
-            type="button"
-            className="group min-w-0 flex-1 cursor-pointer rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={t("Open task pool {title}", { title })}
-            onClick={() => onOpen(run.id)}
-          >
-            <span className="flex min-w-0 items-start gap-1.5">
-              <span className="min-w-0 flex-1 text-xs leading-5 font-semibold break-words text-foreground [overflow-wrap:anywhere] group-hover:text-primary">
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              className="group flex w-full min-w-0 cursor-pointer items-start gap-1 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={t("Open task pool {title}", { title })}
+              title={title}
+              onClick={() => onOpen(run.id)}
+            >
+              <span className="line-clamp-2 min-w-0 flex-1 text-sm leading-5 font-semibold break-words text-foreground [overflow-wrap:anywhere] group-hover:text-primary">
                 {title}
               </span>
               <ArrowUpRightIcon
                 aria-hidden
-                className="mt-1 size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-primary"
+                className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-primary"
               />
-            </span>
+            </button>
             {title !== run.name ? (
               <span
                 className="mt-0.5 block truncate text-2xs font-normal text-muted-foreground"
@@ -358,8 +369,7 @@ function RunGroup({
                 {run.name}
               </span>
             ) : null}
-          </button>
-          <RunStatusPill status={run.status} />
+          </div>
           <button
             type="button"
             className="-mr-1 inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:size-7"
@@ -377,27 +387,30 @@ function RunGroup({
             )}
           </button>
         </div>
-        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-8 text-3xs text-muted-foreground">
-          <span className="shrink-0" title={providerLabel}>
-            {providerLabel}
-          </span>
-          {timestamp === null ? null : (
-            <time dateTime={new Date(run.updatedAt).toISOString()}>
-              {t("Updated {time}", { time: timestamp })}
-            </time>
-          )}
-          {Number.isFinite(durationMs) && durationMs >= 0 ? (
-            <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <ClockIcon aria-hidden className="size-3" />
-              {formatWorkflowDuration(durationMs, t)}
-            </span>
-          ) : null}
+        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-1 text-3xs text-muted-foreground">
+          <RunStatusPill status={run.status} />
           <span className="ml-auto shrink-0 text-2xs font-medium tabular-nums text-foreground">
             {completed}/{counts.total}
           </span>
+          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="min-w-0 max-w-full truncate" title={providerLabel}>
+              {providerLabel}
+            </span>
+            {timestamp === null ? null : (
+              <time className="whitespace-nowrap" dateTime={new Date(run.updatedAt).toISOString()}>
+                {t("Updated {time}", { time: timestamp })}
+              </time>
+            )}
+            {Number.isFinite(durationMs) && durationMs >= 0 ? (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <ClockIcon aria-hidden className="size-3" />
+                {formatWorkflowDuration(durationMs, t)}
+              </span>
+            ) : null}
+          </span>
         </div>
         <div
-          className="mt-2 ml-8 h-1 overflow-hidden rounded-full bg-muted"
+          className="mt-1.5 ml-1 h-1 overflow-hidden rounded-full bg-muted"
           role="progressbar"
           aria-label={t("Progress for {title}", { title })}
           aria-valuemin={0}
@@ -411,7 +424,7 @@ function RunGroup({
         </div>
         {upstreamLinks.length > 0 ? (
           <ul
-            className="mt-2 ml-8 space-y-1 border-l border-primary/25 pl-2"
+            className="mt-1.5 ml-1 space-y-1 border-l border-primary/25 pl-2"
             aria-label={t("Upstream tasks")}
           >
             {upstreamLinks.map(({ dependentNode, sourceRun, sourceNode }) => (
@@ -439,8 +452,11 @@ function RunGroup({
           </ul>
         ) : null}
         {run.truncated ? (
-          <p className="mt-2 ml-8 text-2xs text-warning">
-            {t("This graph is truncated. Some nodes may be omitted.")}
+          <p className="mt-2 flex w-full min-w-0 items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1.5 text-2xs leading-4 font-medium text-warning-foreground">
+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+            <span className="min-w-0 break-words">
+              {t("This graph is truncated. Some nodes may be omitted.")}
+            </span>
           </p>
         ) : null}
       </div>
@@ -492,7 +508,7 @@ export function OmoDagSessionOverview({
       : undefined;
   return (
     <div className="min-w-0 px-2.5 pb-2.5" data-omo-dag-overview>
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center">
         <select
           className="h-11 min-w-0 flex-1 cursor-pointer rounded-lg border border-border/70 bg-card px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-7 sm:rounded-md sm:px-2"
           aria-label={t("Dependency run")}
@@ -510,13 +526,13 @@ export function OmoDagSessionOverview({
         </select>
         <GraphPresentationToggle view={view} onChange={onViewChange} className="w-full sm:w-auto" />
       </div>
-      <div className="mt-2.5">
+      <div className="mt-2">
         <SessionProgress runs={scopedRuns} poolCount={scopedRuns.length} />
       </div>
-      <div className="mt-2.5">
+      <div className="mt-2">
         <ScopeToggle scope={scope} onChange={onScopeChange} />
       </div>
-      <div className="mt-1.5">
+      <div className="mt-1">
         <StatusFilters counts={counts} filter={filter} onChange={onFilterChange} />
       </div>
       {scopedRuns.length === 0 ? (
@@ -547,7 +563,7 @@ export function OmoDagSessionOverview({
           </button>
         </div>
       ) : (
-        <div className="mt-2 space-y-2" data-omo-dag-run-list>
+        <div className="mt-1.5 space-y-1.5" data-omo-dag-run-list>
           {visibleRuns.map((run, index) => {
             const expanded =
               expansion[run.id] ??

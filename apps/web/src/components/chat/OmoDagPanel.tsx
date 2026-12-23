@@ -26,9 +26,11 @@ import {
   RotateCcwIcon,
   ScanIcon,
   SkipForwardIcon,
+  TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -39,6 +41,7 @@ import {
 
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { useTranslation } from "../../i18n";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useIsCompactPhoneViewport } from "../../mobile/mobileShellBridge";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
@@ -47,6 +50,8 @@ import { useEnvironmentProviders } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Dialog, DialogBackdrop, DialogClose } from "../ui/dialog";
+import { AgentTaskPrompt } from "./AgentTaskPrompt";
+import { OmoDagCompactGraph } from "./OmoDagCompactGraph";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
 import { projectionSupportsNativeSubagentConsole } from "./nativeProviderFeatures.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -56,6 +61,7 @@ import {
   OMO_DAG_NODE_HEIGHT,
   OMO_DAG_NODE_WIDTH,
   omoDagLayoutSignature,
+  type OmoDagLayout,
   type OmoDagLayoutNode,
 } from "./OmoDagPanel.layout";
 import {
@@ -78,6 +84,8 @@ const MIN_SCALE = 0.35;
 const MAX_SCALE = 2;
 const PANEL_FIT_SCALE = 1;
 const EXPANDED_FIT_SCALE = 1.6;
+const COMPACT_GRAPH_MAX_WIDTH = 560;
+const GRAPH_VISIBLE_NODE_FRACTION = 0.8;
 const TOOLBAR_BUTTON_CLASS =
   "inline-flex size-11 cursor-pointer sm:size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -138,6 +146,7 @@ function GraphNodeCard({
   environmentId,
   selected,
   dimmed,
+  compact = false,
   onSelect,
 }: {
   readonly layoutNode: OmoDagLayoutNode;
@@ -145,6 +154,7 @@ function GraphNodeCard({
   readonly environmentId: EnvironmentId;
   readonly selected: boolean;
   readonly dimmed: boolean;
+  readonly compact?: boolean;
   readonly onSelect: (nodeId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -152,7 +162,20 @@ function GraphNodeCard({
   const status = NODE_STATUS[node.state];
   const StatusIcon = status.icon;
   const label = node.label.trim().length === 0 ? t("Untitled graph node") : node.label;
-  const content = (
+  const content = compact ? (
+    <>
+      <StatusIcon
+        aria-hidden
+        className={cn("size-3.5 shrink-0", status.tone, node.state === "running" && "animate-spin")}
+      />
+      <span
+        className="line-clamp-2 min-w-0 flex-1 text-left text-xs leading-4 font-medium break-words text-foreground [overflow-wrap:anywhere]"
+        title={label}
+      >
+        {label}
+      </span>
+    </>
+  ) : (
     <>
       <span className="flex min-w-0 items-center gap-1.5">
         <span className={cn("flex min-w-0 items-center gap-1 text-2xs font-medium", status.tone)}>
@@ -172,26 +195,39 @@ function GraphNodeCard({
       >
         {label}
       </span>
-      <span className="mt-auto flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate text-left" title={node.model}>
-          {node.model ?? t("Model not reported")}
+      {node.model !== undefined || node.childThreadId ? (
+        <span className="mt-auto flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
+          {node.model !== undefined ? (
+            <span className="min-w-0 flex-1 truncate text-left" title={node.model}>
+              {node.model}
+            </span>
+          ) : null}
+          {node.childThreadId ? (
+            <ArrowUpRightIcon
+              aria-hidden
+              className={cn("size-3 shrink-0", node.model === undefined && "ml-auto")}
+            />
+          ) : null}
         </span>
-        {node.childThreadId ? <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" /> : null}
-      </span>
+      ) : null}
     </>
   );
   const className = cn(
-    "absolute flex cursor-pointer flex-col rounded-lg border px-2.5 py-2 shadow-xs outline-none transition-[border-color,box-shadow] hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+    compact
+      ? "relative flex h-full w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-md border px-2 py-1 text-left shadow-xs outline-none transition-[border-color,box-shadow] hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+      : "absolute flex cursor-pointer flex-col rounded-lg border px-2.5 py-2 shadow-xs outline-none transition-[border-color,box-shadow] hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
     NODE_CARD_STATUS[node.state],
     selected && "border-ring ring-2 ring-ring/45",
     dimmed && "opacity-35 saturate-50 hover:opacity-75 focus-visible:opacity-100",
   );
-  const style = {
-    left: layoutNode.x,
-    top: layoutNode.y,
-    width: OMO_DAG_NODE_WIDTH,
-    height: OMO_DAG_NODE_HEIGHT,
-  };
+  const style = compact
+    ? undefined
+    : {
+        left: layoutNode.x,
+        top: layoutNode.y,
+        width: OMO_DAG_NODE_WIDTH,
+        height: OMO_DAG_NODE_HEIGHT,
+      };
   const shared = {
     className,
     style,
@@ -222,6 +258,61 @@ function GraphNodeCard({
       {content}
     </button>
   );
+}
+
+function clampGraphTransform(
+  next: { readonly x: number; readonly y: number; readonly scale: number },
+  layout: OmoDagLayout,
+  width: number,
+  height: number,
+) {
+  if (
+    layout.nodes.length === 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    !Number.isFinite(next.x) ||
+    !Number.isFinite(next.y) ||
+    !Number.isFinite(next.scale) ||
+    next.scale <= 0
+  ) {
+    return next;
+  }
+  const scaledWidth = OMO_DAG_NODE_WIDTH * next.scale;
+  const scaledHeight = OMO_DAG_NODE_HEIGHT * next.scale;
+  const requiredWidth = Math.min(scaledWidth, width) * GRAPH_VISIBLE_NODE_FRACTION;
+  const requiredHeight = Math.min(scaledHeight, height) * GRAPH_VISIBLE_NODE_FRACTION;
+  for (const { x, y } of layout.nodes) {
+    const left = next.x + x * next.scale;
+    const top = next.y + y * next.scale;
+    if (
+      Math.min(left + scaledWidth, width) - Math.max(left, 0) >= requiredWidth &&
+      Math.min(top + scaledHeight, height) - Math.max(top, 0) >= requiredHeight
+    ) {
+      return next;
+    }
+  }
+  let bestX = next.x;
+  let bestY = next.y;
+  let bestDistance = Infinity;
+  for (const { x, y } of layout.nodes) {
+    const lowerX = requiredWidth - x * next.scale - scaledWidth;
+    const upperX = width - requiredWidth - x * next.scale;
+    const lowerY = requiredHeight - y * next.scale - scaledHeight;
+    const upperY = height - requiredHeight - y * next.scale;
+    const clampedX =
+      lowerX <= upperX ? Math.min(upperX, Math.max(lowerX, next.x)) : (lowerX + upperX) / 2;
+    const clampedY =
+      lowerY <= upperY ? Math.min(upperY, Math.max(lowerY, next.y)) : (lowerY + upperY) / 2;
+    const dx = clampedX - next.x;
+    const dy = clampedY - next.y;
+    const distance = dx * dx + dy * dy;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestX = clampedX;
+      bestY = clampedY;
+    }
+  }
+  return bestX === next.x && bestY === next.y ? next : { ...next, x: bestX, y: bestY };
 }
 
 function readPinchGesture(
@@ -278,6 +369,17 @@ function GraphView({
     layoutRef.current = layout;
   }, [layout]);
 
+  const constrainTransform = useCallback((next: { x: number; y: number; scale: number }) => {
+    const viewport = viewportRef.current;
+    if (!viewport) return next;
+    return clampGraphTransform(
+      next,
+      layoutRef.current,
+      viewport.clientWidth,
+      viewport.clientHeight,
+    );
+  }, []);
+
   const fitView = useCallback(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -291,44 +393,53 @@ function GraphView({
     );
     const scaledWidth = current.width * scale;
     const scaledHeight = current.height * scale;
-    setTransform({
-      scale,
-      x: scaledWidth < width ? (width - scaledWidth) / 2 : 8,
-      y: scaledHeight < height ? (height - scaledHeight) / 2 : 8,
-    });
-  }, [maxFitScale]);
+    setTransform(
+      constrainTransform({
+        scale,
+        x: scaledWidth < width ? (width - scaledWidth) / 2 : 8,
+        y: scaledHeight < height ? (height - scaledHeight) / 2 : 8,
+      }),
+    );
+  }, [constrainTransform, maxFitScale]);
 
   const resetView = useCallback(() => {
     const viewport = viewportRef.current;
     const current = layoutRef.current;
     const width = viewport?.clientWidth ?? current.width;
-    setTransform({
-      scale: 1,
-      x: current.width < width ? (width - current.width) / 2 : 8,
-      y: 8,
-    });
-  }, []);
+    setTransform(
+      constrainTransform({
+        scale: 1,
+        x: current.width < width ? (width - current.width) / 2 : 8,
+        y: 8,
+      }),
+    );
+  }, [constrainTransform]);
 
-  const zoom = useCallback((factor: number, focus?: { x: number; y: number }) => {
-    const viewport = viewportRef.current;
-    if (!viewport || !Number.isFinite(factor) || factor <= 0) return;
-    const rect = viewport.getBoundingClientRect();
-    const point = focus ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
-    const localX = point.x - rect.left;
-    const localY = point.y - rect.top;
-    setTransform((current) => {
-      if (!Number.isFinite(current.scale) || current.scale <= 0) return current;
-      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, current.scale * factor));
-      const ratio = scale / current.scale;
-      const next = {
-        scale,
-        x: localX - (localX - current.x) * ratio,
-        y: localY - (localY - current.y) * ratio,
-      };
-      return Number.isFinite(next.x) && Number.isFinite(next.y) ? next : current;
-    });
-  }, []);
+  const zoom = useCallback(
+    (factor: number, focus?: { x: number; y: number }) => {
+      const viewport = viewportRef.current;
+      if (!viewport || !Number.isFinite(factor) || factor <= 0) return;
+      const rect = viewport.getBoundingClientRect();
+      const point = focus ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+      const localX = point.x - rect.left;
+      const localY = point.y - rect.top;
+      setTransform((current) => {
+        if (!Number.isFinite(current.scale) || current.scale <= 0) return current;
+        const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, current.scale * factor));
+        const ratio = scale / current.scale;
+        const next = {
+          scale,
+          x: localX - (localX - current.x) * ratio,
+          y: localY - (localY - current.y) * ratio,
+        };
+        return Number.isFinite(next.x) && Number.isFinite(next.y)
+          ? constrainTransform(next)
+          : current;
+      });
+    },
+    [constrainTransform],
+  );
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -350,15 +461,17 @@ function GraphView({
         return;
       }
       const unit = event.deltaMode === 1 ? 16 : 1;
-      setTransform((current) => ({
-        ...current,
-        x: current.x - event.deltaX * unit,
-        y: current.y - event.deltaY * unit,
-      }));
+      setTransform((current) =>
+        constrainTransform({
+          ...current,
+          x: current.x - event.deltaX * unit,
+          y: current.y - event.deltaY * unit,
+        }),
+      );
     };
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);
-  }, [zoom]);
+  }, [constrainTransform, zoom]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (
@@ -385,7 +498,9 @@ function GraphView({
       const deltaX = point.x - previous.x;
       const deltaY = point.y - previous.y;
       if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return;
-      setTransform((current) => ({ ...current, x: current.x + deltaX, y: current.y + deltaY }));
+      setTransform((current) =>
+        constrainTransform({ ...current, x: current.x + deltaX, y: current.y + deltaY }),
+      );
       return;
     }
     const pinch = readPinchGesture(pointers);
@@ -498,7 +613,7 @@ function GraphView({
         data-pan-x={transform.x}
         data-pan-y={transform.y}
         className={cn(
-          "relative min-w-0 cursor-grab touch-none overflow-hidden rounded-lg border border-border/70 bg-muted/15 outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing",
+          "relative min-w-0 cursor-grab touch-none overflow-clip rounded-lg border border-border/70 bg-muted/15 outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing",
           expanded ? "min-h-0 flex-1" : "h-72 sm:h-80",
         )}
         onPointerDown={onPointerDown}
@@ -517,16 +632,20 @@ function GraphView({
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            setTransform((current) => ({
-              ...current,
-              x: current.x + (event.key === "ArrowLeft" ? 32 : -32),
-            }));
+            setTransform((current) =>
+              constrainTransform({
+                ...current,
+                x: current.x + (event.key === "ArrowLeft" ? 32 : -32),
+              }),
+            );
           } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
-            setTransform((current) => ({
-              ...current,
-              y: current.y + (event.key === "ArrowUp" ? 32 : -32),
-            }));
+            setTransform((current) =>
+              constrainTransform({
+                ...current,
+                y: current.y + (event.key === "ArrowUp" ? 32 : -32),
+              }),
+            );
           } else if (event.key === "+" || event.key === "=") {
             event.preventDefault();
             zoom(1.2);
@@ -628,6 +747,65 @@ function GraphView({
   );
 }
 
+function PanelGraphView({
+  run,
+  environmentId,
+  selectedNodeId,
+  filter,
+  onSelect,
+  compact,
+  aligned,
+  expandButtonId,
+  onExpand,
+}: {
+  readonly run: OmoDagRun;
+  readonly environmentId: EnvironmentId;
+  readonly selectedNodeId: string | undefined;
+  readonly filter: OmoDagFilter;
+  readonly onSelect: (nodeId: string) => void;
+  readonly compact: boolean;
+  readonly aligned: boolean;
+  readonly expandButtonId: string;
+  readonly onExpand: () => void;
+}) {
+  const layout = layoutOmoDag(run);
+  return (
+    <div className={cn("min-w-0", compact && "mb-2", compact && aligned && "mx-2.5")}>
+      {compact ? (
+        <OmoDagCompactGraph
+          layout={layout}
+          selectedNodeId={selectedNodeId}
+          filter={filter}
+          renderNode={(layoutNode) => (
+            <GraphNodeCard
+              key={layoutNode.node.id}
+              layoutNode={layoutNode}
+              run={run}
+              environmentId={environmentId}
+              selected={selectedNodeId === layoutNode.node.id}
+              dimmed={false}
+              compact
+              onSelect={onSelect}
+            />
+          )}
+          expandButtonId={expandButtonId}
+          onExpand={onExpand}
+        />
+      ) : (
+        <GraphView
+          key={`${run.id}:${omoDagLayoutSignature(run)}`}
+          run={run}
+          environmentId={environmentId}
+          selectedNodeId={selectedNodeId}
+          filter={filter}
+          onSelect={onSelect}
+          presentation={{ kind: "panel", expandButtonId, onExpand }}
+        />
+      )}
+    </div>
+  );
+}
+
 function GraphListRow({
   run,
   node,
@@ -662,9 +840,7 @@ function GraphListRow({
             {label}
           </span>
           <span className="mt-0.5 block text-2xs break-words text-muted-foreground [overflow-wrap:anywhere]">
-            {t(status.label)}
-            {" · "}
-            {node.model ?? t("Model not reported")}
+            {node.model === undefined ? t(status.label) : `${t(status.label)} · ${node.model}`}
           </span>
         </span>
         {node.childThreadId ? (
@@ -786,6 +962,9 @@ function GraphNodeDetails({
     run.providerInstanceId,
   );
   const [openedConsoleKey, setOpenedConsoleKey] = useState<string>();
+  const status = NODE_STATUS[node.state];
+  const StatusIcon = status.icon;
+  const criticalPath = run.criticalPath?.includes(node.id) ?? false;
   const consoleKey =
     node.subagentId === undefined
       ? undefined
@@ -800,56 +979,66 @@ function GraphNodeDetails({
   const consoleOpen = consoleKey !== undefined && consoleKey === openedConsoleKey;
   const dependencies = nodeDependencyLabels(run, node.id);
   const fields = [
-    { label: t("Status"), value: t(NODE_STATUS[node.state].label) },
-    { label: t("Model"), value: node.model ?? t("Model not reported") },
     { label: t("Attempt"), value: String(node.attempt) },
-    {
-      label: t("Dependencies"),
-      value: dependencies.length > 0 ? dependencies.join(", ") : t("No dependencies"),
-    },
-    { label: t("Progress"), value: node.progress ?? t("Not reported") },
-    { label: t("Task"), value: node.prompt || t("Not reported") },
-    ...(run.criticalPath?.includes(node.id)
-      ? [{ label: t("Critical path"), value: t("On critical path") }]
-      : []),
-    ...(node.lastError
-      ? [{ label: `${t("Error")} (${node.lastError.code})`, value: node.lastError.message }]
-      : []),
+    ...(node.model === undefined ? [] : [{ label: t("Model"), value: node.model }]),
+    ...(dependencies.length === 0
+      ? []
+      : [{ label: t("Dependencies"), value: dependencies.join(", ") }]),
+    ...(node.progress === undefined ? [] : [{ label: t("Progress"), value: node.progress }]),
+    ...(node.lastError === undefined
+      ? []
+      : [{ label: `${t("Error")} (${node.lastError.code})`, value: node.lastError.message }]),
   ];
   return (
     <div
       className={cn(
-        "min-w-0 overflow-y-auto overscroll-contain",
+        "min-w-0",
         variant === "expanded"
-          ? "max-h-[45%] min-h-0 flex-none border-t border-border/70 px-4 py-3 lg:max-h-none lg:w-[22rem] lg:border-t-0 lg:border-l"
-          : "mx-2.5 mb-1 max-h-64 rounded-lg border border-border/65 bg-muted/15 px-2.5 py-2",
+          ? "max-h-[45%] min-h-0 flex-none overflow-y-auto overscroll-contain border-t border-border/70 px-4 py-3 lg:max-h-none lg:w-[22rem] lg:border-t-0 lg:border-l"
+          : "mx-2.5 mb-1 rounded-lg border border-border/65 bg-muted/15 px-2.5 py-2",
       )}
       aria-label={t("Graph node details")}
       data-omo-dag-details
     >
-      <div className="mb-2 flex min-w-0 items-start gap-2">
+      <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
         <h4 className="min-w-0 flex-1 text-xs font-medium break-words text-foreground [overflow-wrap:anywhere]">
           {node.label.trim().length === 0 ? t("Untitled graph node") : node.label}
         </h4>
-        {run.criticalPath?.includes(node.id) ? (
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-3xs font-medium",
+            status.tone,
+          )}
+        >
+          <StatusIcon aria-hidden className="size-3" />
+          {t(status.label)}
+        </span>
+        {criticalPath ? (
           <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-3xs text-primary">
             {t("Critical path")}
           </span>
         ) : null}
       </div>
-      <dl className="min-w-0 space-y-1.5 text-2xs">
-        {fields.map((field) => (
-          <div
-            key={field.label}
-            className="grid min-w-0 grid-cols-[minmax(72px,0.35fr)_minmax(0,1fr)] gap-2"
-          >
-            <dt className="text-muted-foreground">{field.label}</dt>
-            <dd className="min-w-0 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">
-              {field.value}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <div className="mb-2 min-w-0">
+        <dl className="min-w-0">
+          <dt className="text-2xs text-muted-foreground">{t("Task")}</dt>
+          <dd className="m-0 mt-0.5 min-w-0 text-xs text-foreground">
+            <AgentTaskPrompt prompt={node.prompt} />
+          </dd>
+        </dl>
+      </div>
+      {fields.length === 0 ? null : (
+        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-2xs">
+          {fields.map((field) => (
+            <Fragment key={field.label}>
+              <dt className="whitespace-nowrap text-muted-foreground">{field.label}</dt>
+              <dd className="min-w-0 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">
+                {field.value}
+              </dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
       {supportsConsole && node.subagentId !== undefined && node.childThreadId === undefined ? (
         <div className="mt-2">
           <Button
@@ -877,6 +1066,18 @@ function GraphNodeDetails({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function TruncatedGraphNotice() {
+  const { t } = useTranslation();
+  return (
+    <p className="flex min-w-0 items-start gap-1.5 text-2xs leading-4 text-warning-foreground">
+      <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+      <span className="min-w-0 break-words">
+        {t("This graph is truncated. Some nodes may be omitted.")}
+      </span>
+    </p>
   );
 }
 
@@ -918,9 +1119,9 @@ function ExpandedGraphContent({
         </DialogClose>
       </div>
       {run.truncated ? (
-        <p className="border-b border-border/70 px-4 py-1.5 text-2xs text-warning">
-          {t("This graph is truncated. Some nodes may be omitted.")}
-        </p>
+        <div className="border-b border-border/70 px-4 py-1.5">
+          <TruncatedGraphNotice />
+        </div>
       ) : null}
       <div
         className="flex min-h-0 flex-1 flex-col lg:flex-row"
@@ -960,6 +1161,7 @@ function ExpandedGraphContent({
         </div>
         {selectedNode ? (
           <GraphNodeDetails
+            key={`${run.id}:${selectedNode.id}:${selectedNode.attempt}`}
             run={run}
             node={selectedNode}
             environmentId={environmentId}
@@ -996,6 +1198,17 @@ function OmoDagRunsPanel({
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const expandButtonId = useId();
   const [expandReturnFocusId, setExpandReturnFocusId] = useState(expandButtonId);
+  const panelRef = useRef<HTMLElement>(null);
+  const [compactPanel, setCompactPanel] = useState(false);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const measure = () => {
+      setCompactPanel(panel.getBoundingClientRect().width < COMPACT_GRAPH_MAX_WIDTH);
+    };
+    measure();
+    return observeResize(panel, measure);
+  }, []);
   const scopedRuns = scopeOmoDagRuns(runs, scope, currentTurnId);
   const visibleRuns = filterOmoDagRuns(scopedRuns, filter);
   const selectedRun =
@@ -1041,19 +1254,17 @@ function OmoDagRunsPanel({
     return (
       <>
         {view === "graph" ? (
-          <GraphView
-            key={`${candidate.id}:${omoDagLayoutSignature(candidate)}`}
+          <PanelGraphView
             run={candidate}
             environmentId={environmentId}
             selectedNodeId={candidateSelectedNode?.id}
             filter={focused ? "all" : filter}
             onSelect={(nodeId) => setSelection({ runId: candidate.id, nodeId })}
-            presentation={{
-              kind: "panel",
-              onExpand: () => {
-                openExpanded(candidate.id, candidateExpandButtonId);
-              },
-              expandButtonId: candidateExpandButtonId,
+            compact={compactPanel}
+            aligned={focused}
+            expandButtonId={candidateExpandButtonId}
+            onExpand={() => {
+              openExpanded(candidate.id, candidateExpandButtonId);
             }}
           />
         ) : (
@@ -1068,7 +1279,7 @@ function OmoDagRunsPanel({
         )}
         {candidateSelectedNode ? (
           <GraphNodeDetails
-            key={`${candidate.id}:${candidateSelectedNode.id}`}
+            key={`${candidate.id}:${candidateSelectedNode.id}:${candidateSelectedNode.attempt}`}
             run={candidate}
             node={candidateSelectedNode}
             environmentId={environmentId}
@@ -1080,6 +1291,7 @@ function OmoDagRunsPanel({
   };
   return (
     <ThreadDetailsSection
+      ref={panelRef}
       headingId={`thread-details-omo-dag-${threadId}`}
       title={t(showOverview ? "Session tasks" : "Dependency graph")}
       data-omo-dag-panel
@@ -1157,14 +1369,17 @@ function OmoDagRunsPanel({
               </select>
               <RunStatusPill status={run.status} />
             </div>
-            <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-              <span
-                className="min-w-0 truncate text-2xs text-muted-foreground"
-                title={providerLabel}
-              >
-                {providerLabel}
-                {" · "}
-                {t("Generation {generation}", { generation: run.generation })}
+            <div className="mt-1.5 flex min-w-0 items-center justify-between gap-2">
+              <span className="flex min-w-0 flex-1 items-center gap-1 text-2xs text-muted-foreground">
+                <span className="min-w-0 truncate" title={providerLabel}>
+                  {providerLabel}
+                </span>
+                <span aria-hidden className="text-muted-foreground/40">
+                  ·
+                </span>
+                <span className="shrink-0 rounded bg-muted/60 px-1 py-px text-3xs tabular-nums">
+                  {t("Generation {generation}", { generation: run.generation })}
+                </span>
               </span>
               <GraphPresentationToggle
                 view={view}
@@ -1177,9 +1392,9 @@ function OmoDagRunsPanel({
               />
             </div>
             {run.truncated ? (
-              <p className="mt-1.5 text-2xs text-warning">
-                {t("This graph is truncated. Some nodes may be omitted.")}
-              </p>
+              <div className="mt-1.5">
+                <TruncatedGraphNotice />
+              </div>
             ) : null}
           </div>
           {renderRunContent(run, 0, true)}
