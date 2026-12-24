@@ -355,8 +355,10 @@ export function canonicalModelServiceRuntimeId(
   return resolveModelServiceTarget(modelServiceTargets(services, binding), requestedId)?.id;
 }
 
+type ModelServiceSelectionSettings = Pick<ServerSettings, "providerInstances" | "modelServices">;
+
 function modelServiceSelectionResolution(
-  settings: ServerSettings,
+  settings: ModelServiceSelectionSettings,
   selection: ModelSelection,
 ):
   | {
@@ -385,14 +387,14 @@ function modelServiceSelectionResolution(
 }
 
 export function resolveModelServiceSelectionTarget(
-  settings: ServerSettings,
+  settings: ModelServiceSelectionSettings,
   selection: ModelSelection,
 ): ModelServiceTarget | undefined {
   return modelServiceSelectionResolution(settings, selection)?.target;
 }
 
 export function normalizeModelServiceSelection(
-  settings: ServerSettings,
+  settings: ModelServiceSelectionSettings,
   selection: ModelSelection,
 ): ModelSelection {
   const resolved = modelServiceSelectionResolution(settings, selection);

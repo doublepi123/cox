@@ -1,12 +1,15 @@
 import type {
+  MemoryAgent,
   MemoryCaptureSettings,
   MemoryCaptureState,
   MemoryMaintenanceAction,
 } from "@t3tools/contracts";
 import {
+  CheckIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   Clock3Icon,
+  CopyIcon,
   HistoryIcon,
   MessageSquareTextIcon,
   ShieldCheckIcon,
@@ -14,6 +17,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useFormattingLocale, useTranslation } from "~/i18n";
 import {
   AlertDialog,
@@ -26,135 +30,219 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-
-export type MemoryCaptureModel = {
-  readonly serviceId: string;
-  readonly modelId: string;
-  readonly label: string;
-  readonly serviceRevision?: number;
-};
+import type { MemoryAgentStatus } from "./MemoryAgentPicker";
 
 export type MemoryCaptureProps = {
   readonly capture: MemoryCaptureState | undefined;
   readonly busy: boolean;
-  readonly models: readonly MemoryCaptureModel[];
+  readonly agent: MemoryAgent | null;
+  readonly agentStatus: MemoryAgentStatus;
+  readonly agentLabel: string | null;
+  readonly revision: string;
   readonly send: (action: MemoryMaintenanceAction) => Promise<boolean>;
 };
 
 const defaultSettings: MemoryCaptureSettings = {
   enabled: false,
   history: false,
-  model: null,
   dailyLimit: 3,
 };
 
-function modelKey(model: MemoryCaptureSettings["model"]): string {
-  return model ? JSON.stringify([model.serviceId, model.modelId]) : "";
-}
-
 type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
 
-type CaptureFailure =
+export type MemoryFailureOperation = "capture" | "maintenance";
+
+type MemoryFailure =
   | { readonly kind: "legacy" }
   | { readonly kind: "interrupted" }
-  | { readonly kind: "code"; readonly code: string; readonly detail: string | undefined };
+  | { readonly kind: "refresh" }
+  | { readonly kind: "code"; readonly code: string; readonly detail: string | undefined }
+  | { readonly kind: "other" };
 
-function parseCaptureFailure(error: string): CaptureFailure {
-  if (error === "Memory capture interrupted.") return { kind: "interrupted" };
-  const prefix = "Memory capture failed: ";
-  if (!error.startsWith(prefix)) return { kind: "legacy" };
-  const match = /^([a-z_]+)(?: \(([^()]*)\))?$/.exec(error.slice(prefix.length));
-  if (!match) return { kind: "legacy" };
-  return { kind: "code", code: match[1]!, detail: match[2] };
+function parseMemoryFailure(error: string): MemoryFailure {
+  if (
+    error === "Memory capture interrupted." ||
+    error === "Memory analysis interrupted. Try again."
+  )
+    return { kind: "interrupted" };
+  if (
+    error === "Project knowledge changed. Refresh before saving." ||
+    error === "Memory maintenance changed. Refresh before saving." ||
+    error === "Memory maintenance is unavailable. Refresh and try again."
+  )
+    return { kind: "refresh" };
+  const match = /^Memory (?:capture|maintenance) failed: ([a-z_]+)(?: \(([^()]{1,64})\))?$/.exec(
+    error,
+  );
+  if (match) return { kind: "code", code: match[1]!, detail: match[2] };
+  if (
+    error === "Memory analysis failed. Check the selected model and try again." ||
+    error === "Memory capture failed. Check the selected model." ||
+    error === "Memory capture failed. Check the selected model and try again."
+  )
+    return { kind: "legacy" };
+  return { kind: "other" };
 }
 
-function captureErrorMessage(error: string | null | undefined, t: Translate): string | null {
-  if (!error) return null;
-  const failure = parseCaptureFailure(error);
-  if (failure.kind === "interrupted") return t("Memory capture interrupted.");
-  if (failure.kind === "code") {
-    switch (failure.code) {
-      case "http_status": {
-        const status = /^HTTP ([1-5]\d\d)$/.exec(failure.detail ?? "")?.[1];
-        return status
-          ? t(
-              "Capture failed: the model service returned HTTP {status}. Check the service, model, and credentials.",
-              { status },
-            )
-          : t(
-              "Capture failed: the model service returned an HTTP error. Check the service, model, and credentials.",
-            );
-      }
-      case "incomplete_output":
-        return failure.detail === "max_output_tokens"
-          ? t(
-              "Capture failed: the model hit its output limit before finishing. Try again or choose a model with a larger output limit.",
-            )
-          : failure.detail === "content_filter"
-            ? t(
-                "Capture failed: the provider blocked the model output. Check the provider's safety settings or choose another model.",
-              )
-            : t(
-                "Capture failed: the model returned an incomplete response. Try again or choose another model.",
-              );
-      case "empty_output":
-        return t(
-          "Capture failed: the model returned empty output. Check the selected model and try again.",
-        );
-      case "json_parse_error":
-        return t(
-          "Capture failed: the model returned malformed JSON. Try again or choose another model.",
-        );
-      case "validation_rejected":
-        return t(
-          "Capture failed: the model output did not pass validation. Try again or choose another model.",
-        );
-      case "timeout":
-        return t(
-          "Capture failed: the model request timed out. Try again later or choose a faster model.",
-        );
-      case "source_changed":
-        return t(
-          "Capture failed: the selected service or conversation source changed before capture. The batch stays queued; try again.",
-        );
-      case "input_limit":
-        return t(
-          "Capture failed: the input is over the size limit. Remove unneeded project memories and try again.",
-        );
-      case "response_limit":
-        return t(
-          "Capture failed: the model response is over the size limit. Try again or choose another model.",
-        );
-      case "model_unavailable":
-        return t(
-          "Capture failed: the selected model is unavailable. Choose an enabled service and available model.",
-        );
-      case "request_failed":
-        return t(
-          "Capture failed: could not reach the model service. Check the service URL and network, then try again.",
-        );
-      case "upstream_error":
-        return t(
-          "Capture failed: the provider returned an upstream error. Try again later or choose another model.",
-        );
+function failureReason(
+  code: string,
+  detail: string | undefined,
+  operation: MemoryFailureOperation,
+  t: Translate,
+): string {
+  switch (code) {
+    case "http_status": {
+      const status = /^HTTP ([1-5]\d\d)$/.exec(detail ?? "")?.[1];
+      return status
+        ? t(
+            "the model service returned HTTP {status}. Check the service, model, and credentials.",
+            { status },
+          )
+        : t("the model service returned an HTTP error. Check the service, model, and credentials.");
     }
+    case "incomplete_output":
+      return detail === "max_output_tokens"
+        ? t(
+            "the model hit its output limit before finishing. Try again or choose a model with a larger output limit.",
+          )
+        : detail === "content_filter"
+          ? t(
+              "the provider blocked the model output. Check the provider's safety settings or choose another model.",
+            )
+          : t("the model returned an incomplete response. Try again or choose another model.");
+    case "empty_output":
+      return t("the model returned empty output. Check the selected memory agent and try again.");
+    case "json_parse_error":
+      return t("the model returned malformed JSON. Try again or choose another model.");
+    case "validation_rejected":
+      return t("the model output did not pass validation. Try again or choose another model.");
+    case "timeout":
+      return t("the model request timed out. Try again later or choose a faster model.");
+    case "source_changed":
+      return operation === "capture"
+        ? t(
+            "the selected agent or conversation source changed before capture. The batch stays queued; refresh and try again.",
+          )
+        : t(
+            "the selected agent or project changed before maintenance finished. Refresh and try again.",
+          );
+    case "input_limit":
+      return t("the input is over the size limit. Remove unneeded project memories and try again.");
+    case "response_limit":
+      return t("the model response is over the size limit. Try again or choose another model.");
+    case "model_unavailable":
+      return t("the selected model is unavailable. Choose an enabled model and Cox-bound agent.");
+    case "request_failed":
+      return t(
+        "could not reach the model service. Check the service URL and network, then try again.",
+      );
+    case "upstream_error":
+      return t("the provider returned an upstream error. Try again later or choose another model.");
+    case "agent_unavailable":
+      return t(
+        "the selected memory agent is unavailable. Choose an enabled Cox-bound agent or use local duplicate checks.",
+      );
+    case "tool_denied":
+      return operation === "capture"
+        ? t("the agent used a tool that memory capture does not allow. Try again.")
+        : t(
+            "the agent tried to use a tool that memory maintenance does not allow. Try again; nothing was changed.",
+          );
+    case "tool_limit":
+      return operation === "capture"
+        ? t("the agent reached the tool limit before finishing. Try again.")
+        : t("the agent reached the tool limit before finishing. Try again or narrow the review.");
+    case "proposal_required":
+      return operation === "capture"
+        ? t(
+            "the model response did not include usable memories. Try again or choose another model.",
+          )
+        : t("the agent ended without submitting suggestions. Try again.");
+    default:
+      return t("check the selected memory agent and try again.");
   }
-  return t("Memory capture failed. Check the selected model and try again.");
 }
 
-export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProps) {
+export function memoryErrorMessage(
+  error: string | null | undefined,
+  operation: MemoryFailureOperation,
+  t: Translate,
+  trustedTransport = false,
+): string | null {
+  if (!error) return null;
+  const failure = parseMemoryFailure(error);
+  if (failure.kind === "interrupted")
+    return operation === "capture"
+      ? t("Memory capture interrupted.")
+      : t("Memory maintenance interrupted. Try again.");
+  if (failure.kind === "refresh")
+    return t(
+      "Memory settings changed. Refresh and review the latest settings before trying again.",
+    );
+  if (failure.kind === "code") {
+    const reason = failureReason(failure.code, failure.detail, operation, t);
+    return operation === "capture"
+      ? t("Capture failed: {reason}", { reason })
+      : t("Maintenance failed: {reason}", { reason });
+  }
+  if (failure.kind === "other" && trustedTransport) return error;
+  return operation === "capture"
+    ? t("Memory capture failed. Check the selected memory agent and try again.")
+    : t("Memory maintenance failed. Check the selected memory agent and try again.");
+}
+
+function MemoryRunIdValue({ runId }: { readonly runId: string }) {
+  const { t } = useTranslation();
+  const { copyToClipboard, isCopied } = useCopyToClipboard<void>();
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1">
+      <span>{t("Run ID")}:</span>
+      <code dir="ltr" className="max-w-48 truncate font-mono select-text text-foreground/80">
+        {runId}
+      </code>
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost-muted"
+        aria-label={isCopied ? t("Copied") : t("Copy run ID")}
+        title={isCopied ? t("Copied") : t("Copy run ID")}
+        onClick={() => copyToClipboard(runId, undefined)}
+      >
+        {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+      </Button>
+    </span>
+  );
+}
+
+export function MemoryRunId({ runId }: { readonly runId: string | undefined }) {
+  return runId ? <MemoryRunIdValue key={runId} runId={runId} /> : null;
+}
+
+export function MemoryCapture({
+  capture,
+  busy,
+  agent,
+  agentStatus,
+  agentLabel,
+  revision,
+  send,
+}: MemoryCaptureProps) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
   const settings = capture?.settings ?? defaultSettings;
-  const active = settings.enabled || settings.history;
+  const sourceActive = settings.enabled || settings.history;
+  const paused = sourceActive && !agent;
   const [pending, setPending] = useState<{
     readonly settings: MemoryCaptureSettings;
+    readonly baseSettings: MemoryCaptureSettings;
     readonly enabling: boolean;
-    readonly serviceRevision: number | undefined;
+    readonly revision: string;
+    readonly agentKey: string;
+    readonly agentLabel: string;
+    readonly serviceRevision: number;
   } | null>(null);
-  const [modelError, setModelError] = useState<string | null>(null);
+  const [agentError, setAgentError] = useState<string | null>(null);
   const [limitError, setLimitError] = useState<string | null>(null);
   const [limitInput, setLimitInput] = useState({
     base: settings.dailyLimit,
@@ -162,65 +250,59 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
   });
   const limitDraft =
     limitInput.base === settings.dailyLimit ? limitInput.value : String(settings.dailyLimit);
-  const configuredModel = settings.model;
-  const modelOptions: readonly MemoryCaptureModel[] =
-    configuredModel && !models.some((model) => modelKey(model) === modelKey(configuredModel))
-      ? [
-          {
-            ...configuredModel,
-            label: `${configuredModel.modelId} · ${configuredModel.serviceId}`,
-          },
-          ...models,
-        ]
-      : models;
-  const selectedModelLabel = configuredModel
-    ? (modelOptions.find((model) => modelKey(model) === modelKey(configuredModel))?.label ??
-      configuredModel.modelId)
-    : null;
-  const pendingModelLabel = pending?.settings.model
-    ? (modelOptions.find((model) => modelKey(model) === modelKey(pending.settings.model))?.label ??
-      pending.settings.model.modelId)
-    : null;
   const lastRun = capture?.lastRunAt
     ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
         new Date(capture.lastRunAt),
       )
     : t("Not run yet");
-  const captureError = captureErrorMessage(capture?.error, t);
-
-  function serviceRevisionFor(next: MemoryCaptureSettings): number | undefined {
-    const reducing = next.dailyLimit < settings.dailyLimit;
-    const disabling = (settings.enabled && !next.enabled) || (settings.history && !next.history);
-    if (reducing || disabling || !next.model) return undefined;
-    return modelOptions.find((model) => modelKey(model) === modelKey(next.model))?.serviceRevision;
-  }
+  const captureError = memoryErrorMessage(capture?.error, "capture", t);
+  const pendingStale =
+    pending !== null &&
+    (pending.revision !== revision ||
+      JSON.stringify(settings) !== JSON.stringify(pending.baseSettings) ||
+      pending.agentKey !== (agent ? JSON.stringify(agent) : "") ||
+      agentStatus.kind !== "available");
 
   function requestSettings(next: MemoryCaptureSettings) {
     if (busy) return;
-    if ((next.enabled || next.history) && !next.model) {
-      setModelError(
-        active
-          ? t("Turn off both capture sources before removing the capture model.")
-          : t("Choose a capture model before turning on a source."),
-      );
-      return;
-    }
-    setModelError(null);
     const enabling = (next.enabled && !settings.enabled) || (next.history && !settings.history);
-    const activeConfigurationChanged =
-      active &&
-      (modelKey(next.model) !== modelKey(settings.model) ||
-        next.dailyLimit !== settings.dailyLimit);
-    const serviceRevision = serviceRevisionFor(next);
-    if (enabling || activeConfigurationChanged) {
-      setPending({ settings: next, enabling, serviceRevision });
+    const reduction = Boolean(
+      capture &&
+      (!next.enabled || settings.enabled) &&
+      (!next.history || settings.history) &&
+      next.dailyLimit <= settings.dailyLimit,
+    );
+    if ((next.enabled || next.history) && !reduction) {
+      if (!agent) {
+        setAgentError(
+          sourceActive
+            ? t("Choose a memory agent before changing capture settings.")
+            : t("Choose a memory agent before turning on a capture source."),
+        );
+        return;
+      }
+      if (agentStatus.kind === "stale") {
+        setAgentError(t("Reconfirm the selected memory agent before changing capture settings."));
+        return;
+      }
+      if (agentStatus.kind !== "available") {
+        setAgentError(t("Choose an available memory agent before changing capture settings."));
+        return;
+      }
+      setAgentError(null);
+      setPending({
+        settings: next,
+        baseSettings: settings,
+        enabling,
+        revision,
+        agentKey: JSON.stringify(agent),
+        agentLabel: agentLabel ?? agent.modelSelection.model,
+        serviceRevision: agent.serviceRevision,
+      });
       return;
     }
-    void send({
-      type: "capture",
-      settings: next,
-      ...(serviceRevision === undefined ? {} : { serviceRevision }),
-    });
+    setAgentError(null);
+    void send({ type: "capture", settings: next });
   }
 
   function changeLimit(value: string) {
@@ -270,8 +352,8 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
               {t("Save useful project details from conversations.")}
             </span>
           </span>
-          <Badge variant={active ? "success" : "secondary"} size="sm">
-            {active ? t("On") : t("Off")}
+          <Badge variant={paused ? "warning" : sourceActive ? "success" : "secondary"} size="sm">
+            {paused ? t("Paused") : sourceActive ? t("On") : t("Off")}
           </Badge>
           <ChevronRightIcon
             aria-hidden
@@ -280,6 +362,45 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
         </summary>
 
         <div className="border-t border-border/60">
+          {paused && (
+            <div
+              role="status"
+              className="flex items-start gap-2 border-b border-warning/15 bg-warning/5 px-3.5 py-2.5 text-xs leading-relaxed text-warning-foreground"
+            >
+              <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              <p>
+                {t(
+                  "Automatic memory capture is paused because no memory agent is selected. Capture settings and quota are preserved. Choose an agent above to resume.",
+                )}
+              </p>
+            </div>
+          )}
+          {sourceActive && agentStatus.kind === "stale" && (
+            <div
+              role="status"
+              className="flex items-start gap-2 border-b border-warning/15 bg-warning/5 px-3.5 py-2.5 text-xs leading-relaxed text-warning-foreground"
+            >
+              <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              <p>
+                {t(
+                  "The selected memory agent's service configuration changed. Reconfirm the agent or turn off capture sources.",
+                )}
+              </p>
+            </div>
+          )}
+          {sourceActive && agentStatus.kind === "unavailable" && (
+            <div
+              role="status"
+              className="flex items-start gap-2 border-b border-warning/15 bg-warning/5 px-3.5 py-2.5 text-xs leading-relaxed text-warning-foreground"
+            >
+              <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              <p>
+                {t(
+                  "The selected memory agent is unavailable. Choose another agent or turn off capture sources.",
+                )}
+              </p>
+            </div>
+          )}
           <div className="flex items-start gap-4 px-3.5 py-3">
             <div className="min-w-0 flex-1">
               <label htmlFor="memory-capture-enabled" className="text-xs font-medium">
@@ -329,62 +450,24 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
             />
           </div>
 
-          <div className="grid gap-3 border-t border-border/60 p-3.5 @lg/maintenance:grid-cols-[minmax(0,1fr)_minmax(12rem,0.8fr)]">
-            <label className="grid min-w-0 content-start gap-1.5 text-xs font-medium">
-              {t("Capture model")}
-              <Select<string>
-                items={[
-                  {
-                    value: "",
-                    label:
-                      modelOptions.length === 0 ? t("No models available") : t("Choose a model"),
-                  },
-                  ...modelOptions.map((model) => ({ value: modelKey(model), label: model.label })),
-                ]}
-                value={modelKey(configuredModel)}
-                disabled={busy}
-                onValueChange={(value) => {
-                  if (value === null) return;
-                  const model =
-                    modelOptions.find((candidate) => modelKey(candidate) === value) ?? null;
-                  requestSettings({
-                    ...settings,
-                    model: model ? { serviceId: model.serviceId, modelId: model.modelId } : null,
-                  });
-                }}
-              >
-                <SelectTrigger
-                  aria-label={t("Capture model")}
-                  aria-describedby={modelError ? "memory-capture-model-error" : undefined}
-                  aria-invalid={Boolean(modelError)}
-                  fill
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup width="details" limit="compact">
-                  <SelectItem value="" disabled={active}>
-                    {modelOptions.length === 0 ? t("No models available") : t("Choose a model")}
-                  </SelectItem>
-                  {modelOptions.map((model) => (
-                    <SelectItem key={modelKey(model)} value={modelKey(model)}>
-                      <span className="truncate">{model.label}</span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <span className="text-xs font-normal leading-relaxed text-muted-foreground">
-                {t("Used only for memory capture, not for chats or maintenance.")}
-              </span>
-              {modelError && (
-                <span
-                  id="memory-capture-model-error"
-                  role="alert"
-                  className="text-xs font-normal leading-relaxed text-destructive-foreground"
-                >
-                  {modelError}
-                </span>
-              )}
-            </label>
+          {agentError && (
+            <p
+              role="alert"
+              className="border-t border-border/60 px-3.5 py-2.5 text-xs leading-relaxed text-destructive-foreground"
+            >
+              {agentError}
+            </p>
+          )}
+
+          <div className="grid gap-3 border-t border-border/60 p-3.5 @lg/maintenance:grid-cols-2">
+            <div className="grid min-w-0 content-start gap-1.5">
+              <span className="text-xs font-medium">{t("Capture agent")}</span>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {agent && agentLabel
+                  ? t("Uses {agent}, selected above.", { agent: agentLabel })
+                  : t("No memory agent selected. Choose one above before enabling capture.")}
+              </p>
+            </div>
 
             <div className="grid min-w-0 content-start gap-1.5">
               <label htmlFor="memory-capture-daily-limit" className="text-xs font-medium">
@@ -447,7 +530,7 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
           </div>
 
           <div className="mx-3.5 mb-3.5 flex items-start gap-2 rounded-lg bg-muted/55 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-            {configuredModel ? (
+            {agent ? (
               <TriangleAlertIcon
                 aria-hidden
                 className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
@@ -460,18 +543,23 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
             )}
             <div className="min-w-0 space-y-1.5">
               <p>
-                {configuredModel
+                {agent && agentLabel
                   ? t(
-                      "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.",
-                      { model: selectedModelLabel ?? configuredModel.modelId },
+                      "{agent} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Capture runs as a single turn without tools. Model charges and the provider's privacy terms apply.",
+                      { agent: agentLabel },
                     )
                   : t(
-                      "Choose a separate model before enabling either source. Nothing is sent while both sources are off.",
+                      "Choose a memory agent above before enabling either source. Nothing is sent while no agent is selected.",
                     )}
               </p>
               <p>
                 {t(
-                  "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.",
+                  "During maintenance, the memory agent can also search and read project source files with read-only tools. It cannot run commands, edit files, or use external tools.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "Cox automatically saves only new project memories. Personal memories are excluded and no personal entries are created.",
                 )}
               </p>
             </div>
@@ -493,6 +581,7 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
               <span className="tabular-nums">
                 {t("Project memories saved: {count}", { count: capture?.saved ?? 0 })}
               </span>
+              <MemoryRunId runId={capture?.lastRunId} />
             </div>
             {captureError && (
               <div
@@ -549,16 +638,14 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
             </AlertDialogTitle>
             <AlertDialogDescription>
               <span className="block space-y-2.5">
-                {pending?.settings.model && (
-                  <span className="block">
-                    {t(
-                      "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.",
-                      { model: pendingModelLabel ?? pending.settings.model.modelId },
-                    )}
-                  </span>
-                )}
                 {pending && (
                   <>
+                    <span className="block">
+                      {t(
+                        "{agent} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Capture runs as a single turn without tools.",
+                        { agent: pending.agentLabel },
+                      )}
+                    </span>
                     <span className="block">
                       {pending.settings.history
                         ? t("Weekly history is on, so older conversations are also included.")
@@ -566,34 +653,40 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
                     </span>
                     <span className="block">
                       {t(
-                        "Up to {count} completed batches per UTC day. The provider's privacy terms apply and it may charge for failed requests too.",
+                        "Up to {count} completed batches per UTC day. The provider's privacy terms apply, and it may charge for failed requests too.",
                         { count: pending.settings.dailyLimit },
                       )}
                     </span>
                     <span className="block">
                       {t(
-                        "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.",
+                        "The memory agent can read project memories and source files only with read-only tools; it cannot run commands, edit files, or use external tools. Only new project memories are saved automatically. Personal memories are excluded and no personal entries are created.",
                       )}
                     </span>
                   </>
                 )}
               </span>
             </AlertDialogDescription>
+            {pendingStale && (
+              <p role="alert" className="mt-2 text-xs text-destructive-foreground">
+                {t("Memory settings changed. Close this dialog and review the latest settings.")}
+              </p>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <Button variant="outline" onClick={dismissConfirmation}>
               {t("Cancel")}
             </Button>
             <Button
+              disabled={pendingStale}
               onClick={() => {
-                if (!pending) return;
+                if (!pending || pendingStale) return;
                 const next = pending.settings;
                 const serviceRevision = pending.serviceRevision;
                 setPending(null);
                 void send({
                   type: "capture",
                   settings: next,
-                  ...(serviceRevision === undefined ? {} : { serviceRevision }),
+                  serviceRevision,
                 });
               }}
             >

@@ -1,9 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, type MemoryMaintenanceState } from "@t3tools/contracts";
+import {
+  ModelServiceConfig,
+  ModelServiceId,
+  ProjectId,
+  type MemoryMaintenanceState,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
 import { maintenanceDue, maintainProject } from "./MemoryMaintenance.ts";
+import { MemoryAnalysisError } from "./memoryAnalysisError.ts";
+import { testMemoryAgent, testMemoryRuntime } from "./memoryTestRuntime.ts";
 import {
   readKnowledge,
   readMaintenance,
@@ -12,9 +21,20 @@ import {
 } from "./ProjectKnowledge.ts";
 
 const day = 86400000;
+const model = { serviceId: "fixture", modelId: "small" };
+const agent = testMemoryAgent(model);
+const decode = Schema.decodeUnknownSync(ModelServiceConfig);
+const services = (baseUrl = "https://example.test"): ServerSettings["modelServices"] => ({
+  [ModelServiceId.make("fixture")]: decode({
+    name: "Offline",
+    baseUrl,
+    protocol: "openai-chat",
+    models: [{ id: "small" }, { id: "medium" }],
+  }),
+});
 const state: MemoryMaintenanceState = {
   revision: "initial",
-  settings: { schedule: "daily", autoApply: false, model: null },
+  settings: { schedule: "daily", autoApply: false, agent },
   lastRunAt: "2026-01-01T00:00:00.000Z",
   added: 19,
   canUndo: false,
@@ -43,7 +63,8 @@ describe("memory scheduling", () => {
         "user",
       );
     const before = await readKnowledge(scope);
-    const initial = await Effect.runPromise(maintainProject(scope, null, {}, start));
+    const testRuntime = testMemoryRuntime(services());
+    const initial = await Effect.runPromise(maintainProject(scope, null, testRuntime, start));
     expect(initial.lastRunAt).toBeNull();
     await Effect.runPromise(
       maintainProject(
@@ -53,18 +74,19 @@ describe("memory scheduling", () => {
           revision: initial.revision,
           action: { type: "settings", settings: state.settings },
         },
-        {},
+        testRuntime,
         start,
       ),
     );
-    const reviewed = await Effect.runPromise(maintainProject(scope, null, {}, start));
+    expect((await readMaintenance(scope)).endpoint).toBe("https://example.test");
+    const reviewed = await Effect.runPromise(maintainProject(scope, null, testRuntime, start));
     expect(reviewed.suggestions).toHaveLength(1);
     expect((await readKnowledge(scope)).entries).toEqual(before.entries);
     const applied = await Effect.runPromise(
       maintainProject(
         scope,
         { projectId, revision: reviewed.revision, action: { type: "apply", indexes: [0] } },
-        {},
+        testRuntime,
         start,
       ),
     );
@@ -74,13 +96,14 @@ describe("memory scheduling", () => {
       maintainProject(
         scope,
         { projectId, revision: applied.revision, action: { type: "undo" } },
-        {},
+        testRuntime,
         start,
       ),
     );
     expect((await readKnowledge(scope)).entries).toEqual(before.entries);
     expect(
-      (await Effect.runPromise(maintainProject(scope, null, {}, start + day - 1))).suggestions,
+      (await Effect.runPromise(maintainProject(scope, null, testRuntime, start + day - 1)))
+        .suggestions,
     ).toEqual([]);
   });
   it("does not run before the interval, while disabled, or during a pending review", () => {
@@ -134,9 +157,12 @@ describe("memory scheduling", () => {
       (await readMaintenance(scope)).state.revision,
       {
         type: "settings",
-        settings: { ...state.settings, model: { serviceId: "example", modelId: "fixture" } },
+        settings: state.settings,
+        endpoint: "https://example.test",
       },
     );
+    expect((await readMaintenance(scope)).endpoint).toBe("https://example.test");
+    const testRuntime = testMemoryRuntime(services());
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     let calls = 0;
@@ -151,19 +177,23 @@ describe("memory scheduling", () => {
         maintainProject(
           scope,
           { projectId, revision, action: { type: "run" } },
-          {},
+          testRuntime,
           start,
           analyze,
         ),
       );
+    let reservedRunId: string | undefined;
     const first = run();
     await started.promise;
     try {
       const reserved = (await readMaintenance(scope)).state;
       expect(reserved.lastRunAt).toBe(state.lastRunAt);
+      expect(reserved.lastRunId).toEqual(expect.any(String));
+      reservedRunId = reserved.lastRunId;
       expect(maintenanceDue(reserved, start + 1)).toBe(false);
       expect(
-        (await Effect.runPromise(maintainProject(scope, null, {}, start, analyze))).running,
+        (await Effect.runPromise(maintainProject(scope, null, testRuntime, start, analyze)))
+          .running,
       ).toBe(true);
       await expect(
         Effect.runPromise(
@@ -174,7 +204,7 @@ describe("memory scheduling", () => {
               revision: reserved.revision,
               action: { type: "settings", settings: state.settings },
             },
-            {},
+            testRuntime,
             start,
           ),
         ),
@@ -184,20 +214,22 @@ describe("memory scheduling", () => {
       finish.resolve();
     }
     await expect(first).rejects.toThrow();
-    await Effect.runPromise(maintainProject(scope, null, {}, start + 3600001, analyze));
+    await Effect.runPromise(maintainProject(scope, null, testRuntime, start + 3600001, analyze));
     const blocked = await Effect.runPromise(
       maintainProject(
         scope,
         null,
-        async () => {
-          throw new Error("Project archived");
-        },
+        testMemoryRuntime(async () => {
+          throw new MemoryAnalysisError("source_changed");
+        }),
         start + day,
         analyze,
       ),
     );
-    expect(blocked.error).toContain("Memory analysis failed");
+    expect(blocked.error).toBe("Memory maintenance failed: source_changed");
     expect(blocked.lastRunAt).toBe("2026-01-02T00:00:00.000Z");
+    expect(blocked.lastRunId).toEqual(expect.any(String));
+    expect(blocked.lastRunId).not.toBe(reservedRunId);
     expect(calls).toBe(1);
     expect((await readKnowledge(scope)).entries).toHaveLength(3);
   });

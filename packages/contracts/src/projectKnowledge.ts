@@ -2,6 +2,8 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { IsoDateTime, PositiveInt, ProjectId, ThreadId, isNonBlank } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { ModelServiceId } from "./modelServiceBinding.ts";
 
 export function knowledgeStruct<const Fields extends Schema.Struct.Fields>(fields: Fields) {
   const struct = Schema.Struct(fields);
@@ -141,24 +143,47 @@ export const KnowledgeWriteInput = knowledgeStruct({
 });
 export type KnowledgeWriteInput = typeof KnowledgeWriteInput.Type;
 
+const maxSelectionModelLength = 1024;
+const maxSelectionOptions = 64;
+const maxSelectionOptionIdLength = 256;
+const maxSelectionOptionValueLength = 1024;
+
+const MemoryModelSelection = ModelSelection.check(
+  Schema.makeFilter(
+    (selection) =>
+      selection.model.length <= maxSelectionModelLength &&
+      (selection.options === undefined ||
+        (selection.options.length <= maxSelectionOptions &&
+          selection.options.every(
+            (option) =>
+              option.id.length <= maxSelectionOptionIdLength &&
+              (typeof option.value === "boolean" ||
+                option.value.length <= maxSelectionOptionValueLength),
+          ))),
+    { expected: "a bounded model selection" },
+  ),
+);
+
+export const MemoryAgent = knowledgeStruct({
+  modelSelection: MemoryModelSelection,
+  serviceId: ModelServiceId,
+  modelId: Schema.String.check(isNonBlank, Schema.isMaxLength(1024)),
+  serviceRevision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type MemoryAgent = typeof MemoryAgent.Type;
+
 export const MemoryMaintenanceSettings = knowledgeStruct({
   schedule: Schema.Literals(["off", "daily", "weekly", "threshold"]),
   autoApply: Schema.Boolean,
-  model: Schema.NullOr(
-    knowledgeStruct({
-      serviceId: Revision,
-      modelId: Schema.String.check(isNonBlank, Schema.isMaxLength(1024)),
-    }),
-  ),
+  agent: Schema.NullOr(MemoryAgent),
 });
 export type MemoryMaintenanceSettings = typeof MemoryMaintenanceSettings.Type;
 
 export const MemoryCaptureSettings = knowledgeStruct({
   enabled: Schema.Boolean,
   history: Schema.Boolean,
-  model: MemoryMaintenanceSettings.fields.model,
   dailyLimit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
-}).check(Schema.makeFilter((s) => (!s.enabled && !s.history) || s.model !== null));
+});
 export type MemoryCaptureSettings = typeof MemoryCaptureSettings.Type;
 
 export const MemoryCaptureState = knowledgeStruct({
@@ -168,6 +193,7 @@ export const MemoryCaptureState = knowledgeStruct({
   saved: Schema.Int,
   usedToday: Schema.Int,
   lastTitles: Schema.Array(KnowledgeEntry.fields.title),
+  lastRunId: Schema.optionalKey(Schema.String),
 });
 export type MemoryCaptureState = typeof MemoryCaptureState.Type;
 
@@ -188,6 +214,7 @@ export const MemoryMaintenanceState = knowledgeStruct({
   originals: Schema.Array(KnowledgeEntry).check(Schema.isMaxLength(maxEntries)),
   lastRunAt: Schema.NullOr(Timestamp),
   error: Schema.NullOr(Schema.String),
+  lastRunId: Schema.optionalKey(Schema.String),
   canUndo: Schema.Boolean,
   added: Schema.Int,
   running: Schema.Boolean,
@@ -200,7 +227,11 @@ export const MemoryMaintenanceAction = Schema.Union([
     settings: MemoryCaptureSettings,
     serviceRevision: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
-  knowledgeStruct({ type: Schema.Literal("settings"), settings: MemoryMaintenanceSettings }),
+  knowledgeStruct({
+    type: Schema.Literal("settings"),
+    settings: MemoryMaintenanceSettings,
+    confirmCaptureTransfer: Schema.optionalKey(Schema.Literal(true)),
+  }),
   knowledgeStruct({
     type: Schema.Literal("apply"),
     indexes: Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).check(

@@ -1,35 +1,23 @@
-import type { ModelServiceProtocol } from "@t3tools/contracts";
-
-export type MemoryFailureCode =
-  | "http_status"
-  | "incomplete_output"
-  | "empty_output"
-  | "json_parse_error"
-  | "validation_rejected"
-  | "timeout"
-  | "request_failed"
-  | "model_unavailable"
-  | "input_limit"
-  | "response_limit"
-  | "upstream_error"
-  | "source_changed";
+import { ModelServiceError } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import {
+  AgentGenerationError,
+  type AgentFailureCode,
+  type AgentFailureDetails,
+} from "../modelServices/agentGenerationError.ts";
 
 export type CaptureWarning = {
   readonly code: "validation_rejected";
   readonly rejected: number;
 };
 
-type MemoryFailureDetails = {
-  readonly httpStatus?: number;
-  readonly reason?: "max_output_tokens" | "content_filter" | "other";
-  readonly protocol?: ModelServiceProtocol;
-};
+const isModelServiceError = Schema.is(ModelServiceError);
 
 export class MemoryAnalysisError extends Error {
-  readonly code: MemoryFailureCode;
-  readonly details: MemoryFailureDetails;
+  readonly code: AgentFailureCode;
+  readonly details: AgentFailureDetails;
 
-  constructor(code: MemoryFailureCode = "request_failed", details: MemoryFailureDetails = {}) {
+  constructor(code: AgentFailureCode = "request_failed", details: AgentFailureDetails = {}) {
     super("Memory analysis failed.");
     this.name = "MemoryAnalysisError";
     this.code = code;
@@ -37,10 +25,37 @@ export class MemoryAnalysisError extends Error {
   }
 }
 
+function sanitizeFailureDetails(details: AgentFailureDetails): AgentFailureDetails {
+  return {
+    ...(details.httpStatus !== undefined ? { httpStatus: details.httpStatus } : {}),
+    ...(details.reason !== undefined ? { reason: details.reason } : {}),
+    ...(details.protocol !== undefined ? { protocol: details.protocol } : {}),
+  };
+}
+
+function mapModelServiceError(error: ModelServiceError): MemoryAnalysisError {
+  if (error.status === 503) return new MemoryAnalysisError("model_unavailable");
+  if (error.status === 502) return new MemoryAnalysisError("request_failed");
+  if (error.status !== undefined)
+    return new MemoryAnalysisError("http_status", { httpStatus: error.status });
+  return new MemoryAnalysisError("request_failed");
+}
+
+export function asMemoryFailure(error: unknown): MemoryAnalysisError {
+  if (error instanceof MemoryAnalysisError) return error;
+  if (error instanceof AgentGenerationError)
+    return new MemoryAnalysisError(error.code, sanitizeFailureDetails(error.details));
+  if (isModelServiceError(error)) return mapModelServiceError(error);
+  return new MemoryAnalysisError("request_failed");
+}
+
 export function memoryCaptureFailureMessage(error: unknown): string {
-  const { code, details } =
-    error instanceof MemoryAnalysisError ? error : new MemoryAnalysisError();
-  const message = `Memory capture failed: ${code}`;
+  return memoryFailureMessage("capture", error);
+}
+
+export function memoryFailureMessage(operation: "capture" | "maintenance", error: unknown): string {
+  const { code, details } = asMemoryFailure(error);
+  const message = `Memory ${operation} failed: ${code}`;
   if (code === "http_status" && details.httpStatus !== undefined)
     return `${message} (HTTP ${details.httpStatus})`;
   if (code === "incomplete_output" && details.reason && details.reason !== "other")

@@ -9394,10 +9394,6 @@ export const en = {
   "After 20 new memories": "After 20 new memories",
   "If 20 eligible memories already exist, the first review may run immediately.":
     "If 20 eligible memories already exist, the first review may run immediately.",
-  "Maintenance model": "Maintenance model",
-  "Local exact duplicates only": "Local exact duplicates only",
-  "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.":
-    "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.",
   "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.":
     "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.",
   "Automatically apply suggestions": "Automatically apply suggestions",
@@ -9420,94 +9416,166 @@ export const en = {
     "Maintain project memories without starting a chat",
   "Apply or dismiss all pending suggestions before running maintenance again.":
     "Apply or dismiss all pending suggestions before running maintenance again.",
-  "Memory analysis failed. Check the selected model and try again.":
-    "Memory analysis failed. Check the selected model and try again.",
-  "Memory analysis interrupted. Try again.": "Memory analysis interrupted. Try again.",
-  "Allow scheduled model reviews?": "Allow scheduled model reviews?",
-  "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.":
-    "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.",
-  "Allow model and enable schedule": "Allow model and enable schedule",
   "Automatic memory capture": "Automatic memory capture",
   "Save useful project details from conversations.":
     "Save useful project details from conversations.",
-  "Turn off both capture sources before removing the capture model.":
-    "Turn off both capture sources before removing the capture model.",
-  "Choose a capture model before turning on a source.":
-    "Choose a capture model before turning on a source.",
   "Capture finished replies": "Capture finished replies",
   "Check for new batches every 5 minutes after final assistant replies, not immediately when you send.":
     "Check for new batches every 5 minutes after final assistant replies, not immediately when you send.",
   "Review older conversations weekly": "Review older conversations weekly",
   "Separately include older conversations in a weekly review. This source is off by default.":
     "Separately include older conversations in a weekly review. This source is off by default.",
-  "Capture model": "Capture model",
-  "Used only for memory capture, not for chats or maintenance.":
-    "Used only for memory capture, not for chats or maintenance.",
   "Daily capture limit": "Daily capture limit",
   "Save limit": "Save limit",
   "Set a limit of 1–20 completed batches per project per UTC day. Failed requests may still incur provider charges.":
     "Set a limit of 1–20 completed batches per project per UTC day. Failed requests may still incur provider charges.",
   "Enter a whole number from 1 to 20.": "Enter a whole number from 1 to 20.",
-  "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.":
-    "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.",
-  "Choose a separate model before enabling either source. Nothing is sent while both sources are off.":
-    "Choose a separate model before enabling either source. Nothing is sent while both sources are off.",
-  "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.":
-    "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.",
   "Last capture": "Last capture",
   "Completed batches today (UTC): {used} / {limit}":
     "Completed batches today (UTC): {used} / {limit}",
   "Project memories saved: {count}": "Project memories saved: {count}",
   "Latest saved titles": "Latest saved titles",
-  "Memory capture failed. Check the selected model and try again.":
-    "Memory capture failed. Check the selected model and try again.",
   "Memory capture interrupted.": "Memory capture interrupted.",
   "This batch did not count toward the daily limit. Cox will retry after an hour unless you change settings first.":
     "This batch did not count toward the daily limit. Cox will retry after an hour unless you change settings first.",
-  "Capture failed: the model service returned HTTP {status}. Check the service, model, and credentials.":
-    "Capture failed: the model service returned HTTP {status}. Check the service, model, and credentials.",
-  "Capture failed: the model service returned an HTTP error. Check the service, model, and credentials.":
-    "Capture failed: the model service returned an HTTP error. Check the service, model, and credentials.",
-  "Capture failed: the model hit its output limit before finishing. Try again or choose a model with a larger output limit.":
-    "Capture failed: the model hit its output limit before finishing. Try again or choose a model with a larger output limit.",
-  "Capture failed: the provider blocked the model output. Check the provider's safety settings or choose another model.":
-    "Capture failed: the provider blocked the model output. Check the provider's safety settings or choose another model.",
-  "Capture failed: the model returned an incomplete response. Try again or choose another model.":
-    "Capture failed: the model returned an incomplete response. Try again or choose another model.",
-  "Capture failed: the model returned empty output. Check the selected model and try again.":
-    "Capture failed: the model returned empty output. Check the selected model and try again.",
-  "Capture failed: the model returned malformed JSON. Try again or choose another model.":
-    "Capture failed: the model returned malformed JSON. Try again or choose another model.",
-  "Capture failed: the model output did not pass validation. Try again or choose another model.":
-    "Capture failed: the model output did not pass validation. Try again or choose another model.",
-  "Capture failed: the model request timed out. Try again later or choose a faster model.":
-    "Capture failed: the model request timed out. Try again later or choose a faster model.",
-  "Capture failed: the selected service or conversation source changed before capture. The batch stays queued; try again.":
-    "Capture failed: the selected service or conversation source changed before capture. The batch stays queued; try again.",
-  "Capture failed: the input is over the size limit. Remove unneeded project memories and try again.":
-    "Capture failed: the input is over the size limit. Remove unneeded project memories and try again.",
-  "Capture failed: the model response is over the size limit. Try again or choose another model.":
-    "Capture failed: the model response is over the size limit. Try again or choose another model.",
-  "Capture failed: the selected model is unavailable. Choose an enabled service and available model.":
-    "Capture failed: the selected model is unavailable. Choose an enabled service and available model.",
-  "Capture failed: could not reach the model service. Check the service URL and network, then try again.":
-    "Capture failed: could not reach the model service. Check the service URL and network, then try again.",
-  "Capture failed: the provider returned an upstream error. Try again later or choose another model.":
-    "Capture failed: the provider returned an upstream error. Try again later or choose another model.",
   "Allow automatic memory capture?": "Allow automatic memory capture?",
   "Change memory capture settings?": "Change memory capture settings?",
-  "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.":
-    "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.",
   "Weekly history is on, so older conversations are also included.":
     "Weekly history is on, so older conversations are also included.",
   "Weekly history is off, so older conversations are not included.":
     "Weekly history is off, so older conversations are not included.",
-  "Up to {count} completed batches per UTC day. The provider's privacy terms apply and it may charge for failed requests too.":
-    "Up to {count} completed batches per UTC day. The provider's privacy terms apply and it may charge for failed requests too.",
-  "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.":
-    "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.",
   "Allow and turn on": "Allow and turn on",
   "Allow and save changes": "Allow and save changes",
+  "Allow agent and enable schedule": "Allow agent and enable schedule",
+  "Allow agent and save": "Allow agent and save",
+  "Allow scheduled agent reviews?": "Allow scheduled agent reviews?",
+  "Automatic capture is on. Existing capture settings and quota are preserved, and future capture runs will transfer to {agent}. Capture sends regular user and final assistant text and eligible project memories without tools; weekly history also includes older conversations. Failed requests may still incur charges.":
+    "Automatic capture is on. Existing capture settings and quota are preserved, and future capture runs will transfer to {agent}. Capture sends regular user and final assistant text and eligible project memories without tools; weekly history also includes older conversations. Failed requests may still incur charges.",
+  "Automatic memory capture is paused because no memory agent is selected. Capture settings and quota are preserved. Choose an agent above to resume.":
+    "Automatic memory capture is paused because no memory agent is selected. Capture settings and quota are preserved. Choose an agent above to resume.",
+  "Capture agent": "Capture agent",
+  "Capture failed: {reason}": "Capture failed: {reason}",
+  "Choose a memory agent above before enabling either source. Nothing is sent while no agent is selected.":
+    "Choose a memory agent above before enabling either source. Nothing is sent while no agent is selected.",
+  "Choose a memory agent before changing capture settings.":
+    "Choose a memory agent before changing capture settings.",
+  "Choose a memory agent before turning on a capture source.":
+    "Choose a memory agent before turning on a capture source.",
+  "Choose agent": "Choose agent",
+  "Choose an available memory agent before changing capture settings.":
+    "Choose an available memory agent before changing capture settings.",
+  "Choose memory agent": "Choose memory agent",
+  "Copy run ID": "Copy run ID",
+  "Cox automatically saves only new project memories. Personal memories are excluded and no personal entries are created.":
+    "Cox automatically saves only new project memories. Personal memories are excluded and no personal entries are created.",
+  "During maintenance, the memory agent can also search and read project source files with read-only tools. It cannot run commands, edit files, or use external tools.":
+    "During maintenance, the memory agent can also search and read project source files with read-only tools. It cannot run commands, edit files, or use external tools.",
+  "Maintenance failed: {reason}": "Maintenance failed: {reason}",
+  "Memory agent": "Memory agent",
+  "Memory agent: {agent}": "Memory agent: {agent}",
+  "Memory capture failed. Check the selected memory agent and try again.":
+    "Memory capture failed. Check the selected memory agent and try again.",
+  "Memory maintenance failed. Check the selected memory agent and try again.":
+    "Memory maintenance failed. Check the selected memory agent and try again.",
+  "Memory maintenance interrupted. Try again.": "Memory maintenance interrupted. Try again.",
+  "Memory settings changed. Close this dialog and review the latest settings.":
+    "Memory settings changed. Close this dialog and review the latest settings.",
+  "Memory settings changed. Refresh and review the latest settings before trying again.":
+    "Memory settings changed. Refresh and review the latest settings before trying again.",
+  "No eligible Cox-bound agents are available. Bind an enabled provider instance to a model service, or use local duplicate checks only.":
+    "No eligible Cox-bound agents are available. Bind an enabled provider instance to a model service, or use local duplicate checks only.",
+  "No memory agent selected. Choose one above before enabling capture.":
+    "No memory agent selected. Choose one above before enabling capture.",
+  "Only provider instances bound to a Cox model service can be selected. Cox does not launch native CLI agents or load their tools for memory maintenance or capture.":
+    "Only provider instances bound to a Cox model service can be selected. Cox does not launch native CLI agents or load their tools for memory maintenance or capture.",
+  "Previously configured capture is paused until you choose a memory agent. Capture settings and quota are preserved.":
+    "Previously configured capture is paused until you choose a memory agent. Capture settings and quota are preserved.",
+  "Reconfirm agent": "Reconfirm agent",
+  "Reconfirm the selected memory agent before changing capture settings.":
+    "Reconfirm the selected memory agent before changing capture settings.",
+  "Run ID": "Run ID",
+  "Scheduled agent reviews will use {agent} when the schedule runs.":
+    "Scheduled agent reviews will use {agent} when the schedule runs.",
+  "The memory agent can read project memories and source files only with read-only tools; it cannot run commands, edit files, or use external tools. Only new project memories are saved automatically. Personal memories are excluded and no personal entries are created.":
+    "The memory agent can read project memories and source files only with read-only tools; it cannot run commands, edit files, or use external tools. Only new project memories are saved automatically. Personal memories are excluded and no personal entries are created.",
+  "The selected memory agent is unavailable. Choose an enabled Cox-bound agent, use local duplicate checks, or turn off automatic capture.":
+    "The selected memory agent is unavailable. Choose an enabled Cox-bound agent, use local duplicate checks, or turn off automatic capture.",
+  "The selected memory agent is unavailable. Choose another agent or turn off capture sources.":
+    "The selected memory agent is unavailable. Choose another agent or turn off capture sources.",
+  "The selected memory agent's service configuration changed. Reconfirm the agent before running it.":
+    "The selected memory agent's service configuration changed. Reconfirm the agent before running it.",
+  "The selected memory agent's service configuration changed. Reconfirm the agent or turn off capture sources.":
+    "The selected memory agent's service configuration changed. Reconfirm the agent or turn off capture sources.",
+  "The selected model is unavailable. Choose an available Cox-bound model.":
+    "The selected model is unavailable. Choose an available Cox-bound model.",
+  "This model is unavailable.": "This model is unavailable.",
+  "Transfer and save agent": "Transfer and save agent",
+  "Transfer automatic capture to this agent?": "Transfer automatic capture to this agent?",
+  "Transfer memory maintenance and capture to this agent?":
+    "Transfer memory maintenance and capture to this agent?",
+  "Turn off both capture sources before removing the memory agent.":
+    "Turn off both capture sources before removing the memory agent.",
+  "Up to {count} completed batches per UTC day. The provider's privacy terms apply, and it may charge for failed requests too.":
+    "Up to {count} completed batches per UTC day. The provider's privacy terms apply, and it may charge for failed requests too.",
+  "Use local duplicate checks only": "Use local duplicate checks only",
+  "Use this agent for scheduled reviews?": "Use this agent for scheduled reviews?",
+  "Uses {agent}, selected above.": "Uses {agent}, selected above.",
+  "check the selected memory agent and try again.":
+    "check the selected memory agent and try again.",
+  "could not reach the model service. Check the service URL and network, then try again.":
+    "could not reach the model service. Check the service URL and network, then try again.",
+  "the agent ended without submitting suggestions. Try again.":
+    "the agent ended without submitting suggestions. Try again.",
+  "the agent reached the tool limit before finishing. Try again or narrow the review.":
+    "the agent reached the tool limit before finishing. Try again or narrow the review.",
+  "the agent reached the tool limit before finishing. Try again.":
+    "the agent reached the tool limit before finishing. Try again.",
+  "the agent tried to use a tool that memory maintenance does not allow. Try again; nothing was changed.":
+    "the agent tried to use a tool that memory maintenance does not allow. Try again; nothing was changed.",
+  "the agent used a tool that memory capture does not allow. Try again.":
+    "the agent used a tool that memory capture does not allow. Try again.",
+  "the input is over the size limit. Remove unneeded project memories and try again.":
+    "the input is over the size limit. Remove unneeded project memories and try again.",
+  "the model hit its output limit before finishing. Try again or choose a model with a larger output limit.":
+    "the model hit its output limit before finishing. Try again or choose a model with a larger output limit.",
+  "the model output did not pass validation. Try again or choose another model.":
+    "the model output did not pass validation. Try again or choose another model.",
+  "the model request timed out. Try again later or choose a faster model.":
+    "the model request timed out. Try again later or choose a faster model.",
+  "the model response did not include usable memories. Try again or choose another model.":
+    "the model response did not include usable memories. Try again or choose another model.",
+  "the model response is over the size limit. Try again or choose another model.":
+    "the model response is over the size limit. Try again or choose another model.",
+  "the model returned an incomplete response. Try again or choose another model.":
+    "the model returned an incomplete response. Try again or choose another model.",
+  "the model returned empty output. Check the selected memory agent and try again.":
+    "the model returned empty output. Check the selected memory agent and try again.",
+  "the model returned malformed JSON. Try again or choose another model.":
+    "the model returned malformed JSON. Try again or choose another model.",
+  "the model service returned HTTP {status}. Check the service, model, and credentials.":
+    "the model service returned HTTP {status}. Check the service, model, and credentials.",
+  "the model service returned an HTTP error. Check the service, model, and credentials.":
+    "the model service returned an HTTP error. Check the service, model, and credentials.",
+  "the provider blocked the model output. Check the provider's safety settings or choose another model.":
+    "the provider blocked the model output. Check the provider's safety settings or choose another model.",
+  "the provider returned an upstream error. Try again later or choose another model.":
+    "the provider returned an upstream error. Try again later or choose another model.",
+  "the selected agent or conversation source changed before capture. The batch stays queued; refresh and try again.":
+    "the selected agent or conversation source changed before capture. The batch stays queued; refresh and try again.",
+  "the selected agent or project changed before maintenance finished. Refresh and try again.":
+    "the selected agent or project changed before maintenance finished. Refresh and try again.",
+  "the selected memory agent is unavailable. Choose an enabled Cox-bound agent or use local duplicate checks.":
+    "the selected memory agent is unavailable. Choose an enabled Cox-bound agent or use local duplicate checks.",
+  "the selected model is unavailable. Choose an enabled model and Cox-bound agent.":
+    "the selected model is unavailable. Choose an enabled model and Cox-bound agent.",
+  "{agent} can check this project's source files with read-only tools and read eligible project memories during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.":
+    "{agent} can check this project's source files with read-only tools and read eligible project memories during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+  "{agent} can read eligible project memories and project source files with read-only tools during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.":
+    "{agent} can read eligible project memories and project source files with read-only tools during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+  "{agent} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Capture runs as a single turn without tools. Model charges and the provider's privacy terms apply.":
+    "{agent} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Capture runs as a single turn without tools. Model charges and the provider's privacy terms apply.",
+  "{agent} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Capture runs as a single turn without tools.":
+    "{agent} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Capture runs as a single turn without tools.",
   "Checking Antigravity.": "Checking Antigravity.",
   "Checking {provider}.": "Checking {provider}.",
   "Context merged back. Your next message will include it.":

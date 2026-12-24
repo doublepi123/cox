@@ -5,16 +5,22 @@ import {
   ModelServiceId,
   ThreadId,
   type KnowledgeEntry,
+  type ModelSelection,
   type ModelServiceProtocol,
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
-import { analyzeMemories } from "./memoryAnalysis.ts";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { analyzeMemories, MemoryAnalysisError } from "./memoryAnalysis.ts";
+import { testAgent } from "./memoryTestRuntime.ts";
 
 const serviceId = ModelServiceId.make("local-models");
 const modelId = "model";
 const now = Date.parse("2026-12-23T00:00:00.000Z");
+const workspaceRoot = process.cwd();
 let sequence = 0;
 
 function memory(overrides: Partial<KnowledgeEntry> = {}): KnowledgeEntry {
@@ -73,7 +79,11 @@ interface CapturedRequest {
 }
 
 async function startLoopback(
-  handler: (request: CapturedRequest, response: ServerResponse) => void | Promise<void>,
+  handler: (
+    request: CapturedRequest,
+    response: ServerResponse,
+    round: number,
+  ) => void | Promise<void>,
 ) {
   const requests: CapturedRequest[] = [];
   const server = createServer((request, response) => {
@@ -89,7 +99,7 @@ async function startLoopback(
         body: Buffer.concat(chunks).toString("utf8"),
       };
       requests.push(captured);
-      Promise.resolve(handler(captured, response)).catch(() => {
+      Promise.resolve(handler(captured, response, requests.length - 1)).catch(() => {
         response.statusCode = 500;
         response.end("failed");
       });
@@ -118,43 +128,181 @@ function sendJson(response: ServerResponse, body: unknown, status = 200): void {
   response.end(JSON.stringify(body));
 }
 
-const suggestionPayload = (suggestions: unknown) => JSON.stringify({ suggestions });
+interface WireCall {
+  readonly name: string;
+  readonly arguments?: unknown;
+  readonly argumentsText?: string;
+  readonly id?: string;
+}
 
-function responseForProtocol(protocol: ModelServiceProtocol, text: string) {
+interface WireResponseOptions {
+  readonly text?: string;
+  readonly reasoning?: string;
+  readonly encryptedReasoning?: string;
+  readonly finishReason?: string;
+  readonly stopReason?: string;
+  readonly geminiFinishReason?: string;
+}
+
+const wireArguments = (call: WireCall): string =>
+  call.argumentsText ?? JSON.stringify(call.arguments ?? {});
+
+function responseForToolCalls(
+  protocol: ModelServiceProtocol,
+  calls: readonly WireCall[],
+  options: WireResponseOptions = {},
+): Record<string, unknown> {
   switch (protocol) {
-    case "openai-chat":
-      return { choices: [{ message: { content: text } }] };
-    case "openai-responses":
+    case "openai-chat": {
+      const toolCalls = calls.map((call, index) => ({
+        id: call.id ?? `call_${index}`,
+        type: "function",
+        function: { name: call.name, arguments: wireArguments(call) },
+      }));
       return {
-        output: [{ type: "message", content: [{ type: "output_text", text }] }],
-        status: "completed",
+        id: "chatcmpl-test",
+        object: "chat.completion",
+        choices: [
+          {
+            index: 0,
+            finish_reason: options.finishReason ?? (toolCalls.length > 0 ? "tool_calls" : "stop"),
+            message: {
+              role: "assistant",
+              content: options.text ?? null,
+              ...(options.reasoning === undefined ? {} : { reasoning_content: options.reasoning }),
+              ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+            },
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
       };
-    case "anthropic-messages":
-      return { type: "message", content: [{ type: "text", text }] };
-    case "gemini":
-      return { candidates: [{ content: { parts: [{ text }] } }] };
+    }
+    case "openai-responses": {
+      const output: unknown[] = [];
+      if (options.reasoning !== undefined) {
+        output.push({
+          type: "reasoning",
+          id: "rs_test",
+          summary: [{ type: "summary_text", text: options.reasoning }],
+          ...(options.encryptedReasoning === undefined
+            ? {}
+            : { encrypted_content: options.encryptedReasoning }),
+        });
+      }
+      if (options.text !== undefined) {
+        output.push({
+          type: "message",
+          id: "msg_test",
+          role: "assistant",
+          status: "completed",
+          content: [{ type: "output_text", text: options.text, annotations: [] }],
+        });
+      }
+      for (const [index, call] of calls.entries()) {
+        output.push({
+          type: "function_call",
+          id: `fc_${index}`,
+          call_id: call.id ?? `call_${index}`,
+          name: call.name,
+          arguments: wireArguments(call),
+          status: "completed",
+        });
+      }
+      return {
+        id: "resp_test",
+        object: "response",
+        status: "completed",
+        output,
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+      };
+    }
+    case "anthropic-messages": {
+      const content: unknown[] = [];
+      if (options.text !== undefined) content.push({ type: "text", text: options.text });
+      if (options.reasoning !== undefined)
+        content.push({ type: "thinking", thinking: options.reasoning, signature: "sig" });
+      for (const [index, call] of calls.entries()) {
+        content.push({
+          type: "tool_use",
+          id: call.id ?? `call_${index}`,
+          name: call.name,
+          input: call.arguments ?? {},
+        });
+      }
+      return {
+        id: "msg_test",
+        type: "message",
+        role: "assistant",
+        model: modelId,
+        content,
+        stop_reason: options.stopReason ?? (calls.length > 0 ? "tool_use" : "end_turn"),
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    }
+    case "gemini": {
+      const parts: unknown[] = [];
+      if (options.text !== undefined) parts.push({ text: options.text });
+      if (options.reasoning !== undefined) parts.push({ text: options.reasoning, thought: true });
+      for (const call of calls) {
+        parts.push({
+          functionCall: {
+            name: call.name,
+            args: call.arguments ?? {},
+          },
+        });
+      }
+      return {
+        candidates: [
+          {
+            index: 0,
+            content: { role: "model", parts },
+            finishReason: options.geminiFinishReason ?? "STOP",
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 1,
+          candidatesTokenCount: 1,
+          totalTokenCount: 2,
+        },
+      };
+    }
   }
 }
 
-async function analyzeWithModel(
-  entries: readonly KnowledgeEntry[],
-  suggestions: unknown,
-  options: {
-    protocol?: ModelServiceProtocol;
-    config?: Partial<Parameters<typeof decodeService>[0]>;
-  } = {},
-) {
+type ModelHandler = (
+  request: CapturedRequest,
+  response: ServerResponse,
+  round: number,
+) => void | Promise<void>;
+
+interface AnalysisOptions {
+  readonly protocol?: ModelServiceProtocol;
+  readonly config?: Partial<Parameters<typeof decodeService>[0]>;
+  readonly model?: { readonly serviceId: string; readonly modelId: string };
+  readonly options?: ModelSelection["options"];
+  readonly workspaceRoot?: string;
+}
+
+function configuredServices(origin: string, options: AnalysisOptions) {
   const protocol = options.protocol ?? "openai-chat";
-  const server = await startLoopback((_request, response) => {
-    const text = typeof suggestions === "string" ? suggestions : suggestionPayload(suggestions);
-    sendJson(response, responseForProtocol(protocol, text));
-  });
+  return servicesWith(serviceConfig(origin, protocol, options.config));
+}
+
+async function analyzeWithHandler(
+  entries: readonly KnowledgeEntry[],
+  handler: ModelHandler,
+  options: AnalysisOptions = {},
+) {
+  const server = await startLoopback(handler);
+  const services = configuredServices(server.origin, options);
   try {
+    const agent = await testAgent(services, options.model ?? selectedModel, options.options);
     const result = await analyzeMemories(
       entries,
-      selectedModel,
-      servicesWith(serviceConfig(server.origin, protocol, options.config)),
+      agent,
+      services,
       now,
+      options.workspaceRoot ?? workspaceRoot,
     );
     return { result, requests: server.requests };
   } finally {
@@ -162,15 +310,87 @@ async function analyzeWithModel(
   }
 }
 
-async function rejectAnalysis(promise: Promise<unknown>): Promise<Error> {
+async function analyzeFailure(
+  entries: readonly KnowledgeEntry[],
+  handler: ModelHandler,
+  options: AnalysisOptions = {},
+): Promise<{ readonly error: Error; readonly requests: readonly CapturedRequest[] }> {
+  const server = await startLoopback(handler);
+  const services = configuredServices(server.origin, options);
+  let error: Error | undefined;
   try {
-    await promise;
-  } catch (error) {
-    if (error instanceof Error) return error;
-    throw error;
+    const agent = await testAgent(services, options.model ?? selectedModel, options.options);
+    try {
+      await analyzeMemories(entries, agent, services, now, options.workspaceRoot ?? workspaceRoot);
+    } catch (cause) {
+      error = cause instanceof Error ? cause : new Error("Non-error rejection.");
+    }
+  } catch (cause) {
+    error = cause instanceof Error ? cause : new Error("Non-error rejection.");
+  } finally {
+    await server.close();
   }
-  throw new Error("Expected memory analysis to fail.");
+  if (!error) throw new Error("Expected memory analysis to fail.");
+  return { error, requests: server.requests };
 }
+
+async function analyzeWithModel(
+  entries: readonly KnowledgeEntry[],
+  suggestions: readonly unknown[],
+  options: AnalysisOptions = {},
+) {
+  const protocol = options.protocol ?? "openai-chat";
+  return analyzeWithHandler(
+    entries,
+    (_request, response) =>
+      sendJson(
+        response,
+        responseForToolCalls(protocol, [
+          {
+            name: "cox_project_knowledge_propose",
+            arguments: { suggestions },
+          },
+        ]),
+      ),
+    options,
+  );
+}
+
+async function analyzeWithCalls(
+  entries: readonly KnowledgeEntry[],
+  calls: readonly WireCall[],
+  options: AnalysisOptions = {},
+) {
+  const protocol = options.protocol ?? "openai-chat";
+  return analyzeWithHandler(
+    entries,
+    (_request, response) => sendJson(response, responseForToolCalls(protocol, calls)),
+    options,
+  );
+}
+
+function errorCode(error: Error): string | undefined {
+  return error instanceof MemoryAnalysisError ? error.code : undefined;
+}
+
+async function withTempRepository(
+  files: Readonly<Record<string, string>>,
+  run: (root: string) => Promise<void>,
+): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "cox-memory-analysis-"));
+  try {
+    for (const [relative, content] of Object.entries(files)) {
+      const file = join(root, relative);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, content, "utf8");
+    }
+    await run(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const suggestionPayloadText = (suggestions: unknown) => JSON.stringify({ suggestions });
 
 describe("memory analysis", () => {
   it("consolidates exact duplicates locally when no model is selected", async () => {
@@ -215,6 +435,7 @@ describe("memory analysis", () => {
       null,
       {},
       now,
+      workspaceRoot,
     );
     expect(result).toEqual([
       {
@@ -240,6 +461,7 @@ describe("memory analysis", () => {
         null,
         {},
         now,
+        workspaceRoot,
       ),
     ).toEqual([]);
   });
@@ -252,7 +474,7 @@ describe("memory analysis", () => {
   ] as const satisfies ReadonlyArray<readonly [ModelServiceProtocol, string]>;
 
   it.each(protocolCases)(
-    "calls the selected model once through %s and validates its suggestion",
+    "calls the selected model through %s with tools and validates its structured proposal",
     async (protocol, path) => {
       const first = memory({ title: "First", body: "First body" });
       const second = memory({ title: "Second", body: "Second body" });
@@ -287,10 +509,15 @@ describe("memory analysis", () => {
       } else {
         expect(body.model).toBe(modelId);
       }
-      expect(body.tools).toBeUndefined();
       expect(body.stream ?? false).toBe(false);
-      expect(JSON.stringify(body)).toContain(first.id);
-      expect(JSON.stringify(body)).toContain(second.id);
+      const serialized = JSON.stringify(body);
+      expect(serialized).toContain("cox_project_knowledge_read");
+      expect(serialized).toContain("cox_project_knowledge_propose");
+      expect(serialized).toContain("read");
+      expect(serialized).toContain("grep");
+      expect(serialized).toContain("glob");
+      expect(serialized).toContain(first.id);
+      expect(serialized).toContain(second.id);
     },
   );
 
@@ -339,34 +566,45 @@ describe("memory analysis", () => {
     try {
       const origin = server.origin;
       const config = serviceConfig(origin, "openai-chat");
-      const call = (
-        selection: { readonly serviceId: string; readonly modelId: string },
+      const attempt = async (
+        model: { readonly serviceId: string; readonly modelId: string },
         services: ServerSettings["modelServices"],
-      ) => analyzeMemories([entry], selection, services, now);
+      ) => {
+        const agent = await testAgent(services, model);
+        await analyzeMemories([entry], agent, services, now, workspaceRoot);
+      };
       const failures = [
-        call({ serviceId: ModelServiceId.make("missing"), modelId }, servicesWith(config)),
-        call(selectedModel, servicesWith(serviceConfig(origin, "openai-chat", { enabled: false }))),
-        call({ serviceId, modelId: "missing" }, servicesWith(config)),
-        call(
-          selectedModel,
-          servicesWith(
-            serviceConfig(origin, "openai-chat", {
-              models: [{ id: modelId, capabilities: null, available: false }],
-            }),
+        () => attempt({ serviceId: "missing", modelId }, servicesWith(config)),
+        () =>
+          attempt(
+            selectedModel,
+            servicesWith(serviceConfig(origin, "openai-chat", { enabled: false })),
           ),
-        ),
-        call(
-          selectedModel,
-          servicesWith(
-            serviceConfig(origin, "openai-chat", {
-              models: [{ id: modelId, capabilities: null, protocols: ["gemini"] }],
-            }),
+        () => attempt({ serviceId, modelId: "missing" }, servicesWith(config)),
+        () =>
+          attempt(
+            selectedModel,
+            servicesWith(
+              serviceConfig(origin, "openai-chat", {
+                models: [{ id: modelId, capabilities: null, available: false }],
+              }),
+            ),
           ),
-        ),
+        () =>
+          attempt(
+            selectedModel,
+            servicesWith(
+              serviceConfig(origin, "openai-chat", {
+                models: [{ id: modelId, capabilities: null, protocols: ["gemini"] }],
+              }),
+            ),
+          ),
       ];
       for (const failure of failures) {
-        const error = await rejectAnalysis(failure);
-        expect(error).toBeInstanceOf(Error);
+        const error = await failure().then(
+          () => new Error("Expected memory analysis to fail."),
+          (cause: unknown) => (cause instanceof Error ? cause : new Error("Non-error rejection.")),
+        );
         expect(error.message).toBe("Memory analysis failed.");
       }
       expect(server.requests).toHaveLength(0);
@@ -379,6 +617,8 @@ describe("memory analysis", () => {
     const server = await startLoopback((_request, response) => sendJson(response, {}));
     try {
       const config = serviceConfig(server.origin, "openai-chat");
+      const services = servicesWith(config);
+      const agent = await testAgent(services, selectedModel);
       const first = memory({ title: "Duplicate", body: "Duplicate body" });
       const second = memory({ title: "Duplicate", body: "Duplicate body" });
       const sensitive = memory({ title: "Secret", body: "API key: sk-abcdefgh12345678" });
@@ -391,23 +631,13 @@ describe("memory analysis", () => {
           reason: "Exact duplicate memories.",
         },
       ];
-      expect(await analyzeMemories([first, second], null, servicesWith(config), now)).toEqual(
+      expect(await analyzeMemories([first, second], null, services, now, workspaceRoot)).toEqual(
         local,
       );
-      expect(await analyzeMemories([sensitive], selectedModel, servicesWith(config), now)).toEqual(
-        [],
+      expect(await analyzeMemories([sensitive], agent, services, now, workspaceRoot)).toEqual([]);
+      expect(await analyzeMemories([first, second], agent, services, now, workspaceRoot)).toEqual(
+        local,
       );
-      expect(
-        await analyzeMemories(
-          [sensitive],
-          { serviceId: ModelServiceId.make("missing"), modelId },
-          servicesWith(config),
-          now,
-        ),
-      ).toEqual([]);
-      expect(
-        await analyzeMemories([first, second], selectedModel, servicesWith(config), now),
-      ).toEqual(local);
       expect(server.requests).toHaveLength(0);
     } finally {
       await server.close();
@@ -417,7 +647,12 @@ describe("memory analysis", () => {
   it("does not follow redirects or leak keys or error bodies", async () => {
     const entry = memory();
     const sink = await startLoopback((_request, response) =>
-      sendJson(response, responseForProtocol("openai-chat", suggestionPayload([]))),
+      sendJson(
+        response,
+        responseForToolCalls("openai-chat", [
+          { name: "cox_project_knowledge_propose", arguments: { suggestions: [] } },
+        ]),
+      ),
     );
     const source = await startLoopback((_request, response) => {
       response.statusCode = 302;
@@ -428,24 +663,32 @@ describe("memory analysis", () => {
       sendJson(response, { error: "upstream reflected sk-local-secret-key header-secret" }, 403),
     );
     try {
-      const redirectError = await rejectAnalysis(
-        analyzeMemories(
-          [entry],
-          selectedModel,
-          servicesWith(serviceConfig(source.origin, "openai-chat")),
-          now,
-        ),
+      const sourceServices = servicesWith(serviceConfig(source.origin, "openai-chat"));
+      const sourceAgent = await testAgent(sourceServices, selectedModel);
+      const redirectError = await analyzeMemories(
+        [entry],
+        sourceAgent,
+        sourceServices,
+        now,
+        workspaceRoot,
+      ).then(
+        () => new Error("Expected memory analysis to fail."),
+        (error: unknown) => (error instanceof Error ? error : new Error("Non-error rejection.")),
       );
       expect(redirectError.message).toBe("Memory analysis failed.");
       expect(source.requests).toHaveLength(1);
       expect(sink.requests).toHaveLength(0);
-      const failureError = await rejectAnalysis(
-        analyzeMemories(
-          [entry],
-          selectedModel,
-          servicesWith(serviceConfig(failing.origin, "openai-chat")),
-          now,
-        ),
+      const failingServices = servicesWith(serviceConfig(failing.origin, "openai-chat"));
+      const failingAgent = await testAgent(failingServices, selectedModel);
+      const failureError = await analyzeMemories(
+        [entry],
+        failingAgent,
+        failingServices,
+        now,
+        workspaceRoot,
+      ).then(
+        () => new Error("Expected memory analysis to fail."),
+        (error: unknown) => (error instanceof Error ? error : new Error("Non-error rejection.")),
       );
       expect(failureError.message).toBe("Memory analysis failed.");
       expect(failureError.message).not.toContain("sk-local-secret-key");
@@ -457,129 +700,112 @@ describe("memory analysis", () => {
 
   it("rejects non-loopback plaintext HTTP model endpoints", async () => {
     const entry = memory({ title: "Entry", body: "Entry body" });
-    const error = await rejectAnalysis(
-      analyzeMemories(
-        [entry],
-        selectedModel,
-        servicesWith(serviceConfig("http://192.0.2.1:9", "openai-chat")),
-        now,
-      ),
+    const services = servicesWith(serviceConfig("http://192.0.2.1:9", "openai-chat"));
+    const outcome = testAgent(services, selectedModel).then((agent) =>
+      analyzeMemories([entry], agent, services, now, workspaceRoot),
     );
-    expect(error.message).toBe("Memory analysis failed.");
+    await expect(outcome).rejects.toThrow();
   });
 
   it("rejects configured secrets in input and echoed in successful outputs", async () => {
     const apiKey = "opaque-configured-secret";
-    const inputServer = await startLoopback((_request, response) =>
-      sendJson(response, responseForProtocol("openai-chat", suggestionPayload([]))),
+    const apiKeyEntry = memory({
+      title: "Input secret",
+      body: "The value opaque-configured-secret is configured.",
+    });
+    const apiKeyError = await analyzeFailure(
+      [apiKeyEntry],
+      (_request, response) =>
+        sendJson(
+          response,
+          responseForToolCalls("openai-chat", [
+            { name: "cox_project_knowledge_propose", arguments: { suggestions: [] } },
+          ]),
+        ),
+      { config: { apiKey } },
     );
-    try {
-      const apiKeyEntry = memory({
-        title: "Input secret",
-        body: "The value opaque-configured-secret is configured.",
-      });
-      const apiKeyError = await rejectAnalysis(
-        analyzeMemories(
-          [apiKeyEntry],
-          selectedModel,
-          servicesWith(serviceConfig(inputServer.origin, "openai-chat", { apiKey })),
-          now,
-        ),
-      );
-      expect(apiKeyError.message).toBe("Memory analysis failed.");
-      const headerEntry = memory({
-        title: "Header secret",
-        body: "The value header-secret is configured.",
-      });
-      const headerError = await rejectAnalysis(
-        analyzeMemories(
-          [headerEntry],
-          selectedModel,
-          servicesWith(serviceConfig(inputServer.origin, "openai-chat")),
-          now,
-        ),
-      );
-      expect(headerError.message).toBe("Memory analysis failed.");
-      expect(inputServer.requests).toHaveLength(0);
-    } finally {
-      await inputServer.close();
-    }
+    expect(apiKeyError.error.message).toBe("Memory analysis failed.");
+    expect(apiKeyError.requests).toHaveLength(0);
+    const headerEntry = memory({
+      title: "Header secret",
+      body: "The value header-secret is configured.",
+    });
+    const headerError = await analyzeFailure([headerEntry], (_request, response) =>
+      sendJson(
+        response,
+        responseForToolCalls("openai-chat", [
+          { name: "cox_project_knowledge_propose", arguments: { suggestions: [] } },
+        ]),
+      ),
+    );
+    expect(headerError.error.message).toBe("Memory analysis failed.");
+    expect(headerError.requests).toHaveLength(0);
 
     const echoedApiKeyId = "00000000-0000-4000-8000-000000000999";
-    const echoedApiKeyServer = await startLoopback((_request, response) => {
-      sendJson(
-        response,
-        responseForProtocol(
-          "openai-chat",
-          suggestionPayload([
+    const echoedApiKeyError = await analyzeFailure(
+      [memory({ id: echoedApiKeyId })],
+      (_request, response) =>
+        sendJson(
+          response,
+          responseForToolCalls("openai-chat", [
             {
-              kind: "distill",
-              ids: [echoedApiKeyId],
-              title: "Echo",
-              body: "Echo opaquevalue",
-              reason: "Condensed.",
+              name: "cox_project_knowledge_propose",
+              arguments: {
+                suggestions: [
+                  {
+                    kind: "distill",
+                    ids: [echoedApiKeyId],
+                    title: "Echo",
+                    body: "Echo opaquevalue",
+                    reason: "Condensed.",
+                  },
+                ],
+              },
             },
           ]),
         ),
-      );
-    });
-    try {
-      const entry = memory({ id: echoedApiKeyId });
-      const error = await rejectAnalysis(
-        analyzeMemories(
-          [entry],
-          selectedModel,
-          servicesWith(
-            serviceConfig(echoedApiKeyServer.origin, "openai-chat", { apiKey: "opaquevalue" }),
-          ),
-          now,
-        ),
-      );
-      expect(error.message).toBe("Memory analysis failed.");
-      expect(echoedApiKeyServer.requests).toHaveLength(1);
-    } finally {
-      await echoedApiKeyServer.close();
-    }
+      { config: { apiKey: "opaquevalue" } },
+    );
+    expect(echoedApiKeyError.error.message).toBe("Memory analysis failed.");
+    expect(echoedApiKeyError.requests).toHaveLength(1);
 
     const echoedHeaderId = "00000000-0000-4000-8000-000000000998";
-    const echoedHeaderServer = await startLoopback((_request, response) => {
-      sendJson(
-        response,
-        responseForProtocol(
-          "openai-chat",
-          suggestionPayload([
+    const echoedHeaderError = await analyzeFailure(
+      [memory({ id: echoedHeaderId })],
+      (_request, response) =>
+        sendJson(
+          response,
+          responseForToolCalls("openai-chat", [
             {
-              kind: "distill",
-              ids: [echoedHeaderId],
-              title: "Echo",
-              body: "Echo header-secret",
-              reason: "Condensed.",
+              name: "cox_project_knowledge_propose",
+              arguments: {
+                suggestions: [
+                  {
+                    kind: "distill",
+                    ids: [echoedHeaderId],
+                    title: "Echo",
+                    body: "Echo header-secret",
+                    reason: "Condensed.",
+                  },
+                ],
+              },
             },
           ]),
         ),
-      );
-    });
-    try {
-      const entry = memory({ id: echoedHeaderId });
-      const error = await rejectAnalysis(
-        analyzeMemories(
-          [entry],
-          selectedModel,
-          servicesWith(serviceConfig(echoedHeaderServer.origin, "openai-chat")),
-          now,
-        ),
-      );
-      expect(error.message).toBe("Memory analysis failed.");
-      expect(echoedHeaderServer.requests).toHaveLength(1);
-    } finally {
-      await echoedHeaderServer.close();
-    }
+    );
+    expect(echoedHeaderError.error.message).toBe("Memory analysis failed.");
+    expect(echoedHeaderError.requests).toHaveLength(1);
   });
 
   it("rejects other-service secrets in input and echoed bare authorization tokens", async () => {
     const otherId = ModelServiceId.make("other-models");
     const inputServer = await startLoopback((_request, response) =>
-      sendJson(response, responseForProtocol("openai-chat", suggestionPayload([]))),
+      sendJson(
+        response,
+        responseForToolCalls("openai-chat", [
+          { name: "cox_project_knowledge_propose", arguments: { suggestions: [] } },
+        ]),
+      ),
     );
     try {
       const services: ServerSettings["modelServices"] = {
@@ -590,11 +816,15 @@ describe("memory analysis", () => {
           headers: { authorization: "Bearer other-opaque-token" },
         }),
       };
+      const agent = await testAgent(services, selectedModel);
       const entry = memory({
         title: "Other service",
         body: "Stored value other-opaque-secret.",
       });
-      const error = await rejectAnalysis(analyzeMemories([entry], selectedModel, services, now));
+      const error = await analyzeMemories([entry], agent, services, now, workspaceRoot).then(
+        () => new Error("Expected memory analysis to fail."),
+        (cause: unknown) => (cause instanceof Error ? cause : new Error("Non-error rejection.")),
+      );
       expect(error.message).toBe("Memory analysis failed.");
       expect(error.message).not.toContain("other-opaque-secret");
       expect(inputServer.requests).toHaveLength(0);
@@ -603,13 +833,22 @@ describe("memory analysis", () => {
     }
 
     const echoedId = "00000000-0000-4000-8000-000000000997";
-    const echoedServer = await startLoopback((_request, response) => {
-      const text =
-        `{"suggestions":[{"kind":"distill","ids":["${echoedId}"],"title":"Echo",` +
-        `"body":"Echo \\u006fther-opaque-token","reason":"Condensed."}]}`;
-      sendJson(response, responseForProtocol("openai-chat", text));
-    });
+    const echoedArgumentText =
+      `{"suggestions":[{"kind":"distill","ids":["${echoedId}"],"title":"Echo",` +
+      `"body":"Echo \\u006fther-opaque-token","reason":"Condensed."}]}`;
+    const echoedServer = await startLoopback((_request, response) =>
+      sendJson(
+        response,
+        responseForToolCalls("openai-chat", [
+          {
+            name: "cox_project_knowledge_propose",
+            argumentsText: echoedArgumentText,
+          },
+        ]),
+      ),
+    );
     try {
+      const otherId = ModelServiceId.make("other-models");
       const services: ServerSettings["modelServices"] = {
         [serviceId]: serviceConfig(echoedServer.origin, "openai-chat"),
         [otherId]: serviceConfig(echoedServer.origin, "openai-chat", {
@@ -618,8 +857,12 @@ describe("memory analysis", () => {
           headers: { authorization: "Bearer other-opaque-token" },
         }),
       };
+      const agent = await testAgent(services, selectedModel);
       const entry = memory({ id: echoedId, title: "Entry", body: "Entry body" });
-      const error = await rejectAnalysis(analyzeMemories([entry], selectedModel, services, now));
+      const error = await analyzeMemories([entry], agent, services, now, workspaceRoot).then(
+        () => new Error("Expected memory analysis to fail."),
+        (cause: unknown) => (cause instanceof Error ? cause : new Error("Non-error rejection.")),
+      );
       expect(error.message).toBe("Memory analysis failed.");
       expect(error.message).not.toContain("other-opaque-token");
       expect(echoedServer.requests).toHaveLength(1);
@@ -633,18 +876,22 @@ describe("memory analysis", () => {
     const server = await startLoopback((_request, response) => {
       sendJson(
         response,
-        responseForProtocol(
-          "openai-chat",
-          suggestionPayload([
-            {
-              kind: "distill",
-              ids: ["00000000-0000-4000-8000-000000000996"],
-              title: "Flags",
-              body: "Feature flag remains true with count 1.",
-              reason: "Condensed.",
+        responseForToolCalls("openai-chat", [
+          {
+            name: "cox_project_knowledge_propose",
+            arguments: {
+              suggestions: [
+                {
+                  kind: "distill",
+                  ids: ["00000000-0000-4000-8000-000000000996"],
+                  title: "Flags",
+                  body: "Feature flag remains true with count 1.",
+                  reason: "Condensed.",
+                },
+              ],
             },
-          ]),
-        ),
+          },
+        ]),
       );
     });
     try {
@@ -656,16 +903,24 @@ describe("memory analysis", () => {
           headers: { "x-flag": "true", "x-count": "1" },
         }),
       };
-      const entry = memory({
-        id: "00000000-0000-4000-8000-000000000996",
-        title: "Flags",
-        body: "Feature flag is true with count 1.",
-      });
-      const result = await analyzeMemories([entry], selectedModel, services, now);
+      const agent = await testAgent(services, selectedModel);
+      const result = await analyzeMemories(
+        [
+          memory({
+            id: "00000000-0000-4000-8000-000000000996",
+            title: "Flags",
+            body: "Feature flag is true with count 1.",
+          }),
+        ],
+        agent,
+        services,
+        now,
+        workspaceRoot,
+      );
       expect(result).toEqual([
         {
           kind: "distill",
-          ids: [entry.id],
+          ids: ["00000000-0000-4000-8000-000000000996"],
           title: "Flags",
           body: "Feature flag remains true with count 1.",
           reason: "Condensed.",
@@ -675,6 +930,498 @@ describe("memory analysis", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("reads a temporary repository and knowledge snapshot across rounds before proposing", async () => {
+    await withTempRepository(
+      {
+        "package.json": `${JSON.stringify({ packageManager: "pnpm@10.0.0" }, null, 2)}\n`,
+        "src/packageManager.ts": `export const packageManager = "pnpm";\n`,
+        "README.md": "This repository uses pnpm for dependencies.\n",
+      },
+      async (root) => {
+        const entry = memory({
+          title: "Package manager",
+          body: "The repository appears to use npm.",
+        });
+        const ineligible = memory({
+          title: "Private secret",
+          body: "API key: sk-abcdefgh12345678",
+        });
+        const suggestion = {
+          kind: "distill",
+          ids: [entry.id],
+          title: "Package manager",
+          body: "The repository uses pnpm and records pnpm@10.0.0 in package.json.",
+          reason: "Verified package.json and source files.",
+        };
+        const { result, requests } = await analyzeWithHandler(
+          [entry, ineligible],
+          (_request, response, round) => {
+            if (round === 0) {
+              sendJson(
+                response,
+                responseForToolCalls("openai-chat", [
+                  { name: "read", arguments: { path: "package.json" } },
+                  { name: "grep", arguments: { query: "pnpm", glob: "**/*.ts" } },
+                  { name: "glob", arguments: { pattern: "**/*.ts" } },
+                  { name: "cox_project_knowledge_read", arguments: {} },
+                ]),
+              );
+              return;
+            }
+            sendJson(
+              response,
+              responseForToolCalls("openai-chat", [
+                {
+                  name: "cox_project_knowledge_propose",
+                  arguments: { suggestions: [suggestion] },
+                },
+              ]),
+            );
+          },
+          { workspaceRoot: root },
+        );
+        expect(result).toEqual([suggestion]);
+        expect(requests).toHaveLength(2);
+        expect(requests[0]!.body).toContain("cox_project_knowledge_read");
+        expect(requests[0]!.body).toContain("read");
+        expect(requests[0]!.body).toContain("grep");
+        expect(requests[0]!.body).toContain("glob");
+        const secondRequest = requests[1]!.body;
+        expect(secondRequest).toContain("pnpm@10.0.0");
+        expect(secondRequest).toContain("packageManager");
+        expect(secondRequest).toContain("export const packageManager");
+        expect(secondRequest).toContain("src/packageManager.ts");
+        expect(secondRequest).toContain(entry.title);
+        expect(secondRequest).toContain(entry.body);
+        expect(secondRequest).not.toContain(ineligible.id);
+        expect(secondRequest).not.toContain(ineligible.title);
+        expect(secondRequest).not.toContain("sk-abcdefgh12345678");
+      },
+    );
+  });
+
+  it.each(protocolCases)(
+    "replays visible reasoning and tool results through %s",
+    async (protocol, path) => {
+      const entry = memory({
+        title: "Build command",
+        body: "The workspace builds with npm.",
+      });
+      const suggestion = {
+        kind: "distill",
+        ids: [entry.id],
+        title: "Build command",
+        body: "The workspace builds with pnpm.",
+        reason: "Verified the repository configuration.",
+      };
+      const reasoning = "Read the eligible project knowledge snapshot.";
+      const encryptedReasoning = "opaque-encrypted-reasoning";
+      const { result, requests } = await analyzeWithHandler(
+        [entry],
+        (_request, response, round) => {
+          if (round === 0) {
+            sendJson(
+              response,
+              responseForToolCalls(
+                protocol,
+                [{ name: "cox_project_knowledge_read", arguments: {} }],
+                {
+                  reasoning,
+                  ...(protocol === "openai-responses" ? { encryptedReasoning } : {}),
+                },
+              ),
+            );
+            return;
+          }
+          sendJson(
+            response,
+            responseForToolCalls(
+              protocol,
+              [
+                {
+                  name: "cox_project_knowledge_propose",
+                  arguments: { suggestions: [suggestion] },
+                },
+              ],
+              { reasoning: "Propose the distilled memory from verified knowledge." },
+            ),
+          );
+        },
+        {
+          protocol,
+          config: {
+            models: [
+              {
+                id: modelId,
+                capabilities: null,
+                supportsReasoning: true,
+                supportsTools: true,
+              },
+            ],
+          },
+        },
+      );
+      expect(result).toEqual([suggestion]);
+      expect(requests).toHaveLength(2);
+      expect(requests[0]!.url).toBe(path);
+      const secondBody = requests[1]!.body;
+      expect(secondBody).toContain("cox_project_knowledge_read");
+      expect(secondBody).toContain(reasoning);
+      if (protocol === "openai-responses") expect(secondBody).toContain(encryptedReasoning);
+    },
+  );
+
+  it("accepts an empty terminal proposal without extra text", async () => {
+    const entry = memory({ title: "Entry", body: "Entry body" });
+    const { result, requests } = await analyzeWithCalls(
+      [entry],
+      [{ name: "cox_project_knowledge_propose", arguments: { suggestions: [] } }],
+    );
+    expect(result).toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it.each(protocolCases)(
+    "rejects terminal proposals that include text through %s",
+    async (protocol) => {
+      const entry = memory({ title: "Entry", body: "Entry body" });
+      const suggestion = {
+        kind: "distill",
+        ids: [entry.id],
+        title: "Entry",
+        body: "Entry body updated.",
+        reason: "Condensed.",
+      };
+      const { error, requests } = await analyzeFailure(
+        [entry],
+        (_request, response) => {
+          sendJson(
+            response,
+            responseForToolCalls(
+              protocol,
+              [
+                {
+                  name: "cox_project_knowledge_propose",
+                  arguments: { suggestions: [suggestion] },
+                },
+              ],
+              { text: "Proposal ready." },
+            ),
+          );
+        },
+        { protocol },
+      );
+      expect(error.message).toBe("Memory analysis failed.");
+      expect(errorCode(error)).toBe("validation_rejected");
+      expect(requests).toHaveLength(1);
+    },
+  );
+
+  it("rejects malformed knowledge reads, duplicate call ids and extra proposal arguments", async () => {
+    const entry = memory({ title: "Entry", body: "Entry body" });
+    const invalidCallSets: ReadonlyArray<readonly [string, readonly WireCall[]]> = [
+      [
+        "knowledge read arguments",
+        [{ name: "cox_project_knowledge_read", arguments: { query: "Entry" } }],
+      ],
+      [
+        "knowledge read malformed arguments",
+        [{ name: "cox_project_knowledge_read", arguments: [] }],
+      ],
+      [
+        "duplicate call ids",
+        [
+          { id: "duplicate", name: "cox_project_knowledge_read", arguments: {} },
+          { id: "duplicate", name: "read", arguments: { path: "package.json" } },
+        ],
+      ],
+      [
+        "extra proposal arguments",
+        [
+          {
+            name: "cox_project_knowledge_propose",
+            arguments: { suggestions: [], extra: true },
+          },
+        ],
+      ],
+    ];
+    for (const [label, calls] of invalidCallSets) {
+      const { error, requests } = await analyzeFailure([entry], (_request, response) => {
+        sendJson(response, responseForToolCalls("openai-chat", calls));
+      });
+      expect(error.message, label).toBe("Memory analysis failed.");
+      expect(errorCode(error), label).toBe("validation_rejected");
+      expect(requests, label).toHaveLength(1);
+    }
+  });
+
+  it("rejects plain text model output across protocols instead of trusting embedded proposals", async () => {
+    const entry = memory({ title: "First", body: "First body" });
+    const suggestion = {
+      kind: "distill",
+      ids: [entry.id],
+      title: "Text",
+      body: "Text body",
+      reason: "Plain text.",
+    };
+    for (const [protocol] of protocolCases) {
+      const { error } = await analyzeFailure(
+        [entry],
+        (_request, response) => {
+          sendJson(
+            response,
+            responseForToolCalls(protocol, [], {
+              text: suggestionPayloadText([suggestion]),
+            }),
+          );
+        },
+        { protocol },
+      );
+      expect(error.message).toBe("Memory analysis failed.");
+      expect(errorCode(error)).toBe("proposal_required");
+    }
+  });
+
+  it("rejects injected shell, write, MCP and network tools", async () => {
+    const entry = memory({ title: "Entry", body: "Entry body" });
+    const injected: ReadonlyArray<readonly [string, unknown]> = [
+      ["shell", { command: "rm -rf ." }],
+      ["bash", { command: "cat /etc/passwd" }],
+      ["write", { path: "notes.txt", content: "changed" }],
+      ["edit", { path: "notes.txt", old: "a", new: "b" }],
+      ["mcp__filesystem__read_file", { path: "/etc/passwd" }],
+      ["mcp__cox__cox_project_knowledge_write", { revision: "r", change: {} }],
+      ["web_search", { query: "network" }],
+      ["fetch_url", { url: "https://example.com" }],
+    ];
+    for (const [name, args] of injected) {
+      const { error } = await analyzeFailure([entry], (_request, response) => {
+        sendJson(response, responseForToolCalls("openai-chat", [{ name, arguments: args }]));
+      });
+      expect(error.message).toBe("Memory analysis failed.");
+      expect(errorCode(error)).toBe("tool_denied");
+    }
+  });
+
+  it("rejects incomplete, malformed, mixed and untrusted calls", async () => {
+    const entry = memory({ title: "Entry", body: "Entry body" });
+    const suggestion = {
+      kind: "distill",
+      ids: [entry.id],
+      title: "Entry",
+      body: "Entry body updated.",
+      reason: "Condensed.",
+    };
+    const propose: WireCall = {
+      name: "cox_project_knowledge_propose",
+      arguments: { suggestions: [suggestion] },
+    };
+    const invalidResponses: ReadonlyArray<
+      readonly [string, ModelServiceProtocol, Record<string, unknown>]
+    > = [
+      [
+        "chat truncated tool arguments",
+        "openai-chat",
+        responseForToolCalls("openai-chat", [
+          {
+            name: "cox_project_knowledge_propose",
+            argumentsText: '{"suggestions":[',
+          },
+        ]),
+      ],
+      [
+        "chat missing tool name",
+        "openai-chat",
+        {
+          id: "chatcmpl-test",
+          object: "chat.completion",
+          choices: [
+            {
+              index: 0,
+              finish_reason: "tool_calls",
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [{ id: "call_bad", type: "function", function: { arguments: "{}" } }],
+              },
+            },
+          ],
+        },
+      ],
+      [
+        "chat length stop",
+        "openai-chat",
+        responseForToolCalls("openai-chat", [], {
+          text: "partial",
+          finishReason: "length",
+        }),
+      ],
+      [
+        "responses incomplete",
+        "openai-responses",
+        {
+          id: "resp_test",
+          object: "response",
+          status: "incomplete",
+          incomplete_details: { reason: "max_output_tokens" },
+          output: [],
+        },
+      ],
+      [
+        "anthropic max tokens",
+        "anthropic-messages",
+        responseForToolCalls("anthropic-messages", [], {
+          text: "partial",
+          stopReason: "max_tokens",
+        }),
+      ],
+      [
+        "gemini max tokens",
+        "gemini",
+        responseForToolCalls("gemini", [], {
+          text: "partial",
+          geminiFinishReason: "MAX_TOKENS",
+        }),
+      ],
+      [
+        "mixed proposal and workspace call",
+        "openai-chat",
+        responseForToolCalls("openai-chat", [
+          propose,
+          { name: "read", arguments: { path: "package.json" } },
+        ]),
+      ],
+      [
+        "proposal missing suggestions",
+        "openai-chat",
+        responseForToolCalls("openai-chat", [
+          { name: "cox_project_knowledge_propose", arguments: {} },
+        ]),
+      ],
+      [
+        "proposal raw array arguments",
+        "openai-chat",
+        responseForToolCalls("openai-chat", [
+          {
+            name: "cox_project_knowledge_propose",
+            argumentsText: JSON.stringify([suggestion]),
+          },
+        ]),
+      ],
+      [
+        "proposal invalid suggestion",
+        "openai-chat",
+        responseForToolCalls("openai-chat", [
+          {
+            name: "cox_project_knowledge_propose",
+            arguments: { suggestions: [{ kind: "distill", ids: [entry.id] }] },
+          },
+        ]),
+      ],
+    ];
+    for (const [label, protocol, body] of invalidResponses) {
+      const { error } = await analyzeFailure(
+        [entry],
+        (_request, response) => sendJson(response, body),
+        { protocol },
+      );
+      expect(error.message, label).toBe("Memory analysis failed.");
+    }
+  });
+
+  it("rejects workspace tool results containing secrets or sensitive text", async () => {
+    await withTempRepository({ "notes.txt": "API key: sk-abcdefgh12345678\n" }, async (root) => {
+      const entry = memory({ title: "Entry", body: "Entry body" });
+      const { error, requests } = await analyzeFailure(
+        [entry],
+        (_request, response, round) => {
+          if (round === 0) {
+            sendJson(
+              response,
+              responseForToolCalls("openai-chat", [
+                { name: "read", arguments: { path: "notes.txt" } },
+              ]),
+            );
+            return;
+          }
+          sendJson(
+            response,
+            responseForToolCalls("openai-chat", [
+              {
+                name: "cox_project_knowledge_propose",
+                arguments: { suggestions: [] },
+              },
+            ]),
+          );
+        },
+        { workspaceRoot: root },
+      );
+      expect(error.message).toBe("Memory analysis failed.");
+      expect(requests).toHaveLength(1);
+    });
+  });
+
+  it("limits total tool result bytes across calls", async () => {
+    const entry = memory({ title: "Large", body: "A".repeat(140_000) });
+    const { error, requests } = await analyzeFailure([entry], (_request, response) => {
+      sendJson(
+        response,
+        responseForToolCalls(
+          "openai-chat",
+          Array.from({ length: 4 }, (_, index) => ({
+            id: `call_${index}`,
+            name: "cox_project_knowledge_read",
+            arguments: {},
+          })),
+        ),
+      );
+    });
+    expect(error.message).toBe("Memory analysis failed.");
+    expect(errorCode(error)).toBe("tool_limit");
+    expect(requests).toHaveLength(1);
+  });
+
+  it("enforces tool round and call limits", async () => {
+    await withTempRepository({ "README.md": "Repository notes.\n" }, async (root) => {
+      const entry = memory({ title: "Entry", body: "Entry body" });
+      const rounds = await analyzeFailure(
+        [entry],
+        (_request, response) => {
+          sendJson(
+            response,
+            responseForToolCalls("openai-chat", [
+              { name: "read", arguments: { path: "README.md" } },
+            ]),
+          );
+        },
+        { workspaceRoot: root },
+      );
+      expect(rounds.error.message).toBe("Memory analysis failed.");
+      expect(errorCode(rounds.error)).toBe("tool_limit");
+      expect(rounds.requests.length).toBeGreaterThan(1);
+      expect(rounds.requests.length).toBeLessThan(20);
+
+      const calls = await analyzeFailure(
+        [entry],
+        (_request, response) => {
+          sendJson(
+            response,
+            responseForToolCalls(
+              "openai-chat",
+              Array.from({ length: 100 }, () => ({
+                name: "read",
+                arguments: { path: "README.md" },
+              })),
+            ),
+          );
+        },
+        { workspaceRoot: root },
+      );
+      expect(calls.error.message).toBe("Memory analysis failed.");
+      expect(errorCode(calls.error)).toBe("tool_limit");
+    });
   });
 
   it("rejects invalid, out-of-scope, overlapping, unsafe and malformed suggestions", async () => {
@@ -785,46 +1532,52 @@ describe("memory analysis", () => {
     ];
     const entries = [first, second, third, fourth];
     for (const invalid of invalidSuggestions) {
-      const error = await rejectAnalysis(analyzeWithModel(entries, [invalid]));
-      expect(error.message).toBe("Memory analysis failed.");
-    }
-    const overlapError = await rejectAnalysis(
-      analyzeWithModel(entries, [
-        {
-          kind: "merge",
-          ids: [first.id, second.id],
-          title: "Good merge",
-          body: "Good body",
-          reason: "Good reason.",
-        },
-        {
-          kind: "distill",
-          ids: [second.id, third.id],
-          title: "Overlaps",
-          body: "Overlaps body",
-          reason: "Overlaps accepted suggestion.",
-        },
-      ]),
-    );
-    expect(overlapError.message).toBe("Memory analysis failed.");
-    const malformedError = await rejectAnalysis(analyzeWithModel(entries, "not json"));
-    expect(malformedError.message).toBe("Memory analysis failed.");
-    const protocolServer = await startLoopback((_request, response) =>
-      sendJson(response, { choices: [] }),
-    );
-    try {
-      const protocolError = await rejectAnalysis(
-        analyzeMemories(
-          entries,
-          selectedModel,
-          servicesWith(serviceConfig(protocolServer.origin, "openai-chat")),
-          now,
+      const { error } = await analyzeFailure(entries, (_request, response) =>
+        sendJson(
+          response,
+          responseForToolCalls("openai-chat", [
+            {
+              name: "cox_project_knowledge_propose",
+              arguments: { suggestions: [invalid] },
+            },
+          ]),
         ),
       );
-      expect(protocolError.message).toBe("Memory analysis failed.");
-    } finally {
-      await protocolServer.close();
+      expect(error.message).toBe("Memory analysis failed.");
     }
+    const overlap = await analyzeFailure(entries, (_request, response) => {
+      sendJson(
+        response,
+        responseForToolCalls("openai-chat", [
+          {
+            name: "cox_project_knowledge_propose",
+            arguments: {
+              suggestions: [
+                {
+                  kind: "merge",
+                  ids: [first.id, second.id],
+                  title: "Good merge",
+                  body: "Good body",
+                  reason: "Good reason.",
+                },
+                {
+                  kind: "distill",
+                  ids: [second.id, third.id],
+                  title: "Overlaps",
+                  body: "Overlaps body",
+                  reason: "Overlaps accepted suggestion.",
+                },
+              ],
+            },
+          },
+        ]),
+      );
+    });
+    expect(overlap.error.message).toBe("Memory analysis failed.");
+    const emptyChoices = await analyzeFailure(entries, (_request, response) =>
+      sendJson(response, { choices: [] }),
+    );
+    expect(emptyChoices.error.message).toBe("Memory analysis failed.");
   });
 
   it("accepts valid retained replacements and keeps the first id", async () => {
@@ -841,7 +1594,7 @@ describe("memory analysis", () => {
     expect(result).toEqual([suggestion]);
   });
 
-  it("keeps conflict resolutions with the first id retained and accepts raw arrays", async () => {
+  it("keeps conflict resolutions with the first id retained", async () => {
     const first = memory({ title: "Package manager", body: "The old guide lists npm." });
     const second = memory({ title: "Package manager", body: "The new guide lists pnpm." });
     const suggestion = {
@@ -851,7 +1604,7 @@ describe("memory analysis", () => {
       body: "pnpm is the package manager for this workspace.",
       reason: "Resolves conflicting package manager guidance.",
     };
-    const { result } = await analyzeWithModel([first, second], JSON.stringify([suggestion]));
+    const { result } = await analyzeWithModel([first, second], [suggestion]);
     expect(result).toEqual([suggestion]);
   });
 
@@ -912,12 +1665,22 @@ describe("memory analysis", () => {
       },
     ];
     for (const invalid of invalidArchives) {
-      const error = await rejectAnalysis(analyzeWithModel(entries, [invalid]));
+      const { error } = await analyzeFailure(entries, (_request, response) =>
+        sendJson(
+          response,
+          responseForToolCalls("openai-chat", [
+            {
+              name: "cox_project_knowledge_propose",
+              arguments: { suggestions: [invalid] },
+            },
+          ]),
+        ),
+      );
       expect(error.message).toBe("Memory analysis failed.");
     }
   });
 
-  it("excludes sensitive, personal, linked, unsafe and non-memory entries from input", async () => {
+  it("excludes sensitive, personal, linked, unsafe and non-memory entries from input and tools", async () => {
     const sensitiveSecret = memory({
       title: "Credential",
       body: "API key: sk-abcdefgh12345678",
@@ -990,43 +1753,62 @@ describe("memory analysis", () => {
   it("rejects oversized input or output instead of silently truncating", async () => {
     const server = await startLoopback((_request, response) => sendJson(response, {}));
     try {
+      const services = servicesWith(serviceConfig(server.origin, "openai-chat"));
+      const agent = await testAgent(services, selectedModel);
       const largeFirst = memory({ title: "Large first", body: "A".repeat(100_000) });
       const largeSecond = memory({ title: "Large second", body: "B".repeat(100_000) });
       const largeThird = memory({ title: "Large third", body: "C".repeat(100_000) });
-      const config = serviceConfig(server.origin, "openai-chat");
-      const tooLargeError = await rejectAnalysis(
-        analyzeMemories(
-          [largeFirst, largeSecond, largeThird],
-          selectedModel,
-          servicesWith(config),
-          now,
-        ),
+      const tooLarge = await analyzeMemories(
+        [largeFirst, largeSecond, largeThird],
+        agent,
+        services,
+        now,
+        workspaceRoot,
+      ).then(
+        () => new Error("Expected memory analysis to fail."),
+        (cause: unknown) => (cause instanceof Error ? cause : new Error("Non-error rejection.")),
       );
-      expect(tooLargeError.message).toBe("Memory analysis failed.");
+      expect(tooLarge.message).toBe("Memory analysis failed.");
       const many = Array.from({ length: 101 }, (_, index) =>
         memory({ title: `Memory ${index}`, body: `Body ${index}` }),
       );
-      const tooManyError = await rejectAnalysis(
-        analyzeMemories(many, selectedModel, servicesWith(config), now),
+      const tooMany = await analyzeMemories(many, agent, services, now, workspaceRoot).then(
+        () => new Error("Expected memory analysis to fail."),
+        (cause: unknown) => (cause instanceof Error ? cause : new Error("Non-error rejection.")),
       );
-      expect(tooManyError.message).toBe("Memory analysis failed.");
+      expect(tooMany.message).toBe("Memory analysis failed.");
       expect(server.requests).toHaveLength(0);
     } finally {
       await server.close();
     }
 
     const oversized = await startLoopback((_request, response) => {
-      const padded = `${suggestionPayload([])}${" ".repeat(300_000)}`;
-      sendJson(response, responseForProtocol("openai-chat", padded));
+      sendJson(
+        response,
+        responseForToolCalls(
+          "openai-chat",
+          [
+            {
+              name: "cox_project_knowledge_propose",
+              arguments: { suggestions: [] },
+            },
+          ],
+          { text: "A".repeat(300_000) },
+        ),
+      );
     });
     try {
-      const outputError = await rejectAnalysis(
-        analyzeMemories(
-          [memory({ title: "Small", body: "Small body" })],
-          selectedModel,
-          servicesWith(serviceConfig(oversized.origin, "openai-chat")),
-          now,
-        ),
+      const services = servicesWith(serviceConfig(oversized.origin, "openai-chat"));
+      const agent = await testAgent(services, selectedModel);
+      const outputError = await analyzeMemories(
+        [memory({ title: "Small", body: "Small body" })],
+        agent,
+        services,
+        now,
+        workspaceRoot,
+      ).then(
+        () => new Error("Expected memory analysis to fail."),
+        (cause: unknown) => (cause instanceof Error ? cause : new Error("Non-error rejection.")),
       );
       expect(outputError.message).toBe("Memory analysis failed.");
       expect(oversized.requests).toHaveLength(1);

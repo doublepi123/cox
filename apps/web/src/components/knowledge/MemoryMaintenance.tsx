@@ -1,11 +1,15 @@
-import type {
-  EnvironmentId,
-  KnowledgeEntry,
-  MemoryMaintenanceAction,
-  MemoryMaintenanceSettings,
-  MemoryMaintenanceState,
-  MemorySuggestion,
-  ProjectId,
+import {
+  type EnvironmentId,
+  type KnowledgeEntry,
+  type MemoryAgent,
+  type MemoryMaintenanceAction,
+  type MemoryMaintenanceSettings,
+  type MemoryMaintenanceState,
+  type MemorySuggestion,
+  type ModelSelection,
+  type ProjectId,
+  type ServerProvider,
+  type UnifiedSettings,
 } from "@t3tools/contracts";
 import {
   ArchiveIcon,
@@ -24,7 +28,7 @@ import {
   Undo2Icon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { useFormattingLocale, useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -51,20 +55,22 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
-import { MemoryCapture } from "./MemoryCapture";
+import { MemoryCapture, MemoryRunId, memoryErrorMessage } from "./MemoryCapture";
+import {
+  MemoryAgentPicker,
+  createMemoryAgentPicker,
+  type MemoryAgentStatus,
+} from "./MemoryAgentPicker";
 import { useMemoryMaintenance } from "./useMemoryMaintenance";
-
-type MaintenanceModel = {
-  readonly serviceId: string;
-  readonly modelId: string;
-  readonly label: string;
-};
 
 export type MemoryMaintenanceViewProps = {
   readonly state: MemoryMaintenanceState | null;
   readonly busy: boolean;
   readonly error: string | null;
-  readonly models: readonly MaintenanceModel[];
+  readonly environmentId: EnvironmentId | null;
+  readonly projectId: ProjectId;
+  readonly environmentSettings: UnifiedSettings;
+  readonly providers: ReadonlyArray<ServerProvider>;
   readonly send: (action: MemoryMaintenanceAction) => Promise<boolean>;
   readonly refresh: () => void;
   readonly onClose: () => void;
@@ -78,8 +84,8 @@ const suggestionIcons = {
   archive: ArchiveIcon,
 };
 
-function modelKey(model: MemoryMaintenanceSettings["model"]): string {
-  return model ? JSON.stringify([model.serviceId, model.modelId]) : "";
+function agentKey(agent: MemoryAgent | null): string {
+  return JSON.stringify(agent);
 }
 
 function MemoryText({ title, body }: { readonly title: string; readonly body: string }) {
@@ -227,17 +233,32 @@ export function MemoryMaintenanceView({
   state,
   busy,
   error,
-  models,
+  environmentId,
+  projectId,
+  environmentSettings,
+  providers,
   send,
   refresh,
   onClose,
 }: MemoryMaintenanceViewProps) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
-  const [confirmAutoApply, setConfirmAutoApply] = useState(false);
-  const [scheduledSettings, setScheduledSettings] = useState<MemoryMaintenanceSettings | null>(
-    null,
+  const picker = useMemo(
+    () => createMemoryAgentPicker(environmentSettings, providers, projectId),
+    [environmentSettings, providers, projectId],
   );
+  const [confirmAutoApply, setConfirmAutoApply] = useState<{
+    readonly revision: string;
+    readonly settings: MemoryMaintenanceSettings;
+  } | null>(null);
+  const [pendingSettings, setPendingSettings] = useState<{
+    readonly settings: MemoryMaintenanceSettings;
+    readonly baseSettings: MemoryMaintenanceSettings;
+    readonly revision: string;
+    readonly kind: "schedule" | "agent";
+    readonly agentLabel: string | null;
+  } | null>(null);
+  const [pickerError, setPickerError] = useState<string | null>(null);
   const [selection, setSelection] = useState<{
     readonly source: readonly MemorySuggestion[];
     readonly indexes: ReadonlySet<number>;
@@ -248,29 +269,34 @@ export function MemoryMaintenanceView({
     state && selection?.source === state.suggestions ? selection.indexes : emptySelection;
   const working = busy || Boolean(state?.running);
   const settings = state?.settings;
-  const configuredModel = settings?.model;
-  const modelOptions: readonly MaintenanceModel[] =
-    configuredModel && !models.some((model) => modelKey(model) === modelKey(configuredModel))
-      ? [
-          {
-            ...configuredModel,
-            label: `${configuredModel.modelId} · ${configuredModel.serviceId}`,
-          },
-          ...models,
-        ]
-      : models;
-  const selectedModelLabel = configuredModel
-    ? (modelOptions.find((model) => modelKey(model) === modelKey(configuredModel))?.label ??
-      configuredModel.modelId)
+  const configuredAgent = settings?.agent ?? null;
+  const agentStatus: MemoryAgentStatus = picker.statusFor(configuredAgent);
+  const agentLabel = agentStatus.label;
+  const captureActive = Boolean(
+    state?.capture && (state.capture.settings.enabled || state.capture.settings.history),
+  );
+  const scheduleActive = Boolean(settings && settings.schedule !== "off");
+  const autoApplyStale =
+    confirmAutoApply !== null &&
+    (!state ||
+      confirmAutoApply.revision !== state.revision ||
+      !settings ||
+      JSON.stringify(settings) !== JSON.stringify(confirmAutoApply.settings));
+  const pendingAgentResolved = pendingSettings?.settings.agent
+    ? picker.buildAgent(pendingSettings.settings.agent.modelSelection)
     : null;
+  const pendingStale =
+    pendingSettings !== null &&
+    (!state ||
+      pendingSettings.revision !== state.revision ||
+      !settings ||
+      JSON.stringify(settings) !== JSON.stringify(pendingSettings.baseSettings) ||
+      (pendingSettings.settings.agent !== null &&
+        agentKey(pendingAgentResolved) !== agentKey(pendingSettings.settings.agent)));
   const pendingSuggestions = Boolean(state?.suggestions.length);
-  const displayedError =
-    error ??
-    (state?.error === "Memory analysis failed. Check the selected model and try again."
-      ? t("Memory analysis failed. Check the selected model and try again.")
-      : state?.error === "Memory analysis interrupted. Try again."
-        ? t("Memory analysis interrupted. Try again.")
-        : state?.error);
+  const displayedError = error
+    ? memoryErrorMessage(error, "maintenance", t, true)
+    : memoryErrorMessage(state?.error, "maintenance", t);
   const availableIndexes = state
     ? state.suggestions.flatMap((suggestion, index) => {
         const originals = originalMemories.filter((entry) => suggestion.ids.includes(entry.id));
@@ -297,15 +323,66 @@ export function MemoryMaintenanceView({
     void perform({ type: "settings", settings: { ...settings, ...change } });
   }
 
-  function updateModelOrSchedule(change: Partial<MemoryMaintenanceSettings>) {
+  function updateSchedule(schedule: MemoryMaintenanceSettings["schedule"]) {
     if (!settings || working) return;
-    const next = { ...settings, ...change };
-    const modelChanged = modelKey(next.model) !== modelKey(settings.model);
-    if (next.schedule !== "off" && next.model && (modelChanged || settings.schedule === "off")) {
-      setScheduledSettings(next);
+    const next = { ...settings, schedule };
+    if (schedule !== "off" && settings.schedule === "off" && next.agent) {
+      setPendingSettings({
+        settings: next,
+        baseSettings: settings,
+        revision: state?.revision ?? "",
+        kind: "schedule",
+        agentLabel: picker.statusFor(next.agent).label,
+      });
       return;
     }
     void perform({ type: "settings", settings: next });
+  }
+
+  function selectAgent(selection: ModelSelection) {
+    if (!settings || working) return;
+    const nextAgent = picker.buildAgent(selection);
+    if (!nextAgent) {
+      setPickerError(t("The selected model is unavailable. Choose an available Cox-bound model."));
+      return;
+    }
+    setPickerError(null);
+    if (configuredAgent && agentKey(nextAgent) === agentKey(configuredAgent)) return;
+    const next = { ...settings, agent: nextAgent };
+    if (scheduleActive || captureActive) {
+      setPendingSettings({
+        settings: next,
+        baseSettings: settings,
+        revision: state?.revision ?? "",
+        kind: "agent",
+        agentLabel: picker.statusFor(nextAgent).label,
+      });
+      return;
+    }
+    void perform({ type: "settings", settings: next });
+  }
+
+  function clearAgent() {
+    if (!settings || working || captureActive || !configuredAgent) return;
+    setPickerError(null);
+    void perform({ type: "settings", settings: { ...settings, agent: null } });
+  }
+
+  function reconfirmAgent() {
+    if (agentStatus.kind !== "stale") return;
+    selectAgent(agentStatus.agent.modelSelection);
+  }
+
+  function confirmPendingSettings() {
+    if (!pendingSettings || pendingStale) return;
+    const next = pendingSettings.settings;
+    const transferCapture = pendingSettings.kind === "agent" && captureActive;
+    setPendingSettings(null);
+    void perform({
+      type: "settings",
+      settings: next,
+      ...(transferCapture ? { confirmCaptureTransfer: true } : {}),
+    });
   }
 
   function choose(index: number, checked: boolean) {
@@ -429,6 +506,7 @@ export function MemoryMaintenanceView({
                             {t("Last run")}:{" "}
                             <time dateTime={state.lastRunAt ?? undefined}>{lastRun}</time>
                           </span>
+                          <MemoryRunId runId={state.lastRunId} />
                           {state.added > 0 && (
                             <span className="font-medium text-foreground/80 tabular-nums">
                               {t("{count} new since the last review", { count: state.added })}
@@ -497,7 +575,7 @@ export function MemoryMaintenanceView({
                           value={settings?.schedule ?? "off"}
                           disabled={working}
                           onValueChange={(schedule) => {
-                            if (schedule) updateModelOrSchedule({ schedule });
+                            if (schedule) updateSchedule(schedule);
                           }}
                         >
                           <SelectTrigger aria-label={t("Maintenance schedule")} fill>
@@ -511,66 +589,117 @@ export function MemoryMaintenanceView({
                           </SelectPopup>
                         </Select>
                       </label>
-                      <label className="grid min-w-0 gap-1.5 text-xs font-medium">
-                        {t("Maintenance model")}
-                        <Select<string>
-                          items={[
-                            { value: "", label: t("Local exact duplicates only") },
-                            ...modelOptions.map((model) => ({
-                              value: modelKey(model),
-                              label: model.label,
-                            })),
-                          ]}
-                          value={modelKey(configuredModel ?? null)}
+                      <div className="grid min-w-0 gap-1.5 text-xs font-medium">
+                        <span>{t("Memory agent")}</span>
+                        <MemoryAgentPicker
+                          environmentId={environmentId}
+                          picker={picker}
+                          agent={configuredAgent}
+                          status={agentStatus}
                           disabled={working}
-                          onValueChange={(value) => {
-                            if (value === null) return;
-                            const model =
-                              modelOptions.find((candidate) => modelKey(candidate) === value) ??
-                              null;
-                            updateModelOrSchedule({
-                              model: model
-                                ? { serviceId: model.serviceId, modelId: model.modelId }
-                                : null,
-                            });
-                          }}
-                        >
-                          <SelectTrigger aria-label={t("Maintenance model")} fill>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectPopup width="details" limit="compact">
-                            <SelectItem value="">{t("Local exact duplicates only")}</SelectItem>
-                            {modelOptions.map((model) => (
-                              <SelectItem key={modelKey(model)} value={modelKey(model)}>
-                                <span className="truncate">{model.label}</span>
-                              </SelectItem>
-                            ))}
-                          </SelectPopup>
-                        </Select>
-                      </label>
+                          onSelectionChange={selectAgent}
+                        />
+                        {pickerError && (
+                          <span
+                            role="alert"
+                            className="text-xs leading-relaxed font-normal text-destructive-foreground"
+                          >
+                            {pickerError}
+                          </span>
+                        )}
+                        {agentStatus.kind === "stale" && (
+                          <span>
+                            <Button
+                              type="button"
+                              size="compact"
+                              variant="outline"
+                              disabled={working}
+                              onClick={reconfirmAgent}
+                            >
+                              {t("Reconfirm agent")}
+                            </Button>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mx-3.5 mb-3.5 flex flex-col gap-2 text-xs leading-relaxed text-muted-foreground">
+                      <p>
+                        {t(
+                          "Only provider instances bound to a Cox model service can be selected. Cox does not launch native CLI agents or load their tools for memory maintenance or capture.",
+                        )}
+                      </p>
+                      {picker.instances.length === 0 && (
+                        <p>
+                          {t(
+                            "No eligible Cox-bound agents are available. Bind an enabled provider instance to a model service, or use local duplicate checks only.",
+                          )}
+                        </p>
+                      )}
+                      {configuredAgent && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            size="compact"
+                            variant="outline"
+                            disabled={working || captureActive}
+                            onClick={clearAgent}
+                          >
+                            {t("Use local duplicate checks only")}
+                          </Button>
+                          {captureActive && (
+                            <span>
+                              {t("Turn off both capture sources before removing the memory agent.")}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="mx-3.5 mb-3.5 flex items-start gap-2 rounded-lg bg-muted/55 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-                      {configuredModel ? (
+                      {agentStatus.kind === "none" ? (
+                        <ShieldCheckIcon
+                          aria-hidden
+                          className="mt-0.5 size-3.5 shrink-0 text-success-foreground"
+                        />
+                      ) : agentStatus.kind === "available" ? (
                         <TriangleAlertIcon
                           aria-hidden
                           className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
                         />
                       ) : (
-                        <ShieldCheckIcon
+                        <CircleAlertIcon
                           aria-hidden
-                          className="mt-0.5 size-3.5 shrink-0 text-success-foreground"
+                          className="mt-0.5 size-3.5 shrink-0 text-destructive-foreground"
                         />
                       )}
-                      <p className="min-w-0">
-                        {configuredModel
-                          ? t(
-                              "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.",
-                              { model: selectedModelLabel ?? configuredModel.modelId },
-                            )
-                          : t(
-                              "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.",
+                      <div className="min-w-0 space-y-1">
+                        <p>
+                          {agentStatus.kind === "available"
+                            ? t(
+                                "{agent} can check this project's source files with read-only tools and read eligible project memories during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+                                {
+                                  agent: agentLabel ?? configuredAgent?.modelSelection.model ?? "",
+                                },
+                              )
+                            : agentStatus.kind === "stale"
+                              ? t(
+                                  "The selected memory agent's service configuration changed. Reconfirm the agent before running it.",
+                                )
+                              : agentStatus.kind === "unavailable"
+                                ? t(
+                                    "The selected memory agent is unavailable. Choose an enabled Cox-bound agent, use local duplicate checks, or turn off automatic capture.",
+                                  )
+                                : t(
+                                    "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.",
+                                  )}
+                        </p>
+                        {agentStatus.kind === "none" && captureActive && (
+                          <p className="text-warning-foreground">
+                            {t(
+                              "Previously configured capture is paused until you choose a memory agent. Capture settings and quota are preserved.",
                             )}
-                      </p>
+                          </p>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-start gap-4 border-t border-border/60 px-3.5 py-3">
                       <div className="min-w-0 flex-1">
@@ -593,8 +722,15 @@ export function MemoryMaintenanceView({
                         checked={settings?.autoApply ?? false}
                         disabled={working}
                         onCheckedChange={(checked) => {
-                          if (checked) setConfirmAutoApply(true);
-                          else updateSettings({ autoApply: false });
+                          if (checked) {
+                            if (!settings) return;
+                            setConfirmAutoApply({
+                              revision: state?.revision ?? "",
+                              settings,
+                            });
+                            return;
+                          }
+                          updateSettings({ autoApply: false });
                         }}
                       />
                     </div>
@@ -603,7 +739,10 @@ export function MemoryMaintenanceView({
                   <MemoryCapture
                     capture={state.capture}
                     busy={working}
-                    models={models}
+                    agent={configuredAgent}
+                    agentStatus={agentStatus}
+                    agentLabel={agentLabel}
+                    revision={state.revision}
                     send={perform}
                   />
 
@@ -726,7 +865,12 @@ export function MemoryMaintenanceView({
             </div>
           )}
         </div>
-        <AlertDialog open={confirmAutoApply} onOpenChange={setConfirmAutoApply}>
+        <AlertDialog
+          open={confirmAutoApply !== null}
+          onOpenChange={(open) => {
+            if (!open) setConfirmAutoApply(null);
+          }}
+        >
           <AlertDialogPopup layer="application">
             <AlertDialogHeader>
               <AlertDialogTitle>{t("Apply suggestions automatically?")}</AlertDialogTitle>
@@ -735,14 +879,21 @@ export function MemoryMaintenanceView({
                   "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.",
                 )}
               </AlertDialogDescription>
+              {autoApplyStale && (
+                <p role="alert" className="mt-2 text-xs text-destructive-foreground">
+                  {t("Memory settings changed. Close this dialog and review the latest settings.")}
+                </p>
+              )}
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <Button variant="outline" onClick={() => setConfirmAutoApply(false)}>
+              <Button variant="outline" onClick={() => setConfirmAutoApply(null)}>
                 {t("Cancel")}
               </Button>
               <Button
+                disabled={autoApplyStale}
                 onClick={() => {
-                  setConfirmAutoApply(false);
+                  if (autoApplyStale) return;
+                  setConfirmAutoApply(null);
                   updateSettings({ autoApply: true });
                 }}
               >
@@ -752,44 +903,73 @@ export function MemoryMaintenanceView({
           </AlertDialogPopup>
         </AlertDialog>
         <AlertDialog
-          open={scheduledSettings !== null}
+          open={pendingSettings !== null}
           onOpenChange={(open) => {
-            if (!open) setScheduledSettings(null);
+            if (!open) setPendingSettings(null);
           }}
         >
           <AlertDialogPopup layer="application">
             <AlertDialogHeader>
-              <AlertDialogTitle>{t("Allow scheduled model reviews?")}</AlertDialogTitle>
+              <AlertDialogTitle>
+                {pendingSettings?.kind === "schedule"
+                  ? t("Allow scheduled agent reviews?")
+                  : captureActive && scheduleActive
+                    ? t("Transfer memory maintenance and capture to this agent?")
+                    : captureActive
+                      ? t("Transfer automatic capture to this agent?")
+                      : t("Use this agent for scheduled reviews?")}
+              </AlertDialogTitle>
               <AlertDialogDescription>
-                {scheduledSettings?.model
-                  ? t(
-                      "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.",
-                      {
-                        model:
-                          modelOptions.find(
-                            (model) => modelKey(model) === modelKey(scheduledSettings.model),
-                          )?.label ?? scheduledSettings.model.modelId,
-                      },
-                    )
-                  : null}
-                {scheduledSettings?.schedule === "threshold"
-                  ? ` ${t("If 20 eligible memories already exist, the first review may run immediately.")}`
-                  : null}
+                <span className="block space-y-2.5">
+                  {pendingSettings?.settings.agent && pendingSettings.agentLabel && (
+                    <span className="block">
+                      {t(
+                        "{agent} can read eligible project memories and project source files with read-only tools during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+                        { agent: pendingSettings.agentLabel },
+                      )}
+                    </span>
+                  )}
+                  {pendingSettings?.kind === "schedule" &&
+                    pendingSettings.settings.schedule === "threshold" && (
+                      <span className="block">
+                        {t(
+                          "If 20 eligible memories already exist, the first review may run immediately.",
+                        )}
+                      </span>
+                    )}
+                  {pendingSettings?.kind === "agent" && captureActive && (
+                    <span className="block">
+                      {t(
+                        "Automatic capture is on. Existing capture settings and quota are preserved, and future capture runs will transfer to {agent}. Capture sends regular user and final assistant text and eligible project memories without tools; weekly history also includes older conversations. Failed requests may still incur charges.",
+                        { agent: pendingSettings.agentLabel ?? "" },
+                      )}
+                    </span>
+                  )}
+                  {pendingSettings?.kind === "agent" && scheduleActive && (
+                    <span className="block">
+                      {t("Scheduled agent reviews will use {agent} when the schedule runs.", {
+                        agent: pendingSettings.agentLabel ?? "",
+                      })}
+                    </span>
+                  )}
+                </span>
               </AlertDialogDescription>
+              {pendingStale && (
+                <p role="alert" className="mt-2 text-xs text-destructive-foreground">
+                  {t("Memory settings changed. Close this dialog and review the latest settings.")}
+                </p>
+              )}
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <Button variant="outline" onClick={() => setScheduledSettings(null)}>
+              <Button variant="outline" onClick={() => setPendingSettings(null)}>
                 {t("Cancel")}
               </Button>
-              <Button
-                onClick={() => {
-                  if (!scheduledSettings) return;
-                  const next = scheduledSettings;
-                  setScheduledSettings(null);
-                  void perform({ type: "settings", settings: next });
-                }}
-              >
-                {t("Allow model and enable schedule")}
+              <Button disabled={pendingStale} onClick={confirmPendingSettings}>
+                {pendingSettings?.kind === "agent" && captureActive
+                  ? t("Transfer and save agent")
+                  : pendingSettings?.kind === "schedule"
+                    ? t("Allow agent and enable schedule")
+                    : t("Allow agent and save")}
               </Button>
             </AlertDialogFooter>
           </AlertDialogPopup>
@@ -808,5 +988,12 @@ export function MemoryMaintenance({
   readonly projectId: ProjectId;
 }) {
   const maintenance = useMemoryMaintenance(environmentId, projectId);
-  return <MemoryMaintenanceView {...maintenance} onClose={onClose} />;
+  return (
+    <MemoryMaintenanceView
+      {...maintenance}
+      environmentId={environmentId}
+      projectId={projectId}
+      onClose={onClose}
+    />
+  );
 }

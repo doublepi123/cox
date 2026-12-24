@@ -4,12 +4,25 @@ import {
   type MemoryMaintenanceState,
   type ProjectId,
   type ServerSettings,
-  type ModelServiceId,
+  type MemoryAgent,
+  ModelServiceError,
+  resolveProjectProviderInstanceEnabled,
   type ModelServiceProtocol,
 } from "@t3tools/contracts";
+import {
+  isModelServiceTargetAvailable,
+  resolveModelServiceSelectionTarget,
+} from "@t3tools/shared/modelServices";
+import type { AgentGenerate, GatewayGenerate } from "../modelServices/agentGeneration.ts";
+import type { AgentFailureCode } from "../modelServices/agentGenerationError.ts";
+import { makeAgentGenerate } from "../modelServices/agentTurn.ts";
+import { ModelServiceGateway } from "../modelServices/ModelServiceGateway.ts";
 import * as Clock from "effect/Clock";
+import type * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -19,18 +32,13 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { type KnowledgeScope, readMaintenance, writeMaintenance } from "./ProjectKnowledge.ts";
 import { analyzeMemories, extractMemories } from "./memoryAnalysis.ts";
 import {
+  asMemoryFailure,
   MemoryAnalysisError,
   memoryCaptureFailureMessage,
+  memoryFailureMessage,
   type CaptureWarning,
-  type MemoryFailureCode,
 } from "./memoryAnalysisError.ts";
-import {
-  captureDirections,
-  captureEndpoint,
-  type CaptureCursor,
-  type CaptureDirection,
-  type StoredCapture,
-} from "./capturePolicy.ts";
+import { captureDirections, type CaptureCursor, type CaptureDirection } from "./capturePolicy.ts";
 import { readCaptureTurns, type CaptureTurn } from "./captureTurns.ts";
 
 const day = 86_400_000;
@@ -45,6 +53,7 @@ export type CaptureFailureDetails = {
 export type CaptureDiagnostic =
   | {
       readonly kind: "warning";
+      readonly runId: string;
       readonly projectId: ProjectId;
       readonly direction: CaptureDirection;
       readonly code: "validation_rejected";
@@ -52,9 +61,10 @@ export type CaptureDiagnostic =
     }
   | {
       readonly kind: "failure";
+      readonly runId: string;
       readonly projectId: ProjectId;
       readonly direction: CaptureDirection;
-      readonly code: MemoryFailureCode;
+      readonly code: AgentFailureCode;
       readonly details: CaptureFailureDetails;
     };
 
@@ -90,30 +100,162 @@ function sameTurnBatch(left: readonly CaptureTurn[], right: readonly CaptureTurn
   );
 }
 
-function captureInputCurrent(
-  capture: StoredCapture,
-  services: ServerSettings["modelServices"],
-  model: { readonly serviceId: string; readonly modelId: string },
+export type MemoryRuntime = {
+  readonly settings: () => Promise<ServerSettings>;
+  readonly generate: GatewayGenerate;
+  readonly context?: Context.Context<never>;
+};
+
+export const memoryRuntimeFor = Effect.fn("Memory.runtime")(function* (scope: KnowledgeScope) {
+  const projects = yield* ProjectStoreV2;
+  const serverSettings = yield* ServerSettingsService;
+  const gateway = yield* ModelServiceGateway;
+  const context = yield* Effect.context<never>();
+  const run = Effect.runPromiseWith(context);
+  return {
+    settings: async () => {
+      const current = await run(projects.get(scope.projectId));
+      if (
+        Option.isNone(current) ||
+        current.value.deletedAt !== null ||
+        current.value.archivedAt !== null ||
+        current.value.workspaceRoot !== scope.workspaceRoot
+      )
+        throw new MemoryAnalysisError("source_changed");
+      return run(serverSettings.getSettings);
+    },
+    generate: (input) =>
+      gateway.generate
+        ? gateway.generate(input)
+        : Effect.fail(new ModelServiceError({ status: 503, detail: "Agent runtime unavailable." })),
+    context,
+  } satisfies MemoryRuntime;
+});
+
+function resolveAgent(settings: ServerSettings, projectId: ProjectId, agent: MemoryAgent) {
+  const selection = agent.modelSelection;
+  if (
+    !resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) ||
+    !Object.hasOwn(settings.providerInstances, selection.instanceId) ||
+    !settings.providerInstances[selection.instanceId]?.modelService
+  )
+    throw new MemoryAnalysisError("agent_unavailable");
+  const target = resolveModelServiceSelectionTarget(settings, selection);
+  if (
+    !target ||
+    !isModelServiceTargetAvailable(target) ||
+    target.ref.serviceId !== agent.serviceId ||
+    target.ref.modelId !== agent.modelId ||
+    target.service.revision !== agent.serviceRevision
+  )
+    throw new MemoryAnalysisError("source_changed");
+  return target.service.baseUrl;
+}
+
+function restrictedRun(
+  scope: KnowledgeScope,
+  runtime: MemoryRuntime,
+  agent: MemoryAgent | null,
+  endpoint: string | undefined,
+  revision: string,
+  runId: string,
+  operation: "capture" | "maintenance",
+  parentContext?: Context.Context<never>,
 ) {
-  return (
-    captureEndpoint(capture.view.settings, services) === capture.endpoint &&
-    services[model.serviceId as ModelServiceId]?.revision === capture.serviceRevision
-  );
+  const current = async () => {
+    const settings = await runtime.settings();
+    const latest = await readMaintenance(scope);
+    if (
+      latest.state.revision !== revision ||
+      (operation === "capture" && !latest.capture) ||
+      (agent !== null && resolveAgent(settings, scope.projectId, agent) !== endpoint)
+    )
+      throw new MemoryAnalysisError("source_changed");
+    return { settings, latest };
+  };
+  const attributes = {
+    runId,
+    operation,
+    projectId: scope.projectId,
+    ...(agent === null ? {} : { instanceId: agent.modelSelection.instanceId }),
+  };
+  const context = parentContext ?? runtime.context;
+  let used = false;
+  const generate: AgentGenerate | null =
+    agent === null
+      ? null
+      : async (request) => {
+          if (endpoint === undefined) throw new MemoryAnalysisError("source_changed");
+          const approvedEndpoint = endpoint;
+          used = true;
+          const { settings } = await current();
+          const turn = (request.history?.length ?? 0) + 1;
+          const turnAttributes = { ...attributes, turn };
+          return makeAgentGenerate(
+            agent,
+            settings,
+            (input) => {
+              const effect = runtime
+                .generate({ ...input, projectId: scope.projectId, endpoint: approvedEndpoint })
+                .pipe(
+                  Effect.annotateLogs(turnAttributes),
+                  Effect.withSpan("Memory.agentTurn", { attributes: turnAttributes }),
+                );
+              return context === undefined ? effect : effect.pipe(Effect.provide(context));
+            },
+            scope.projectId,
+          )(request);
+        };
+  return {
+    current,
+    generate,
+    get used() {
+      return used;
+    },
+  };
 }
 
 function logCaptureDiagnostic(diagnostic: CaptureDiagnostic) {
-  if (diagnostic.kind === "warning")
-    return Effect.logWarning(`Project memory capture rejected ${diagnostic.rejected} item(s).`, {
-      projectId: diagnostic.projectId,
-      direction: diagnostic.direction,
-      code: diagnostic.code,
-      rejected: diagnostic.rejected,
-    });
-  return Effect.logWarning(`Project memory capture failed: ${diagnostic.code}.`, {
+  const attributes = {
+    runId: diagnostic.runId,
+    operation: "capture",
     projectId: diagnostic.projectId,
     direction: diagnostic.direction,
     code: diagnostic.code,
-    ...diagnostic.details,
+  };
+  const log =
+    diagnostic.kind === "warning"
+      ? Effect.logWarning(`Project memory capture rejected ${diagnostic.rejected} item(s).`, {
+          ...attributes,
+          rejected: diagnostic.rejected,
+        })
+      : Effect.logWarning(`Project memory capture failed: ${diagnostic.code}.`, {
+          ...attributes,
+          ...diagnostic.details,
+        });
+  return log.pipe(
+    Effect.annotateLogs(attributes),
+    Effect.withSpan("Memory.capture", { attributes }),
+  );
+}
+
+function maintenanceFailureDetails(cause: unknown) {
+  if (cause instanceof MemoryAnalysisError)
+    return { code: cause.code, ...captureFailureDetails(cause) };
+  if (
+    cause instanceof Error &&
+    (cause.message === "Refresh" || cause.message.includes("Refresh before saving"))
+  )
+    return { code: "stale_state" as const };
+  return { code: "unavailable" as const };
+}
+
+function logMaintenanceFailure(scope: KnowledgeScope, runId: string, cause: unknown) {
+  return Effect.logWarning("Project memory maintenance failed.", {
+    runId,
+    operation: "maintenance",
+    projectId: scope.projectId,
+    ...maintenanceFailureDetails(cause),
   });
 }
 
@@ -138,86 +280,168 @@ function maintenanceError(cause: unknown) {
 export function maintainProject(
   scope: KnowledgeScope,
   input: MemoryMaintenanceInput | null,
-  services: ServerSettings["modelServices"] | (() => Promise<ServerSettings["modelServices"]>),
+  runtime: MemoryRuntime,
   now: number,
   analyze = analyzeMemories,
 ) {
-  return Effect.tryPromise({
-    try: async () => {
-      const key = `${scope.stateDir}\0${scope.projectId}`;
-      const { state, entries, capture } = await readMaintenance(scope);
-      const action = input?.action;
-      if (action?.type === "read") return { ...state, running: active.has(key) };
-      if (input && input.revision !== state.revision) throw new Error("Refresh");
-      if (action?.type === "capture") {
-        const next = action.settings;
-        const old = capture?.view.settings;
-        const reduction =
-          old &&
-          (!next.enabled || old.enabled) &&
-          (!next.history || old.history) &&
-          next.dailyLimit <= old.dailyLimit &&
-          old.model?.serviceId === next.model?.serviceId &&
-          old.model?.modelId === next.model?.modelId;
-        let endpoint = "";
-        if (next.enabled || next.history) {
-          if (reduction && capture) endpoint = capture.endpoint;
-          else {
-            const current = typeof services === "function" ? await services() : services;
-            const selected = captureEndpoint(next, current);
+  return Effect.suspend(() => {
+    const runId = SecureRandom.uuidV4Unsafe();
+    const attributes = { runId, operation: "maintenance", projectId: scope.projectId };
+    let failure: MemoryAnalysisError | undefined;
+    let rejection: Error | undefined;
+    return Effect.gen(function* () {
+      const context = yield* Effect.context<never>();
+      const state = yield* Effect.tryPromise({
+        try: async () => {
+          const key = `${scope.stateDir}\0${scope.projectId}`;
+          const { state, entries, capture, endpoint } = await readMaintenance(scope);
+          const agent = state.settings.agent;
+          const action = input?.action;
+          if (action?.type === "read") return { ...state, running: active.has(key) };
+          if (input && input.revision !== state.revision) throw new Error("Refresh");
+          if (action?.type === "capture") {
+            const next = action.settings;
+            const old = capture?.view.settings;
+            const reduction =
+              old &&
+              (!next.enabled || old.enabled) &&
+              (!next.history || old.history) &&
+              next.dailyLimit <= old.dailyLimit;
+            if ((next.enabled || next.history) && !reduction) {
+              if (
+                !agent ||
+                action.serviceRevision !== agent.serviceRevision ||
+                resolveAgent(await runtime.settings(), scope.projectId, agent) !== endpoint
+              )
+                throw new Error("Refresh");
+            }
+            return writeMaintenance(scope, state.revision, {
+              type: "capture",
+              settings: next,
+              at: DateTime.formatIso(DateTime.makeUnsafe(now)),
+            });
+          }
+          if (active.has(key)) {
+            if (action && action.type !== "run") throw new Error("Refresh");
+            return { ...state, running: true };
+          }
+          if (action?.type === "settings") {
+            const nextSettings = action.settings;
+            const nextAgent = nextSettings.agent ?? null;
+            const captureActive = Boolean(
+              capture && (capture.view.settings.enabled || capture.view.settings.history),
+            );
+            if (nextAgent === null && captureActive) throw new Error("Refresh");
+            const changed = !Equal.equals(agent, nextAgent);
+            const mustResolve =
+              nextAgent !== null &&
+              (changed ||
+                (nextSettings.schedule !== "off" && state.settings.schedule === "off") ||
+                (nextSettings.schedule !== "off" && endpoint === undefined));
             if (
-              !selected ||
-              !next.model ||
-              action.serviceRevision === undefined ||
-              current[next.model.serviceId as ModelServiceId]?.revision !== action.serviceRevision
+              changed &&
+              nextAgent !== null &&
+              captureActive &&
+              action.confirmCaptureTransfer !== true
             )
               throw new Error("Refresh");
-            endpoint = selected;
+            const selected =
+              mustResolve && nextAgent !== null
+                ? resolveAgent(await runtime.settings(), scope.projectId, nextAgent)
+                : undefined;
+            if (
+              mustResolve &&
+              nextAgent !== null &&
+              !changed &&
+              endpoint !== undefined &&
+              selected !== endpoint
+            )
+              throw new Error("Refresh");
+            const pinned = nextAgent === null ? undefined : mustResolve ? selected : endpoint;
+            return writeMaintenance(scope, state.revision, {
+              type: "settings",
+              settings: nextSettings,
+              ...(pinned === undefined ? {} : { endpoint: pinned }),
+            });
           }
-        }
-        return writeMaintenance(scope, state.revision, {
-          ...action,
-          endpoint,
-          serviceRevision:
-            reduction && capture ? capture.serviceRevision : (action.serviceRevision ?? 0),
-          at: DateTime.formatIso(DateTime.makeUnsafe(now)),
-        });
-      }
-      if (active.has(key)) {
-        if (action && action.type !== "run") throw new Error("Refresh");
-        return { ...state, running: true };
-      }
-      if (action && action.type !== "run") {
-        return writeMaintenance(scope, state.revision, action);
-      }
-      if (!input && (!entries.length || !maintenanceDue(state, now))) return state;
-      if (state.suggestions.length) return state;
-      active.add(key);
-      const at = DateTime.formatIso(DateTime.makeUnsafe(now));
-      try {
-        const { revision } =
-          state.settings.model && entries.length
-            ? await writeMaintenance(scope, state.revision, { type: "reserve", at })
-            : state;
-        let suggestions;
-        try {
-          const current = typeof services === "function" ? await services() : services;
-          suggestions = entries.length
-            ? await analyze(entries, state.settings.model, current, now)
-            : [];
-        } catch {
-          return await writeMaintenance(scope, revision, {
-            type: "failure",
-            at,
-            error: "Memory analysis failed. Check the selected model and try again.",
-          });
-        }
-        return await writeMaintenance(scope, revision, { type: "result", at, suggestions });
-      } finally {
-        active.delete(key);
-      }
-    },
-    catch: maintenanceError,
+          if (action && action.type !== "run") {
+            return writeMaintenance(scope, state.revision, action);
+          }
+          if (!input && (!entries.length || !maintenanceDue(state, now))) return state;
+          if (state.suggestions.length) return state;
+          active.add(key);
+          const at = DateTime.formatIso(DateTime.makeUnsafe(now));
+          try {
+            const { revision } =
+              agent && entries.length
+                ? await writeMaintenance(scope, state.revision, { type: "reserve", at, runId })
+                : state;
+            let suggestions;
+            try {
+              if (!entries.length) {
+                suggestions = [];
+              } else if (agent === null) {
+                const current = await runtime.settings();
+                suggestions = await analyze(
+                  entries,
+                  null,
+                  current.modelServices,
+                  now,
+                  scope.workspaceRoot,
+                );
+              } else {
+                const run = restrictedRun(
+                  scope,
+                  runtime,
+                  agent,
+                  endpoint,
+                  revision,
+                  runId,
+                  "maintenance",
+                  context,
+                );
+                const current = await runtime.settings();
+                if (resolveAgent(current, scope.projectId, agent) !== endpoint)
+                  throw new MemoryAnalysisError("source_changed");
+                suggestions = await analyze(
+                  entries,
+                  run.generate,
+                  current.modelServices,
+                  now,
+                  scope.workspaceRoot,
+                );
+                if (run.used) await run.current();
+              }
+            } catch (cause) {
+              failure = asMemoryFailure(cause);
+              return await writeMaintenance(scope, revision, {
+                type: "failure",
+                at,
+                error: memoryFailureMessage("maintenance", failure),
+              });
+            }
+            return await writeMaintenance(scope, revision, { type: "result", at, suggestions });
+          } finally {
+            active.delete(key);
+          }
+        },
+        catch: (cause) => {
+          rejection = cause instanceof Error ? cause : undefined;
+          return maintenanceError(cause);
+        },
+      });
+      if (failure) yield* logMaintenanceFailure(scope, runId, failure);
+      return state;
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          yield* logMaintenanceFailure(scope, runId, failure ?? rejection ?? error);
+          return yield* error;
+        }),
+      ),
+      Effect.annotateLogs(attributes),
+      Effect.withSpan("Memory.maintenance", { attributes }),
+    );
   });
 }
 
@@ -229,14 +453,13 @@ export async function captureProject(
     direction: CaptureDirection,
     since: string,
   ) => Promise<readonly CaptureTurn[]>,
-  services: () => Promise<ServerSettings["modelServices"]>,
+  runtime: MemoryRuntime,
   extract = extractMemories,
 ): Promise<CaptureDiagnostic | null> {
   const key = `${scope.stateDir}\0${scope.projectId}`;
-  const { state, capture } = await readMaintenance(scope);
-  if (!capture || !capture.view.settings.model || state.suggestions.length || active.has(key))
-    return null;
-  const model = capture.view.settings.model;
+  const { state, capture, endpoint } = await readMaintenance(scope);
+  const agent = state.settings.agent;
+  if (!capture || !agent || state.suggestions.length || active.has(key)) return null;
   const at = DateTime.formatIso(DateTime.makeUnsafe(now));
   const directions = captureDirections(capture, at);
   if (!directions.length) return null;
@@ -246,8 +469,10 @@ export async function captureProject(
       const cursor = direction === "new" ? capture.next : capture.older;
       const batch = await read(cursor, direction, capture.since);
       if (!batch.length) continue;
+      const runId = SecureRandom.uuidV4Unsafe();
       const reserved = await writeMaintenance(scope, state.revision, {
         type: "captureReserve",
+        runId,
         at,
         direction,
       });
@@ -259,12 +484,12 @@ export async function captureProject(
       try {
         fresh = await read(cursor, direction, capture.since);
         if (!sameTurnBatch(batch, fresh)) throw new MemoryAnalysisError("source_changed");
-        const currentServices = await services();
-        const latest = await readMaintenance(scope);
-        if (latest.state.revision !== revision || !latest.capture) return null;
+        const run = restrictedRun(scope, runtime, agent, endpoint, revision, runId, "capture");
+        const generate = run.generate;
+        if (generate === null) throw new MemoryAnalysisError("agent_unavailable");
+        const { settings: current, latest } = await run.current();
+        if (!latest.capture) return null;
         const reservedCapture = latest.capture;
-        if (!captureInputCurrent(reservedCapture, currentServices, model))
-          throw new MemoryAnalysisError("source_changed");
         const turns = fresh.map(({ previous, ...turn }) =>
           previous && (direction === "history" || previous.at >= reservedCapture.since)
             ? { ...turn, previous }
@@ -273,8 +498,8 @@ export async function captureProject(
         facts = await extract(
           turns,
           latest.entries,
-          model,
-          currentServices,
+          generate,
+          current.modelServices,
           (warning: CaptureWarning) => {
             if (
               warning.code === "validation_rejected" &&
@@ -284,15 +509,13 @@ export async function captureProject(
               rejected += warning.rejected;
           },
         );
-        if ((await readMaintenance(scope)).state.revision !== revision) return null;
         const after = await read(cursor, direction, reservedCapture.since);
         if (!sameTurnBatch(fresh, after)) throw new MemoryAnalysisError("source_changed");
-        const savedServices = await services();
-        if (!captureInputCurrent(reservedCapture, savedServices, model))
-          throw new MemoryAnalysisError("source_changed");
-        if ((await readMaintenance(scope)).state.revision !== revision) return null;
+        await run.current();
       } catch (cause) {
-        failure = cause instanceof MemoryAnalysisError ? cause : new MemoryAnalysisError();
+        const latest = await readMaintenance(scope);
+        if (latest.state.revision !== revision || !latest.capture) return null;
+        failure = asMemoryFailure(cause);
       }
       if (failure) {
         await writeMaintenance(scope, revision, {
@@ -301,6 +524,7 @@ export async function captureProject(
         });
         return {
           kind: "failure",
+          runId,
           projectId: scope.projectId,
           direction,
           code: failure.code,
@@ -318,6 +542,7 @@ export async function captureProject(
       return rejected > 0
         ? {
             kind: "warning",
+            runId,
             projectId: scope.projectId,
             direction,
             code: "validation_rejected",
@@ -333,7 +558,6 @@ export async function captureProject(
 
 export const startMemoryMaintenance = Effect.gen(function* () {
   const projects = yield* ProjectStoreV2;
-  const settings = yield* ServerSettingsService;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const run = Effect.runPromiseWith(yield* Effect.context<SqlClient.SqlClient>());
   const tick = Effect.gen(function* () {
@@ -341,34 +565,35 @@ export const startMemoryMaintenance = Effect.gen(function* () {
     for (const row of rows) {
       if (row.deletedAt !== null || row.archivedAt !== null) continue;
       const scope = { stateDir, projectId: row.projectId, workspaceRoot: row.workspaceRoot };
-      const currentServices = async () => {
-        const latest = (await run(settings.getSettings)).modelServices;
-        const current = await run(projects.get(row.projectId));
-        if (
-          Option.isNone(current) ||
-          current.value.deletedAt !== null ||
-          current.value.archivedAt !== null ||
-          current.value.workspaceRoot !== scope.workspaceRoot
-        )
-          throw new Error("Project unavailable");
-        return latest;
-      };
+      const runtime = yield* memoryRuntimeFor(scope);
       const now = yield* Clock.currentTimeMillis;
-      const result = yield* maintainProject(scope, null, currentServices, now).pipe(
-        Effect.catch(() => Effect.logWarning("Project memory maintenance skipped.")),
+      const result = yield* maintainProject(scope, null, runtime, now).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Project memory maintenance skipped.", {
+            operation: "maintenance",
+            projectId: row.projectId,
+            ...maintenanceFailureDetails(cause),
+          }),
+        ),
       );
       if (result?.capture && (result.capture.settings.enabled || result.capture.settings.history)) {
-        const diagnostic = yield* Effect.tryPromise(() =>
-          captureProject(
-            scope,
-            now,
-            (cursor, direction, since) =>
-              run(readCaptureTurns(row.projectId, cursor, direction, since)),
-            currentServices,
-          ),
-        ).pipe(
-          Effect.catch(() =>
-            Effect.logWarning("Project memory capture skipped.").pipe(Effect.as(null)),
+        const diagnostic = yield* Effect.tryPromise({
+          try: () =>
+            captureProject(
+              scope,
+              now,
+              (cursor, direction, since) =>
+                run(readCaptureTurns(row.projectId, cursor, direction, since)),
+              runtime,
+            ),
+          catch: (cause) => maintenanceError(cause),
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Project memory capture skipped.", {
+              operation: "capture",
+              projectId: row.projectId,
+              ...maintenanceFailureDetails(cause),
+            }).pipe(Effect.as(null)),
           ),
         );
         if (diagnostic) yield* logCaptureDiagnostic(diagnostic);

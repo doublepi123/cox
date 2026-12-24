@@ -23,6 +23,7 @@ import {
   type MemoryCaptureSettings,
   MemorySuggestion,
   isUnsafeKnowledgeMemory,
+  type MemoryAgent,
   type ProjectId,
   type MemoryMaintenanceState,
   ThreadId,
@@ -47,8 +48,17 @@ export type KnowledgeScope = {
 const StoredSettings = Schema.Struct({
   schedule: Schema.optionalKey(MemoryMaintenanceSettings.fields.schedule),
   autoApply: Schema.optionalKey(MemoryMaintenanceSettings.fields.autoApply),
-  model: Schema.optionalKey(MemoryMaintenanceSettings.fields.model),
+  agent: Schema.optionalKey(MemoryMaintenanceSettings.fields.agent),
+  endpoint: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.Unknown),
 });
+type StoredSettings = typeof StoredSettings.Type;
+type MaintenanceSettings = {
+  readonly schedule: MemoryMaintenanceSettings["schedule"];
+  readonly autoApply: boolean;
+  readonly agent: MemoryAgent | null;
+  readonly endpoint?: string;
+};
 const MaintenanceBeforeEntry = Schema.Struct({
   index: Schema.Int,
   entry: KnowledgeEntry,
@@ -65,6 +75,7 @@ const StoredMaintenance = Schema.Struct({
   suggestions: Schema.optionalKey(Schema.Array(MemorySuggestion)),
   lastRunAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lastRunId: Schema.optionalKey(Schema.String),
   binding: Schema.optionalKey(Schema.NullOr(Schema.String)),
   resultIds: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   before: Schema.optionalKey(Schema.NullOr(MaintenanceBefore)),
@@ -113,15 +124,14 @@ const empty: Local = {
 export type MaintenanceMutation =
   | {
       readonly type: "capture";
-      readonly serviceRevision: number;
       readonly settings: MemoryCaptureSettings;
-      readonly endpoint: string;
       readonly at: string;
     }
   | {
       readonly type: "captureReserve";
       readonly direction: CaptureDirection;
       readonly at: string;
+      readonly runId?: string;
     }
   | {
       readonly type: "captureResult";
@@ -131,14 +141,18 @@ export type MaintenanceMutation =
       readonly at: string;
     }
   | { readonly type: "captureFailure"; readonly error: string }
-  | { readonly type: "settings"; readonly settings: MemoryMaintenanceSettings }
+  | {
+      readonly type: "settings";
+      readonly settings: MemoryMaintenanceSettings;
+      readonly endpoint?: string;
+    }
   | {
       readonly type: "result";
       readonly suggestions: readonly MemorySuggestion[];
       readonly at: string;
     }
   | { readonly type: "failure"; readonly error: string; readonly at: string }
-  | { readonly type: "reserve"; readonly at: string }
+  | { readonly type: "reserve"; readonly at: string; readonly runId?: string }
   | { readonly type: "apply"; readonly indexes: readonly number[] }
   | { readonly type: "undo" }
   | { readonly type: "dismiss" };
@@ -150,23 +164,38 @@ function timestampMs(value: string) {
   return Option.isSome(parsed) ? DateTime.toEpochMillis(parsed.value) : null;
 }
 
-const defaultSettings: MemoryMaintenanceSettings = {
+const defaultSettings: MaintenanceSettings = {
   schedule: "off",
   autoApply: false,
-  model: null,
+  agent: null,
 };
+
+function normalizeSettings(raw: StoredSettings | undefined): MaintenanceSettings {
+  const legacyModel =
+    raw !== undefined &&
+    !Object.hasOwn(raw, "agent") &&
+    raw.model !== undefined &&
+    raw.model !== null;
+  const schedule = legacyModel ? "off" : (raw?.schedule ?? defaultSettings.schedule);
+  const agent = raw?.agent ?? null;
+  return {
+    schedule,
+    autoApply: raw?.autoApply ?? defaultSettings.autoApply,
+    agent,
+    ...(raw !== undefined && agent !== null && raw.endpoint !== undefined
+      ? { endpoint: raw.endpoint }
+      : {}),
+  };
+}
 
 function normalizeMaintenance(raw: StoredMaintenance | undefined) {
   return {
     version: 1 as const,
-    settings: {
-      schedule: raw?.settings?.schedule ?? defaultSettings.schedule,
-      autoApply: raw?.settings?.autoApply ?? defaultSettings.autoApply,
-      model: raw?.settings?.model ?? defaultSettings.model,
-    },
+    settings: normalizeSettings(raw?.settings),
     suggestions: raw?.suggestions ?? [],
     lastRunAt: raw?.lastRunAt ?? null,
     error: raw?.error ?? null,
+    ...(raw?.lastRunId !== undefined ? { lastRunId: raw.lastRunId } : {}),
     binding: raw?.binding ?? null,
     resultIds: raw?.resultIds ?? null,
     before: raw?.before ?? null,
@@ -182,21 +211,19 @@ function localBytes(value: unknown) {
 }
 
 function maintenanceRecord(maintenance: NormalizedMaintenance): StoredMaintenance {
+  const { schedule, autoApply, agent, endpoint } = maintenance.settings;
   return {
     version: 1,
     settings: {
-      schedule: maintenance.settings.schedule,
-      autoApply: maintenance.settings.autoApply,
-      model: maintenance.settings.model
-        ? {
-            serviceId: maintenance.settings.model.serviceId,
-            modelId: maintenance.settings.model.modelId,
-          }
-        : null,
+      schedule,
+      autoApply,
+      agent,
+      ...(endpoint !== undefined ? { endpoint } : {}),
     },
     suggestions: maintenance.suggestions,
     lastRunAt: maintenance.lastRunAt,
     error: maintenance.error,
+    ...(maintenance.lastRunId !== undefined ? { lastRunId: maintenance.lastRunId } : {}),
     binding: maintenance.binding,
     resultIds: maintenance.resultIds,
     before: maintenance.before,
@@ -683,6 +710,10 @@ function validateSuggestionList(
   return [...decoded];
 }
 
+function sameAgent(left: MemoryAgent | null, right: MemoryAgent | null) {
+  return left === right || (left !== null && right !== null && digest(left) === digest(right));
+}
+
 function decodeSettingsSafe(settings: MemoryMaintenanceSettings): MemoryMaintenanceSettings {
   try {
     return decodeSettings(settings);
@@ -907,16 +938,22 @@ function maintenanceState(scope: KnowledgeScope, local: Local) {
   const added = baseline
     ? entries.filter((entry) => !baseline.has(entry.id)).length
     : entries.length;
+  const settings: MemoryMaintenanceSettings = {
+    schedule: enabled ? maintenance.settings.schedule : "off",
+    autoApply: maintenance.settings.autoApply,
+    agent: maintenance.settings.agent,
+  };
   const state: MemoryMaintenanceState = {
     ...(enabled && local.capture
       ? { capture: captureView(local.capture, DateTime.formatIso(DateTime.nowUnsafe())) }
       : {}),
     revision: revisionOf(scope, local),
-    settings: enabled ? maintenance.settings : { ...maintenance.settings, schedule: "off" },
+    settings,
     suggestions,
     originals,
     lastRunAt: maintenance.lastRunAt,
     error: maintenance.error,
+    ...(maintenance.lastRunId !== undefined ? { lastRunId: maintenance.lastRunId } : {}),
     canUndo: enabled && maintenance.before !== null && maintenance.before.binding === binding,
     added,
     running: false,
@@ -928,12 +965,15 @@ export function readMaintenance(scope: KnowledgeScope): Promise<{
   state: MemoryMaintenanceState;
   entries: readonly KnowledgeEntry[];
   capture?: StoredCapture;
+  endpoint?: string;
 }> {
   return serialize(async () => {
     const local = await loadLocal(locations(scope).local);
+    const { endpoint } = normalizeMaintenance(local.maintenance).settings;
     return {
       ...maintenanceState(scope, local),
       ...(local.snapshot.memoryEnabled && local.capture ? { capture: local.capture } : {}),
+      ...(endpoint !== undefined ? { endpoint } : {}),
     };
   });
 }
@@ -961,16 +1001,10 @@ export function writeMaintenance(
     let capture = local.capture;
     if (change.type === "capture") {
       if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
-      capture = configureCapture(
-        capture,
-        change.settings,
-        change.endpoint,
-        change.at,
-        change.serviceRevision,
-      );
+      capture = configureCapture(capture, change.settings, checkAt(change.at));
     } else if (change.type === "captureReserve") {
       if (!enabled || !capture) throw new KnowledgeFailure("Memory is disabled.");
-      capture = reserveCapture(capture, checkAt(change.at), change.direction);
+      capture = reserveCapture(capture, checkAt(change.at), change.direction, change.runId);
     } else if (change.type === "captureFailure") {
       if (!enabled || !capture || !capture.view.lastRunAt)
         throw new KnowledgeFailure("Memory is disabled.");
@@ -1027,7 +1061,17 @@ export function writeMaintenance(
         shouldValidate = true;
       }
     } else if (change.type === "settings") {
-      next = { ...current, settings: decodeSettingsSafe(change.settings) };
+      const settings = decodeSettingsSafe(change.settings);
+      const switched = !sameAgent(current.settings.agent, settings.agent);
+      const endpoint = settings.agent
+        ? (change.endpoint ?? (switched ? undefined : current.settings.endpoint))
+        : undefined;
+      next = {
+        ...current,
+        settings: { ...settings, ...(endpoint !== undefined ? { endpoint } : {}) },
+        ...(switched ? { error: null } : {}),
+      };
+      if (switched && capture) capture = { ...capture, view: { ...capture.view, error: null } };
     } else if (change.type === "result") {
       if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
       const at = checkAt(change.at);
@@ -1084,6 +1128,7 @@ export function writeMaintenance(
         ...current,
         lastRunAt: at,
         error: "Memory analysis interrupted. Try again.",
+        ...(change.runId !== undefined ? { lastRunId: change.runId } : {}),
       };
     } else if (change.type === "apply") {
       if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
@@ -1286,7 +1331,9 @@ export function writeKnowledge(
         : snapshot.repositoryEnabled
           ? Object.fromEntries(repository.map((entry) => [entry.id, digest(withoutLinks(entry))]))
           : local.baseline,
-      ...(local.maintenance !== undefined ? { maintenance: local.maintenance } : {}),
+      ...(local.maintenance !== undefined
+        ? { maintenance: maintenanceRecord(normalizeMaintenance(local.maintenance)) }
+        : {}),
       ...(local.capture
         ? { capture: retainCaptureTitles(local.capture, privateEntries, next.memoryEnabled) }
         : {}),

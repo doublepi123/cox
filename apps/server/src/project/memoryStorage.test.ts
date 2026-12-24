@@ -2,12 +2,15 @@
 import * as Fs from "node:fs/promises";
 import * as Os from "node:os";
 import * as Path from "node:path";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import {
+  ModelServiceId,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   type KnowledgeChange,
   type KnowledgeEntry,
+  type MemoryAgent,
   type MemoryMaintenanceSettings,
   type MemorySuggestion,
 } from "@t3tools/contracts";
@@ -23,10 +26,19 @@ import { maintenanceDue } from "./MemoryMaintenance.ts";
 
 const at = "2026-01-02T03:04:05.000Z";
 const later = "2026-01-03T03:04:05.000Z";
+const agent: MemoryAgent = {
+  modelSelection: {
+    instanceId: ProviderInstanceId.make("test-agent"),
+    model: "model",
+  },
+  serviceId: ModelServiceId.make("service"),
+  modelId: "model",
+  serviceRevision: 0,
+};
 const settings: MemoryMaintenanceSettings = {
   schedule: "daily",
   autoApply: false,
-  model: { serviceId: "service", modelId: "model" },
+  agent,
 };
 
 async function fixture(cleanup: (fn: () => Promise<void>) => void) {
@@ -71,6 +83,13 @@ async function mutate(scope: KnowledgeScope, change: MaintenanceMutation) {
   return writeMaintenance(scope, state.revision, change);
 }
 
+async function localFile(scope: KnowledgeScope) {
+  const knowledgeDir = Path.join(scope.stateDir, "knowledge");
+  const [projectDir] = await Fs.readdir(knowledgeDir);
+  if (!projectDir) throw new Error("Missing project knowledge directory");
+  return Path.join(knowledgeDir, projectDir, "knowledge.json");
+}
+
 function suggestion(
   kind: MemorySuggestion["kind"],
   ids: readonly string[],
@@ -106,7 +125,7 @@ describe("Local project memory maintenance storage", () => {
     const { state, entries } = await readMaintenance(scope);
     expect(entries.map((entry) => entry.title)).toEqual(["Eligible"]);
     expect(state).toMatchObject({
-      settings: { schedule: "off", autoApply: false, model: null },
+      settings: { schedule: "off", autoApply: false, agent: null },
       suggestions: [],
       lastRunAt: null,
       error: null,
@@ -225,11 +244,11 @@ describe("Local project memory maintenance storage", () => {
     const writes = await Promise.allSettled([
       writeMaintenance(scope, current.state.revision, {
         type: "settings",
-        settings: { schedule: "weekly", autoApply: false, model: null },
+        settings: { schedule: "weekly", autoApply: false, agent: null },
       }),
       writeMaintenance(scope, current.state.revision, {
         type: "settings",
-        settings: { schedule: "daily", autoApply: true, model: null },
+        settings: { schedule: "daily", autoApply: true, agent: null },
       }),
     ]);
     expect(writes.map((write) => write.status).sort()).toEqual(["fulfilled", "rejected"]);
@@ -242,7 +261,7 @@ describe("Local project memory maintenance storage", () => {
     const { scope } = await fixture(onTestFinished);
     await mutate(scope, {
       type: "settings",
-      settings: { schedule: "daily", autoApply: true, model: null },
+      settings: { schedule: "daily", autoApply: true, agent: null },
     });
     const a = await addMemory(scope, "A", "alpha");
     const b = await addMemory(scope, "B", "beta");
@@ -447,7 +466,7 @@ describe("Local project memory maintenance storage", () => {
     const disabled = await readMaintenance(scope);
     expect(disabled.state.settings.schedule).toBe("off");
     expect(disabled.state.settings.autoApply).toBe(settings.autoApply);
-    expect(disabled.state.settings.model).toEqual(settings.model);
+    expect(disabled.state.settings.agent).toEqual(settings.agent);
     expect(disabled.entries).toEqual([]);
     await expect(mutate(scope, { type: "result", at, suggestions: [] })).rejects.toThrow(
       /disabled/,
@@ -466,7 +485,7 @@ describe("Local project memory maintenance storage", () => {
     const { scope } = await fixture(onTestFinished);
     await mutate(scope, {
       type: "settings",
-      settings: { schedule: "threshold", autoApply: false, model: settings.model },
+      settings: { schedule: "threshold", autoApply: false, agent: settings.agent },
     });
     const before = await readMaintenance(scope);
     const reserved = await writeMaintenance(scope, before.state.revision, {
@@ -521,7 +540,7 @@ describe("Local project memory maintenance storage", () => {
     const { scope } = await fixture(onTestFinished);
     await mutate(scope, {
       type: "settings",
-      settings: { schedule: "daily", autoApply: false, model: null },
+      settings: { schedule: "daily", autoApply: false, agent: null },
     });
     const first = await addMemory(scope, "A", "a");
     const second = await addMemory(scope, "B", "b");
@@ -598,7 +617,7 @@ describe("Local project memory maintenance storage", () => {
     await expect(mutate(scope, { type: "reserve", at })).rejects.toThrow(/disabled/);
     expect(disabled.state.settings.schedule).toBe("off");
     expect(disabled.state.settings.autoApply).toBe(settings.autoApply);
-    expect(disabled.state.settings.model).toEqual(settings.model);
+    expect(disabled.state.settings.agent).toEqual(settings.agent);
 
     await save(scope, { type: "settings", memoryEnabled: true });
     const enabled = await readMaintenance(scope);
@@ -641,7 +660,7 @@ describe("Local project memory maintenance storage", () => {
     const { scope } = await fixture(onTestFinished);
     await mutate(scope, {
       type: "settings",
-      settings: { schedule: "daily", autoApply: false, model: null },
+      settings: { schedule: "daily", autoApply: false, agent: null },
     });
     const base = await addMemory(scope, "Base", "base");
     const knowledgeDir = Path.join(scope.stateDir, "knowledge");
@@ -693,5 +712,318 @@ describe("Local project memory maintenance storage", () => {
     const after = await readMaintenance(scope);
     expect(after.state.settings.schedule).toBe("daily");
     expect(after.entries.map((entry) => entry.title).sort()).toEqual(["Base", "New"]);
+  });
+
+  it("migrates legacy settings without losing knowledge, undo, revisions, capture budget or cursors", async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const today = "2026-01-02T03:04:05.000Z";
+    vi.setSystemTime(Date.parse(today));
+    const { scope } = await fixture(onTestFinished);
+    await mutate(scope, {
+      type: "settings",
+      settings: { schedule: "daily", autoApply: false, agent },
+      endpoint: "https://legacy-agent.example/v1",
+    });
+    const a = await addMemory(scope, "Alpha", "alpha");
+    const b = await addMemory(scope, "Beta", "beta");
+    await mutate(scope, {
+      type: "capture",
+      settings: { enabled: true, history: true, dailyLimit: 3 },
+      at: today,
+    });
+    await mutate(scope, {
+      type: "captureReserve",
+      direction: "new",
+      at: today,
+      runId: "capture-run",
+    });
+    await mutate(scope, {
+      type: "captureResult",
+      direction: "new",
+      at: today,
+      cursor: { at: today, id: "turn-1" },
+      facts: [{ title: "Captured", body: "fact" }],
+    });
+    await mutate(scope, {
+      type: "result",
+      at: later,
+      suggestions: [suggestion("merge", [a.id, b.id], "AB", "merged")],
+    });
+    await mutate(scope, { type: "apply", indexes: [0] });
+    const beforeMigration = await readMaintenance(scope);
+    expect(beforeMigration.state.canUndo).toBe(true);
+    expect(beforeMigration.capture?.view.usedToday).toBe(1);
+    const file = await localFile(scope);
+    const stored = JSON.parse(await Fs.readFile(file, "utf8")) as {
+      maintenance: Record<string, unknown>;
+      capture: {
+        view: Record<string, unknown>;
+        since: string;
+        next: unknown;
+        older: unknown;
+        historyAt: unknown;
+      };
+    };
+    const legacyModel = { serviceId: "legacy", modelId: "old-model" };
+    await Fs.writeFile(
+      file,
+      JSON.stringify({
+        ...stored,
+        maintenance: {
+          ...stored.maintenance,
+          settings: { schedule: "daily", autoApply: true, model: legacyModel },
+          error: "Memory analysis failed. Check the selected model and try again.",
+          lastRunId: "legacy-run",
+        },
+        capture: {
+          ...stored.capture,
+          view: {
+            ...stored.capture.view,
+            settings: { enabled: true, history: true, dailyLimit: 2, model: legacyModel },
+            error: "Memory capture failed: http_status (HTTP 403)",
+            saved: 4,
+            usedToday: 1,
+            lastTitles: ["Captured"],
+          },
+          endpoint: "https://old.example/v1",
+          serviceRevision: 3,
+        },
+      }),
+    );
+
+    const migrated = await readMaintenance(scope);
+    expect(migrated.endpoint).toBeUndefined();
+    expect(migrated.state.settings).toEqual({ schedule: "off", autoApply: true, agent: null });
+    expect("endpoint" in migrated.state.settings).toBe(false);
+    expect(migrated.state.error).toBe(
+      "Memory analysis failed. Check the selected model and try again.",
+    );
+    expect(migrated.state.lastRunId).toBe("legacy-run");
+    expect(migrated.state.canUndo).toBe(true);
+    expect(migrated.capture?.view.settings).toEqual({
+      enabled: true,
+      history: true,
+      dailyLimit: 2,
+    });
+    expect(migrated.capture?.view.error).toBe("Memory capture failed: http_status (HTTP 403)");
+    expect(migrated.capture?.view.saved).toBe(4);
+    expect(migrated.capture?.view.usedToday).toBe(1);
+    expect(migrated.capture?.view.lastTitles).toEqual(["Captured"]);
+    expect(migrated.capture?.view.lastRunId).toBe("capture-run");
+    expect(migrated.capture?.since).toBe(beforeMigration.capture?.since);
+    expect(migrated.capture?.next).toEqual(beforeMigration.capture?.next);
+    expect(migrated.capture?.older).toEqual(beforeMigration.capture?.older);
+    expect(migrated.capture?.historyAt).toBe(beforeMigration.capture?.historyAt);
+    const knowledgeBefore = await readKnowledge(scope);
+    expect(knowledgeBefore.entries.map((entry) => entry.title).sort()).toEqual(["AB", "Captured"]);
+
+    const undone = await writeMaintenance(scope, migrated.state.revision, { type: "undo" });
+    expect(undone.canUndo).toBe(false);
+    expect((await readKnowledge(scope)).entries.map((entry) => entry.title).sort()).toEqual([
+      "Alpha",
+      "Beta",
+      "Captured",
+    ]);
+    const currentKnowledge = await readKnowledge(scope);
+    await writeKnowledge(
+      scope,
+      currentKnowledge.revision,
+      { type: "create", fields: { kind: "note", title: "Note" } },
+      "user",
+    );
+    const rewritten = JSON.parse(await Fs.readFile(file, "utf8")) as {
+      maintenance: {
+        settings: Record<string, unknown>;
+        lastRunId?: string;
+        error?: string | null;
+      };
+      capture: {
+        view: {
+          settings: Record<string, unknown>;
+          usedToday: number;
+          saved: number;
+          lastTitles: string[];
+          lastRunId?: string;
+        };
+        next: unknown;
+        endpoint?: unknown;
+        serviceRevision?: unknown;
+      };
+    };
+    expect(rewritten.maintenance.settings).toEqual({
+      schedule: "off",
+      autoApply: true,
+      agent: null,
+    });
+    expect(rewritten.maintenance.settings).not.toHaveProperty("model");
+    expect(rewritten.maintenance.lastRunId).toBe("legacy-run");
+    expect(rewritten.maintenance.error).toBe(
+      "Memory analysis failed. Check the selected model and try again.",
+    );
+    expect(rewritten.capture).not.toHaveProperty("endpoint");
+    expect(rewritten.capture).not.toHaveProperty("serviceRevision");
+    expect(rewritten.capture.view.settings).toEqual({
+      enabled: true,
+      history: true,
+      dailyLimit: 2,
+    });
+    expect(rewritten.capture.view.usedToday).toBe(1);
+    expect(rewritten.capture.view.saved).toBe(4);
+    expect(rewritten.capture.view.lastRunId).toBe("capture-run");
+    expect(rewritten.capture.next).toEqual(beforeMigration.capture?.next);
+    expect((await readKnowledge(scope)).entries.map((entry) => entry.title).sort()).toEqual([
+      "Alpha",
+      "Beta",
+      "Captured",
+      "Note",
+    ]);
+  });
+
+  it("keeps local-only legacy schedules while going agentless", async ({ onTestFinished }) => {
+    const { scope } = await fixture(onTestFinished);
+    await addMemory(scope, "Local", "local");
+    const file = await localFile(scope);
+    const stored = JSON.parse(await Fs.readFile(file, "utf8")) as {
+      maintenance: Record<string, unknown>;
+    };
+    await Fs.writeFile(
+      file,
+      JSON.stringify({
+        ...stored,
+        maintenance: {
+          ...stored.maintenance,
+          settings: { schedule: "weekly", autoApply: true, model: null },
+        },
+      }),
+    );
+    const migrated = await readMaintenance(scope);
+    expect(migrated.endpoint).toBeUndefined();
+    expect(migrated.state.settings).toEqual({ schedule: "weekly", autoApply: true, agent: null });
+    expect(migrated.entries.map((entry) => entry.title)).toEqual(["Local"]);
+  });
+
+  it("pins server-only endpoints, records run IDs and clears stale errors on agent switch", async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const today = "2026-01-02T03:04:05.000Z";
+    vi.setSystemTime(Date.parse(today));
+    const { scope } = await fixture(onTestFinished);
+    const agent2: MemoryAgent = {
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("test-agent-2"),
+        model: "other",
+      },
+      serviceId: ModelServiceId.make("service"),
+      modelId: "other",
+      serviceRevision: 1,
+    };
+    await mutate(scope, {
+      type: "settings",
+      settings: { schedule: "daily", autoApply: false, agent },
+      endpoint: "https://agent-a.example/v1",
+    });
+    const initial = await readMaintenance(scope);
+    expect(initial.endpoint).toBe("https://agent-a.example/v1");
+    expect(initial.state.settings).toEqual({ schedule: "daily", autoApply: false, agent });
+    expect("endpoint" in initial.state.settings).toBe(false);
+
+    await mutate(scope, {
+      type: "capture",
+      settings: { enabled: true, history: true, dailyLimit: 2 },
+      at: today,
+    });
+    await mutate(scope, {
+      type: "captureReserve",
+      direction: "new",
+      at: today,
+      runId: "capture-run",
+    });
+    let current = await readMaintenance(scope);
+    expect(current.capture?.view.lastRunId).toBe("capture-run");
+    expect(current.capture?.view.error).toBe("Memory capture interrupted.");
+    await mutate(scope, {
+      type: "captureResult",
+      direction: "new",
+      at: today,
+      cursor: { at: today, id: "turn-1" },
+      facts: [{ title: "Captured", body: "fact" }],
+    });
+    current = await readMaintenance(scope);
+    expect(current.capture?.view.usedToday).toBe(1);
+    expect(current.capture?.view.lastRunId).toBe("capture-run");
+    const nextBefore = current.capture?.next;
+
+    await mutate(scope, { type: "reserve", at: today, runId: "maint-run" });
+    current = await readMaintenance(scope);
+    expect(current.state.lastRunId).toBe("maint-run");
+    expect(current.state.error).toBe("Memory analysis interrupted. Try again.");
+    await mutate(scope, { type: "reserve", at: today });
+    expect((await readMaintenance(scope)).state.lastRunId).toBe("maint-run");
+    await mutate(scope, {
+      type: "captureReserve",
+      direction: "new",
+      at: today,
+      runId: "capture-run-2",
+    });
+    current = await readMaintenance(scope);
+    expect(current.capture?.view.lastRunId).toBe("capture-run-2");
+    expect(current.capture?.view.error).toBe("Memory capture interrupted.");
+
+    await mutate(scope, {
+      type: "settings",
+      settings: { schedule: "weekly", autoApply: false, agent },
+    });
+    current = await readMaintenance(scope);
+    expect(current.endpoint).toBe("https://agent-a.example/v1");
+    expect(current.state.error).toBe("Memory analysis interrupted. Try again.");
+    expect(current.capture?.view.error).toBe("Memory capture interrupted.");
+
+    await mutate(scope, {
+      type: "settings",
+      settings: { schedule: "daily", autoApply: false, agent: agent2 },
+      endpoint: "https://agent-b.example/v1",
+    });
+    current = await readMaintenance(scope);
+    expect(current.endpoint).toBe("https://agent-b.example/v1");
+    expect(current.state.settings).toEqual({ schedule: "daily", autoApply: false, agent: agent2 });
+    expect(current.state.error).toBeNull();
+    expect(current.state.lastRunId).toBe("maint-run");
+    expect(current.capture?.view.error).toBeNull();
+    expect(current.capture?.view.usedToday).toBe(1);
+    expect(current.capture?.view.saved).toBe(1);
+    expect(current.capture?.next).toEqual(nextBefore);
+    expect(current.capture?.view.settings).toEqual({
+      enabled: true,
+      history: true,
+      dailyLimit: 2,
+    });
+
+    await mutate(scope, {
+      type: "settings",
+      settings: { schedule: "weekly", autoApply: false, agent: agent2 },
+    });
+    expect((await readMaintenance(scope)).endpoint).toBe("https://agent-b.example/v1");
+
+    await mutate(scope, {
+      type: "settings",
+      settings: { schedule: "off", autoApply: false, agent: null },
+    });
+    current = await readMaintenance(scope);
+    expect(current.endpoint).toBeUndefined();
+    expect(current.state.settings.agent).toBeNull();
+    expect(current.capture?.view.settings).toEqual({
+      enabled: true,
+      history: true,
+      dailyLimit: 2,
+    });
   });
 });

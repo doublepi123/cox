@@ -1,9 +1,21 @@
-import type {
-  KnowledgeEntry,
-  MemoryMaintenanceAction,
-  MemoryMaintenanceState,
+import {
+  ModelServiceConfig,
+  ModelServiceId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProjectId,
+  ServerProvider,
+  type KnowledgeEntry,
+  type MemoryAgent,
+  type MemoryCaptureState,
+  type MemoryMaintenanceAction,
+  type MemoryMaintenanceState,
+  type UnifiedSettings,
 } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Schema from "effect/Schema";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { setLanguagePreference } from "~/i18n";
@@ -83,9 +95,146 @@ const suggestions: MemoryMaintenanceState["suggestions"] = [
     reason: "This retired host has not been used recently.",
   },
 ];
+
+const reasoning = createModelCapabilities({
+  optionDescriptors: [
+    {
+      id: "reasoningEffort",
+      label: "Reasoning",
+      type: "select",
+      role: "reasoning",
+      currentValue: "medium",
+      options: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High" },
+      ],
+    },
+  ],
+});
+const primaryInstanceId = ProviderInstanceId.make("codex");
+const secondaryInstanceId = ProviderInstanceId.make("other");
+const primaryServiceId = ModelServiceId.make("example");
+const secondaryServiceId = ModelServiceId.make("other");
+const projectId = ProjectId.make("project-memory");
+const decodeService = Schema.decodeSync(ModelServiceConfig);
+const decodeProvider = Schema.decodeSync(ServerProvider);
+const primaryService = decodeService({
+  name: "Example AI",
+  revision: 7,
+  baseUrl: "https://example.test/v1",
+  protocol: "openai-chat",
+  enabled: true,
+  models: [{ id: "reasoner-1", name: "Reasoner", capabilities: reasoning }],
+});
+const secondaryService = decodeService({
+  name: "Other AI",
+  revision: 8,
+  baseUrl: "https://other.test/v1",
+  protocol: "openai-chat",
+  enabled: true,
+  models: [{ id: "reasoner-2", name: "Second Reasoner", capabilities: reasoning }],
+});
+const providers: ReadonlyArray<ServerProvider> = [
+  decodeProvider({
+    instanceId: primaryInstanceId,
+    driver: "codex",
+    displayName: "Example AI",
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    availability: "available",
+    modelCatalogSource: "model-service",
+    models: [
+      {
+        slug: "reasoner-1",
+        name: "Reasoner",
+        isCustom: false,
+        isDefault: true,
+        capabilities: reasoning,
+      },
+    ],
+  }),
+  decodeProvider({
+    instanceId: secondaryInstanceId,
+    driver: "codex",
+    displayName: "Other AI",
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    availability: "available",
+    modelCatalogSource: "model-service",
+    models: [
+      {
+        slug: "reasoner-2",
+        name: "Second Reasoner",
+        isCustom: false,
+        capabilities: reasoning,
+      },
+    ],
+  }),
+];
+
+function environmentSettings(options: { revision?: number; primaryEnabled?: boolean } = {}) {
+  const revision = options.revision ?? 7;
+  const primaryEnabled = options.primaryEnabled ?? true;
+  const settings: UnifiedSettings = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    providerInstances: {
+      [primaryInstanceId]: {
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Example AI",
+        enabled: primaryEnabled,
+        modelService: { serviceId: primaryServiceId, modelIds: [] },
+      },
+      [secondaryInstanceId]: {
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Other AI",
+        enabled: true,
+        modelService: { serviceId: secondaryServiceId, modelIds: [] },
+      },
+    },
+    modelServices: {
+      [primaryServiceId]: { ...primaryService, revision },
+      [secondaryServiceId]: secondaryService,
+    },
+  };
+  return settings;
+}
+
+const defaultEnvironmentSettings = environmentSettings();
+const staleEnvironmentSettings = environmentSettings({ revision: 99 });
+const unavailableEnvironmentSettings = environmentSettings({ primaryEnabled: false });
+const primaryAgent: MemoryAgent = {
+  modelSelection: { instanceId: primaryInstanceId, model: "reasoner-1" },
+  serviceId: primaryServiceId,
+  modelId: "reasoner-1",
+  serviceRevision: 7,
+};
+const secondaryAgent: MemoryAgent = {
+  modelSelection: { instanceId: secondaryInstanceId, model: "reasoner-2" },
+  serviceId: secondaryServiceId,
+  modelId: "reasoner-2",
+  serviceRevision: 8,
+};
+const defaultCapture: MemoryCaptureState = {
+  settings: { enabled: false, history: false, dailyLimit: 3 },
+  lastRunAt: null,
+  error: null,
+  saved: 0,
+  usedToday: 0,
+  lastTitles: [],
+};
 const state: MemoryMaintenanceState = {
   revision: "maintenance-1",
-  settings: { schedule: "off", autoApply: false, model: null },
+  settings: { schedule: "off", autoApply: false, agent: null },
+  capture: defaultCapture,
   suggestions,
   originals: [first, second, conflict, archived],
   lastRunAt: "2026-12-22T10:30:00.000Z",
@@ -94,7 +243,6 @@ const state: MemoryMaintenanceState = {
   added: 23,
   running: false,
 };
-const models = [{ serviceId: "example", modelId: "reasoner-1", label: "Reasoner · Example AI" }];
 
 function fixture(overrides: Partial<MemoryMaintenanceViewProps> = {}) {
   const actions: MemoryMaintenanceAction[] = [];
@@ -103,7 +251,10 @@ function fixture(overrides: Partial<MemoryMaintenanceViewProps> = {}) {
     state,
     busy: false,
     error: null,
-    models,
+    environmentId: null,
+    projectId,
+    environmentSettings: defaultEnvironmentSettings,
+    providers,
     send: async (action) => {
       actions.push(action);
       return true;
@@ -121,6 +272,19 @@ function fixture(overrides: Partial<MemoryMaintenanceViewProps> = {}) {
 
 const button = (name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
+
+async function openAgentPicker(currentLabel: string | null) {
+  await page
+    .getByRole("button", {
+      name: currentLabel ? `Memory agent: ${currentLabel}` : "Choose memory agent",
+    })
+    .click();
+}
+
+async function selectAgent(option: RegExp, providerName?: string) {
+  if (providerName) await page.getByRole("button", { name: providerName }).click();
+  await page.getByRole("option", { name: option }).click();
+}
 
 async function viewport(width: number, height: number) {
   const previous = { width: window.innerWidth, height: window.innerHeight };
@@ -157,40 +321,146 @@ it("previews project-only changes, applies selected indexes, and keeps pending r
   expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
 });
 
-it("saves schedule and model choices with full settings and discloses model cost and privacy", async () => {
+it("uses one shared memory agent and reasoning across maintenance and capture", async () => {
   const { props, actions } = fixture({
     state: { ...state, suggestions: [], canUndo: false },
   });
   await using screen = await render(<MemoryMaintenanceView {...props} />);
-  await expect.element(button("Run now")).toBeEnabled();
-  await page.getByRole("combobox", { name: "Maintenance schedule" }).click();
-  await page.getByRole("option", { name: "Weekly", exact: true }).click();
-  expect(actions[0]).toEqual({
-    type: "settings",
-    settings: { schedule: "weekly", autoApply: false, model: null },
-  });
-  await page.getByRole("combobox", { name: "Maintenance model" }).click();
-  await page.getByRole("option", { name: models[0]!.label, exact: true }).click();
+  await expect
+    .element(
+      page.getByText(
+        "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.",
+      ),
+    )
+    .toBeVisible();
+  expect(page.getByRole("button", { name: "Choose memory agent" }).elements()).toHaveLength(1);
+  await openAgentPicker(null);
+  await selectAgent(/^Reasoner/);
+  expect(actions).toEqual([
+    {
+      type: "settings",
+      settings: { ...state.settings, agent: primaryAgent },
+    },
+  ]);
+
+  const agentState = {
+    ...state,
+    suggestions: [],
+    settings: { ...state.settings, agent: primaryAgent },
+  };
+  await screen.rerender(<MemoryMaintenanceView {...props} state={agentState} />);
+  await expect
+    .element(page.getByRole("button", { name: "Memory agent: Reasoner · Example AI" }))
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        /Reasoner · Example AI can check this project's source files with read-only tools/,
+      ),
+    )
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        /The selected service receives memory text and any code the agent reads\. Model charges and the provider's privacy terms apply\. Personal memories are never included\./,
+      ),
+    )
+    .toBeVisible();
+  await page.getByText("Automatic memory capture", { exact: true }).click();
+  await expect.element(page.getByText("Capture agent", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText("Uses Reasoner · Example AI, selected above.", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("combobox", { name: "Capture model" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("combobox", { name: "Maintenance model" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: /Medium/ }).click();
+  await page.getByRole("menuitemradio", { name: /^High/ }).click();
   expect(actions[1]).toEqual({
     type: "settings",
     settings: {
-      schedule: "off",
-      autoApply: false,
-      model: { serviceId: "example", modelId: "reasoner-1" },
+      ...agentState.settings,
+      agent: {
+        ...primaryAgent,
+        modelSelection: {
+          ...primaryAgent.modelSelection,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      },
     },
   });
-  const modelState = {
+});
+
+it("requires consent and discloses privacy before scheduling agent reviews", async () => {
+  const initial = {
     ...state,
     suggestions: [],
-    settings: { ...state.settings, model: { serviceId: "example", modelId: "reasoner-1" } },
+    canUndo: false,
+    settings: { ...state.settings, agent: primaryAgent },
   };
-  await screen.rerender(<MemoryMaintenanceView {...props} state={modelState} />);
+  const { props, actions } = fixture({ state: initial });
+  await using screen = await render(<MemoryMaintenanceView {...props} />);
   await expect
-    .element(page.getByText(/Reasoner · Example AI receives this project's memory titles and text/))
+    .element(
+      page.getByText(
+        /Reasoner · Example AI can check this project's source files with read-only tools/,
+      ),
+    )
     .toBeVisible();
+  const schedule = page.getByRole("combobox", { name: "Maintenance schedule" });
+  await schedule.click();
+  await page.getByRole("option", { name: "Daily", exact: true }).click();
+  await expect.element(page.getByRole("alertdialog")).toBeVisible();
+  await expect.element(page.getByText("Allow scheduled agent reviews?")).toBeVisible();
   await expect
-    .element(page.getByText(/Model charges and the provider's privacy terms apply/))
+    .element(
+      page.getByText(
+        /Reasoner · Example AI can read eligible project memories and project source files with read-only tools during maintenance/,
+      ),
+    )
     .toBeVisible();
+  expect(actions).toEqual([]);
+  await button("Cancel").click();
+  expect(actions).toEqual([]);
+  await schedule.click();
+  await page.getByRole("option", { name: "Daily", exact: true }).click();
+  await button("Allow agent and enable schedule").click();
+  expect(actions).toEqual([
+    {
+      type: "settings",
+      settings: { ...initial.settings, schedule: "daily" },
+    },
+  ]);
+
+  const scheduledState: MemoryMaintenanceState = {
+    ...initial,
+    settings: { ...initial.settings, schedule: "daily" },
+  };
+  await screen.rerender(<MemoryMaintenanceView {...props} state={scheduledState} />);
+  await openAgentPicker("Reasoner · Example AI");
+  await selectAgent(/^Second Reasoner/, "Other AI");
+  await expect.element(page.getByText("Use this agent for scheduled reviews?")).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "Scheduled agent reviews will use Second Reasoner · Other AI when the schedule runs.",
+      ),
+    )
+    .toBeVisible();
+  await button("Allow agent and save").click();
+  expect(actions).toEqual([
+    {
+      type: "settings",
+      settings: { ...initial.settings, schedule: "daily" },
+    },
+    {
+      type: "settings",
+      settings: { ...scheduledState.settings, agent: secondaryAgent },
+    },
+  ]);
 });
 
 it("requires separate confirmation for automatic apply and preserves conflict review", async () => {
@@ -199,6 +469,7 @@ it("requires separate confirmation for automatic apply and preserves conflict re
   const toggle = page.getByRole("switch", { name: "Automatically apply suggestions" });
   await toggle.click();
   await expect.element(page.getByRole("alertdialog")).toBeVisible();
+  await expect.element(page.getByText("Apply suggestions automatically?")).toBeVisible();
   expect(actions).toEqual([]);
   await button("Cancel").click();
   expect(actions).toEqual([]);
@@ -207,7 +478,7 @@ it("requires separate confirmation for automatic apply and preserves conflict re
   expect(actions).toEqual([
     {
       type: "settings",
-      settings: { schedule: "off", autoApply: true, model: null },
+      settings: { ...state.settings, autoApply: true },
     },
   ]);
   await expect
@@ -219,48 +490,257 @@ it("requires separate confirmation for automatic apply and preserves conflict re
     .toBeVisible();
 });
 
-it("shows the model safety warning before activating a model-backed schedule", async () => {
-  const model = { serviceId: "example", modelId: "reasoner-1" };
-  const { props, actions } = fixture({
-    state: {
-      ...state,
-      suggestions: [],
-      settings: { schedule: "off", autoApply: false, model },
-    },
-  });
-  await using _screen = await render(<MemoryMaintenanceView {...props} />);
-  const schedule = page.getByRole("combobox", { name: "Maintenance schedule" });
-  await schedule.click();
-  await page.getByRole("option", { name: "Daily", exact: true }).click();
-  await expect.element(page.getByRole("alertdialog")).toBeVisible();
-  await expect.element(page.getByText("Allow scheduled model reviews?")).toBeVisible();
+it("confirms transfer of active capture, preserves quota, and only removes the agent after capture is off", async () => {
+  const activeSettings = { ...state.settings, agent: primaryAgent };
+  const activeCapture: MemoryCaptureState = {
+    ...defaultCapture,
+    settings: { enabled: true, history: false, dailyLimit: 3 },
+    lastRunAt: "2026-12-22T10:30:00.000Z",
+    saved: 2,
+    usedToday: 1,
+    lastTitles: ["Existing captured title"],
+  };
+  const activeState = {
+    ...state,
+    suggestions: [],
+    canUndo: false,
+    settings: activeSettings,
+    capture: activeCapture,
+  };
+  const { props, actions } = fixture({ state: activeState });
+  await using screen = await render(<MemoryMaintenanceView {...props} />);
+  const clear = button("Use local duplicate checks only");
+  await expect.element(clear).toBeDisabled();
   await expect
-    .element(page.getByText(/Before the schedule starts, Reasoner · Example AI will receive/))
+    .element(page.getByText("Turn off both capture sources before removing the memory agent."))
+    .toBeVisible();
+  await openAgentPicker("Reasoner · Example AI");
+  await selectAgent(/^Second Reasoner/, "Other AI");
+  await expect.element(page.getByText("Transfer automatic capture to this agent?")).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "Automatic capture is on. Existing capture settings and quota are preserved, and future capture runs will transfer to Second Reasoner · Other AI. Capture sends regular user and final assistant text and eligible project memories without tools; weekly history also includes older conversations. Failed requests may still incur charges.",
+        { exact: true },
+      ),
+    )
     .toBeVisible();
   expect(actions).toEqual([]);
   await button("Cancel").click();
   expect(actions).toEqual([]);
-  await schedule.click();
-  await page.getByRole("option", { name: "Daily", exact: true }).click();
-  await button("Allow model and enable schedule").click();
+  await openAgentPicker("Reasoner · Example AI");
+  await selectAgent(/^Second Reasoner/, "Other AI");
+  await button("Transfer and save agent").click();
+  const transferredSettings = { ...activeSettings, agent: secondaryAgent };
   expect(actions).toEqual([
     {
       type: "settings",
-      settings: { schedule: "daily", autoApply: false, model },
+      settings: transferredSettings,
+      confirmCaptureTransfer: true,
+    },
+  ]);
+
+  const transferredState = { ...activeState, settings: transferredSettings };
+  await screen.rerender(<MemoryMaintenanceView {...props} state={transferredState} />);
+  await page.getByText("Automatic memory capture", { exact: true }).click();
+  await page.getByRole("switch", { name: "Capture finished replies" }).click();
+  expect(actions[1]).toEqual({
+    type: "capture",
+    settings: { enabled: false, history: false, dailyLimit: 3 },
+  });
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+
+  const disabledCapture = {
+    ...activeCapture,
+    settings: { ...activeCapture.settings, enabled: false },
+  };
+  const disabledState = { ...transferredState, capture: disabledCapture };
+  await screen.rerender(<MemoryMaintenanceView {...props} state={disabledState} />);
+  await expect.element(clear).toBeEnabled();
+  await clear.click();
+  expect(actions[2]).toEqual({
+    type: "settings",
+    settings: { ...transferredSettings, agent: null },
+  });
+});
+
+it("requires consent before assigning an agent to legacy active capture and preserves capture settings", async () => {
+  const legacyCapture: MemoryCaptureState = {
+    ...defaultCapture,
+    settings: { enabled: true, history: true, dailyLimit: 4 },
+    lastRunAt: "2026-12-22T10:30:00.000Z",
+    saved: 2,
+    usedToday: 2,
+    lastTitles: ["Legacy title one", "Legacy title two"],
+  };
+  const legacyState = {
+    ...state,
+    suggestions: [],
+    canUndo: false,
+    settings: { ...state.settings, agent: null },
+    capture: legacyCapture,
+  };
+  const { props, actions } = fixture({ state: legacyState });
+  await using screen = await render(<MemoryMaintenanceView {...props} />);
+  await expect
+    .element(
+      page.getByText(
+        "Previously configured capture is paused until you choose a memory agent. Capture settings and quota are preserved.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await openAgentPicker(null);
+  await selectAgent(/^Reasoner/);
+  await expect.element(page.getByText("Transfer automatic capture to this agent?")).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "Automatic capture is on. Existing capture settings and quota are preserved, and future capture runs will transfer to Reasoner · Example AI. Capture sends regular user and final assistant text and eligible project memories without tools; weekly history also includes older conversations. Failed requests may still incur charges.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  expect(actions).toEqual([]);
+  await button("Transfer and save agent").click();
+  const updatedSettings = { ...legacyState.settings, agent: primaryAgent };
+  expect(actions).toEqual([
+    {
+      type: "settings",
+      settings: updatedSettings,
+      confirmCaptureTransfer: true,
+    },
+  ]);
+  await screen.rerender(
+    <MemoryMaintenanceView {...props} state={{ ...legacyState, settings: updatedSettings }} />,
+  );
+  await page.getByText("Automatic memory capture", { exact: true }).click();
+  await expect
+    .element(page.getByRole("switch", { name: "Capture finished replies" }))
+    .toBeChecked();
+  await expect
+    .element(page.getByRole("switch", { name: "Review older conversations weekly" }))
+    .toBeChecked();
+  expect(
+    (page.getByRole("spinbutton", { name: "Daily capture limit" }).element() as HTMLInputElement)
+      .value,
+  ).toBe("4");
+  await expect
+    .element(page.getByText("Completed batches today (UTC): 2 / 4", { exact: true }))
+    .toBeVisible();
+});
+
+it("requires capture transfer consent when changing agent traits during active capture", async () => {
+  const activeSettings = { ...state.settings, agent: primaryAgent };
+  const activeCapture: MemoryCaptureState = {
+    ...defaultCapture,
+    settings: { enabled: true, history: true, dailyLimit: 4 },
+    lastRunAt: "2026-12-22T10:30:00.000Z",
+    saved: 2,
+    usedToday: 2,
+  };
+  const activeState = {
+    ...state,
+    suggestions: [],
+    canUndo: false,
+    settings: activeSettings,
+    capture: activeCapture,
+  };
+  const { props, actions } = fixture({ state: activeState });
+  await using _screen = await render(<MemoryMaintenanceView {...props} />);
+  await page.getByRole("button", { name: /Medium/ }).click();
+  await page.getByRole("menuitemradio", { name: /^High/ }).click();
+  await expect.element(page.getByText("Transfer automatic capture to this agent?")).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "Automatic capture is on. Existing capture settings and quota are preserved, and future capture runs will transfer to Reasoner · Example AI. Capture sends regular user and final assistant text and eligible project memories without tools; weekly history also includes older conversations. Failed requests may still incur charges.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  expect(actions).toEqual([]);
+  await button("Transfer and save agent").click();
+  expect(actions).toEqual([
+    {
+      type: "settings",
+      settings: {
+        ...activeSettings,
+        agent: {
+          ...primaryAgent,
+          modelSelection: {
+            ...primaryAgent.modelSelection,
+            options: [{ id: "reasoningEffort", value: "high" }],
+          },
+        },
+      },
+      confirmCaptureTransfer: true,
     },
   ]);
 });
 
-it("sends run and undo and retries loading errors", async () => {
-  const { props, actions, calls } = fixture({ state: { ...state, suggestions: [] } });
-  await using screen = await render(<MemoryMaintenanceView {...props} />);
-  await button("Run now").click();
-  await button("Undo latest batch").click();
-  expect(actions).toEqual([{ type: "run" }, { type: "undo" }]);
-  await screen.rerender(<MemoryMaintenanceView {...props} state={null} error="Connection lost" />);
-  expect(page.getByRole("alert").element().textContent).toContain("Connection lost");
-  await button("Retry").click();
-  expect(calls.refreshed).toBe(1);
+it("names combined maintenance and capture transfer consent", async () => {
+  const activeState = {
+    ...state,
+    suggestions: [],
+    settings: { ...state.settings, schedule: "daily" as const, agent: primaryAgent },
+    capture: { ...defaultCapture, settings: { enabled: true, history: true, dailyLimit: 3 } },
+  };
+  const { props, actions } = fixture({ state: activeState });
+  await using _screen = await render(<MemoryMaintenanceView {...props} />);
+  await openAgentPicker("Reasoner · Example AI");
+  await selectAgent(/^Second Reasoner/, "Other AI");
+  await expect
+    .element(page.getByText("Transfer memory maintenance and capture to this agent?"))
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "Scheduled agent reviews will use Second Reasoner · Other AI when the schedule runs.",
+      ),
+    )
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        /Automatic capture is on. Existing capture settings and quota are preserved, and future capture runs will transfer to Second Reasoner · Other AI./,
+      ),
+    )
+    .toBeVisible();
+  await button("Cancel").click();
+  expect(actions).toEqual([]);
+});
+
+it("sends run and undo, displays and clears run IDs, and retries loading errors", async () => {
+  const { props, actions, calls } = fixture({
+    state: { ...state, suggestions: [], lastRunId: "maintenance-run-123" },
+  });
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  try {
+    await using screen = await render(<MemoryMaintenanceView {...props} />);
+    await expect.element(page.getByText("maintenance-run-123", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Copy run ID" }).click();
+    expect(writeText).toHaveBeenCalledWith("maintenance-run-123");
+    await expect.element(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    await button("Run now").click();
+    await button("Undo latest batch").click();
+    expect(actions).toEqual([{ type: "run" }, { type: "undo" }]);
+    await screen.rerender(
+      <MemoryMaintenanceView {...props} state={{ ...state, suggestions: [] }} />,
+    );
+    await expect
+      .element(page.getByText("maintenance-run-123", { exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Copy run ID" })).not.toBeInTheDocument();
+    await screen.rerender(
+      <MemoryMaintenanceView {...props} state={null} error="Connection lost" />,
+    );
+    expect(page.getByRole("alert").element().textContent).toContain("Connection lost");
+    await button("Retry").click();
+    expect(calls.refreshed).toBe(1);
+  } finally {
+    writeText.mockRestore();
+  }
 });
 
 it("disables suggestions that reference missing or personal memories", async () => {
@@ -284,27 +764,164 @@ it("disables suggestions that reference missing or personal memories", async () 
   await expect.element(page.getByText(/Original memories are unavailable/)).toBeVisible();
 });
 
-it("localizes analysis errors and fits a narrow Chinese layout", async () => {
+it("reports stale and unavailable agents and reconfirms or clears them", async () => {
+  const initial = {
+    ...state,
+    suggestions: [],
+    canUndo: false,
+    settings: { ...state.settings, agent: primaryAgent },
+  };
+  const { props, actions } = fixture({
+    state: initial,
+    environmentSettings: staleEnvironmentSettings,
+  });
+  await using screen = await render(<MemoryMaintenanceView {...props} />);
+  await expect
+    .element(
+      page.getByText(
+        "The selected memory agent's service configuration changed. Reconfirm the agent before running it.",
+      ),
+    )
+    .toBeVisible();
+  await button("Reconfirm agent").click();
+  expect(actions).toEqual([
+    {
+      type: "settings",
+      settings: {
+        ...initial.settings,
+        agent: { ...primaryAgent, serviceRevision: 99 },
+      },
+    },
+  ]);
+  await screen.rerender(
+    <MemoryMaintenanceView {...props} environmentSettings={unavailableEnvironmentSettings} />,
+  );
+  await expect
+    .element(
+      page.getByText(
+        "The selected memory agent is unavailable. Choose an enabled Cox-bound agent, use local duplicate checks, or turn off automatic capture.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(button("Reconfirm agent")).not.toBeInTheDocument();
+  await button("Use local duplicate checks only").click();
+  expect(actions[1]).toEqual({
+    type: "settings",
+    settings: { ...initial.settings, agent: null },
+  });
+});
+
+it("localizes maintenance errors and fits a narrow Chinese layout", async () => {
   await using _viewport = await viewport(320, 740);
   setLanguagePreference("zh");
   try {
     const { props } = fixture({
       state: {
         ...state,
-        error: "Memory analysis failed. Check the selected model and try again.",
+        suggestions: [],
+        canUndo: false,
+        lastRunId: "maint-run-zh",
+        error: "Memory maintenance failed: tool_denied",
       },
     });
     await using screen = await render(<MemoryMaintenanceView {...props} />);
     await expect.element(page.getByText("记忆维护", { exact: true }).first()).toBeVisible();
-    await expect.element(page.getByText("记忆分析失败。请检查所选模型，然后重试。")).toBeVisible();
+    await expect
+      .element(
+        page.getByText("维护失败：智能体尝试使用记忆维护不允许的工具。请重试；未做任何更改。", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    await expect.element(page.getByText("maint-run-zh", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "复制运行 ID" })).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: /记忆维护/ }).element();
+    expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
     await screen.rerender(
       <MemoryMaintenanceView
         {...props}
-        state={{ ...state, error: "Memory analysis interrupted. Try again." }}
+        state={{
+          ...state,
+          suggestions: [],
+          canUndo: false,
+          error: "Memory maintenance failed: agent_unavailable",
+        }}
       />,
     );
-    await expect.element(page.getByText("记忆分析已中断。请重试。")).toBeVisible();
-    const dialog = page.getByRole("dialog", { name: /记忆维护/ }).element();
+    await expect
+      .element(
+        page.getByText(
+          "维护失败：所选记忆智能体不可用。请选择已启用的 Cox 绑定智能体或使用本地查重。",
+          {
+            exact: true,
+          },
+        ),
+      )
+      .toBeVisible();
+    await expect.element(page.getByText("maint-run-zh", { exact: true })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "复制运行 ID" })).not.toBeInTheDocument();
+    await screen.rerender(
+      <MemoryMaintenanceView
+        {...props}
+        state={{
+          ...state,
+          suggestions: [],
+          canUndo: false,
+          error: "Memory analysis interrupted. Try again.",
+        }}
+      />,
+    );
+    await expect.element(page.getByText("记忆维护已中断。请重试。", { exact: true })).toBeVisible();
+    await screen.rerender(
+      <MemoryMaintenanceView
+        {...props}
+        state={{
+          ...state,
+          suggestions: [],
+          canUndo: false,
+          error: "Memory analysis failed. Check the selected model and try again.",
+        }}
+      />,
+    );
+    await expect
+      .element(page.getByText("记忆维护失败。请检查所选记忆智能体后重试。", { exact: true }))
+      .toBeVisible();
+    await screen.rerender(
+      <MemoryMaintenanceView
+        {...props}
+        state={{
+          ...state,
+          suggestions: [],
+          canUndo: false,
+          error: "Memory maintenance is unavailable. Refresh and try again.",
+        }}
+      />,
+    );
+    await expect
+      .element(page.getByText("记忆设置已更改。请刷新并查看最新设置后再重试。", { exact: true }))
+      .toBeVisible();
+    await screen.rerender(
+      <MemoryMaintenanceView
+        {...props}
+        state={{ ...state, suggestions: [], canUndo: false, error: "raw-provider-secret" }}
+      />,
+    );
+    await expect
+      .element(page.getByText("记忆维护失败。请检查所选记忆智能体后重试。", { exact: true }))
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("raw-provider-secret");
+    await screen.rerender(
+      <MemoryMaintenanceView
+        {...props}
+        state={{ ...state, suggestions: [], canUndo: false, error: null }}
+      />,
+    );
+    await expect
+      .element(page.getByText("记忆维护失败。请检查所选记忆智能体后重试。"))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    await page.getByText("自动提取项目记忆", { exact: true }).click();
+    await expect.element(page.getByText("提取智能体", { exact: true })).toBeVisible();
     expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
   } finally {
     setLanguagePreference("en");
@@ -316,21 +933,13 @@ it("keeps the review within the dialog on desktop and mobile", async () => {
   const { props } = fixture();
   await using _screen = await render(<MemoryMaintenanceView {...props} />);
   const dialog = page.getByRole("dialog", { name: /Memory maintenance/ }).element();
-  await page
-    .getByText("Review before and after", { exact: true })
-    .first()
-    .element()
-    .scrollIntoView({
-      block: "center",
-    });
+  page.getByText("Review before and after", { exact: true }).first().element().scrollIntoView({
+    block: "center",
+  });
   expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
   await page.viewport(390, 844);
-  await page
-    .getByText("Review before and after", { exact: true })
-    .first()
-    .element()
-    .scrollIntoView({
-      block: "center",
-    });
+  page.getByText("Review before and after", { exact: true }).first().element().scrollIntoView({
+    block: "center",
+  });
   expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
 });

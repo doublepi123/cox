@@ -130,6 +130,7 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
+import * as ModelServiceGateway from "./modelServices/ModelServiceGateway.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -1674,6 +1675,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   McpProviderSessions.layer,
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
+  Layer.mock(ModelServiceGateway.ModelServiceGateway)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
     eventLogId: "test-log",
     holdsCursor: () => true,

@@ -280,7 +280,8 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import { resolveKnowledgeScope, validateKnowledgeChange } from "./project/KnowledgeAccess.ts";
 import { readKnowledge, writeKnowledge } from "./project/ProjectKnowledge.ts";
-import { maintainProject } from "./project/MemoryMaintenance.ts";
+import { maintainProject, memoryRuntimeFor } from "./project/MemoryMaintenance.ts";
+import { ModelServiceGateway } from "./modelServices/ModelServiceGateway.ts";
 import { currentTimeMillis as maintenanceTime } from "effect/Clock";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
@@ -1780,6 +1781,9 @@ export const layerWsRpc = (
       const projectService = yield* ProjectService.ProjectService;
       const knowledgeContext = yield* Effect.context<
         | ServerConfig.ServerConfig
+        | ProjectStore.ProjectStoreV2
+        | ServerSettings.ServerSettingsService
+        | ModelServiceGateway
         | ProjectService.ProjectService
         | ThreadManagementService.ThreadManagementService
       >();
@@ -3843,13 +3847,10 @@ export const layerWsRpc = (
         [WS_METHODS.projectsMemoryMaintenance]: (input) =>
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(input.projectId);
-            const settings = yield* serverSettings.getSettings.pipe(
-              Effect.mapError(knowledgeStoreError),
-            );
             return yield* maintainProject(
               scope,
               input,
-              settings.modelServices,
+              yield* memoryRuntimeFor(scope),
               yield* maintenanceTime,
             );
           }).pipe(Effect.provide(knowledgeContext)),

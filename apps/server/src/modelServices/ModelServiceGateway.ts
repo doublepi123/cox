@@ -3,12 +3,15 @@ import {
   OmoReasoningLevel,
   type ModelServiceBinding,
   type ModelServiceProtocol,
+  type ModelServiceSource,
   type ProviderInstanceConfigMap,
   type ProviderInstanceId,
   ProviderSessionId,
+  resolveProjectProviderInstanceEnabled,
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
+  isModelServiceTargetAvailable,
   isModelServiceTargetCompatible,
   MODEL_SERVICE_AGENT_DRIVERS,
   modelServiceAgentProtocol,
@@ -21,7 +24,9 @@ import {
   modelServiceSources,
   modelServiceTargetName,
   modelServiceTargets,
+  resolveModelServiceSelectionTarget,
   resolveModelServiceTarget,
+  type ModelServiceTarget,
 } from "@t3tools/shared/modelServices";
 import { resolveOmpAutoRoles } from "@t3tools/shared/ompAutoRoles";
 import { updateOmpConfigFile } from "./ompConfig.ts";
@@ -75,6 +80,7 @@ import {
   retryAfterMilliseconds,
   isRetryableModelServiceError,
   type ModelServiceRecoveryLoad,
+  type RecoveryProgress,
 } from "./recovery.ts";
 import { makeRecoveryTracker } from "./recoveryTracker.ts";
 import { ChildProcessSpawner } from "effect/process";
@@ -94,6 +100,8 @@ import {
   HttpServer,
   HttpServerResponse,
 } from "effect/http";
+import type { GatewayGenerate, GatewayGeneration, GatewayReply } from "./agentGeneration.ts";
+import { optionalFieldsIn, unsupportedOptionalFields } from "./generationCompatibility.ts";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as ByteSize from "effect/ByteSize";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -125,8 +133,69 @@ const ADAPTIVE_THINKING_DISPLAY_MODEL_ID =
 const PREFIX = "/api/model-gateway";
 const CLAUDE_RESPONSE_HEADERS_DEADLINE_MS = 300_000;
 const CLIENT_DEADLINE_MARGIN_MS = 10_000;
+const MAX_RESTRICTED_RESPONSE_BYTES = 256 * 1024;
 const isModelServiceError = Schema.is(ModelServiceError);
 const isOmoReasoningLevel = Schema.is(OmoReasoningLevel);
+const decodeRestrictedJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const parseRestrictedJson = (
+  text: string,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } => {
+  const parsed = decodeRestrictedJson(text);
+  return Option.isSome(parsed)
+    ? { ok: true as const, value: parsed.value }
+    : { ok: false as const };
+};
+const isLoopbackHostname = (hostname: string): boolean => {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host === "::1") return true;
+  if (!host.startsWith("127.")) return false;
+  const parts = host.split(".");
+  return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+};
+const isAllowedUpstreamUrl = (value: string): boolean => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password) return false;
+  if (url.protocol === "https:") return true;
+  return url.protocol === "http:" && isLoopbackHostname(url.hostname);
+};
+const readRestrictedText = Effect.fn("readRestrictedText")(function* <E>(
+  stream: Stream.Stream<Uint8Array, E>,
+) {
+  let total = 0;
+  let exceeded = false;
+  const chunks: Uint8Array[] = [];
+  yield* stream.pipe(
+    Stream.takeUntil(
+      (chunk) => {
+        total += chunk.byteLength;
+        if (total > MAX_RESTRICTED_RESPONSE_BYTES) {
+          exceeded = true;
+          return true;
+        }
+        chunks.push(chunk);
+        return false;
+      },
+      { excludeLast: true },
+    ),
+    Stream.runDrain,
+  );
+  if (exceeded) return { exceeded: true as const, text: "" };
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return {
+    exceeded: false as const,
+    text: new TextDecoder("utf-8").decode(merged),
+  };
+});
 const extractRoleModelSlug = (entry: unknown): string | undefined =>
   typeof entry === "string"
     ? entry
@@ -247,6 +316,7 @@ export class ModelServiceGateway extends Context.Service<
   ModelServiceGateway,
   {
     readonly lifecycle?: ReturnType<typeof makeRecoveryTracker>;
+    readonly generate?: GatewayGenerate;
     readonly materialize: (
       settings: ServerSettings,
       instances: ProviderInstanceConfigMap,
@@ -1286,162 +1356,294 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const handle = Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const remote = Option.getOrUndefined(request.remoteAddress);
-    if (remote !== undefined && remote.length > 0 && !isLoopbackAddress(remote))
-      return gatewayErrorResponse(
-        incomingProtocol(new URL(request.url, "http://127.0.0.1").pathname),
-        401,
-        {
-          message: "Model gateway authentication required.",
-        },
-      );
-    const url = new URL(request.url, "http://127.0.0.1");
-    const countTokens = url.pathname === PREFIX + "/v1/messages/count_tokens";
-    const incoming = incomingProtocol(url.pathname);
-    const token =
-      request.headers.authorization?.replace(/^Bearer /i, "") ??
-      request.headers["x-api-key"] ??
-      request.headers["x-goog-api-key"];
-    const separator = token?.indexOf(".") ?? -1;
-    const secret =
-      token === undefined ? undefined : separator === -1 ? token : token.slice(0, separator);
-    const sessionSuffix =
-      token === undefined || separator === -1 ? undefined : token.slice(separator + 1);
+  type ForwardTracking = {
+    readonly context:
+      | {
+          readonly threadId?: string;
+          readonly runId?: string;
+          readonly providerTurnId?: string | undefined;
+        }
+      | undefined;
+    readonly cancelled: Effect.Effect<boolean>;
+    readonly progress: (progress: RecoveryProgress) => Effect.Effect<void>;
+  };
+  type ForwardInternal = {
+    readonly restricted: true;
+    readonly incoming: ModelServiceProtocol;
+    readonly body: Readonly<Record<string, unknown>>;
+    readonly target: ModelServiceTarget;
+    readonly requestId: string;
+    readonly tracking: ForwardTracking;
+    readonly enabled: Effect.Effect<boolean>;
+  };
+  type ForwardInput =
+    | ForwardInternal
+    | { readonly restricted: false; readonly request: HttpServerRequest.HttpServerRequest };
+  type ForwardResult =
+    | { readonly kind: "gateway"; readonly response: HttpServerResponse.HttpServerResponse }
+    | { readonly kind: "reply"; readonly reply: GatewayReply };
+  const gatewayResult = (response: HttpServerResponse.HttpServerResponse): ForwardResult => ({
+    kind: "gateway",
+    response,
+  });
+  const replyResult = (reply: GatewayReply): ForwardResult => ({ kind: "reply", reply });
+  const forward = Effect.fn("ModelServiceGateway.forward")(function* (input: ForwardInput) {
+    const restricted = input.restricted;
+    let incoming: ModelServiceProtocol | undefined;
+    let body: Readonly<Record<string, unknown>> = {};
+    let countTokens = false;
+    let stream = false;
+    let target: ModelServiceTarget | undefined;
+    let requestId = "";
+    let tracking!: ForwardTracking;
     let runtime: RuntimeBinding | undefined;
-    if (secret !== undefined)
-      for (const entry of bindings.values())
-        if (timingSafeEqualUtf8(entry.token, secret)) runtime = entry;
-    if (!runtime || request.headers.origin)
-      return gatewayErrorResponse(incoming, 401, {
-        message: "Model gateway authentication required.",
-      });
-    if (sessionSuffix !== undefined) {
-      if (!isProviderSessionId(sessionSuffix))
-        return gatewayErrorResponse(incoming, 401, {
-          message: "Model gateway authentication required.",
-        });
-      const owner = sessionOwners.get(sessionSuffix);
-      if (owner !== undefined && owner !== runtime.instanceId)
-        return gatewayErrorResponse(incoming, 401, {
-          message: "Model gateway authentication required.",
-        });
-      sessionOwners.set(sessionSuffix, runtime.instanceId);
-    }
-    const services = (yield* settings.getSettings).modelServices;
-    const sessionId = sessionSuffix;
-    const sources = modelServiceSources(runtime.binding);
-    if (!sources.some((source) => services[source.serviceId]?.enabled))
-      return gatewayErrorResponse(incoming, 503, {
-        message: "This model service is unavailable.",
-      });
-    const targets = modelServiceTargets(services, runtime.binding);
-    if (request.method === "GET" && url.pathname === PREFIX + "/v1/models")
-      return HttpServerResponse.jsonUnsafe({
-        object: "list",
-        data: targets
-          .filter(
-            (target) => target.model.available !== false && isModelServiceTargetCompatible(target),
-          )
-          .map((target) => ({
-            id: target.id,
-            object: "model",
-            display_name: modelServiceTargetName(target, sources.length > 1),
-            context_window: target.model.capabilities?.contextWindow,
-            supports_images: target.model.capabilities?.supportsImages,
-          })),
-        has_more: false,
-      });
-    if (!incoming || request.method !== "POST")
-      return gatewayErrorResponse(incoming, 404, { message: "Model gateway route not found." });
-    if (Number(request.headers["content-length"]) > 16 * 1024 * 1024)
-      return gatewayErrorResponse(incoming, 413, {
-        message: "Model service request body is too large.",
-        code: "request_too_large",
-      });
-    const requestedBody = record(
-      yield* request.json.pipe(
-        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(16 * 1024 * 1024)),
+    let sessionId: string | undefined;
+    let sources: ReadonlyArray<ModelServiceSource> = [];
+    let downstreamModel: string | undefined;
+    let requestHeaders: HttpServerRequest.HttpServerRequest["headers"] | undefined;
+    let enabled = Effect.succeed(false);
+    if (input.restricted) {
+      incoming = input.incoming;
+      body = input.body;
+      target = input.target;
+      requestId = input.requestId;
+      tracking = input.tracking;
+      enabled = input.enabled;
+    } else {
+      const request = input.request;
+      const remote = Option.getOrUndefined(request.remoteAddress);
+      if (remote !== undefined && remote.length > 0 && !isLoopbackAddress(remote))
+        return gatewayResult(
+          gatewayErrorResponse(
+            incomingProtocol(new URL(request.url, "http://127.0.0.1").pathname),
+            401,
+            {
+              message: "Model gateway authentication required.",
+            },
+          ),
+        );
+      const url = new URL(request.url, "http://127.0.0.1");
+      countTokens = url.pathname === PREFIX + "/v1/messages/count_tokens";
+      incoming = incomingProtocol(url.pathname);
+      const token =
+        request.headers.authorization?.replace(/^Bearer /i, "") ??
+        request.headers["x-api-key"] ??
+        request.headers["x-goog-api-key"];
+      const separator = token?.indexOf(".") ?? -1;
+      const secret =
+        token === undefined ? undefined : separator === -1 ? token : token.slice(0, separator);
+      const sessionSuffix =
+        token === undefined || separator === -1 ? undefined : token.slice(separator + 1);
+      if (secret !== undefined)
+        for (const entry of bindings.values())
+          if (timingSafeEqualUtf8(entry.token, secret)) runtime = entry;
+      if (!runtime || request.headers.origin)
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 401, {
+            message: "Model gateway authentication required.",
+          }),
+        );
+      if (sessionSuffix !== undefined) {
+        if (!isProviderSessionId(sessionSuffix))
+          return gatewayResult(
+            gatewayErrorResponse(incoming, 401, {
+              message: "Model gateway authentication required.",
+            }),
+          );
+        const owner = sessionOwners.get(sessionSuffix);
+        if (owner !== undefined && owner !== runtime.instanceId)
+          return gatewayResult(
+            gatewayErrorResponse(incoming, 401, {
+              message: "Model gateway authentication required.",
+            }),
+          );
+        sessionOwners.set(sessionSuffix, runtime.instanceId);
+      }
+      const services = (yield* settings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
             new ModelServiceError({
-              detail: "Invalid model service request body.",
-              status: 400,
+              status: 502,
+              detail: "The model service request could not be completed.",
               cause,
             }),
         ),
-      ),
-    );
-    const requestId = yield* crypto.uuidV4();
-    const tracking = lifecycle.request(
-      sessionId ? ProviderSessionId.make(sessionId) : undefined,
-      requestId,
-    );
-    let googleId: string | undefined;
-    if (incoming === "gemini") {
-      googleId = yield* Effect.try({
-        try: () =>
-          decodeURIComponent(
-            url.pathname
-              .slice((PREFIX + "/v1beta/models/").length)
-              .replace(/:(?:streamGenerateContent|generateContent)$/, ""),
+      )).modelServices;
+      sessionId = sessionSuffix;
+      sources = modelServiceSources(runtime.binding);
+      if (!sources.some((source) => services[source.serviceId]?.enabled))
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 503, {
+            message: "This model service is unavailable.",
+          }),
+        );
+      const targets = modelServiceTargets(services, runtime.binding);
+      if (request.method === "GET" && url.pathname === PREFIX + "/v1/models")
+        return gatewayResult(
+          HttpServerResponse.jsonUnsafe({
+            object: "list",
+            data: targets
+              .filter(
+                (target) =>
+                  target.model.available !== false && isModelServiceTargetCompatible(target),
+              )
+              .map((target) => ({
+                id: target.id,
+                object: "model",
+                display_name: modelServiceTargetName(target, sources.length > 1),
+                context_window: target.model.capabilities?.contextWindow,
+                supports_images: target.model.capabilities?.supportsImages,
+              })),
+            has_more: false,
+          }),
+        );
+      if (!incoming || request.method !== "POST")
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 404, { message: "Model gateway route not found." }),
+        );
+      if (Number(request.headers["content-length"]) > 16 * 1024 * 1024)
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 413, {
+            message: "Model service request body is too large.",
+            code: "request_too_large",
+          }),
+        );
+      const requestedBody = record(
+        yield* request.json.pipe(
+          Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(16 * 1024 * 1024)),
+          Effect.mapError(
+            (cause) =>
+              new ModelServiceError({
+                detail: "Invalid model service request body.",
+                status: 400,
+                cause,
+              }),
           ),
-        catch: () => new ModelServiceError({ status: 400, detail: "Invalid model path." }),
-      });
+        ),
+      );
+      requestId = yield* crypto.uuidV4();
+      tracking = lifecycle.request(
+        sessionId ? ProviderSessionId.make(sessionId) : undefined,
+        requestId,
+      );
+      let googleId: string | undefined;
+      if (incoming === "gemini") {
+        googleId = yield* Effect.try({
+          try: () =>
+            decodeURIComponent(
+              url.pathname
+                .slice((PREFIX + "/v1beta/models/").length)
+                .replace(/:(?:streamGenerateContent|generateContent)$/, ""),
+            ),
+          catch: () => new ModelServiceError({ status: 400, detail: "Invalid model path." }),
+        });
+      }
+      const requested =
+        googleId ?? (typeof requestedBody.model === "string" ? requestedBody.model : "");
+      target =
+        resolveModelServiceTarget(targets, requested) ??
+        (incoming === "gemini"
+          ? (resolveModelServiceTarget(targets, `models/${requested}`) ??
+            resolveModelServiceTarget(targets, requested.replace(/^models\//, "")))
+          : undefined);
+      if (!target || target.model.supportsTools === false)
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 403, {
+            message: "This model is not allowed by the agent binding.",
+          }),
+        );
+      const { service, model: selected } = target;
+      downstreamModel =
+        incoming === "anthropic-messages" &&
+        runtime.driver === "claudeAgent" &&
+        target.id !== selected.id
+          ? target.id
+          : undefined;
+      if (!service.enabled)
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 503, {
+            message: "This model service is unavailable.",
+          }),
+        );
+      if (selected.available === false)
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 503, {
+            message:
+              "This model is no longer advertised by the model service. Refresh its catalog or select another model.",
+          }),
+        );
+      body =
+        runtime.driver === "claudeAgent" &&
+        sources.length > 1 &&
+        incoming === "anthropic-messages" &&
+        !countTokens
+          ? limitAnthropicRequestOutput(requestedBody, selected.maxOutputTokens)
+          : incoming === "gemini"
+            ? normalizedGeminiRequest(requestedBody)
+            : requestedBody;
+      requestHeaders = request.headers;
+      stream =
+        body.stream === true ||
+        (incoming === "gemini" && url.pathname.endsWith(":streamGenerateContent"));
     }
-    const requested =
-      googleId ?? (typeof requestedBody.model === "string" ? requestedBody.model : "");
-    const target =
-      resolveModelServiceTarget(targets, requested) ??
-      (incoming === "gemini"
-        ? (resolveModelServiceTarget(targets, `models/${requested}`) ??
-          resolveModelServiceTarget(targets, requested.replace(/^models\//, "")))
-        : undefined);
-    if (!target || target.model.supportsTools === false)
-      return gatewayErrorResponse(incoming, 403, {
-        message: "This model is not allowed by the agent binding.",
+    if (!incoming || target === undefined)
+      return gatewayResult(
+        gatewayErrorResponse(incoming, 404, { message: "Model gateway route not found." }),
+      );
+    if (
+      restricted &&
+      ["background", "previous_response_id", "conversation"].some((key) => Object.hasOwn(body, key))
+    )
+      return yield* new ModelServiceError({
+        status: 422,
+        detail: "Stateful requests are not supported for restricted generation.",
       });
     const {
       service,
       model: selected,
       ref: { serviceId },
     } = target;
-    const downstreamModel =
-      incoming === "anthropic-messages" &&
-      runtime.driver === "claudeAgent" &&
-      target.id !== selected.id
-        ? target.id
-        : undefined;
-    if (!service.enabled)
-      return gatewayErrorResponse(incoming, 503, {
-        message: "This model service is unavailable.",
-      });
-    if (selected.available === false)
-      return gatewayErrorResponse(incoming, 503, {
-        message:
-          "This model is no longer advertised by the model service. Refresh its catalog or select another model.",
-      });
-    const body =
-      runtime.driver === "claudeAgent" &&
-      sources.length > 1 &&
-      incoming === "anthropic-messages" &&
-      !countTokens
-        ? limitAnthropicRequestOutput(requestedBody, selected.maxOutputTokens)
-        : incoming === "gemini"
-          ? normalizedGeminiRequest(requestedBody)
-          : requestedBody;
+    if (runtime) {
+      const currentRuntime = runtime;
+      enabled = settings.getSettings.pipe(
+        Effect.map((current) => {
+          const entry = bindings.get(currentRuntime.instanceId);
+          const currentService = current.modelServices[serviceId];
+          return (
+            currentService?.enabled === true &&
+            currentService.baseUrl === service.baseUrl &&
+            currentService.apiKey === service.apiKey &&
+            Equal.equals(currentService.headers, service.headers) &&
+            Equal.equals(modelServiceProtocols(currentService), modelServiceProtocols(service)) &&
+            entry?.token === currentRuntime.token &&
+            modelServiceSources(entry.binding).some(
+              (source) =>
+                source.serviceId === serviceId &&
+                (source.modelIds.length === 0 || source.modelIds.includes(selected.id)),
+            )
+          );
+        }),
+        Effect.orElseSucceed(() => false),
+      );
+    }
     const routing = modelServiceRequestRouting({
       incoming,
       body,
       countTokens,
       candidates: modelServiceCandidateProtocols(service, selected, incoming),
     });
-    if (routing.error) return gatewayErrorResponse(incoming, routing.error.status, routing.error);
-    const stateKey = (kind: string, id: string) =>
-      `${runtime.token}:${sessionId?.length ?? 0}:${sessionId ?? ""}:${kind}:${id}`;
+    if (routing.error) {
+      if (restricted)
+        return yield* new ModelServiceError({
+          status: routing.error.status === 501 ? 501 : 422,
+          detail: routing.error.message,
+        });
+      return gatewayResult(gatewayErrorResponse(incoming, routing.error.status, routing.error));
+    }
     const stateRoute = `${serviceId}:${service.revision}`;
-    if (sources.length > 1 && incoming === "openai-responses") {
+    const stateKey = (kind: string, id: string) =>
+      `${runtime?.token ?? ""}:${sessionId?.length ?? 0}:${sessionId ?? ""}:${kind}:${id}`;
+    if (runtime && sources.length > 1 && incoming === "openai-responses") {
       const linkedState = [
         ["response", body.previous_response_id],
         [
@@ -1457,14 +1659,16 @@ export const make = Effect.gen(function* () {
             responseStateRoutes.get(stateKey(kind, id)) !== stateRoute,
         )
       )
-        return gatewayErrorResponse(incoming, 422, {
-          code: "model_service_state_source_mismatch",
-          message:
-            "The response or conversation ID is not known for the selected model service. Send the conversation history without that ID.",
-        });
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 422, {
+            code: "model_service_state_source_mismatch",
+            message:
+              "The response or conversation ID is not known for the selected model service. Send the conversation history without that ID.",
+          }),
+        );
     }
     const rememberState = (response: unknown) => {
-      if (sources.length < 2 || incoming !== "openai-responses") return;
+      if (!runtime || sources.length < 2 || incoming !== "openai-responses") return;
       const value = record(response);
       for (const [kind, id] of [
         ["response", value.id],
@@ -1491,44 +1695,29 @@ export const make = Effect.gen(function* () {
     const candidateProtocols = routing.protocols;
     let protocolIndex = 0;
     const initialProtocol = candidateProtocols[0];
-    if (!initialProtocol)
-      return gatewayErrorResponse(incoming, 422, {
-        message: "No compatible upstream protocol is configured for this model.",
-      });
+    if (!initialProtocol) {
+      if (restricted)
+        return yield* new ModelServiceError({
+          status: 422,
+          detail: "No compatible upstream protocol is configured for this model.",
+        });
+      return gatewayResult(
+        gatewayErrorResponse(incoming, 422, {
+          message: "No compatible upstream protocol is configured for this model.",
+        }),
+      );
+    }
     let currentProtocol: ModelServiceProtocol = initialProtocol;
-    const stream =
-      body.stream === true ||
-      (incoming === "gemini" && url.pathname.endsWith(":streamGenerateContent"));
     const load = loads.get(serviceId) ?? {
       inFlight: 0,
       hedges: 0,
       cooldownUntil: 0,
     };
     loads.set(serviceId, load);
-    const enabled = settings.getSettings.pipe(
-      Effect.map((current) => {
-        const entry = bindings.get(runtime.instanceId);
-        const currentService = current.modelServices[serviceId];
-        return (
-          currentService?.enabled === true &&
-          currentService.baseUrl === service.baseUrl &&
-          currentService.apiKey === service.apiKey &&
-          Equal.equals(currentService.headers, service.headers) &&
-          Equal.equals(modelServiceProtocols(currentService), modelServiceProtocols(service)) &&
-          entry?.token === runtime.token &&
-          modelServiceSources(entry.binding).some(
-            (source) =>
-              source.serviceId === serviceId &&
-              (source.modelIds.length === 0 || source.modelIds.includes(selected.id)),
-          )
-        );
-      }),
-      Effect.orElseSucceed(() => false),
-    );
     const diagnostic = (event: Readonly<Record<string, unknown>>) =>
       Effect.logInfo("Model gateway recovery", {
         requestId,
-        sessionId,
+        ...(runtime ? { sessionId } : {}),
         ...tracking.context,
         serviceId,
         incoming,
@@ -1555,7 +1744,11 @@ export const make = Effect.gen(function* () {
       const details = upstreamErrorDetails(
         error,
         headers["x-request-id"] ?? headers["request-id"],
-        [service.apiKey ?? "", ...Object.values(service.headers), runtime.token],
+        [
+          service.apiKey ?? "",
+          ...Object.values(service.headers),
+          ...(runtime ? [runtime.token] : []),
+        ],
       );
       return new ModelServiceRequestFailure({
         detail: overflow
@@ -1640,11 +1833,16 @@ export const make = Effect.gen(function* () {
                 : `models/${encodeURIComponent(selected.id.replace(/^models\//, ""))}:${stream ? "streamGenerateContent" : "generateContent"}`;
         const upstreamUrl = modelServiceEndpoint(service, protocol, endpoint);
         if (protocol === "gemini" && stream) upstreamUrl.searchParams.set("alt", "sse");
+        if (restricted && !isAllowedUpstreamUrl(upstreamUrl.href))
+          return yield* new ModelServiceError({
+            status: 503,
+            detail: "This model service is unavailable.",
+          });
         const headers = modelServiceHeaders(service, protocol);
-        if (protocol === "anthropic-messages" && request.headers["anthropic-beta"])
+        if (protocol === "anthropic-messages" && requestHeaders?.["anthropic-beta"])
           headers["anthropic-beta"] = [
             ...new Set(
-              [headers["anthropic-beta"], request.headers["anthropic-beta"]].flatMap(
+              [headers["anthropic-beta"], requestHeaders?.["anthropic-beta"]].flatMap(
                 (value) =>
                   value
                     ?.split(",")
@@ -1751,6 +1949,53 @@ export const make = Effect.gen(function* () {
           elapsedMs: (yield* Clock.currentTimeMillis) - headersStarted,
         });
         if (response.status < 200 || response.status >= 300) {
+          if (restricted) {
+            const raw = yield* readRestrictedText(response.stream);
+            const sent = optionalFieldsIn(body);
+            const parsed = raw.exceeded ? ({ ok: false } as const) : parseRestrictedJson(raw.text);
+            const unsupported =
+              (response.status === 400 || response.status === 422) &&
+              sent.length > 0 &&
+              !raw.exceeded
+                ? unsupportedOptionalFields(raw.text, sent)
+                : [];
+            if (unsupported.length > 0)
+              return replyResult({
+                status: response.status,
+                body: parsed.ok ? parsed.value : undefined,
+                unsupported,
+              });
+            if (
+              raw.exceeded &&
+              (response.status === 400 || response.status === 422) &&
+              sent.length > 0
+            )
+              return replyResult({
+                status: response.status,
+                body: undefined,
+                code: "response_limit",
+              });
+            if (response.status < 400)
+              return replyResult({
+                status: response.status,
+                body: parsed.ok ? parsed.value : undefined,
+              });
+            const errorValue = raw.exceeded ? {} : parsed.ok ? parsed.value : raw.text;
+            const failure = rejectedFailure(
+              response.status >= 400 && response.status < 600 ? response.status : 502,
+              errorValue,
+              "upstream_http_error",
+              `The upstream model service returned HTTP ${response.status}.`,
+              response.headers,
+            );
+            return yield* new ModelServiceRequestFailure({
+              ...failure,
+              retryAfterMs: retryAfterMilliseconds(
+                response.headers["retry-after"],
+                yield* Clock.currentTimeMillis,
+              ),
+            });
+          }
           let errorBytes = 0;
           const rejected = yield* response.stream.pipe(
             Stream.takeUntil(
@@ -1784,6 +2029,41 @@ export const make = Effect.gen(function* () {
             ),
           });
         }
+        if (restricted) {
+          const raw = yield* readRestrictedText(response.stream);
+          if (raw.exceeded)
+            return replyResult({
+              status: response.status,
+              body: undefined,
+              code: "response_limit",
+            });
+          const parsed = parseRestrictedJson(raw.text);
+          if (!parsed.ok)
+            return replyResult({
+              status: response.status,
+              body: undefined,
+              code: "json_parse_error",
+            });
+          const result = parsed.value;
+          const resultRecord = record(result);
+          if (
+            resultRecord.error ||
+            (protocol === "openai-responses" &&
+              (resultRecord.status === "failed" || resultRecord.status === "cancelled"))
+          )
+            return replyResult({
+              status: response.status,
+              body: result,
+              code: "upstream_error",
+            });
+          yield* diagnostic({
+            event: "response_body_complete",
+            attempt: attemptId,
+            elapsedMs: (yield* Clock.currentTimeMillis) - started,
+          });
+          const responseBody = bridge ? yield* bridge.response(result) : result;
+          return replyResult({ status: response.status, body: responseBody });
+        }
         if (stream) {
           const upstream = makeModelServiceStreamMonitor(protocol);
           const preview = makeModelServiceStreamMonitor(protocol);
@@ -1813,7 +2093,11 @@ export const make = Effect.gen(function* () {
           const upstreamRequestId = upstreamErrorDetails(
             {},
             response.headers["x-request-id"] ?? response.headers["request-id"],
-            [service.apiKey ?? "", ...Object.values(service.headers), runtime.token],
+            [
+              service.apiKey ?? "",
+              ...Object.values(service.headers),
+              ...(runtime ? [runtime.token] : []),
+            ],
           ).requestId;
           yield* Effect.addFinalizer((exit) =>
             Effect.gen(function* () {
@@ -2192,10 +2476,12 @@ export const make = Effect.gen(function* () {
               }),
             ),
           );
-          return HttpServerResponse.stream(bytes, {
-            contentType: "text/event-stream",
-            headers: { "cache-control": "no-cache" },
-          });
+          return gatewayResult(
+            HttpServerResponse.stream(bytes, {
+              contentType: "text/event-stream",
+              headers: { "cache-control": "no-cache" },
+            }),
+          );
         }
         const result = yield* response.json.pipe(
           Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(32 * 1024 * 1024)),
@@ -2257,10 +2543,12 @@ export const make = Effect.gen(function* () {
         }
         if (protocol === "openai-responses" && !bridge) rememberState(result);
         const responseBody = bridge ? yield* bridge.response(result) : result;
-        return HttpServerResponse.jsonUnsafe(
-          downstreamModel
-            ? withAnthropicResponseModel(responseBody, downstreamModel)
-            : responseBody,
+        return gatewayResult(
+          HttpServerResponse.jsonUnsafe(
+            downstreamModel
+              ? withAnthropicResponseModel(responseBody, downstreamModel)
+              : responseBody,
+          ),
         );
       },
       Effect.mapError((error) =>
@@ -2289,7 +2577,11 @@ export const make = Effect.gen(function* () {
       Effect.catchTag("ModelServiceRequestFailure", (error) =>
         error.code === "context_length_exceeded" ||
         (error.code === "upstream_invalid_response" && !error.retryable)
-          ? Effect.succeed(recoveryFailureResponse(incoming, error))
+          ? Effect.succeed(
+              restricted
+                ? replyResult({ status: error.status, body: undefined })
+                : gatewayResult(recoveryFailureResponse(incoming, error)),
+            )
           : Effect.fail(error),
       ),
     );
@@ -2309,48 +2601,58 @@ export const make = Effect.gen(function* () {
           )
         );
       });
-    const advertisedTimeout = Number(request.headers["x-stainless-timeout"]) * 1000;
+    const advertisedTimeout = Number(requestHeaders?.["x-stainless-timeout"]) * 1000;
     const clientTimeoutMs = Math.min(
       Number.isFinite(advertisedTimeout) && advertisedTimeout > 0 ? advertisedTimeout : Infinity,
-      runtime.driver === "claudeAgent" ? CLAUDE_RESPONSE_HEADERS_DEADLINE_MS : Infinity,
+      runtime?.driver === "claudeAgent" ? CLAUDE_RESPONSE_HEADERS_DEADLINE_MS : Infinity,
     );
     const clientBudgetMs = Math.floor(
       clientTimeoutMs - Math.min(CLIENT_DEADLINE_MARGIN_MS, clientTimeoutMs / 10),
     );
-    const policy = {
-      ...service.recovery,
-      budgetMs: Math.max(1, Math.min(service.recovery.budgetMs, clientBudgetMs)),
-      retryEnabled:
-        service.recovery.retryEnabled &&
-        !stateful &&
-        (!upstreamTools || service.recovery.retryToolRequests),
-      hedgeEnabled: service.recovery.hedgeEnabled && !stateful && !upstreamTools,
-    };
+    const policy = restricted
+      ? {
+          ...service.recovery,
+          retryEnabled:
+            service.recovery.retryEnabled &&
+            !stateful &&
+            (!upstreamTools || service.recovery.retryToolRequests),
+          hedgeEnabled: false,
+        }
+      : {
+          ...service.recovery,
+          budgetMs: Math.max(1, Math.min(service.recovery.budgetMs, clientBudgetMs)),
+          retryEnabled:
+            service.recovery.retryEnabled &&
+            !stateful &&
+            (!upstreamTools || service.recovery.retryToolRequests),
+          hedgeEnabled: service.recovery.hedgeEnabled && !stateful && !upstreamTools,
+        };
     const reasoning = modelServiceHasReasoning(body, selected.supportsReasoning);
-    yield* diagnostic({
-      event: "policy",
-      configured: service.recovery,
-      effective: policy,
-      ...(Number.isFinite(clientTimeoutMs) ? { clientTimeoutMs } : {}),
-      budgetLimitedBy:
-        policy.budgetMs < service.recovery.budgetMs ? "client_timeout" : "configured",
-      reasoning,
-      hedgeDelayMs: reasoning ? policy.reasoningHedgeDelayMs : policy.hedgeDelayMs,
-      hedgeDisabledReason: !service.recovery.hedgeEnabled
-        ? "configured_off"
-        : stateful
-          ? "stateful_request"
-          : upstreamTools
-            ? "upstream_tools"
-            : undefined,
-      retryDisabledReason: !service.recovery.retryEnabled
-        ? "configured_off"
-        : stateful
-          ? "stateful_request"
-          : upstreamTools && !service.recovery.retryToolRequests
-            ? "upstream_tools"
-            : undefined,
-    });
+    if (!restricted)
+      yield* diagnostic({
+        event: "policy",
+        configured: service.recovery,
+        effective: policy,
+        ...(Number.isFinite(clientTimeoutMs) ? { clientTimeoutMs } : {}),
+        budgetLimitedBy:
+          policy.budgetMs < service.recovery.budgetMs ? "client_timeout" : "configured",
+        reasoning,
+        hedgeDelayMs: reasoning ? policy.reasoningHedgeDelayMs : policy.hedgeDelayMs,
+        hedgeDisabledReason: !service.recovery.hedgeEnabled
+          ? "configured_off"
+          : stateful
+            ? "stateful_request"
+            : upstreamTools
+              ? "upstream_tools"
+              : undefined,
+        retryDisabledReason: !service.recovery.retryEnabled
+          ? "configured_off"
+          : stateful
+            ? "stateful_request"
+            : upstreamTools && !service.recovery.retryToolRequests
+              ? "upstream_tools"
+              : undefined,
+      });
     return yield* recoverModelServiceRequest({
       policy,
       reasoning,
@@ -2464,44 +2766,167 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.catchTags({
         ModelServiceRequestCancelled: (error) =>
-          Effect.succeed(
-            gatewayErrorResponse(incoming, 499, {
-              type: "request_cancelled",
-              message: error.detail,
-              code: "cox_model_service_request_cancelled",
-            }),
-          ),
+          restricted
+            ? Effect.fail(new ModelServiceError({ status: 502, detail: error.detail }))
+            : Effect.succeed(
+                gatewayResult(
+                  gatewayErrorResponse(incoming, 499, {
+                    type: "request_cancelled",
+                    message: error.detail,
+                    code: "cox_model_service_request_cancelled",
+                  }),
+                ),
+              ),
         ModelServiceRequestFailure: (error) =>
-          Effect.succeed(recoveryFailureResponse(incoming, error)),
+          restricted
+            ? error.source === "upstream" && error.status >= 400 && error.status < 600
+              ? Effect.succeed(replyResult({ status: error.status, body: undefined }))
+              : Effect.fail(
+                  new ModelServiceError({
+                    status:
+                      error.status === 400 ||
+                      error.status === 422 ||
+                      error.status === 501 ||
+                      error.status === 503
+                        ? error.status
+                        : 502,
+                    detail:
+                      error.code === "gateway_protocol_error"
+                        ? error.detail
+                        : error.status === 503
+                          ? "This model service is unavailable."
+                          : "The model service request could not be completed.",
+                  }),
+                )
+            : Effect.succeed(gatewayResult(recoveryFailureResponse(incoming, error))),
       }),
     );
-  }).pipe(
-    Effect.catchTag("ModelServiceError", (error) =>
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        return gatewayErrorResponse(
-          incomingProtocol(new URL(request.url, "http://127.0.0.1").pathname),
-          error.status ?? 502,
-          { message: error.detail },
-        );
-      }),
-    ),
-    Effect.catchCause((cause) =>
-      Cause.hasInterrupts(cause)
-        ? Effect.interrupt
-        : Effect.gen(function* () {
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            return gatewayErrorResponse(
+  });
+  const handle = Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const result = yield* forward({ restricted: false, request }).pipe(
+      Effect.catchTag("ModelServiceError", (error) =>
+        Effect.succeed(
+          gatewayResult(
+            gatewayErrorResponse(
               incomingProtocol(new URL(request.url, "http://127.0.0.1").pathname),
-              502,
-              {
-                message: "The model service request could not be completed.",
-              },
-            );
+              error.status ?? 502,
+              { message: error.detail },
+            ),
+          ),
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Effect.succeed(
+              gatewayResult(
+                gatewayErrorResponse(
+                  incomingProtocol(new URL(request.url, "http://127.0.0.1").pathname),
+                  502,
+                  {
+                    message: "The model service request could not be completed.",
+                  },
+                ),
+              ),
+            ),
+      ),
+    );
+    return result.kind === "gateway"
+      ? result.response
+      : yield* Effect.die("Restricted generation result reached the public model gateway route.");
+  });
+  const generate: GatewayGenerate = Effect.fn("ModelServiceGateway.generate")(function* (
+    input: GatewayGeneration,
+  ) {
+    const incoming = input.protocol;
+    const requestId = yield* crypto.uuidV4();
+    const tracking = lifecycle.request(undefined, requestId);
+    yield* Effect.annotateCurrentSpan({ requestId, serviceId: input.serviceId, incoming });
+    if (input.body.stream === true)
+      return yield* new ModelServiceError({
+        status: 400,
+        detail: "Streaming is not supported for restricted generation.",
+      });
+    const validate = settings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ModelServiceError({
+            status: 503,
+            detail: "This model service is unavailable.",
+            cause,
           }),
-    ),
-  );
-  return { materialize, handle, lifecycle };
+      ),
+      Effect.flatMap((current) => {
+        const instance = Object.hasOwn(current.providerInstances, input.selection.instanceId)
+          ? current.providerInstances[input.selection.instanceId]
+          : undefined;
+        if (
+          !instance?.modelService ||
+          !resolveProjectProviderInstanceEnabled(
+            current,
+            input.projectId ?? null,
+            input.selection.instanceId,
+          )
+        )
+          return Effect.fail(
+            new ModelServiceError({
+              status: 503,
+              detail: "This model service is unavailable.",
+            }),
+          );
+        const target = resolveModelServiceSelectionTarget(current, input.selection);
+        if (
+          !target ||
+          !isModelServiceTargetAvailable(target) ||
+          target.ref.serviceId !== input.serviceId ||
+          target.ref.modelId !== input.modelId ||
+          target.service.revision !== input.serviceRevision ||
+          !isAllowedUpstreamUrl(target.service.baseUrl) ||
+          (input.endpoint !== undefined && target.service.baseUrl !== input.endpoint)
+        )
+          return Effect.fail(
+            new ModelServiceError({
+              status: 503,
+              detail: "This model service is unavailable.",
+            }),
+          );
+        return Effect.succeed(target);
+      }),
+    );
+    const target = yield* validate;
+    const enabled = validate.pipe(
+      Effect.map(
+        (currentTarget) =>
+          currentTarget.service.baseUrl === target.service.baseUrl &&
+          currentTarget.service.apiKey === target.service.apiKey &&
+          Equal.equals(currentTarget.service.headers, target.service.headers) &&
+          Equal.equals(
+            modelServiceProtocols(currentTarget.service),
+            modelServiceProtocols(target.service),
+          ),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+    const result = yield* Effect.scoped(
+      forward({
+        restricted: true,
+        incoming,
+        body: input.body,
+        target,
+        requestId,
+        tracking,
+        enabled,
+      }),
+    );
+    if (result.kind === "gateway")
+      return yield* new ModelServiceError({
+        status: 502,
+        detail: "The model service request could not be completed.",
+      });
+    return result.reply;
+  });
+  return { materialize, handle, lifecycle, generate };
 });
 
 export const layer = Layer.effect(ModelServiceGateway)(make);

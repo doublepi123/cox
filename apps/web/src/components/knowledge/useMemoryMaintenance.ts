@@ -1,4 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
   type MemoryMaintenanceAction,
@@ -9,22 +9,12 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { maintenance, projectKnowledgeQuery } from "./useProjectKnowledge";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { formatEnvironmentQueryError } from "~/state/query";
+import { providersIgnoringCheckedAtAtom } from "~/state/server";
 
 export function useMemoryMaintenance(environmentId: EnvironmentId, projectId: ProjectId) {
   const registry = useContext(RegistryContext);
-  const services = useEnvironmentSettings(environmentId, (settings) => settings.modelServices);
-  const models = Object.entries(services).flatMap(([serviceId, service]) =>
-    service.enabled
-      ? service.models
-          .filter((m) => m.available !== false)
-          .map((m) => ({
-            serviceId,
-            serviceRevision: service.revision,
-            modelId: m.id,
-            label: `${m.name || m.id} · ${service.name}`,
-          }))
-      : [],
-  );
+  const environmentSettings = useEnvironmentSettings(environmentId);
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const [snapshot, setSnapshot] = useState<{
     environmentId: EnvironmentId;
     projectId: ProjectId;
@@ -82,7 +72,8 @@ export function useMemoryMaintenance(environmentId: EnvironmentId, projectId: Pr
     state,
     busy,
     error,
-    models,
+    environmentSettings,
+    providers,
     refresh,
     send: (action: MemoryMaintenanceAction) => execute(action, state?.revision ?? null),
   };

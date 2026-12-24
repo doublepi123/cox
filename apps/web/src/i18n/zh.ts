@@ -9044,10 +9044,6 @@ export const zh = {
   "After 20 new memories": "新增 20 条记忆后",
   "If 20 eligible memories already exist, the first review may run immediately.":
     "如果已有 20 条符合条件的记忆，启用后可能立即进行首次整理。",
-  "Maintenance model": "维护模型",
-  "Local exact duplicates only": "仅本地精确查重",
-  "{model} receives this project's memory titles and text when maintenance runs. Model charges and the provider's privacy terms apply. Personal memories are never included.":
-    "维护运行时，{model} 会收到此项目的记忆标题和正文。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
   "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.":
     "Cox 在本地比较项目记忆，仅建议处理完全重复的内容。不会向模型发送任何记忆文本。",
   "Automatically apply suggestions": "自动应用建议",
@@ -9069,91 +9065,161 @@ export const zh = {
   "Maintain project memories without starting a chat": "维护项目记忆，不新建对话",
   "Apply or dismiss all pending suggestions before running maintenance again.":
     "请先应用或忽略所有待处理建议，再重新运行维护。",
-  "Memory analysis failed. Check the selected model and try again.":
-    "记忆分析失败。请检查所选模型，然后重试。",
-  "Memory analysis interrupted. Try again.": "记忆分析已中断。请重试。",
-  "Allow scheduled model reviews?": "允许模型按计划检查记忆吗？",
-  "Before the schedule starts, {model} will receive this project's memory titles and text on each scheduled run. Model charges and the provider's privacy terms apply. Personal memories are never included.":
-    "自动维护开始前，{model} 将在每次计划运行时收到此项目的记忆标题和正文。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
-  "Allow model and enable schedule": "允许使用模型并启用计划",
   "Automatic memory capture": "自动提取项目记忆",
   "Save useful project details from conversations.": "从对话中保存有用的项目信息。",
-  "Turn off both capture sources before removing the capture model.":
-    "移除提取模型前，请先关闭完成回复提取和每周历史记录检查。",
-  "Choose a capture model before turning on a source.": "启用任一来源前，请先选择提取模型。",
   "Capture finished replies": "从完成的回复中提取",
   "Check for new batches every 5 minutes after final assistant replies, not immediately when you send.":
     "助手最终回复完成后，每 5 分钟检查一次新批次，而不是在你发送消息后立即检查。",
   "Review older conversations weekly": "每周检查较早的对话",
   "Separately include older conversations in a weekly review. This source is off by default.":
     "单独选择每周检查较早的对话。此来源默认关闭。",
-  "Capture model": "提取模型",
-  "Used only for memory capture, not for chats or maintenance.":
-    "仅用于提取记忆，不影响聊天或维护模型。",
   "Daily capture limit": "每日提取上限",
   "Save limit": "保存上限",
   "Set a limit of 1–20 completed batches per project per UTC day. Failed requests may still incur provider charges.":
     "每个项目每天（UTC）可完成 1–20 批提取。请求失败时，模型服务商仍可能收费。",
   "Enter a whole number from 1 to 20.": "请输入 1 到 20 之间的整数。",
-  "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.":
-    "{model} 每次请求会收到最多 5 个目标轮次的用户消息和助手最终回复文本。每个目标轮次都会附带上一轮作为上下文，并附现有项目记忆。启用每周历史记录后，还会包含较早的对话。可能产生模型费用，并适用服务提供商的隐私条款。",
-  "Choose a separate model before enabling either source. Nothing is sent while both sources are off.":
-    "启用任一来源前，请选择一个独立模型。两个来源都关闭时，不会发送任何内容。",
-  "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.":
-    "Cox 只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
   "Last capture": "上次提取",
   "Completed batches today (UTC): {used} / {limit}": "今日已完成批次（UTC）：{used} / {limit}",
   "Project memories saved: {count}": "已保存项目记忆：{count}",
   "Latest saved titles": "最近保存的标题",
-  "Memory capture failed. Check the selected model and try again.":
-    "记忆提取失败。请检查所选模型后重试。",
   "Memory capture interrupted.": "记忆提取已中断。",
   "This batch did not count toward the daily limit. Cox will retry after an hour unless you change settings first.":
     "本批次未扣减配额。Cox 会在一小时后重试，也可以先更换模型。",
-  "Capture failed: the model service returned HTTP {status}. Check the service, model, and credentials.":
-    "提取失败：模型服务返回 HTTP {status}。请检查服务、模型和凭据。",
-  "Capture failed: the model service returned an HTTP error. Check the service, model, and credentials.":
-    "提取失败：模型服务返回 HTTP 错误。请检查服务、模型和凭据。",
-  "Capture failed: the model hit its output limit before finishing. Try again or choose a model with a larger output limit.":
-    "提取失败：模型在完成前达到了输出上限。请重试或选择输出上限更大的模型。",
-  "Capture failed: the provider blocked the model output. Check the provider's safety settings or choose another model.":
-    "提取失败：服务提供商拦截了模型输出。请检查提供商的安全设置或选择其他模型。",
-  "Capture failed: the model returned an incomplete response. Try again or choose another model.":
-    "提取失败：模型返回了不完整的响应。请重试或选择其他模型。",
-  "Capture failed: the model returned empty output. Check the selected model and try again.":
-    "提取失败：模型返回了空输出。请检查所选模型后重试。",
-  "Capture failed: the model returned malformed JSON. Try again or choose another model.":
-    "提取失败：模型返回了格式错误的 JSON。请重试或选择其他模型。",
-  "Capture failed: the model output did not pass validation. Try again or choose another model.":
-    "提取失败：模型输出未通过验证。请重试或选择其他模型。",
-  "Capture failed: the model request timed out. Try again later or choose a faster model.":
-    "提取失败：模型请求超时。请稍后重试或选择更快的模型。",
-  "Capture failed: the selected service or conversation source changed before capture. The batch stays queued; try again.":
-    "提取失败：所选服务或对话来源在提取前发生了变化。批次仍保留在队列中，请重试。",
-  "Capture failed: the input is over the size limit. Remove unneeded project memories and try again.":
-    "提取失败：输入超过大小限制。请删除不需要的项目记忆后重试。",
-  "Capture failed: the model response is over the size limit. Try again or choose another model.":
-    "提取失败：模型响应超过大小限制。请重试或选择其他模型。",
-  "Capture failed: the selected model is unavailable. Choose an enabled service and available model.":
-    "提取失败：所选模型不可用。请选择已启用的服务和可用模型。",
-  "Capture failed: could not reach the model service. Check the service URL and network, then try again.":
-    "提取失败：无法连接到模型服务。请检查服务 URL 和网络后重试。",
-  "Capture failed: the provider returned an upstream error. Try again later or choose another model.":
-    "提取失败：服务提供商返回了上游错误。请稍后重试或选择其他模型。",
   "Allow automatic memory capture?": "允许自动提取项目记忆吗？",
   "Change memory capture settings?": "更改记忆提取设置吗？",
-  "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.":
-    "{model} 每次请求会收到最多 5 个目标轮次的用户消息和助手最终回复文本。每个目标轮次都会附带上一轮作为上下文，并附现有项目记忆。",
   "Weekly history is on, so older conversations are also included.":
     "每周历史记录已开启，因此还会包含较早的对话。",
   "Weekly history is off, so older conversations are not included.":
     "每周历史记录已关闭，因此不会包含较早的对话。",
-  "Up to {count} completed batches per UTC day. The provider's privacy terms apply and it may charge for failed requests too.":
-    "每天（UTC）最多完成 {count} 批。适用模型服务商的隐私条款，即使请求失败也可能产生费用。",
-  "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.":
-    "只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
   "Allow and turn on": "允许并开启",
   "Allow and save changes": "允许并保存更改",
+  "Allow agent and enable schedule": "允许使用智能体并启用计划",
+  "Allow agent and save": "允许使用智能体并保存",
+  "Allow scheduled agent reviews?": "允许智能体按计划检查记忆吗？",
+  "Automatic capture is on. Existing capture settings and quota are preserved, and future capture runs will transfer to {agent}. Capture sends regular user and final assistant text and eligible project memories without tools; weekly history also includes older conversations. Failed requests may still incur charges.":
+    "自动提取已开启。现有提取设置和配额会保留，之后的提取运行将转移到 {agent}。提取会发送常规用户消息、助手最终回复和符合条件的项目记忆，不使用工具；每周历史记录还会包含较早的对话。请求失败时仍可能产生费用。",
+  "Automatic memory capture is paused because no memory agent is selected. Capture settings and quota are preserved. Choose an agent above to resume.":
+    "未选择记忆智能体，自动提取已暂停。提取设置和配额会保留，在上方选择智能体即可恢复。",
+  "Capture agent": "提取智能体",
+  "Capture failed: {reason}": "提取失败：{reason}",
+  "Choose a memory agent above before enabling either source. Nothing is sent while no agent is selected.":
+    "启用任一来源前，请先在上方选择记忆智能体。未选择智能体时不会发送任何内容。",
+  "Choose a memory agent before changing capture settings.": "更改提取设置前，请先选择记忆智能体。",
+  "Choose a memory agent before turning on a capture source.":
+    "启用任一提取来源前，请先选择记忆智能体。",
+  "Choose agent": "选择智能体",
+  "Choose an available memory agent before changing capture settings.":
+    "更改提取设置前，请先选择可用的记忆智能体。",
+  "Choose memory agent": "选择记忆智能体",
+  "Copy run ID": "复制运行 ID",
+  "Cox automatically saves only new project memories. Personal memories are excluded and no personal entries are created.":
+    "Cox 只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
+  "During maintenance, the memory agent can also search and read project source files with read-only tools. It cannot run commands, edit files, or use external tools.":
+    "维护期间，记忆智能体还可以使用只读工具搜索和读取项目源文件。它不能运行命令、编辑文件或使用外部工具。",
+  "Maintenance failed: {reason}": "维护失败：{reason}",
+  "Memory agent": "记忆智能体",
+  "Memory agent: {agent}": "记忆智能体：{agent}",
+  "Memory capture failed. Check the selected memory agent and try again.":
+    "记忆提取失败。请检查所选记忆智能体后重试。",
+  "Memory maintenance failed. Check the selected memory agent and try again.":
+    "记忆维护失败。请检查所选记忆智能体后重试。",
+  "Memory maintenance interrupted. Try again.": "记忆维护已中断。请重试。",
+  "Memory settings changed. Close this dialog and review the latest settings.":
+    "记忆设置已更改。请关闭此对话框并查看最新设置。",
+  "Memory settings changed. Refresh and review the latest settings before trying again.":
+    "记忆设置已更改。请刷新并查看最新设置后再重试。",
+  "No eligible Cox-bound agents are available. Bind an enabled provider instance to a model service, or use local duplicate checks only.":
+    "没有可用的符合条件的 Cox 绑定智能体。请将已启用的提供商实例绑定到模型服务，或仅使用本地查重。",
+  "No memory agent selected. Choose one above before enabling capture.":
+    "未选择记忆智能体。启用提取前请在上方选择一个。",
+  "Only provider instances bound to a Cox model service can be selected. Cox does not launch native CLI agents or load their tools for memory maintenance or capture.":
+    "仅可选择绑定到 Cox 模型服务的提供商实例。Cox 不会为记忆维护或提取启动原生 CLI 智能体或加载其工具。",
+  "Previously configured capture is paused until you choose a memory agent. Capture settings and quota are preserved.":
+    "在您选择记忆智能体之前，之前配置的提取会保持暂停。提取设置和配额会保留。",
+  "Reconfirm agent": "重新确认智能体",
+  "Reconfirm the selected memory agent before changing capture settings.":
+    "更改提取设置前，请重新确认所选记忆智能体。",
+  "Run ID": "运行 ID",
+  "Scheduled agent reviews will use {agent} when the schedule runs.":
+    "计划检查运行时将使用 {agent}。",
+  "The memory agent can read project memories and source files only with read-only tools; it cannot run commands, edit files, or use external tools. Only new project memories are saved automatically. Personal memories are excluded and no personal entries are created.":
+    "记忆智能体只能使用只读工具读取项目记忆和源文件；不能运行命令、编辑文件或使用外部工具。只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
+  "The selected memory agent is unavailable. Choose an enabled Cox-bound agent, use local duplicate checks, or turn off automatic capture.":
+    "所选记忆智能体不可用。请选择已启用的 Cox 绑定智能体、使用本地查重，或关闭自动提取。",
+  "The selected memory agent is unavailable. Choose another agent or turn off capture sources.":
+    "所选记忆智能体不可用。请选择其他智能体或关闭提取来源。",
+  "The selected memory agent's service configuration changed. Reconfirm the agent before running it.":
+    "所选记忆智能体的服务配置已更改。运行前请重新确认该智能体。",
+  "The selected memory agent's service configuration changed. Reconfirm the agent or turn off capture sources.":
+    "所选记忆智能体的服务配置已更改。请重新确认该智能体或关闭提取来源。",
+  "The selected model is unavailable. Choose an available Cox-bound model.":
+    "所选模型不可用。请选择可用的 Cox 绑定模型。",
+  "This model is unavailable.": "此模型不可用。",
+  "Transfer and save agent": "转移并保存智能体",
+  "Transfer automatic capture to this agent?": "将自动提取转移到此智能体吗？",
+  "Transfer memory maintenance and capture to this agent?": "将记忆维护和提取转移到此智能体吗？",
+  "Turn off both capture sources before removing the memory agent.":
+    "移除记忆智能体前，请先关闭两个提取来源。",
+  "Up to {count} completed batches per UTC day. The provider's privacy terms apply, and it may charge for failed requests too.":
+    "每天（UTC）最多完成 {count} 批。适用服务提供商的隐私条款，即使请求失败也可能产生费用。",
+  "Use local duplicate checks only": "仅使用本地查重",
+  "Use this agent for scheduled reviews?": "使用此智能体进行计划检查吗？",
+  "Uses {agent}, selected above.": "使用上方所选的 {agent}。",
+  "check the selected memory agent and try again.": "请检查所选记忆智能体后重试。",
+  "could not reach the model service. Check the service URL and network, then try again.":
+    "无法连接到模型服务。请检查服务 URL 和网络后重试。",
+  "the agent ended without submitting suggestions. Try again.":
+    "智能体在提交建议前结束了。请重试。",
+  "the agent reached the tool limit before finishing. Try again or narrow the review.":
+    "智能体在完成前达到了工具使用上限。请重试或缩小检查范围。",
+  "the agent reached the tool limit before finishing. Try again.":
+    "智能体在完成前达到了工具使用上限。请重试。",
+  "the agent tried to use a tool that memory maintenance does not allow. Try again; nothing was changed.":
+    "智能体尝试使用记忆维护不允许的工具。请重试；未做任何更改。",
+  "the agent used a tool that memory capture does not allow. Try again.":
+    "智能体使用了记忆提取不允许的工具。请重试。",
+  "the input is over the size limit. Remove unneeded project memories and try again.":
+    "输入超过大小限制。请删除不需要的项目记忆后重试。",
+  "the model hit its output limit before finishing. Try again or choose a model with a larger output limit.":
+    "模型在完成前达到了输出上限。请重试或选择输出上限更大的模型。",
+  "the model output did not pass validation. Try again or choose another model.":
+    "模型输出未通过验证。请重试或选择其他模型。",
+  "the model request timed out. Try again later or choose a faster model.":
+    "模型请求超时。请稍后重试或选择更快的模型。",
+  "the model response did not include usable memories. Try again or choose another model.":
+    "模型响应中没有可用的记忆。请重试或选择其他模型。",
+  "the model response is over the size limit. Try again or choose another model.":
+    "模型响应超过大小限制。请重试或选择其他模型。",
+  "the model returned an incomplete response. Try again or choose another model.":
+    "模型返回了不完整的响应。请重试或选择其他模型。",
+  "the model returned empty output. Check the selected memory agent and try again.":
+    "模型返回了空输出。请检查所选记忆智能体后重试。",
+  "the model returned malformed JSON. Try again or choose another model.":
+    "模型返回了格式错误的 JSON。请重试或选择其他模型。",
+  "the model service returned HTTP {status}. Check the service, model, and credentials.":
+    "模型服务返回 HTTP {status}。请检查服务、模型和凭据。",
+  "the model service returned an HTTP error. Check the service, model, and credentials.":
+    "模型服务返回 HTTP 错误。请检查服务、模型和凭据。",
+  "the provider blocked the model output. Check the provider's safety settings or choose another model.":
+    "服务提供商拦截了模型输出。请检查提供商的安全设置或选择其他模型。",
+  "the provider returned an upstream error. Try again later or choose another model.":
+    "服务提供商返回了上游错误。请稍后重试或选择其他模型。",
+  "the selected agent or conversation source changed before capture. The batch stays queued; refresh and try again.":
+    "所选智能体或对话来源在提取前发生了变化。批次仍保留在队列中，请刷新后重试。",
+  "the selected agent or project changed before maintenance finished. Refresh and try again.":
+    "所选智能体或项目在维护完成前发生了变化。请刷新后重试。",
+  "the selected memory agent is unavailable. Choose an enabled Cox-bound agent or use local duplicate checks.":
+    "所选记忆智能体不可用。请选择已启用的 Cox 绑定智能体或使用本地查重。",
+  "the selected model is unavailable. Choose an enabled model and Cox-bound agent.":
+    "所选模型不可用。请选择已启用的模型和 Cox 绑定智能体。",
+  "{agent} can check this project's source files with read-only tools and read eligible project memories during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.":
+    "{agent} 在维护期间可以使用只读工具检查此项目的源文件，并读取符合条件的项目记忆。它不能运行命令、编辑文件、使用外部工具、浏览网页或直接更改记忆。所选服务会收到记忆文本以及智能体读取的任何代码。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
+  "{agent} can read eligible project memories and project source files with read-only tools during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.":
+    "{agent} 在维护期间可以使用只读工具读取符合条件的项目记忆和项目源文件。它不能运行命令、编辑文件、使用外部工具、浏览网页或直接更改记忆。所选服务会收到记忆文本以及智能体读取的任何代码。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
+  "{agent} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Capture runs as a single turn without tools. Model charges and the provider's privacy terms apply.":
+    "{agent} 每次请求会收到最多 5 个目标轮次的用户消息和助手最终回复文本。每个目标轮次都会附带上一轮作为上下文，并附现有项目记忆。启用每周历史记录后，还会包含较早的对话。提取以不使用工具的单轮次运行。可能产生模型费用，并适用服务提供商的隐私条款。",
+  "{agent} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Capture runs as a single turn without tools.":
+    "{agent} 每次请求会收到最多 5 个目标轮次的用户消息和助手最终回复文本。每个目标轮次都会附带上一轮作为上下文，并附现有项目记忆。提取以不使用工具的单轮次运行。",
   "Checking Antigravity.": "正在检查 Antigravity。",
   "Checking {provider}.": "正在检查 {provider}。",
   "Context merged back. Your next message will include it.":
