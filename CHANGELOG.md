@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.2.112 — 2026-12-24
+
+- Cox Desktop 0.2.58 and Cox Mobile 0.1.20 reopen the last instance you opened, including servers opened in a separate desktop window. If the connection fails, retry or choose another server in Connections.
+- Computer control asks for permission in the local Cox window you’re using, including Settings and Usage. App access and temporary foreground control can be approved together. Choose **Allow for This Task** or open **More Options** for other scopes. You don’t have to stop typing before the request appears.
+- The floating computer controls start compact. Pause, take over or stop directly from the strip. Expand it for the preview, recent actions and permissions.
+- Cox Linked Browser 0.1.1 lets you review Chrome requests in the extension popup without opening another window. Reload the updated extension in Chrome.
+- Side questions: the status, spinner and close button stay clear of the window controls on desktop and narrow screens.
+- Oh My Pi skips unrelated model catalogs such as ZenMux on startup and refresh. Cox-bound instances default to their bound models. Explicitly selected providers and independent native logins still work.
+
 ## 0.2.111 — 2026-12-24
 
 - Oh My Pi: running subagent counts now exclude workpool summaries. The workflow graph still shows the full pool.
