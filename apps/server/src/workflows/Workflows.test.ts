@@ -27,6 +27,7 @@ import { pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signal, signalAll, start, store, withdraw } from "./stepServices.ts";
 import {
   type InRun,
+  type WorkflowDefinition,
   invoke,
   skip,
   sleep,
@@ -51,6 +52,7 @@ import WorkflowPrunedRunReceiptsMigration from "../persistence/Migrations/103_Wo
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/104_WorkflowRunTagIndex.ts";
 import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/105_WorkflowRunReferenceLookup.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/115_WorkflowRunResultPreviews.ts";
+import WorkflowStudioMigration from "../persistence/Migrations/160_WorkflowStudio.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/095_WorkflowPools.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
@@ -1143,6 +1145,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunReferenceLookupMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
+      Effect.andThen(WorkflowStudioMigration),
     ),
     database,
   );
@@ -1157,7 +1160,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
   // One database file, so a second engine built from it is the server after a restart.
   const agents = fakeAgents();
   const forge = fakeForge();
-  const all = [
+  const all: ReadonlyArray<WorkflowDefinition> = [
     triage,
     land,
     ...definitions(counts, failures, latch),
@@ -3536,6 +3539,316 @@ it.effect("a hook starts sixty runs a minute; a retry of one it started still an
         assert.isTrue(Option.isSome(yield* deliver("d60")));
         yield* clock.open;
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "the studio catalog describes definitions and a studio start keeps only a safe snapshot",
+  () =>
+    Effect.gen(function* () {
+      const triggers: WorkflowDefinition["triggers"] = [every("1 hour")];
+      const demo = {
+        ...workflow(
+          "studio-demo",
+          {
+            version: 1,
+            payload: Schema.Struct({
+              note: Schema.String,
+              password: Schema.optional(Schema.String),
+            }),
+            returns: Schema.String,
+          },
+          (payload) => Effect.succeed(payload.note),
+        ),
+        triggers,
+        file: "demo.ts",
+        fingerprint: "fp-demo",
+        source: 'export default Cox.workflow("studio-demo", …);',
+        description: "Writes a note",
+        phases: ["Prepare", "Run"],
+      };
+      const { boot, database } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          assert.isDefined(workflows.catalog);
+          const catalog = yield* workflows.catalog!;
+          const entry = catalog.find((candidate) => candidate.name === "studio-demo");
+          assert.isDefined(entry);
+          assert.deepInclude(entry!, {
+            name: "studio-demo",
+            version: 1,
+            file: "demo.ts",
+            fingerprint: "fp-demo",
+            description: "Writes a note",
+            phases: ["Prepare", "Run"],
+            triggers: ["every 1h"],
+            enabled: true,
+          });
+          assert.deepInclude(entry!.schema as object, { type: "object" });
+          const schema = entry!.schema;
+          assert.isObject(schema);
+          const properties =
+            schema !== null && typeof schema === "object"
+              ? Object.getOwnPropertyDescriptor(schema, "properties")?.value
+              : undefined;
+          assert.isObject(properties);
+          if (properties !== null && typeof properties === "object" && !Array.isArray(properties)) {
+            assert.property(properties, "note");
+          }
+          assert.isString(entry?.nextAt);
+          assert.isUndefined(entry?.projectId);
+          assert.isUndefined(entry?.lastFire);
+
+          const options = {
+            idempotencyKey: "studio-1",
+            version: 1,
+            studio: { fingerprint: "fp-demo", threadId: "thread-1", wake: true },
+          };
+          const { runId } = yield* workflows.start(
+            "studio-demo",
+            { note: "hello", password: "hunter2" },
+            options,
+          );
+          const retry = yield* workflows.start("studio-demo", { note: "other" }, options);
+          assert.equal(retry.runId, runId);
+          const done = yield* workflows.waitFor(runId, status("completed"));
+          assert.equal(done.result, "hello");
+
+          const row = yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{
+              readonly origin: string;
+              readonly input_json: string | null;
+              readonly source: string | null;
+              readonly fingerprint: string | null;
+              readonly thread_id: string | null;
+              readonly wake: number | bigint;
+              readonly phases_json: string | null;
+            }>`
+              SELECT origin, input_json, source, fingerprint, thread_id, wake, phases_json
+              FROM workflow_studio_runs WHERE run_id = ${runId}
+            `;
+            return rows[0];
+          }).pipe(Effect.provide(database));
+          assert.equal(row?.origin, "studio");
+          assert.deepStrictEqual(JSON.parse(row!.input_json!), { note: "hello" });
+          assert.equal(row?.source, demo.source);
+          assert.equal(row?.fingerprint, "fp-demo");
+          assert.equal(row?.thread_id, "thread-1");
+          assert.equal(Number(row?.wake), 1);
+          assert.deepStrictEqual(JSON.parse(row!.phases_json!), ["Prepare", "Run"]);
+
+          const stale = yield* workflows
+            .start(
+              "studio-demo",
+              { note: "late" },
+              {
+                idempotencyKey: "studio-stale",
+                version: 1,
+                studio: { fingerprint: "other" },
+              },
+            )
+            .pipe(Effect.flip);
+          assert.equal(stale._tag, "WorkflowInputError");
+          assert.lengthOf(
+            (yield* workflows.list()).filter((run) => run.workflow === "studio-demo"),
+            1,
+          );
+        }),
+        [demo],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a disabled trigger blocks automatic starts, tracks why, and leaves manual starts and other workflows alone",
+  () =>
+    Effect.gen(function* () {
+      let keyCalls = 0;
+      const hooked = {
+        ...workflow(
+          "hooked",
+          {
+            version: 1,
+            payload: WebhookRequest,
+            triggers: [
+              webhook("push", {
+                key: (request) => {
+                  keyCalls++;
+                  return request.headers["x-delivery"];
+                },
+              }),
+            ],
+          },
+          (request) => Effect.succeed(request.body),
+        ),
+        file: "hooked.ts",
+        fingerprint: "fp-hooked",
+      };
+      const ticker = {
+        ...workflow(
+          "ticker",
+          { version: 1, payload: Tick, triggers: [every("1 hour")] },
+          () => Effect.void,
+        ),
+        file: "ticker.ts",
+        fingerprint: "fp-ticker",
+      };
+      const healthy = {
+        ...workflow(
+          "healthy",
+          { version: 1, payload: Tick, triggers: [every("1 hour")] },
+          () => Effect.void,
+        ),
+        file: "healthy.ts",
+        fingerprint: "fp-healthy",
+      };
+      const { boot, database } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              INSERT INTO workflow_trigger_controls (workflow, fingerprint, enabled)
+              VALUES ('hooked', 'fp-hooked', 0), ('ticker', 'fp-ticker', 0)
+              ON CONFLICT (workflow) DO UPDATE SET
+                fingerprint = excluded.fingerprint,
+                enabled = excluded.enabled
+            `;
+          }).pipe(Effect.provide(database));
+
+          const hook = (yield* workflows.hooks).find(
+            (candidate) => candidate.workflow === "hooked",
+          );
+          const [hookId, token] = hook!.path.split("/").slice(-2).map(decodeURIComponent);
+          const request = {
+            method: "POST",
+            headers: { authorization: "Bearer SECRET", "x-delivery": "d1" },
+            query: "",
+            body: "payload",
+          };
+          const blocked = yield* workflows
+            .deliver({ hookId: hookId!, token: token!, request })
+            .pipe(Effect.flip);
+          assert.equal(blocked._tag, "WorkflowInputError");
+          assert.equal(keyCalls, 0);
+
+          const readControl = (workflow: string) =>
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const rows = yield* sql<{
+                readonly outcome: string | null;
+                readonly reason: string | null;
+                readonly last_at: string | null;
+                readonly next_at: string | null;
+                readonly run_id: string | null;
+              }>`
+                SELECT outcome, reason, last_at, next_at, run_id
+                FROM workflow_trigger_controls WHERE workflow = ${workflow}
+              `;
+              return rows[0];
+            }).pipe(Effect.provide(database));
+          const hookBlocked = yield* readControl("hooked");
+          assert.equal(hookBlocked?.outcome, "blocked");
+          assert.match(hookBlocked?.reason ?? "", /disabled/i);
+          assert.isString(hookBlocked?.last_at);
+          assert.isNull(hookBlocked?.run_id);
+
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`UPDATE workflow_trigger_controls SET enabled = 1 WHERE workflow = 'hooked'`;
+          }).pipe(Effect.provide(database));
+          const delivered = Option.getOrThrow(
+            yield* workflows.deliver({ hookId: hookId!, token: token!, request }),
+          );
+          assert.equal(keyCalls, 1);
+          assert.equal(
+            (yield* workflows.waitFor(delivered.runId, status("completed"))).result,
+            "payload",
+          );
+          const hookRow = yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{
+              readonly input_json: string | null;
+              readonly origin: string;
+            }>`SELECT input_json, origin FROM workflow_studio_runs WHERE run_id = ${delivered.runId}`;
+            return rows[0];
+          }).pipe(Effect.provide(database));
+          assert.equal(hookRow?.origin, "webhook");
+          assert.isNull(hookRow?.input_json);
+          const hookStarted = yield* readControl("hooked");
+          assert.equal(hookStarted?.outcome, "started");
+          assert.equal(hookStarted?.run_id, delivered.runId);
+          assert.notMatch(JSON.stringify(hookStarted), /SECRET/);
+
+          yield* workflows.sweep;
+          yield* TestClock.adjust("61 minutes");
+          yield* workflows.sweep;
+          const runs = yield* workflows.list();
+          assert.lengthOf(
+            runs.filter((run) => run.workflow === "ticker"),
+            0,
+          );
+          assert.lengthOf(
+            runs.filter((run) => run.workflow === "healthy"),
+            1,
+          );
+          const tickerControl = yield* readControl("ticker");
+          assert.equal(tickerControl?.outcome, "blocked");
+          assert.match(tickerControl?.reason ?? "", /disabled/i);
+          assert.isString(tickerControl?.next_at);
+          assert.isNull(tickerControl?.run_id);
+
+          const manual = yield* workflows.start(
+            "ticker",
+            { scheduledAt: "1970-01-01T00:00:00.000Z" },
+            { idempotencyKey: "trigger:manual:1" },
+          );
+          assert.equal(
+            (yield* workflows.waitFor(manual.runId, status("completed"))).workflow,
+            "ticker",
+          );
+          const manualHook = yield* workflows.start("hooked", request, {
+            idempotencyKey: "hook:manual:1",
+          });
+          assert.equal(
+            (yield* workflows.waitFor(manualHook.runId, status("completed"))).result,
+            "payload",
+          );
+        }),
+        [hooked, ticker, healthy],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a project workflow without an approved mapping refuses to start", () =>
+  Effect.gen(function* () {
+    const project = {
+      ...workflow("projected", { version: 1, payload: Schema.Struct({}) }, () => Effect.void),
+      file: "cox-project-missing.ts",
+      fingerprint: "fp-managed",
+    };
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        assert.isDefined(workflows.catalog);
+        const entry = (yield* workflows.catalog!).find(
+          (candidate) => candidate.name === "projected",
+        );
+        assert.isFalse(entry?.enabled);
+        assert.isUndefined(entry?.projectId);
+        const refused = yield* workflows
+          .start("projected", {}, { idempotencyKey: "project-missing" })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "WorkflowInputError");
+        assert.lengthOf(yield* workflows.list(), 0);
+      }),
+      [project],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

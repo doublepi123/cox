@@ -365,6 +365,7 @@ import { providerSessionSupportsNativeSubagentConsole } from "./chat/nativeProvi
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { WorkflowChat } from "./workflows/WorkflowChat";
 import { KnowledgeMenuItems } from "./knowledge/KnowledgeLauncher";
 import { useSideChat } from "./chat/useSideChat";
 import { useNativeSideQuestions } from "./chat/useNativeSideQuestions";
@@ -499,6 +500,12 @@ const EMPTY_PROVIDER_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 const EMPTY_DEADLINES: ReadonlyArray<number> = [];
+const EMPTY_WORKFLOW_CHAT_MESSAGES: ReadonlyArray<{
+  readonly id: string;
+  readonly role: string;
+  readonly text: string;
+  readonly streaming: boolean;
+}> = [];
 type ChatViewProps =
   | {
       environmentId: EnvironmentId;
@@ -777,6 +784,7 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
   );
   const settings = useEnvironmentSettings(environmentId);
+  const workflowsEnabled = settings.workflowsEnabled === true;
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
@@ -1929,6 +1937,37 @@ export default function ChatView(props: ChatViewProps) {
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
+  const workflowChatMessages = useMemo(() => {
+    if (!workflowsEnabled) return EMPTY_WORKFLOW_CHAT_MESSAGES;
+    const seen = new Set<string>();
+    const messages: Array<{
+      readonly id: string;
+      readonly role: string;
+      readonly text: string;
+      readonly streaming: boolean;
+    }> = [];
+    for (const message of serverProjection?.messages ?? []) {
+      const id = String(message.id);
+      seen.add(id);
+      messages.push({
+        id,
+        role: message.role,
+        text: message.text,
+        streaming: message.streaming,
+      });
+    }
+    for (const message of optimisticUserMessages) {
+      const id = String(message.id);
+      if (seen.has(id)) continue;
+      messages.push({
+        id,
+        role: message.role,
+        text: message.text,
+        streaming: message.streaming,
+      });
+    }
+    return messages;
+  }, [optimisticUserMessages, serverProjection?.messages, workflowsEnabled]);
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const {
@@ -3668,6 +3707,9 @@ export default function ChatView(props: ChatViewProps) {
     else if (consumeCommand()) await onForkFromRunStable(target);
   });
   const onForkLatest = forkTarget ? forkLatest : undefined;
+  const sendWorkflowPrompt = useStableCallback(async (prompt: string) => {
+    await sendStandaloneCommand(prompt, t("Failed to send the workflow request."));
+  });
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", "Failed to compact context.");
@@ -4565,6 +4607,32 @@ export default function ChatView(props: ChatViewProps) {
                         environmentId={environmentId}
                         threadId={childSubagentConsoleTarget.threadId}
                         subagentId={childSubagentConsoleTarget.subagentId}
+                      />
+                    ) : null}
+                    {workflowsEnabled ? (
+                      <WorkflowChat
+                        key={`${activeThread.environmentId}:${activeThread.id}`}
+                        environmentId={activeThread.environmentId}
+                        threadId={isServerThread ? String(activeThread.id) : null}
+                        messages={workflowChatMessages}
+                        projectId={
+                          activeProject && activeProject.isScratch !== true
+                            ? String(activeProject.id)
+                            : null
+                        }
+                        projectPath={
+                          activeProject && activeProject.isScratch !== true
+                            ? (activeProject.workspaceRoot ?? null)
+                            : null
+                        }
+                        canPrompt={
+                          isServerThread &&
+                          canOperateThread &&
+                          canRunThreadCommand &&
+                          !activeEnvironmentUnavailable
+                        }
+                        embedded={Boolean(embedded)}
+                        onSendPrompt={sendWorkflowPrompt}
                       />
                     ) : null}
                     <div className="relative w-full">

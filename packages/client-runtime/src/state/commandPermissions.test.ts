@@ -240,6 +240,64 @@ describe("command permissions", () => {
       }),
     ),
   );
+  it.effect(
+    "requires terminal permission for the workflow studio and orchestration operate to start",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const registry = yield* setup;
+          const studio = createCommandPermissions(runtime, WS_METHODS.workflowsStudio);
+          const catalog = { action: "catalog" as const };
+          const start = {
+            action: "start" as const,
+            workflow: "release",
+            version: 1,
+            key: "owner/repo#1",
+            input: {},
+            fingerprint: "fingerprint",
+          };
+          registry.set(sessions(env), AsyncResult.success(grant(true)));
+          expect(registry.get(studio.permissionAtom(env, catalog))).toBe(false);
+          registry.set(
+            sessions(env),
+            AsyncResult.success({
+              ...grant(false),
+              scopes: [AuthTerminalOperateScope],
+              permissions: [AuthTerminalOperateScope],
+            }),
+          );
+          expect(registry.get(studio.permissionAtom(env, catalog))).toBe(true);
+          yield* studio.authorize(registry, env, catalog);
+          expect(registry.get(studio.permissionAtom(env, start))).toBe(false);
+          expect(
+            (yield* studio.authorize(registry, env, start).pipe(Effect.flip)).requiredPermission,
+          ).toBe(AuthOrchestrationOperateScope);
+          registry.set(
+            sessions(env),
+            AsyncResult.success({
+              ...grant(false),
+              scopes: [AuthTerminalOperateScope, AuthOrchestrationOperateScope],
+              permissions: [AuthTerminalOperateScope, AuthOrchestrationOperateScope],
+            }),
+          );
+          expect(registry.get(studio.permissionAtom(env, start))).toBe(true);
+          yield* studio.authorize(registry, env, start);
+          registry.set(
+            sessions(other),
+            AsyncResult.success({
+              ...grant(false),
+              scopes: [AuthOrchestrationOperateScope],
+              permissions: [AuthOrchestrationOperateScope],
+            }),
+          );
+          expect(registry.get(studio.permissionAtom(other, catalog))).toBe(false);
+          expect(
+            (yield* studio.authorize(registry, other, catalog).pipe(Effect.flip))
+              .requiredPermission,
+          ).toBe(AuthTerminalOperateScope);
+        }),
+      ),
+  );
   it.effect("waits for an initial grant", () =>
     Effect.scoped(
       Effect.gen(function* () {

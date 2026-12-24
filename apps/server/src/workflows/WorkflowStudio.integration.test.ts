@@ -1,0 +1,736 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import {
+  EventId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type Project,
+  type WorkflowStudioEntry,
+} from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import { WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
+import * as WorkflowEngine from "./WorkflowEngine.ts";
+import * as WorkflowRuntime from "./WorkflowRuntime.ts";
+import * as WorkflowStudio from "./WorkflowStudio.ts";
+import * as Workflows from "./Workflows.ts";
+import type { WorkflowDefinition } from "./workflow.ts";
+
+const releaseSource = (description: string) => `Cox.workflow(
+  "release",
+  {
+    version: 2,
+    payload: Schema.Struct({ target: Schema.String, dryRun: Schema.Boolean }),
+    returns: Schema.Struct({
+      target: Schema.String,
+      dryRun: Schema.Boolean,
+      approved: Schema.Boolean,
+    }),
+    phases: ["Prepare", "Approve"],
+    stepPhases: { deploy: "Prepare", approve: "Approve" },
+    description: ${JSON.stringify(description)},
+  },
+  (payload, run) =>
+    Effect.gen(function* () {
+      yield* Cox.log("start", \`Preparing \${payload.target}\`);
+      const deployed = yield* Cox.step(
+        "deploy",
+        { returns: Schema.String, retry: { times: 0 } },
+        Effect.gen(function* () {
+          const tries = yield* Cox.store
+            .entry(\`release/deploy-tries/\${run.id}\`, Schema.Number)
+            .update((seen) => Option.getOrElse(seen, () => 0) + 1);
+          if (Option.contains(tries, 1)) {
+            return yield* Effect.fail("the deploy gate is locked");
+          }
+          return \`\${payload.target} ready\`;
+        }),
+      );
+      yield* Cox.log("deployed", deployed);
+      const answer = yield* Cox.ask("approve", {
+        title: \`Approve \${payload.target}?\`,
+        choices: ["yes", "no"],
+      });
+      if (Option.isNone(answer) || answer.value.choice !== "yes") {
+        return yield* Cox.stop("the release was not approved");
+      }
+      yield* Cox.log("approved", \`\${deployed} approved\`);
+      return { target: payload.target, dryRun: payload.dryRun, approved: true };
+    }),
+);
+`;
+
+const heartbeatSource = `Cox.workflow(
+  "heartbeat",
+  {
+    version: 1,
+    payload: Cox.Tick,
+    returns: Schema.String,
+    triggers: [Cox.every("1 hour")],
+    description: "Records the time a scheduled run was due.",
+  },
+  (tick) => Effect.succeed(tick.scheduledAt),
+);
+`;
+
+const projectHelperSource = (label: string) => `export const label = ${JSON.stringify(label)};\n`;
+
+const projectWorkflowSource = `import { label } from "./lib/label.ts";
+Cox.workflow(
+  "projected",
+  {
+    version: 1,
+    payload: Schema.Struct({}),
+    returns: Schema.String,
+    description: "Reports the reviewed helper value.",
+  },
+  () => Effect.succeed(label),
+);
+`;
+
+type StudioServices =
+  | Workflows.Workflows
+  | WorkflowRuntime.WorkflowDefinitions
+  | ProjectService.ProjectService
+  | ProjectionStore.ProjectionStoreV2
+  | SqlClient.SqlClient
+  | FileSystem.FileSystem
+  | Path.Path;
+
+interface StudioFiles {
+  readonly globalFiles?: Readonly<Record<string, string>> | undefined;
+  readonly projectFiles?: Readonly<Record<string, string>> | undefined;
+  readonly threads?: Readonly<Record<string, "active" | "archived" | "deleted">> | undefined;
+}
+
+interface StudioHarness {
+  readonly home: string;
+  readonly globalDirectory: string;
+  readonly projectRoot: string;
+  readonly projectDirectory: string;
+  readonly projectId: ProjectId;
+}
+
+const writeFiles = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  root: string,
+  files: Readonly<Record<string, string>>,
+) =>
+  Effect.forEach(
+    Object.entries(files),
+    ([file, source]) => {
+      const target = path.join(root, file);
+      return fileSystem
+        .makeDirectory(path.dirname(target), { recursive: true })
+        .pipe(Effect.andThen(fileSystem.writeFileString(target, source)));
+    },
+    { discard: true },
+  );
+
+const seedThreads = (
+  store: ProjectionStore.ProjectionStoreV2["Service"],
+  threads: Readonly<Record<string, "active" | "archived" | "deleted">>,
+) =>
+  Effect.forEach(
+    Object.entries(threads),
+    ([id, state]) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(id);
+        const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const thread = {
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          id: threadId,
+          projectId: ProjectId.make("project-1"),
+          title: `Thread ${id}`,
+          providerInstanceId,
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: state === "archived" ? now : null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        };
+        yield* store.apply({
+          id: EventId.make(`event:studio:${id}:created`),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: thread,
+        });
+        if (state === "deleted") {
+          yield* store.apply({
+            id: EventId.make(`event:studio:${id}:deleted`),
+            type: "thread.deleted",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, deletedAt: now },
+          });
+        }
+      }),
+    { discard: true },
+  );
+
+const projectService = (project: Project) =>
+  ProjectService.ProjectService.of({
+    create: () => Effect.die("Project creation is not used by the workflow studio test."),
+    bootstrap: () => Effect.die("Project bootstrap is not used by the workflow studio test."),
+    update: () => Effect.die("Project update is not used by the workflow studio test."),
+    delete: () => Effect.die("Project deletion is not used by the workflow studio test."),
+    getById: (projectId) =>
+      projectId === project.id ? Effect.succeedSome(project) : Effect.succeedNone,
+    getByWorkspaceRoot: (workspaceRoot) =>
+      workspaceRoot === project.workspaceRoot ? Effect.succeedSome(project) : Effect.succeedNone,
+    workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+    snapshot: Effect.die("Project snapshot is not used by the workflow studio test."),
+    listPage: () => Effect.die("Project listing is not used by the workflow studio test."),
+    getShell: () => Effect.die("Project shell is not used by the workflow studio test."),
+    listShells: () => Effect.die("Project shells are not used by the workflow studio test."),
+    topologyRevision: Effect.succeed(0),
+  });
+
+const withStudio = <A, E>(
+  options: StudioFiles,
+  use: (harness: StudioHarness) => Effect.Effect<A, E, StudioServices>,
+) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cox-workflow-studio-" });
+    const globalDirectory = path.join(home, "workflows");
+    const projectRoot = path.join(home, "project");
+    const projectDirectory = path.join(projectRoot, ".cox", "workflows");
+    yield* fileSystem.makeDirectory(globalDirectory, { recursive: true });
+    yield* fileSystem.makeDirectory(projectDirectory, { recursive: true });
+    yield* writeFiles(fileSystem, path, globalDirectory, options.globalFiles ?? {});
+    yield* writeFiles(fileSystem, path, projectDirectory, options.projectFiles ?? {});
+
+    const projectId = ProjectId.make("project-1");
+    const project: Project = {
+      id: projectId,
+      title: "Project",
+      workspaceRoot: projectRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      deletedAt: null,
+    };
+    const projects = Layer.succeed(ProjectService.ProjectService, projectService(project));
+    const threads = options.threads ?? {};
+    const database = NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") });
+    const storage = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        yield* sql`PRAGMA synchronous = NORMAL;`;
+        yield* runMigrations();
+      }),
+    ).pipe(Layer.provideMerge(database));
+    const projections = Layer.effect(
+      ProjectionStore.ProjectionStoreV2,
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        yield* seedThreads(store, threads);
+        return store;
+      }),
+    ).pipe(Layer.provide(ProjectionStore.layer));
+    const runtime = Layer.effectContext(
+      WorkflowRuntime.make(
+        Effect.succeed((definitions: ReadonlyArray<WorkflowDefinition>) =>
+          WorkflowEngine.layer(definitions),
+        ),
+        globalDirectory,
+        Effect.succeed(true),
+      ),
+    );
+    const agents = Layer.succeed(
+      WorkflowAgents,
+      WorkflowAgents.of({
+        start: (input) =>
+          Effect.fail(
+            new WorkflowAgentError({
+              reason: `Agent step ${input.key} is not used by the workflow studio test.`,
+            }),
+          ),
+        result: () =>
+          Effect.fail(
+            new WorkflowAgentError({
+              reason: "Agent results are not used by the workflow studio test.",
+            }),
+          ),
+        interrupt: () => Effect.succeed("ended"),
+      }),
+    );
+    const stack = Layer.mergeAll(runtime, projects, projections).pipe(
+      Layer.provideMerge(Layer.mergeAll(storage, NodeCrypto.layer, agents)),
+    );
+    const harness: StudioHarness = {
+      home,
+      globalDirectory,
+      projectRoot,
+      projectDirectory,
+      projectId,
+    };
+    return yield* Effect.provide(use(harness), stack);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+const entryNamed = (
+  entries: ReadonlyArray<WorkflowStudioEntry> | undefined,
+  name: string,
+): WorkflowStudioEntry => {
+  const entry = entries?.find((candidate) => candidate.name === name);
+  assert.isDefined(entry);
+  return entry!;
+};
+
+const ticking = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
+
+interface JsonSchemaShape {
+  readonly type?: string;
+  readonly properties?: Readonly<Record<string, { readonly type?: string }>>;
+  readonly required?: ReadonlyArray<string>;
+}
+
+it.effect(
+  "the studio starts a pinned run, follows its pause and question, reads its history and rejects a changed snapshot",
+  () =>
+    withStudio(
+      {
+        globalFiles: {
+          "release.ts": releaseSource("Ship a target after approval."),
+        },
+        threads: {
+          "thread-origin": "active",
+          "thread-deleted": "deleted",
+          "thread-archived": "archived",
+        },
+      },
+      () =>
+        ticking(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+            const studio = WorkflowStudio.workflowStudio;
+
+            const catalog = yield* studio({ action: "catalog" });
+            const release = entryNamed(catalog.entries, "release");
+            assert.equal(release.version, 2);
+            assert.equal(release.file, "release.ts");
+            assert.match(release.fingerprint, /^[a-f0-9]{64}$/);
+            assert.equal(release.description, "Ship a target after approval.");
+            assert.deepEqual(release.phases, ["Prepare", "Approve"]);
+            assert.deepEqual(release.triggers, []);
+            assert.isTrue(release.enabled);
+            const schema = release.schema as JsonSchemaShape;
+            assert.equal(schema.type, "object");
+            assert.equal(schema.properties?.target?.type, "string");
+            assert.equal(schema.properties?.dryRun?.type, "boolean");
+            assert.includeMembers([...(schema.required ?? [])], ["target", "dryRun"]);
+
+            const missingThread = yield* Effect.result(
+              studio({
+                action: "start",
+                workflow: "release",
+                version: 2,
+                key: "release-key-missing-thread",
+                input: { target: "staging-eu", dryRun: true },
+                fingerprint: release.fingerprint,
+                threadId: "thread-missing",
+              }),
+            );
+            assert.equal(missingThread._tag, "Failure");
+            if (missingThread._tag === "Failure") {
+              assert.equal(missingThread.failure._tag, "WorkflowRequestError");
+              assert.include(missingThread.failure.message, "was not found");
+            }
+
+            const deletedThread = yield* Effect.result(
+              studio({
+                action: "start",
+                workflow: "release",
+                version: 2,
+                key: "release-key-deleted-thread",
+                input: { target: "staging-eu", dryRun: true },
+                fingerprint: release.fingerprint,
+                threadId: "thread-deleted",
+              }),
+            );
+            assert.equal(deletedThread._tag, "Failure");
+            if (deletedThread._tag === "Failure") {
+              assert.equal(deletedThread.failure._tag, "WorkflowRequestError");
+              assert.include(deletedThread.failure.message, "was deleted");
+            }
+
+            const archivedThread = yield* Effect.result(
+              studio({
+                action: "start",
+                workflow: "release",
+                version: 2,
+                key: "release-key-archived-thread",
+                input: { target: "staging-eu", dryRun: true },
+                fingerprint: release.fingerprint,
+                threadId: "thread-archived",
+              }),
+            );
+            assert.equal(archivedThread._tag, "Failure");
+            if (archivedThread._tag === "Failure") {
+              assert.equal(archivedThread.failure._tag, "WorkflowRequestError");
+              assert.include(archivedThread.failure.message, "was archived");
+            }
+
+            const started = yield* studio({
+              action: "start",
+              workflow: "release",
+              version: 2,
+              key: "release-key-1",
+              input: { target: "staging-eu", dryRun: true },
+              fingerprint: release.fingerprint,
+              threadId: "thread-origin",
+            });
+            const runId = started.runId;
+            assert.isDefined(runId);
+
+            const paused = yield* workflows.waitFor(runId!, (run) => run.status === "paused");
+            assert.include(paused.detail ?? "", "deploy");
+
+            const whilePaused = yield* studio({ action: "inspect", runId: runId! });
+            assert.deepEqual(whilePaused.inspection?.input, {
+              target: "staging-eu",
+              dryRun: true,
+            });
+            assert.equal(whilePaused.inspection?.origin, "studio");
+            assert.equal(whilePaused.inspection?.threadId, "thread-origin");
+            assert.deepEqual(
+              whilePaused.inspection?.logs.map((entry) => entry.message),
+              ["Preparing staging-eu"],
+            );
+
+            yield* workflows.resume(runId!);
+            const waiting = yield* workflows.waitFor(
+              runId!,
+              (run) => run.status === "waiting" && run.detail === "approve",
+            );
+            assert.equal(waiting.workflow, "release");
+            assert.equal(waiting.version, 2);
+
+            yield* workflows.answer(runId!, "approve", { choice: "yes" });
+            const done = yield* workflows.waitFor(runId!, (run) => run.status === "completed");
+            assert.deepEqual(done.result, {
+              target: "staging-eu",
+              dryRun: true,
+              approved: true,
+            });
+
+            const inspected = yield* studio({ action: "inspect", runId: runId! });
+            assert.equal(inspected.runId, runId);
+            const inspection = inspected.inspection;
+            assert.isDefined(inspection);
+            assert.equal(inspection?.origin, "studio");
+            assert.equal(inspection?.threadId, "thread-origin");
+            assert.equal(inspection?.source, releaseSource("Ship a target after approval."));
+            assert.equal(inspection?.fingerprint, release.fingerprint);
+            assert.deepEqual(inspection?.input, { target: "staging-eu", dryRun: true });
+            assert.deepEqual(inspection?.phases, ["Prepare", "Approve"]);
+            assert.deepEqual(inspection?.stepPhases, {
+              deploy: "Prepare",
+              approve: "Approve",
+            });
+            assert.deepEqual(
+              inspection?.logs.map((entry) => entry.message),
+              ["Preparing staging-eu", "staging-eu ready", "staging-eu ready approved"],
+            );
+            for (const line of inspection?.logs ?? []) {
+              assert.isTrue(Number.isFinite(Date.parse(line.at)));
+            }
+
+            const searched = yield* studio({
+              action: "search",
+              query: "staging-eu ready approved",
+            });
+            assert.deepEqual(
+              (searched.runs ?? []).map((run) => run.runId),
+              [runId!],
+            );
+
+            const threaded = yield* studio({
+              action: "thread",
+              threadId: "thread-origin",
+            });
+            assert.deepEqual(
+              (threaded.runs ?? []).map((run) => run.runId),
+              [runId!],
+            );
+
+            const revised = releaseSource("Ship a target after approval (revised).");
+            const saved = yield* definitions.save("release.ts", revised);
+            assert.isTrue(saved.changed);
+            assert.deepEqual(saved.problems, []);
+            const editedCatalog = yield* studio({ action: "catalog" });
+            const editedRelease = entryNamed(editedCatalog.entries, "release");
+            assert.equal(editedRelease.description, "Ship a target after approval (revised).");
+            assert.notEqual(editedRelease.fingerprint, release.fingerprint);
+
+            const stale = yield* Effect.result(
+              studio({
+                action: "start",
+                workflow: "release",
+                version: 2,
+                key: "release-key-stale",
+                input: { target: "prod", dryRun: false },
+                fingerprint: release.fingerprint,
+              }),
+            );
+            assert.equal(stale._tag, "Failure");
+            if (stale._tag === "Failure") {
+              assert.equal(stale.failure._tag, "WorkflowRequestError");
+              assert.include(stale.failure.message, "changed since it was inspected");
+            }
+
+            const staleEngine = yield* Effect.result(
+              workflows.start(
+                "release",
+                { target: "prod", dryRun: false },
+                {
+                  idempotencyKey: "release-key-stale-direct",
+                  version: 2,
+                  studio: { fingerprint: release.fingerprint },
+                },
+              ),
+            );
+            assert.equal(staleEngine._tag, "Failure");
+            if (staleEngine._tag === "Failure") {
+              assert.equal(staleEngine.failure._tag, "WorkflowInputError");
+              assert.include(staleEngine.failure.message, "changed since it was read");
+            }
+
+            const releaseRuns = (yield* workflows.list()).filter(
+              (run) => run.workflow === "release",
+            );
+            assert.deepEqual(
+              releaseRuns.map((run) => run.runId),
+              [runId!],
+            );
+          }),
+        ),
+    ),
+);
+
+it.effect(
+  "the studio activates a trusted project snapshot and refuses it once the project changes",
+  () =>
+    withStudio(
+      {
+        projectFiles: {
+          "projected.ts": projectWorkflowSource,
+          "lib/label.ts": projectHelperSource("first"),
+        },
+      },
+      (harness) =>
+        ticking(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+            const studio = WorkflowStudio.workflowStudio;
+
+            const listed = yield* studio({
+              action: "project",
+              projectId: harness.projectId,
+            });
+            const file = listed.files?.find((entry) => entry.file === "projected.ts");
+            assert.isDefined(file);
+            assert.isFalse(file!.trusted);
+            assert.equal(file!.source, projectWorkflowSource);
+            assert.deepEqual(file!.dependencies, [
+              { file: "lib/label.ts", source: projectHelperSource("first") },
+            ]);
+
+            const trusted = yield* studio({
+              action: "trust",
+              projectId: harness.projectId,
+              file: "projected.ts",
+              fingerprint: file!.fingerprint,
+              enabled: true,
+            });
+            assert.isTrue(trusted.files?.find((entry) => entry.file === "projected.ts")?.trusted);
+
+            const catalog = yield* studio({ action: "catalog" });
+            const projected = entryNamed(catalog.entries, "projected");
+            assert.equal(projected.projectId, harness.projectId);
+            assert.equal(projected.file, "projected.ts");
+            const definitionFiles = yield* definitions.read;
+            assert.isTrue(
+              definitionFiles.files.some(
+                (entry) =>
+                  entry.name.startsWith("cox-project-") && entry.workflows.includes("projected@1"),
+              ),
+            );
+            assert.equal(projected.description, "Reports the reviewed helper value.");
+            assert.isFalse(projected.enabled);
+
+            const started = yield* studio({
+              action: "start",
+              workflow: "projected",
+              version: 1,
+              key: "project-key-1",
+              input: {},
+              fingerprint: projected.fingerprint,
+            });
+            const runId = started.runId;
+            assert.isDefined(runId);
+            const done = yield* workflows.waitFor(runId!, (run) => run.status === "completed");
+            assert.equal(done.result, "first");
+
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            yield* fileSystem.writeFileString(
+              path.join(harness.projectDirectory, "lib", "label.ts"),
+              projectHelperSource("second"),
+            );
+
+            const stale = yield* Effect.result(
+              studio({
+                action: "start",
+                workflow: "projected",
+                version: 1,
+                key: "project-key-2",
+                input: {},
+                fingerprint: projected.fingerprint,
+              }),
+            );
+            assert.equal(stale._tag, "Failure");
+            if (stale._tag === "Failure") {
+              assert.equal(stale.failure._tag, "WorkflowRequestError");
+              assert.include(stale.failure.message, "not approved");
+            }
+
+            const relisted = yield* studio({
+              action: "project",
+              projectId: harness.projectId,
+            });
+            const changed = relisted.files?.find((entry) => entry.file === "projected.ts");
+            assert.isDefined(changed);
+            assert.isFalse(changed!.trusted);
+            assert.deepEqual(changed!.dependencies, [
+              { file: "lib/label.ts", source: projectHelperSource("second") },
+            ]);
+
+            const projectRuns = (yield* workflows.list()).filter(
+              (run) => run.workflow === "projected",
+            );
+            assert.deepEqual(
+              projectRuns.map((run) => run.runId),
+              [runId!],
+            );
+          }),
+        ),
+    ),
+);
+
+it.effect(
+  "a trigger switch blocks an automatic launch until it is enabled for the current content",
+  () =>
+    withStudio(
+      {
+        globalFiles: {
+          "heartbeat.ts": heartbeatSource,
+        },
+      },
+      () =>
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const studio = WorkflowStudio.workflowStudio;
+
+          const initial = entryNamed((yield* studio({ action: "catalog" })).entries, "heartbeat");
+          assert.isTrue(initial.enabled);
+          assert.lengthOf(initial.triggers, 1);
+          assert.include(initial.triggers[0] ?? "", "every");
+
+          yield* workflows.sweep;
+          const disabled = yield* studio({
+            action: "triggers",
+            workflow: "heartbeat",
+            version: initial.version,
+            fingerprint: initial.fingerprint,
+            enabled: false,
+          });
+          assert.isFalse(entryNamed(disabled.entries, "heartbeat").enabled);
+          assert.isFalse(
+            entryNamed((yield* studio({ action: "catalog" })).entries, "heartbeat").enabled,
+          );
+
+          yield* TestClock.adjust("61 minutes");
+          yield* workflows.sweep;
+          const blocked = entryNamed((yield* studio({ action: "catalog" })).entries, "heartbeat");
+          assert.equal(blocked.lastFire?.outcome, "blocked");
+          assert.include(blocked.lastFire?.reason ?? "", "disabled");
+          assert.lengthOf(
+            (yield* workflows.list()).filter((run) => run.workflow === "heartbeat"),
+            0,
+          );
+
+          const enabled = yield* studio({
+            action: "triggers",
+            workflow: "heartbeat",
+            version: initial.version,
+            fingerprint: initial.fingerprint,
+            enabled: true,
+          });
+          assert.isTrue(entryNamed(enabled.entries, "heartbeat").enabled);
+
+          yield* TestClock.adjust("61 minutes");
+          yield* workflows.sweep;
+          const launched = (yield* workflows.list()).filter((run) => run.workflow === "heartbeat");
+          assert.lengthOf(launched, 1);
+          const automaticRun = launched[0]!;
+
+          yield* studio({
+            action: "triggers",
+            workflow: "heartbeat",
+            version: initial.version,
+            fingerprint: initial.fingerprint,
+            enabled: false,
+          });
+          const done = yield* ticking(
+            workflows.waitFor(automaticRun.runId, (run) => run.status === "completed"),
+          );
+          assert.isString(done.result);
+          assert.match(done.result as string, /^\d{4}-\d{2}-\d{2}T/);
+
+          const finalEntry = entryNamed(
+            (yield* studio({ action: "catalog" })).entries,
+            "heartbeat",
+          );
+          assert.equal(finalEntry.lastFire?.outcome, "started");
+          assert.equal(finalEntry.lastFire?.runId, automaticRun.runId);
+          assert.lengthOf(
+            (yield* workflows.list()).filter((run) => run.workflow === "heartbeat"),
+            1,
+          );
+        }),
+    ),
+);

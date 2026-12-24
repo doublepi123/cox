@@ -250,6 +250,16 @@ Cox reads existing shared plans even when note sharing is off. Comments, chat li
 and memories stay local. Git may ignore `.cox/`. Review and stage only the specific files you want
 to share. **Never add the whole `.cox/` directory or Cox state to Git.**
 
+## Durable Cox workflows
+
+Cox can run its own durable TypeScript workflows on a Cox server. A workflow journals each step's result, can wait days for a signal or question, starts agents in ordinary threads, and wakes after a restart. Turn workflows on in **Settings → Scheduled tasks → Workflows**, then browse, start, and inspect them from the sidebar **Workflows** page or the **Workflow library**. Projects can also keep workflows in `.cox/workflows`; review a file and its helpers, then trust its exact content before it can run. Cox Workflows are distinct from OMP's **Orchestrate** and **Workflowz** prompts and OMO Native's `mass ulw` task graph, which stay provider-native; they are also separate from scheduled tasks for a single prompt.
+
+The library builds validated launch forms from each workflow's payload schema, pins a started run to the selected version and accepted file fingerprint, and reuses idempotency keys on retries. Assistant replies in a chat can propose a workflow or a run using inert `cox-workflow` and `cox-run` fences; nothing is saved or started until you review and approve it. An opt-in **Wake this chat** switch reports a completed run back to its originating thread once. Workflows can declare phases, step-to-phase mappings, descriptions, and journaled `Cox.log` lines; ended runs offer progress, phase activity, structured result reports, and on-demand source, input, and log inspection, with bounded deep search over retained run history. Trigger switches, last-fire diagnostics, and project trust revocation are managed from the library.
+
+**Workflows are unsandboxed Node.js code with the server user's full privileges, including file, network, and credential access.** Project scanning and listing never execute a file, but saving or trusting a workflow allows its code to run. Only save or trust source you have reviewed. Do not put secrets in workflow inputs: inputs are not a secret store, inspection keeps only a sanitized copy, and automatic trigger runs keep no inspection input at all.
+
+See [docs/user/workflows.md](docs/user/workflows.md) for setup, launching, reruns versus resumes, assistant fences, wake behavior, project trust, triggers, phases, reports, and search limits; [docs/internals/workflows.md](docs/internals/workflows.md) for architecture; the [`cox-workflows` skill](skills/cox-workflows/SKILL.md) for authoring; and the included [`upstream-watch.ts`](skills/cox-workflows/upstream-watch.ts) example.
+
 ## Requirements
 
 - Node.js `26.15.1` (tested); npm for the published package, or pnpm `12.14.0` for source development and GitHub Release archives.

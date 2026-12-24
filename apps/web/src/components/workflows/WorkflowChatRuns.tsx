@@ -1,0 +1,1073 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  readWorkflowQuestion,
+  workflowReferenceLabel,
+  workflowReferenceThreadId,
+  type WorkflowQuestionChoice,
+} from "@t3tools/client-runtime/workflows";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  EnvironmentId,
+  ThreadId,
+  type WorkflowQuestion,
+  type WorkflowRun,
+} from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
+import {
+  ChevronRightIcon,
+  CircleAlertIcon,
+  ExternalLinkIcon,
+  FileTextIcon,
+  MessageCircleQuestionIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  SquareIcon,
+  WorkflowIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useTranslation } from "../../i18n";
+import { cn } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import ChatMarkdown from "../ChatMarkdown";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Spinner } from "../ui/spinner";
+import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
+import { useWorkflowStudio } from "./useWorkflowStudio";
+import { WorkflowReport } from "./WorkflowReport";
+
+export interface WorkflowChatRunsProps {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly revision?: number | undefined;
+}
+
+interface ReasonDraft {
+  readonly text: string;
+  readonly choice: string | null;
+  readonly message: string | null;
+}
+
+const STATUS_LABEL: Record<WorkflowRun["status"], string> = {
+  running: "Running",
+  waiting: "Waiting",
+  paused: "Paused",
+  completed: "Completed",
+  stopped: "Stopped",
+  skipped: "Skipped",
+  cancelled: "Cancelled",
+};
+
+const STATUS_VARIANT: Record<WorkflowRun["status"], "success" | "warning" | "info" | "secondary"> =
+  {
+    running: "info",
+    waiting: "info",
+    paused: "warning",
+    completed: "success",
+    stopped: "secondary",
+    skipped: "secondary",
+    cancelled: "secondary",
+  };
+
+const questionKey = (question: Pick<WorkflowQuestion, "runId" | "name" | "askedAt">) =>
+  JSON.stringify([question.runId, question.name, question.askedAt]);
+
+function commandFailure<A, E>(result: AtomCommandResult<A, E>, fallback: string): string | null {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+  const message = atomCommandFailureMessage(result).trim();
+  return message === "" ? fallback : message;
+}
+
+function RunSubjectLink({
+  run,
+  environmentId,
+  currentThreadId,
+}: {
+  readonly run: WorkflowRun;
+  readonly environmentId: EnvironmentId;
+  readonly currentThreadId: string;
+}) {
+  const subject = run.subject;
+  if (subject === undefined) return null;
+  const label =
+    subject.title.trim() === "" ? workflowReferenceLabel(subject) : subject.title.trim();
+  const threadId = workflowReferenceThreadId(subject);
+  if (threadId !== null) {
+    if (threadId === currentThreadId) {
+      return <span className="text-xs text-muted-foreground">{label}</span>;
+    }
+    return (
+      <Link
+        to="/$environmentId/$threadId"
+        params={{ environmentId, threadId: ThreadId.make(threadId) }}
+        className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <span dir="auto" className="min-w-0 break-words">
+          {label}
+        </span>
+      </Link>
+    );
+  }
+  if (subject.url !== null && /^https?:\/\//i.test(subject.url)) {
+    return (
+      <a
+        href={subject.url}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <span dir="auto" className="min-w-0 break-words">
+          {label}
+        </span>
+        <ExternalLinkIcon aria-hidden className="size-3 shrink-0" />
+      </a>
+    );
+  }
+  return <span className="text-xs text-muted-foreground">{label}</span>;
+}
+
+function ChatQuestionCard({
+  question,
+  draft,
+  busy,
+  canAnswer,
+  error,
+  environmentId,
+  currentThreadId,
+  onChoose,
+  onOpenReason,
+  onReasonChange,
+  onSendRequired,
+}: {
+  readonly question: WorkflowQuestion;
+  readonly draft: ReasonDraft | undefined;
+  readonly busy: boolean;
+  readonly canAnswer: boolean;
+  readonly error: string | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly currentThreadId: string;
+  readonly onChoose: (choice: WorkflowQuestionChoice) => void;
+  readonly onOpenReason: () => void;
+  readonly onReasonChange: (value: string) => void;
+  readonly onSendRequired: () => void;
+}) {
+  const { t: gt } = useTranslation();
+  const view = readWorkflowQuestion(question);
+  const reason = draft?.text ?? "";
+  const disabled = busy || !canAnswer;
+  const thread = question.thread;
+  const threadEnvironmentId =
+    thread === null || thread.environmentId === null
+      ? environmentId
+      : EnvironmentId.make(thread.environmentId);
+  const threadHere =
+    thread !== null && thread.threadId === currentThreadId && threadEnvironmentId === environmentId;
+  return (
+    <div
+      role="group"
+      aria-label={view.title}
+      className="min-w-0 rounded-lg border border-warning/35 bg-warning/6 p-2.5 dark:bg-warning/10"
+    >
+      <p className="flex items-center gap-1.5 text-xs font-medium text-warning-foreground">
+        <MessageCircleQuestionIcon aria-hidden className="size-3.5 shrink-0" />
+        {gt("Needs you")}
+        {busy ? <Spinner size="xs" tone="muted" /> : null}
+      </p>
+      <h3 dir="auto" className="mt-1 text-sm font-semibold break-words">
+        {view.title}
+      </h3>
+      {view.body === null ? null : (
+        <ChatMarkdown text={view.body} cwd={undefined} className="mt-1 text-sm" />
+      )}
+      {view.links.length === 0 ? null : (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {view.links.map((link) => (
+            <Button
+              key={`${link.label}:${link.url}`}
+              size="xs"
+              variant="outline"
+              render={<a href={link.url} target="_blank" rel="noreferrer noopener" />}
+            >
+              <span dir="auto" className="min-w-0 truncate">
+                {link.label}
+              </span>
+              <ExternalLinkIcon aria-hidden />
+            </Button>
+          ))}
+        </div>
+      )}
+      <div className="mt-2.5 flex flex-wrap items-start gap-2">
+        {view.choices.map((choice, index) => (
+          <div key={choice.value} className="flex max-w-full min-w-0 flex-col items-start gap-1">
+            <Button
+              size="sm"
+              variant={index === 0 ? "default" : "outline"}
+              shrink
+              disabled={disabled}
+              title={
+                canAnswer ? undefined : gt("You do not have permission to answer this question.")
+              }
+              onClick={() => onChoose(choice)}
+            >
+              <span dir="auto" className="min-w-0 max-w-full truncate sm:max-w-56">
+                {choice.value}
+              </span>
+            </Button>
+            {choice.description === null ? null : (
+              <span
+                dir="auto"
+                className="max-w-full text-xs break-words text-muted-foreground sm:max-w-60"
+              >
+                {choice.description}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+      {draft === undefined ? (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <button
+            type="button"
+            disabled={disabled}
+            className="cursor-pointer hover:text-foreground disabled:cursor-default disabled:opacity-64"
+            onClick={onOpenReason}
+          >
+            {gt("Add a reason")}
+          </button>
+          {thread === null || threadHere ? null : (
+            <Link
+              to="/$environmentId/$threadId"
+              params={{
+                environmentId: threadEnvironmentId,
+                threadId: ThreadId.make(thread.threadId),
+              }}
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+            >
+              {gt("Open agent thread")}
+            </Link>
+          )}
+        </div>
+      ) : (
+        <div className="mt-2 space-y-1.5">
+          <Input
+            size="sm"
+            autoFocus
+            value={reason}
+            dir="auto"
+            disabled={disabled}
+            aria-label={gt("Reason for {title}", { title: view.title })}
+            placeholder={gt("Why, in a sentence.")}
+            onChange={(event) => onReasonChange(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || draft.choice === null) return;
+              event.preventDefault();
+              onSendRequired();
+            }}
+          />
+          {draft.choice === null ? (
+            <p className="text-xs text-muted-foreground">
+              {gt("Pick an answer and your reason goes with it.")}
+            </p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                disabled={disabled || reason.trim() === ""}
+                onClick={onSendRequired}
+              >
+                {gt("Send answer")}
+              </Button>
+              <span className="min-w-0 text-xs break-words text-muted-foreground">
+                {gt("Answering {choice}", { choice: draft.choice })}
+              </span>
+            </div>
+          )}
+          {draft.message === null ? null : (
+            <p className="text-xs text-warning-foreground">{draft.message}</p>
+          )}
+        </div>
+      )}
+      {error === undefined ? null : (
+        <p
+          role="alert"
+          className="mt-2 flex items-start gap-1.5 text-xs text-destructive-foreground"
+        >
+          <CircleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+          <span className="min-w-0 break-words">{error}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function WorkflowChatReport({
+  run,
+  environmentId,
+  currentThreadId,
+  canRead,
+}: {
+  readonly run: WorkflowRun;
+  readonly environmentId: EnvironmentId;
+  readonly currentThreadId: string;
+  readonly canRead: boolean;
+}) {
+  const { t: gt } = useTranslation();
+  const [inlineOpen, setInlineOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const detail = useEnvironmentQuery(
+    canRead ? serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }) : null,
+  );
+  const resolved =
+    detail.data !== null && detail.data.run.runId === run.runId ? detail.data.run : null;
+  const error = canRead ? detail.error : null;
+  const loading = canRead && resolved === null && error === null;
+  const runTitle = run.title.trim() === "" ? run.workflow : run.title;
+  const endedDetail = run.detail === null || run.detail.trim() === "" ? null : run.detail;
+  const inlineResult = canRead && error === null && resolved !== null ? resolved.result : null;
+
+  const renderContents = (compact: boolean) => {
+    if (!canRead) {
+      return (
+        <p role="status" className="text-xs break-words text-muted-foreground">
+          {gt("You do not have permission to read this run’s report on this environment.")}
+        </p>
+      );
+    }
+    if (loading) {
+      return (
+        <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Spinner size="xs" tone="muted" />
+          {gt("Loading the full report…")}
+        </p>
+      );
+    }
+    if (error !== null) {
+      return (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-destructive-foreground">
+          <p role="alert" className="flex min-w-0 flex-1 items-start gap-2">
+            <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            <span className="min-w-0 break-words">
+              {error.trim() === "" ? gt("Could not load the full report.") : error}
+            </span>
+          </p>
+          <Button size="xs" variant="outline" onClick={detail.refresh}>
+            <RefreshCwIcon />
+            {gt("Try again")}
+          </Button>
+        </div>
+      );
+    }
+    if (resolved === null) {
+      return (
+        <p role="status" className="text-xs break-words text-muted-foreground">
+          {gt("The full report is not available for this run.")}
+        </p>
+      );
+    }
+    if (resolved.result === null) {
+      return (
+        <p className="text-xs break-words whitespace-pre-wrap text-muted-foreground">
+          {endedDetail ?? gt("This run ended without a result.")}
+        </p>
+      );
+    }
+    return <WorkflowReport result={resolved.result} compact={compact} />;
+  };
+
+  return (
+    <article
+      aria-label={gt("Workflow report: {title}", { title: runTitle })}
+      className="min-w-0 overflow-hidden rounded-xl border bg-card/60 shadow-xs dark:bg-card/40"
+    >
+      <header className="flex min-w-0 flex-wrap items-start gap-2 p-2.5 sm:p-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
+              {gt(STATUS_LABEL[run.status])}
+            </Badge>
+            <h3 dir="auto" className="min-w-0 text-sm font-semibold break-words">
+              {runTitle}
+            </h3>
+          </div>
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            <WorkflowIcon aria-hidden className="size-3 shrink-0" />
+            <span dir="auto" className="min-w-0 break-words">
+              {run.workflow}
+            </span>
+            <span aria-hidden>·</span>
+            <span>{gt("Final report")}</span>
+          </p>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Button size="sm" variant="default" onClick={() => setDialogOpen(true)}>
+            <FileTextIcon />
+            {gt("Complete report")}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            render={<Link to="/workflows" search={{ env: environmentId, run: run.runId }} />}
+          >
+            {gt("Open run")}
+          </Button>
+        </div>
+      </header>
+      {run.subject === undefined ? null : (
+        <div className="px-2.5 pb-2 sm:px-3">
+          <RunSubjectLink
+            run={run}
+            environmentId={environmentId}
+            currentThreadId={currentThreadId}
+          />
+        </div>
+      )}
+      <div className="mx-2.5 mb-2.5 min-w-0 rounded-lg border bg-background/70 px-2.5 py-2 sm:mx-3 sm:mb-3 sm:px-3 sm:py-2.5">
+        {inlineResult !== null && resolved !== null ? (
+          <Collapsible open={inlineOpen} onOpenChange={setInlineOpen}>
+            <div className="flex w-full min-w-0">
+              <CollapsibleTrigger variant="review-heading" aria-expanded={inlineOpen}>
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 shrink-0 transition-transform",
+                    inlineOpen && "rotate-90",
+                  )}
+                />
+                <span>{gt("Compact report")}</span>
+                <span className="ms-auto text-[11px] font-normal">
+                  {inlineOpen ? gt("Hide") : gt("Show")}
+                </span>
+              </CollapsibleTrigger>
+            </div>
+            {inlineOpen ? (
+              <div className="mt-2 max-h-60 min-w-0 overflow-y-auto overscroll-contain pe-1">
+                <WorkflowReport result={inlineResult} compact />
+              </div>
+            ) : null}
+          </Collapsible>
+        ) : (
+          renderContents(true)
+        )}
+      </div>
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        {dialogOpen ? (
+          <DialogPopup width="3xl" clipped>
+            <header className="flex shrink-0 flex-col gap-1.5 border-b px-4 pb-3 pt-4 pe-10 sm:px-6 sm:pt-5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <DialogTitle>{gt("Workflow report: {title}", { title: runTitle })}</DialogTitle>
+                <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
+                  {gt(STATUS_LABEL[run.status])}
+                </Badge>
+              </div>
+              <DialogDescription>
+                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                  <WorkflowIcon aria-hidden className="size-3 shrink-0" />
+                  <span dir="auto" className="min-w-0 break-words">
+                    {run.workflow}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span>{gt("Complete report")}</span>
+                </span>
+              </DialogDescription>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+              <div className="min-w-0 rounded-lg border bg-background/70 p-3 sm:p-4">
+                {renderContents(false)}
+              </div>
+            </div>
+          </DialogPopup>
+        ) : null}
+      </Dialog>
+    </article>
+  );
+}
+
+export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: WorkflowChatRunsProps) {
+  const { t: gt } = useTranslation();
+  const workflowsEnabled = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.workflowsEnabled === true,
+  );
+  const enabled = useWorkflowEnvironmentIds().includes(environmentId) || workflowsEnabled;
+  const { allowed, call } = useWorkflowStudio(environmentId);
+  const active = enabled && allowed;
+  const live = useEnvironmentQuery(
+    active ? serverEnvironment.workflowsLive({ environmentId, input: {} }) : null,
+  );
+  const canAnswer = useAtomValue(
+    serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
+  );
+  const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
+  const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
+  const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
+    label: "workflow answer",
+    reportFailure: false,
+  });
+  const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, {
+    label: "workflow resume",
+    reportFailure: false,
+  });
+  const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, {
+    label: "workflow cancel",
+    reportFailure: false,
+  });
+
+  const [runs, setRuns] = useState<ReadonlyArray<WorkflowRun> | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [reasonDrafts, setReasonDrafts] = useState<Readonly<Record<string, ReasonDraft>>>({});
+  const [answerErrors, setAnswerErrors] = useState<Readonly<Record<string, string>>>({});
+  const [runErrors, setRunErrors] = useState<Readonly<Record<string, string>>>({});
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+
+  const runsRef = useRef<ReadonlyArray<WorkflowRun> | null>(null);
+  const callRef = useRef(call);
+  const environmentRef = useRef(environmentId);
+  const threadRef = useRef(threadId);
+  const activeRef = useRef(active);
+  const scopeRef = useRef("");
+  const handledKeyRef = useRef("");
+  const inFlightRef = useRef(false);
+  const pendingRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    callRef.current = call;
+    environmentRef.current = environmentId;
+    threadRef.current = threadId;
+    activeRef.current = active;
+  }, [active, call, environmentId, threadId]);
+
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    },
+    [],
+  );
+
+  const fetchRuns = useCallback(async function fetchRunsInner() {
+    if (!activeRef.current) return;
+    if (inFlightRef.current) {
+      pendingRef.current = true;
+      return;
+    }
+    inFlightRef.current = true;
+    const seq = ++requestSeqRef.current;
+    const targetEnvironment = environmentRef.current;
+    const targetThread = threadRef.current;
+    const targetKey = handledKeyRef.current;
+    const initial = runsRef.current === null;
+    if (initial) setLoading(true);
+    await (async () => {
+      const result = await callRef.current({ action: "thread", threadId: targetThread });
+      if (
+        !mountedRef.current ||
+        !activeRef.current ||
+        seq !== requestSeqRef.current ||
+        environmentRef.current !== targetEnvironment ||
+        threadRef.current !== targetThread ||
+        handledKeyRef.current !== targetKey
+      ) {
+        return;
+      }
+      const next = result.runs ?? [];
+      runsRef.current = next;
+      setRuns(next);
+      setLoadError(null);
+    })()
+      .catch((cause: unknown) => {
+        if (
+          !mountedRef.current ||
+          !activeRef.current ||
+          seq !== requestSeqRef.current ||
+          environmentRef.current !== targetEnvironment ||
+          threadRef.current !== targetThread ||
+          handledKeyRef.current !== targetKey
+        ) {
+          return;
+        }
+        const message =
+          cause instanceof Error && cause.message.trim() !== ""
+            ? cause.message.trim()
+            : typeof cause === "string" && cause.trim() !== ""
+              ? cause.trim()
+              : "";
+        setLoadError(message);
+      })
+      .finally(() => {
+        inFlightRef.current = false;
+        if (pendingRef.current) {
+          pendingRef.current = false;
+          if (activeRef.current && mountedRef.current) void fetchRunsInner();
+        }
+        if (mountedRef.current && seq === requestSeqRef.current) setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    const scope = `${environmentId}\u0000${threadId}`;
+    const key = `${scope}\u0000${revision}\u0000${reloadToken}`;
+    const scopeChanged = scopeRef.current !== scope;
+    scopeRef.current = scope;
+    handledKeyRef.current = key;
+    requestSeqRef.current += 1;
+    pendingRef.current = false;
+    if (scopeChanged || !active) {
+      runsRef.current = null;
+      setRuns(null);
+      setLoadError(null);
+      setLoading(false);
+      setHistoryOpen(false);
+      setReasonDrafts({});
+      setAnswerErrors({});
+      setRunErrors({});
+    }
+    if (!active) return;
+    void fetchRuns();
+  }, [active, environmentId, threadId, revision, reloadToken, fetchRuns]);
+
+  const mappedRuns = useMemo(() => {
+    const list = runs ?? [];
+    const liveById = new Map((live.data?.runs ?? []).map((run) => [run.runId, run]));
+    return list.map((run) => {
+      const liveRun = liveById.get(run.runId);
+      return liveRun === undefined ? run : { ...run, ...liveRun };
+    });
+  }, [runs, live.data]);
+
+  const mappedIds = useMemo(() => new Set(mappedRuns.map((run) => run.runId)), [mappedRuns]);
+
+  const openQuestions = useMemo(
+    () => (live.data?.questions ?? []).filter((question) => mappedIds.has(question.runId)),
+    [live.data?.questions, mappedIds],
+  );
+
+  const activeRuns = mappedRuns.filter((run) => run.endedAt === null);
+  const endedRuns = mappedRuns.filter((run) => run.endedAt !== null);
+  const featuredRun = endedRuns[0] ?? null;
+  const historyRuns = endedRuns.slice(1);
+
+  const addBusy = (key: string) =>
+    setBusy((current) => {
+      const next = new Set(current);
+      next.add(key);
+      return next;
+    });
+  const removeBusy = (key: string) =>
+    setBusy((current) => {
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
+
+  const stopRun = async (run: WorkflowRun) => {
+    const key = `stop:${run.runId}`;
+    if (busy.has(key)) return;
+    setRunErrors((current) => {
+      if (!(run.runId in current)) return current;
+      const next = { ...current };
+      delete next[run.runId];
+      return next;
+    });
+    addBusy(key);
+    const result = await cancel({ environmentId, input: { runId: run.runId } });
+    if (!mountedRef.current) return;
+    removeBusy(key);
+    const failure = commandFailure(result, gt("Could not stop the run."));
+    if (failure !== null) {
+      setRunErrors((current) => ({ ...current, [run.runId]: failure }));
+    }
+  };
+
+  const resumeRun = async (run: WorkflowRun) => {
+    const key = `resume:${run.runId}`;
+    if (busy.has(key)) return;
+    setRunErrors((current) => {
+      if (!(run.runId in current)) return current;
+      const next = { ...current };
+      delete next[run.runId];
+      return next;
+    });
+    addBusy(key);
+    const result = await resume({ environmentId, input: { runId: run.runId } });
+    if (!mountedRef.current) return;
+    removeBusy(key);
+    const failure = commandFailure(result, gt("Could not resume the run."));
+    if (failure !== null) {
+      setRunErrors((current) => ({ ...current, [run.runId]: failure }));
+    }
+  };
+
+  const submitAnswer = async (question: WorkflowQuestion, choice: string, reason: string) => {
+    const key = questionKey(question);
+    if (busy.has(`answer:${key}`)) return;
+    setAnswerErrors((current) => {
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    addBusy(`answer:${key}`);
+    const result = await answer({
+      environmentId,
+      input: {
+        runId: question.runId,
+        name: question.name,
+        choice,
+        ...(reason.trim() === "" ? {} : { reason: reason.trim() }),
+      },
+    });
+    if (!mountedRef.current) return;
+    removeBusy(`answer:${key}`);
+    const failure = commandFailure(result, gt("Could not answer the question."));
+    if (failure !== null) {
+      setAnswerErrors((current) => ({ ...current, [key]: failure }));
+      return;
+    }
+    setReasonDrafts((current) => {
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const choose = (question: WorkflowQuestion, choice: WorkflowQuestionChoice) => {
+    const key = questionKey(question);
+    const draft = reasonDrafts[key];
+    const text = draft?.text ?? "";
+    if (choice.requireReason) {
+      if (draft?.choice === choice.value && text.trim() !== "") {
+        void submitAnswer(question, choice.value, text);
+        return;
+      }
+      setReasonDrafts((current) => ({
+        ...current,
+        [key]: {
+          text,
+          choice: choice.value,
+          message:
+            text.trim() === "" ? gt("{choice} needs a reason.", { choice: choice.value }) : null,
+        },
+      }));
+      return;
+    }
+    void submitAnswer(question, choice.value, text);
+  };
+
+  const openReason = (question: WorkflowQuestion) => {
+    const key = questionKey(question);
+    setReasonDrafts((current) => {
+      if (key in current) return current;
+      return { ...current, [key]: { text: "", choice: null, message: null } };
+    });
+  };
+
+  const changeReason = (question: WorkflowQuestion, value: string) => {
+    const key = questionKey(question);
+    setReasonDrafts((current) => {
+      const draft = current[key] ?? { text: "", choice: null, message: null };
+      return {
+        ...current,
+        [key]: {
+          ...draft,
+          text: value,
+          message: value.trim() === "" ? draft.message : null,
+        },
+      };
+    });
+  };
+
+  const sendRequired = (question: WorkflowQuestion) => {
+    const key = questionKey(question);
+    const draft = reasonDrafts[key];
+    if (draft === undefined || draft.choice === null) return;
+    if (draft.text.trim() === "") {
+      setReasonDrafts((current) => {
+        const currentDraft = current[key];
+        if (currentDraft === undefined || currentDraft.choice === null) return current;
+        return {
+          ...current,
+          [key]: {
+            ...currentDraft,
+            message: gt("{choice} needs a reason.", { choice: currentDraft.choice }),
+          },
+        };
+      });
+      return;
+    }
+    void submitAnswer(question, draft.choice, draft.text);
+  };
+
+  if (loadError !== null && mappedRuns.length === 0) {
+    return (
+      <section
+        aria-label={gt("Workflow runs in this chat")}
+        data-slot="workflow-chat-runs"
+        className="min-w-0"
+      >
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive-foreground">
+          <p role="alert" className="flex min-w-0 flex-1 items-start gap-2">
+            <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            <span className="min-w-0 break-words">
+              {loadError === "" ? gt("Could not load workflow runs for this chat.") : loadError}
+            </span>
+          </p>
+          <Button size="xs" variant="outline" onClick={() => setReloadToken((token) => token + 1)}>
+            <RefreshCwIcon />
+            {gt("Try again")}
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  if (mappedRuns.length === 0) return null;
+
+  return (
+    <section
+      aria-label={gt("Workflow runs in this chat")}
+      data-slot="workflow-chat-runs"
+      className="min-w-0 space-y-2"
+    >
+      <header className="flex min-w-0 items-center gap-2">
+        <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <WorkflowIcon aria-hidden className="size-3.5 shrink-0" />
+          <span>{gt("Workflows")}</span>
+          {loading ? <Spinner size="xs" tone="muted" /> : null}
+        </p>
+        <Link
+          to="/workflows"
+          search={{ env: environmentId }}
+          className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          {gt("Open Workflows")}
+        </Link>
+      </header>
+
+      {loadError === null ? null : (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive-foreground">
+          <p role="alert" className="flex min-w-0 flex-1 items-start gap-2">
+            <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            <span className="min-w-0 break-words">
+              {loadError === "" ? gt("Could not refresh workflow runs.") : loadError}
+            </span>
+          </p>
+          <Button size="xs" variant="outline" onClick={() => setReloadToken((token) => token + 1)}>
+            <RefreshCwIcon />
+            {gt("Try again")}
+          </Button>
+        </div>
+      )}
+
+      {activeRuns.map((run) => {
+        const progress = run.progress;
+        const step = progress?.step ?? null;
+        const runQuestions = openQuestions.filter((question) => question.runId === run.runId);
+        const stopBusy = busy.has(`stop:${run.runId}`);
+        const resumeBusy = busy.has(`resume:${run.runId}`);
+        const runBusy = stopBusy || resumeBusy;
+        const error = runErrors[run.runId];
+        const progressParts = [
+          step === null ? null : gt("On {step}", { step: step.name.replaceAll(/[-_]/g, " ") }),
+          progress === undefined ? null : gt("{done} finished", { done: progress.done }),
+          progress === undefined || progress.failed === 0
+            ? null
+            : gt("{count} failed", { count: progress.failed }),
+        ].filter((part): part is string => part !== null);
+        return (
+          <article
+            key={run.runId}
+            aria-label={gt("Workflow run: {title}", {
+              title: run.title.trim() === "" ? run.workflow : run.title,
+            })}
+            className="rounded-xl border bg-card/60 p-3 shadow-xs dark:bg-card/40"
+          >
+            <header className="flex min-w-0 flex-wrap items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
+                    {gt(STATUS_LABEL[run.status])}
+                  </Badge>
+                  <h3 dir="auto" className="min-w-0 text-sm font-semibold break-words">
+                    {run.title.trim() === "" ? run.workflow : run.title}
+                  </h3>
+                </div>
+                <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                  <WorkflowIcon aria-hidden className="size-3 shrink-0" />
+                  <span dir="auto" className="min-w-0 break-words">
+                    {run.workflow}
+                  </span>
+                  {run.retired ? (
+                    <>
+                      <span aria-hidden>·</span>
+                      <span>{gt("its version is no longer registered")}</span>
+                    </>
+                  ) : null}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {run.status === "paused" ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={runBusy || !canResume || run.retired}
+                    title={
+                      canResume ? undefined : gt("You do not have permission to resume this run.")
+                    }
+                    onClick={() => void resumeRun(run)}
+                  >
+                    {resumeBusy ? <Spinner size="xs" /> : <PlayIcon />}
+                    {gt("Resume")}
+                  </Button>
+                ) : null}
+                <Button
+                  size="xs"
+                  variant="ghost-destructive"
+                  disabled={runBusy || !canCancel}
+                  title={canCancel ? undefined : gt("You do not have permission to stop this run.")}
+                  onClick={() => void stopRun(run)}
+                >
+                  {stopBusy ? <Spinner size="xs" /> : <SquareIcon className="fill-current" />}
+                  {gt("Stop")}
+                </Button>
+              </div>
+            </header>
+
+            <RunSubjectLink run={run} environmentId={environmentId} currentThreadId={threadId} />
+
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              {progressParts.length === 0 ? (
+                <span className="flex items-center gap-1.5">
+                  {run.status === "running" ? <Spinner size="xs" tone="muted" /> : null}
+                  {run.detail === null || run.detail.trim() === ""
+                    ? gt("Waiting for the first step.")
+                    : run.detail}
+                </span>
+              ) : (
+                <span role="status" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  {step !== null && run.status === "running" ? (
+                    <Spinner size="xs" tone="muted" />
+                  ) : null}
+                  {progressParts.map((part) => (
+                    <span key={part} className="min-w-0 break-words">
+                      {part}
+                    </span>
+                  ))}
+                </span>
+              )}
+              {run.detail !== null && run.detail.trim() !== "" && progressParts.length > 0 ? (
+                <span className="min-w-0 break-words">{run.detail}</span>
+              ) : null}
+            </div>
+
+            {runQuestions.length === 0 ? null : (
+              <div className="mt-2.5 space-y-2">
+                {runQuestions.map((question) => {
+                  const key = questionKey(question);
+                  const draft = reasonDrafts[key];
+                  return (
+                    <ChatQuestionCard
+                      key={key}
+                      question={question}
+                      draft={draft}
+                      busy={busy.has(`answer:${key}`)}
+                      canAnswer={canAnswer}
+                      error={answerErrors[key]}
+                      environmentId={environmentId}
+                      currentThreadId={threadId}
+                      onChoose={(choice) => choose(question, choice)}
+                      onOpenReason={() => openReason(question)}
+                      onReasonChange={(value) => changeReason(question, value)}
+                      onSendRequired={() => sendRequired(question)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+
+            {error === undefined ? null : (
+              <p
+                role="alert"
+                className="mt-2 flex items-start gap-1.5 text-xs text-destructive-foreground"
+              >
+                <CircleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+                <span className="min-w-0 break-words">{error}</span>
+              </p>
+            )}
+
+            <footer className="mt-2 flex flex-wrap items-center justify-end gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                render={<Link to="/workflows" search={{ env: environmentId, run: run.runId }} />}
+              >
+                {gt("Open run")}
+              </Button>
+            </footer>
+          </article>
+        );
+      })}
+
+      {featuredRun === null ? null : (
+        <WorkflowChatReport
+          key={featuredRun.runId}
+          run={featuredRun}
+          environmentId={environmentId}
+          currentThreadId={threadId}
+          canRead={allowed}
+        />
+      )}
+
+      {historyRuns.length === 0 ? null : (
+        <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
+          <div className="flex w-full min-w-0">
+            <CollapsibleTrigger variant="review-heading" aria-expanded={historyOpen}>
+              <ChevronRightIcon
+                aria-hidden
+                className={cn("size-3.5 shrink-0 transition-transform", historyOpen && "rotate-90")}
+              />
+              <span>{gt("History")}</span>
+              <Badge size="sm" variant="outline">
+                {historyRuns.length}
+              </Badge>
+            </CollapsibleTrigger>
+          </div>
+          <CollapsiblePanel>
+            {historyOpen ? (
+              <div className="space-y-2 pt-1">
+                {historyRuns.map((run) => (
+                  <WorkflowChatReport
+                    key={run.runId}
+                    run={run}
+                    environmentId={environmentId}
+                    currentThreadId={threadId}
+                    canRead={allowed}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </CollapsiblePanel>
+        </Collapsible>
+      )}
+    </section>
+  );
+}
+
+export default WorkflowChatRuns;

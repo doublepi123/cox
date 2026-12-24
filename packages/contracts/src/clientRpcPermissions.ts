@@ -14,6 +14,7 @@ import {
 } from "./auth.ts";
 import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2OmpControlInput } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
+import { WorkflowStudioInput } from "./workflow.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
@@ -88,6 +89,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
+  // The studio reads and writes definitions and project files, as editing them does.
+  [WS_METHODS.workflowsStudio]: AuthTerminalOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.omoSubagentConsole]: AuthOrchestrationOperateScope,
@@ -104,6 +107,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeOmpControlInput = Schema.decodeUnknownSync(OrchestrationV2OmpControlInput);
+const decodeWorkflowStudioInput = Schema.decodeUnknownSync(WorkflowStudioInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -132,6 +136,10 @@ export function clientRpcRequiredScopes(
       (payload.action === "create_pr" || payload.action === "commit_push_pr")
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
+  }
+  if (method === WS_METHODS.workflowsStudio && input !== undefined) {
+    const { action } = decodeWorkflowStudioInput(input);
+    if (action === "start") return [AuthTerminalOperateScope, AuthOrchestrationOperateScope];
   }
   if (method === ORCHESTRATION_V2_WS_METHODS.ompControl && input !== undefined) {
     const { action } = decodeOmpControlInput(input);

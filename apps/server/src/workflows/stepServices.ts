@@ -1,6 +1,7 @@
 // What a step's own code may use besides plain Effect: state shared between runs, and a way to
 // wake a run that waits. Both touch the world, so they are for inside `step` and `onEnd`.
 import type { WorkflowRunSubject } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -17,6 +18,7 @@ import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import {
+  detailCut,
   prefixUpperBound,
   type ReferenceInput,
   type RunParent,
@@ -36,6 +38,10 @@ export class KeyValues extends Context.Service<
       prefix: string,
     ) => Effect.Effect<ReadonlyArray<{ readonly key: string; readonly valueJson: string }>>;
     readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+    /** The phase the step `step` belongs to in this run, kept once for reading back. */
+    readonly stepPhase: (runId: string, step: string, phase: string) => Effect.Effect<void>;
+    /** One line in the run's bounded log. */
+    readonly runLog: (runId: string, at: string, message: string) => Effect.Effect<void>;
   }
 >()("cox/workflows/stepServices/KeyValues") {}
 
@@ -127,7 +133,51 @@ export class Runs extends Context.Service<
   }
 >()("cox/workflows/stepServices/Runs") {}
 
-export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences;
+/** How many log lines one run keeps; older lines go first. */
+export const RUN_LOGS_KEPT = 500;
+
+/** The run's log, and how many times each log name was asked for in this pass of the body. */
+export class Logs extends Context.Service<
+  Logs,
+  {
+    readonly next: (name: string) => number;
+    readonly activity: (name: string, occurrence: number) => string;
+    readonly write: (name: string, message: string) => Effect.Effect<void>;
+  }
+>()("cox/workflows/stepServices/Logs") {}
+
+export const logsFor = (
+  keyValues: KeyValues["Service"],
+  runId: string,
+  scope?: string,
+): Logs["Service"] => {
+  const counts = new Map<string, number>();
+  const where = scope === undefined ? "body" : `step/${encodeURIComponent(scope)}`;
+  return Logs.of({
+    next: (name) => {
+      const count = (counts.get(name) ?? 0) + 1;
+      counts.set(name, count);
+      return count;
+    },
+    activity: (name, occurrence) => `log/${where}/${encodeURIComponent(name)}#${occurrence}`,
+    write: (name, message) =>
+      Effect.gen(function* () {
+        const at = DateTime.formatIso(yield* DateTime.now);
+        yield* keyValues.runLog(runId, at, detailCut(message));
+      }).pipe(
+        // Reading a run's log is never worth stopping it over.
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not keep a workflow log", {
+            runId,
+            name,
+            cause: Cause.pretty(cause),
+          }),
+        ),
+      ),
+  });
+};
+
+export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences | Logs;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -231,6 +281,7 @@ export const forStep = (
   const owner = `${runId}/${name}`;
   const sent = new Map<string, number>();
   return Context.make(KeyValues, keyValues).pipe(
+    Context.add(Logs, logsFor(keyValues, runId, name)),
     Context.add(WorkflowForge, forge),
     Context.merge(stepReferences(store, runId, name)),
     Context.add(
@@ -324,6 +375,33 @@ export const layerKeyValues = Layer.effect(
       }),
       transaction: Effect.fn("KeyValues.transaction")(function* (effect) {
         return yield* sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: Effect.die }));
+      }),
+      stepPhase: Effect.fn("KeyValues.stepPhase")(function* (runId, step, phase) {
+        yield* sql`
+          INSERT INTO workflow_step_phases (run_id, step, phase)
+          VALUES (${runId}, ${step}, ${phase})
+          ON CONFLICT (run_id, step) DO NOTHING
+        `.pipe(Effect.orDie);
+      }),
+      runLog: Effect.fn("KeyValues.runLog")(function* (runId, at, message) {
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* sql`
+              INSERT INTO workflow_run_logs (run_id, at, message)
+              VALUES (${runId}, ${at}, ${message})
+            `;
+              yield* sql`
+              DELETE FROM workflow_run_logs
+              WHERE run_id = ${runId} AND seq NOT IN (
+                SELECT seq FROM workflow_run_logs
+                WHERE run_id = ${runId}
+                ORDER BY seq DESC LIMIT ${RUN_LOGS_KEPT}
+              )
+            `;
+            }),
+          )
+          .pipe(Effect.orDie);
       }),
     });
   }),

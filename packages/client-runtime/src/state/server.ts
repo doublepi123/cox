@@ -1743,6 +1743,10 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
     }),
+    workflowStudio: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:studio",
+      tag: WS_METHODS.workflowsStudio,
+    }),
     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:upsert",
       tag: WS_METHODS.scheduledTasksUpsert,

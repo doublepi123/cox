@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { PullRequestRef } from "./pullRequest.ts";
+import { TurnTokenUsage } from "./providerRuntime.ts";
 
 export const WorkflowRunStatus = Schema.Literals([
   "running",
@@ -367,6 +368,110 @@ export const WorkflowRunCancelInput = Schema.Struct({
   runId: Schema.String,
   reason: Schema.optional(Schema.String),
 });
+
+export const WorkflowStudioEntry = Schema.Struct({
+  name: Schema.String,
+  version: Schema.Number,
+  file: Schema.String,
+  fingerprint: Schema.String,
+  schema: Schema.Json,
+  description: Schema.String,
+  phases: Schema.Array(Schema.String),
+  triggers: Schema.Array(Schema.String),
+  enabled: Schema.Boolean,
+  projectId: Schema.optionalKey(Schema.String),
+  nextAt: Schema.optionalKey(Schema.String),
+  lastFire: Schema.optionalKey(
+    Schema.Struct({
+      at: Schema.String,
+      outcome: Schema.String,
+      reason: Schema.String,
+      runId: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+export type WorkflowStudioEntry = typeof WorkflowStudioEntry.Type;
+
+export const WorkflowProjectFile = Schema.Struct({
+  file: Schema.String,
+  source: Schema.String,
+  fingerprint: Schema.String,
+  trusted: Schema.Boolean,
+  problem: Schema.optionalKey(Schema.String),
+  dependencies: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ file: Schema.String, source: Schema.String })),
+  ),
+});
+export type WorkflowProjectFile = typeof WorkflowProjectFile.Type;
+
+export const WorkflowAgentUsage = Schema.Struct({
+  step: Schema.String,
+  model: Schema.String,
+  turns: Schema.Array(TurnTokenUsage),
+});
+export type WorkflowAgentUsage = typeof WorkflowAgentUsage.Type;
+
+export const WorkflowInspection = Schema.Struct({
+  input: Schema.optionalKey(Schema.Json),
+  source: Schema.optionalKey(Schema.String),
+  fingerprint: Schema.optionalKey(Schema.String),
+  origin: Schema.String,
+  threadId: Schema.optionalKey(Schema.String),
+  phases: Schema.optionalKey(Schema.Array(Schema.String)),
+  stepPhases: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  logs: Schema.Array(Schema.Struct({ at: Schema.String, message: Schema.String })),
+  agentUsage: Schema.optionalKey(Schema.Array(WorkflowAgentUsage)),
+});
+export type WorkflowInspection = typeof WorkflowInspection.Type;
+
+export const WorkflowStudioResult = Schema.Struct({
+  runId: Schema.optionalKey(Schema.String),
+  entries: Schema.optionalKey(Schema.Array(WorkflowStudioEntry)),
+  files: Schema.optionalKey(Schema.Array(WorkflowProjectFile)),
+  runs: Schema.optionalKey(Schema.Array(WorkflowRun)),
+  inspection: Schema.optionalKey(WorkflowInspection),
+});
+export type WorkflowStudioResult = typeof WorkflowStudioResult.Type;
+
+export const WorkflowStudioInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("catalog") }),
+  Schema.Struct({ action: Schema.Literal("inspect"), runId: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("search"), query: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("thread"), threadId: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("start"),
+    workflow: Schema.String,
+    version: Schema.Number,
+    key: Schema.String,
+    input: Schema.Json,
+    fingerprint: Schema.String,
+    threadId: Schema.optionalKey(Schema.String),
+    wake: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({ action: Schema.Literal("project"), projectId: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("saveProject"),
+    projectId: Schema.String,
+    file: Schema.String,
+    source: Schema.String,
+    fingerprint: Schema.String,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("trust"),
+    projectId: Schema.String,
+    file: Schema.String,
+    fingerprint: Schema.String,
+    enabled: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("triggers"),
+    workflow: Schema.String,
+    version: Schema.Number,
+    fingerprint: Schema.String,
+    enabled: Schema.Boolean,
+  }),
+]);
+export type WorkflowStudioInput = typeof WorkflowStudioInput.Type;
 
 export class WorkflowRequestError extends Schema.TaggedError<WorkflowRequestError>()(
   "WorkflowRequestError",

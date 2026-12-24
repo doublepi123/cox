@@ -1,10 +1,11 @@
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope, EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "../../i18n";
-import { FileCode2Icon } from "lucide-react";
+import { BookOpenIcon, FileCode2Icon, ListIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
@@ -13,12 +14,23 @@ import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   useConnectedEnvironmentIds,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
@@ -42,6 +54,9 @@ const COPY_PATH = "copy-path";
 
 // The editor brings the code view's highlighter with it, which the run list has no use for.
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
+const WorkflowLibrary = lazy(() =>
+  import("./WorkflowLibrary").then((module) => ({ default: module.WorkflowLibrary })),
+);
 
 export interface WorkflowsSearch extends WorkflowPaneState {
   readonly env?: string | undefined;
@@ -74,6 +89,43 @@ export function WorkflowsPage() {
     (asked === null
       ? workflowIds.length === 0 && connectedIds.length > 0
       : connectedIds.includes(asked) && !workflowIds.includes(asked));
+  const offEnvironmentId =
+    asked ??
+    (primaryEnvironmentId !== null && connectedIds.includes(primaryEnvironmentId)
+      ? primaryEnvironmentId
+      : (connectedIds[0] ?? null));
+  const canWriteSettings = useEnvironmentScope(offEnvironmentId, AuthSettingsWriteScope);
+  const canTurnOn = turnedOff && offEnvironmentId !== null && canWriteSettings;
+  const [confirmTurnOnOpen, setConfirmTurnOnOpen] = useState(false);
+  const [turningOn, setTurningOn] = useState(false);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const turnOnWorkflows = async () => {
+    if (
+      offEnvironmentId === null ||
+      !connectedIds.includes(offEnvironmentId) ||
+      !readEnvironmentScope(offEnvironmentId, AuthSettingsWriteScope)
+    ) {
+      setConfirmTurnOnOpen(false);
+      return;
+    }
+    setConfirmTurnOnOpen(false);
+    setTurningOn(true);
+    const result = await updateSettings({
+      environmentId: offEnvironmentId,
+      input: { patch: { workflowsEnabled: true } },
+    });
+    setTurningOn(false);
+    if (result._tag === "Success") return;
+    const failure = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: gt("Could not turn on workflows"),
+      description:
+        failure instanceof Error ? failure.message : gt("Try turning workflows on again."),
+    });
+  };
   // An environment the address names is kept while it is away: its run and file mean nothing on
   // another server.
   const environmentId =
@@ -144,6 +196,7 @@ export function WorkflowsPage() {
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || search.file === undefined
       ? null
@@ -185,6 +238,7 @@ export function WorkflowsPage() {
   };
   // The run stays in the address, so the breadcrumb back to the runs reopens it.
   const openDefinitions = (file: string | null, owner = pinned) => {
+    setLibraryOpen(false);
     if (search.definitions === "all") {
       go({ definitions: "all", ...(file === null ? {} : { env: owner, file }) });
     } else {
@@ -226,7 +280,10 @@ export function WorkflowsPage() {
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
           <WorkspacePageHeader className="border-b">
-            <WorkspaceBreadcrumb ariaLabel={gt("Workflows breadcrumb")} className="flex-1">
+            <WorkspaceBreadcrumb
+              ariaLabel={gt("Workflows breadcrumb")}
+              className={cn("flex-1", !editing && "min-w-fit")}
+            >
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
                   <button
@@ -278,7 +335,7 @@ export function WorkflowsPage() {
             {(allServers && connected.length > 0) ||
             (connected.length > 1 && environmentId !== null) ||
             ((away !== null || turnedOff) && connected.length > 0) ? (
-              <div className="min-w-0 max-w-72">
+              <div className="min-w-0 max-w-40 sm:max-w-72">
                 <Select
                   value={allServers ? "" : (environmentId ?? asked)}
                   itemToStringValue={(value) => value || "all"}
@@ -311,28 +368,46 @@ export function WorkflowsPage() {
               <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
             )}
             {environmentId === null || editing ? null : (
-              <ToggleGroup
-                aria-label={gt("How to show workflows")}
-                size="sm"
-                value={[queue ? "queue" : "all"]}
-                onValueChange={(next) => {
-                  if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
-                }}
-              >
-                <Toggle value="queue">{gt("Needs you")}</Toggle>
-                <Toggle value="all">{gt("All runs")}</Toggle>
-              </ToggleGroup>
+              <div className="flex shrink-0 items-center">
+                <ToggleGroup
+                  aria-label={gt("How to show workflows")}
+                  size="sm"
+                  value={[queue ? "queue" : "all"]}
+                  onValueChange={(next) => {
+                    if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
+                  }}
+                >
+                  <Toggle value="queue" aria-label={gt("Needs you")}>
+                    <MessageCircleQuestionIcon aria-hidden className="size-4 sm:hidden" />
+                    <span className="hidden sm:inline">{gt("Needs you")}</span>
+                  </Toggle>
+                  <Toggle value="all" aria-label={gt("All runs")}>
+                    <ListIcon aria-hidden className="size-4 sm:hidden" />
+                    <span className="hidden sm:inline">{gt("All runs")}</span>
+                  </Toggle>
+                </ToggleGroup>
+              </div>
             )}
             {environmentId === null || editing ? null : (
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={gt("Definitions")}
-                onClick={() => openDefinitions(null)}
-              >
-                <FileCode2Icon />
-                <span className="hidden sm:inline">{gt("Definitions")}</span>
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  aria-label={gt("Workflow library")}
+                  onClick={() => setLibraryOpen(true)}
+                >
+                  <BookOpenIcon />
+                  <span className="hidden sm:inline">{gt("Library")}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={gt("Definitions")}
+                  onClick={() => openDefinitions(null)}
+                >
+                  <FileCode2Icon />
+                  <span className="hidden sm:inline">{gt("Definitions")}</span>
+                </Button>
+              </>
             )}
           </WorkspacePageHeader>
           {editing && fileEnvironmentId !== null ? (
@@ -390,17 +465,36 @@ export function WorkflowsPage() {
             <WorkflowsEmpty
               title={gt("Workflows are off")}
               description={
-                <>
-                  {gt("Turn them on for this server in")}{" "}
-                  <Link
-                    to="/settings/scheduled-tasks"
-                    hash="workflows-beta"
-                    className="underline underline-offset-2"
-                  >
-                    {gt("Settings → Scheduled tasks")}
-                  </Link>
-                  .
-                </>
+                <div className="grid max-w-md justify-items-center gap-3">
+                  <span>
+                    {gt(
+                      "Turn workflows on to run definitions stored in this server's Cox home. You can also turn them on in Settings.",
+                    )}
+                  </span>
+                  <span className="flex flex-wrap items-center justify-center gap-2">
+                    {canTurnOn ? (
+                      <Button
+                        size="sm"
+                        disabled={turningOn}
+                        onClick={() => setConfirmTurnOnOpen(true)}
+                      >
+                        {gt(turningOn ? "Turning on…" : "Turn on workflows")}
+                      </Button>
+                    ) : null}
+                    <Link
+                      to="/settings/scheduled-tasks"
+                      hash="workflows-beta"
+                      className="inline-flex min-h-8 items-center rounded-sm px-1 text-sm underline underline-offset-2"
+                    >
+                      {gt("Settings → Scheduled tasks")}
+                    </Link>
+                  </span>
+                  {turnedOff && !canTurnOn && offEnvironmentId !== null ? (
+                    <span className="text-xs">
+                      {gt("Changing this setting needs permission to change server settings.")}
+                    </span>
+                  ) : null}
+                </div>
               }
             />
           ) : environmentId === null ? (
@@ -428,10 +522,46 @@ export function WorkflowsPage() {
                 })
               }
               onOpenDefinitions={() => openDefinitions(null)}
+              onOpenLibrary={() => setLibraryOpen(true)}
             />
           )}
+          <Suspense fallback={null}>
+            {libraryOpen && environmentId !== null ? (
+              <WorkflowLibrary
+                environmentId={environmentId}
+                onClose={() => setLibraryOpen(false)}
+                onStarted={(runId) => {
+                  setLibraryOpen(false);
+                  go({ ...env, run: runId });
+                }}
+              />
+            ) : null}
+          </Suspense>
         </div>
       </div>
+      <AlertDialog
+        open={confirmTurnOnOpen && canTurnOn}
+        onOpenChange={(open) => setConfirmTurnOnOpen(open && canTurnOn)}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt("Turn on workflows?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {gt(
+                "Turning workflows on makes every workflow definition stored in this server's Cox home, including global Node definitions, active for this server. They can run when triggered or started. You can turn workflows off again in Settings → Scheduled tasks.",
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter variant="bare">
+            <AlertDialogClose render={<Button variant="outline" />}>
+              {gt("Cancel")}
+            </AlertDialogClose>
+            <Button disabled={turningOn || !canTurnOn} onClick={() => void turnOnWorkflows()}>
+              {gt("Turn on workflows")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </SidebarInset>
   );
 }

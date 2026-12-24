@@ -165,6 +165,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowStudio from "./workflows/WorkflowStudio.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
@@ -3150,9 +3151,19 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsCancel]: (input) =>
           workflows.cancel(input.runId, input.reason).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsGetDefinition]: (_input) => workflowDefinitions.read,
-        [WS_METHODS.workflowsSaveDefinition]: (input) =>
-          workflowDefinitions.save(input.name, input.source),
-        [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.workflowsSaveDefinition]: (input) => {
+          const problem = WorkflowStudio.managedWorkflowFileProblem(input.name);
+          return problem === undefined
+            ? workflowDefinitions.save(input.name, input.source)
+            : Effect.succeed({ changed: false, problems: [problem] });
+        },
+        [WS_METHODS.workflowsDeleteDefinition]: (input) => {
+          const problem = WorkflowStudio.managedWorkflowFileProblem(input.name);
+          return problem === undefined
+            ? workflowDefinitions.remove(input.name)
+            : Effect.succeed({ changed: false, problems: [problem] });
+        },
+        [WS_METHODS.workflowsStudio]: (input) => WorkflowStudio.workflowStudio(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(

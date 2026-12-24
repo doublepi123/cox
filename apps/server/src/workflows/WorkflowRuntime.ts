@@ -12,11 +12,14 @@ import type {
   WorkflowDefinitionChangeResult,
   WorkflowDefinitionFiles,
   WorkflowDefinitionProblem,
+  WorkflowStudioEntry,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -31,6 +34,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import type * as ProjectService from "../project/ProjectService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
@@ -38,6 +43,7 @@ import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
+import * as WorkflowSources from "./WorkflowSources.ts";
 import * as Workflows from "./Workflows.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the Cox home. */
@@ -50,6 +56,11 @@ const RELOAD_SETTLE = "300 millis";
 const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
+// How often, while workflows are on, approved project files are reconciled with the global
+// folder and completed studio reports are delivered to their threads.
+const PROJECT_SYNC_EVERY = Duration.seconds(30);
+const REPORT_DELIVERY_EVERY = Duration.seconds(15);
+const MANAGED_PROJECT_PREFIX = "cox-project-";
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
 // One name in the folder, never a path: the name is also the key a save and a removal go by.
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
@@ -344,6 +355,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const digest = yield* Effect.service(Digest.Digest).pipe(Effect.provide(Digest.layerWebCrypto));
+  const database = Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
   const target = path.resolve(where);
   const single = DEFINITION_FILE.test(path.basename(target));
   const directory = single ? path.dirname(target) : target;
@@ -361,13 +374,39 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const seen = new Map<string, string>();
   /** The local files each file imported when it last loaded. */
   const helpers = new Map<string, ReadonlyArray<string>>();
-  const snapshot = (source: string, files: ReadonlyArray<string>) =>
-    Effect.map(
-      Effect.forEach(files, (file) =>
-        fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
+  const readDependencies = (files: ReadonlyArray<string>) =>
+    Effect.forEach(files, (file) =>
+      fileSystem.readFileString(file).pipe(
+        Effect.option,
+        Effect.map((source) => ({
+          file,
+          source: Option.getOrNull(source),
+        })),
       ),
-      (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
     );
+  const snapshotOf = (root: string, source: string, files: ReadonlyArray<string>) =>
+    Effect.map(readDependencies(files), (dependencies) =>
+      WorkflowSources.sourceSnapshot(path, root, source, dependencies),
+    );
+  const managedProjectId = (name: string): Effect.Effect<string | undefined> => {
+    const client = database;
+    if (!name.startsWith(MANAGED_PROJECT_PREFIX) || client === undefined) return Effect.undefined;
+    return Effect.gen(function* () {
+      const rows = yield* client<{ readonly project_id: string }>`
+        SELECT project_id FROM workflow_project_files WHERE managed = ${name} LIMIT 1
+      `;
+      const projectId = rows[0]?.project_id;
+      return typeof projectId === "string" && projectId !== "" ? projectId : undefined;
+    }).pipe(
+      Effect.provideService(SqlClient.SqlClient, client),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not look up the project of a managed workflow file", {
+          file: name,
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
+  };
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
@@ -480,7 +519,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         ),
   );
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
-  const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
+  const load = Effect.fn("WorkflowRuntime.load")(function* (
+    from: string,
+    name: string,
+    source: string,
+  ) {
     const load = ++loads;
     const imports = new Set<string>();
     const definitions = yield* loadDefinitions(from, load, imports).pipe(
@@ -488,14 +531,35 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       Effect.result,
     );
     const helpers = [...imports].toSorted();
+    const dependencies = yield* readDependencies(helpers);
+    const snapshot = WorkflowSources.sourceSnapshot(path, from, source, dependencies);
     if (definitions._tag === "Failure") {
-      return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
+      return {
+        problem: loadProblem(definitions.failure, from, name),
+        helpers,
+        snapshot,
+      } as const;
     }
     // Alone and with no runs to keep, a file can only be wrong by defining a version twice.
     const twice = definitionProblems([{ name, definitions: definitions.success }], [])[0];
-    return twice === undefined
-      ? ({ definitions: definitions.success, helpers } as const)
-      : ({ problem: { ...twice.problem, file: name }, helpers } as const);
+    if (twice !== undefined) {
+      return { problem: { ...twice.problem, file: name }, helpers, snapshot } as const;
+    }
+    const projectId = yield* managedProjectId(name);
+    const fingerprint = yield* WorkflowSources.fingerprintSource(
+      digest,
+      path,
+      from,
+      source,
+      dependencies,
+    );
+    const decorated = WorkflowSources.decorateDefinitions(definitions.success, {
+      file: name,
+      source,
+      fingerprint,
+      projectId,
+    });
+    return { definitions: decorated, helpers, snapshot } as const;
   });
   /** What would run with these files, in the folder's order. */
   const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) =>
@@ -537,11 +601,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
+      if (seen.get(name) === (yield* snapshotOf(file, source.value, helpers.get(name) ?? [])))
+        continue;
       changed = true;
-      const loaded = yield* load(file, name);
+      const loaded = yield* load(file, name, source.value);
       helpers.set(name, loaded.helpers);
-      seen.set(name, yield* snapshot(source.value, loaded.helpers));
+      seen.set(name, loaded.snapshot);
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
         pending.delete(name);
@@ -749,6 +814,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     questions: Effect.flatMap(current, (live) => live.questions),
     unfinished: Effect.flatMap(current, (live) => live.unfinished),
     hooks: Effect.flatMap(current, (live) => live.hooks),
+    catalog: Effect.flatMap(
+      current,
+      (live) => live.catalog ?? Effect.succeed<ReadonlyArray<WorkflowStudioEntry>>([]),
+    ),
     deliver: Effect.fn("Workflows.deliver")(function* (...input) {
       return yield* (yield* current).deliver(...input);
     }),
@@ -811,7 +880,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     // Beside the real file, so what it imports resolves the same way. The dot keeps it out.
     const draft = path.join(directory, `.${name}.check-${loads + 1}${path.extname(name)}`);
     const checked = yield* fileSystem.writeFileString(draft, source).pipe(
-      Effect.andThen(load(draft, name)),
+      Effect.andThen(load(draft, name, source)),
       Effect.ensuring(Effect.ignore(fileSystem.remove(draft))),
       Effect.catchTags({
         PlatformError: (error) =>
@@ -970,6 +1039,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const live = Effect.suspend(() => Deferred.await(ready));
   const current = Effect.map(live, Context.get(Workflows.Workflows));
   const definitions = Effect.map(live, Context.get(WorkflowDefinitions));
+  const enabled = Effect.sync(() => scope !== undefined);
   // A watcher outlives a turn: each one hands it the next service's stream.
   const followed = <A>(pick: (service: Workflows.Workflows["Service"]) => Stream.Stream<A>) =>
     SubscriptionRef.changes(turns).pipe(
@@ -1021,6 +1091,10 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     questions: Effect.flatMap(current, (service) => service.questions),
     unfinished: Effect.flatMap(current, (service) => service.unfinished),
     hooks: Effect.flatMap(current, (service) => service.hooks),
+    catalog: Effect.flatMap(
+      current,
+      (service) => service.catalog ?? Effect.succeed<ReadonlyArray<WorkflowStudioEntry>>([]),
+    ),
     deliver: Effect.fn("Workflows.deliver")(function* (...input) {
       return yield* (yield* current).deliver(...input);
     }),
@@ -1040,6 +1114,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
 
   return {
     turn,
+    enabled,
     context: Context.make(Workflows.Workflows, service).pipe(
       Context.add(
         WorkflowDefinitions,
@@ -1071,6 +1146,11 @@ export const layer = Layer.effectContext(
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const changes = yield* settings.subscribeChanges;
+    const background = yield* Effect.context<
+      | SqlClient.SqlClient
+      | ProjectService.ProjectService
+      | ThreadManagementService.ThreadManagementService
+    >();
     const gated = yield* gate(
       make(
         Effect.map(
@@ -1098,6 +1178,51 @@ export const layer = Layer.effectContext(
       Stream.runForEach(gated.turn),
       Effect.forkScoped,
     );
+    const provided = Context.merge(background, gated.context);
+    const repeatWhileEnabled = Effect.fn("repeatWhileEnabled")(function* <E>(
+      every: Duration.Duration,
+      label: string,
+      work: Effect.Effect<void, E, never>,
+    ) {
+      while (true) {
+        yield* work.pipe(
+          Effect.catchCause((cause) => Effect.logWarning(label, Cause.pretty(cause))),
+        );
+        yield* Effect.sleep(every);
+      }
+    });
+    yield* repeatWhileEnabled(
+      PROJECT_SYNC_EVERY,
+      "Syncing project workflows failed",
+      Effect.suspend(() =>
+        gated.enabled.pipe(
+          Effect.flatMap((on) =>
+            on
+              ? Effect.promise(() => import("./WorkflowProjects.ts")).pipe(
+                  Effect.flatMap((projects) => projects.syncProjectWorkflows),
+                  Effect.provideContext(provided),
+                )
+              : Effect.void,
+          ),
+        ),
+      ),
+    ).pipe(Effect.forkScoped);
+    yield* repeatWhileEnabled(
+      REPORT_DELIVERY_EVERY,
+      "Delivering workflow reports failed",
+      Effect.suspend(() =>
+        gated.enabled.pipe(
+          Effect.flatMap((on) =>
+            on
+              ? Effect.promise(() => import("./WorkflowStudioStore.ts")).pipe(
+                  Effect.flatMap((store) => store.deliverStudioReports),
+                  Effect.provideContext(provided),
+                )
+              : Effect.void,
+          ),
+        ),
+      ),
+    ).pipe(Effect.forkScoped);
     return gated.context;
   }),
 );

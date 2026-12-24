@@ -3,6 +3,8 @@
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
   AuthStandardClientScopes,
+  authScopeResponse,
+  type AuthEnvironmentScope,
   EnvironmentId,
   EventId,
   ExecutionEnvironmentDescriptor,
@@ -82,6 +84,7 @@ const auth = {
 
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 let settingsOverride: Record<string, unknown> = {};
+let sessionPermissions: ReadonlyArray<AuthEnvironmentScope> | undefined;
 let scratchWorkspaceRoot: string | undefined;
 export const CODEX_PROVIDER = {
   instanceId: CODEX,
@@ -169,6 +172,7 @@ const serverConfig: ServerConfig = {
 let additionalProjects: ReadonlyArray<
   Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot">
 > = [];
+let replaceDefaultProject = false;
 
 const project: OrchestrationProjectShell = {
   id: PROJECT_ID,
@@ -263,6 +267,7 @@ export interface FakeThread {
   readonly providerSessions?: OrchestrationV2ThreadProjection["providerSessions"];
   readonly providerThreads?: OrchestrationV2ThreadProjection["providerThreads"];
   readonly providerTurns?: OrchestrationV2ThreadProjection["providerTurns"];
+  readonly messages?: OrchestrationV2ThreadProjection["messages"];
 }
 
 const STEERABLE_PROVIDER_CAPABILITIES = {
@@ -541,7 +546,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [...(thread.providerTurns ?? [])],
     runtimeRequests: [],
-    messages: [],
+    messages: [...(thread.messages ?? [])],
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],
@@ -555,6 +560,11 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const listedProjects = () =>
+  (replaceDefaultProject ? [] : [project]).concat(
+    additionalProjects.map((extra) => ({ ...project, ...extra })),
+  );
 
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
@@ -576,7 +586,7 @@ const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
   snapshot: {
     schemaVersion: 1,
     snapshotSequence: sequence,
-    projects: [project, ...additionalProjects.map((extra) => ({ ...project, ...extra }))],
+    projects: listedProjects(),
     threads: threads.filter((thread) => !thread.olderSettled && !thread.deleted).map(shellOf),
     archivedThreads: [],
   },
@@ -641,7 +651,7 @@ const handlers: Record<string, (input: never) => unknown> = {
           snapshot: {
             schemaVersion: 1,
             snapshotSequence: sequence,
-            projects: [project, ...additionalProjects.map((extra) => ({ ...project, ...extra }))],
+            projects: listedProjects(),
             threads: threads.map(shellOf),
             archivedThreads: [],
           },
@@ -788,9 +798,11 @@ export function installFakeEnvironment(
     | typeof additionalProjects
     | {
         readonly projects?: typeof additionalProjects;
+        readonly replaceProjects?: boolean;
         readonly holdConfig?: boolean;
         readonly holdCommand?: (command: Record<string, unknown>) => boolean;
         readonly settings?: Record<string, unknown>;
+        readonly permissions?: ReadonlyArray<AuthEnvironmentScope>;
         readonly providers?: readonly unknown[];
         readonly scratchWorkspaceRoot?: string;
       },
@@ -800,9 +812,11 @@ export function installFakeEnvironment(
     : (projectsOrOptions as
         | {
             readonly projects?: typeof additionalProjects;
+            readonly replaceProjects?: boolean;
             readonly holdConfig?: boolean;
             readonly holdCommand?: (command: Record<string, unknown>) => boolean;
             readonly settings?: Record<string, unknown>;
+            readonly permissions?: ReadonlyArray<AuthEnvironmentScope>;
             readonly providers?: readonly unknown[];
             readonly scratchWorkspaceRoot?: string;
           }
@@ -812,10 +826,12 @@ export function installFakeEnvironment(
   providers = options?.providers ?? [CODEX_PROVIDER];
   holdDispatchCommand = options?.holdCommand ?? null;
   settingsOverride = options?.settings ?? {};
+  sessionPermissions = options?.permissions;
   scratchWorkspaceRoot = options?.scratchWorkspaceRoot;
   configGate = holdConfig ? Deferred.makeUnsafe<void>() : null;
   threads = fixtures;
   additionalProjects = projects;
+  replaceDefaultProject = options?.replaceProjects === true;
   if (configGate === null) {
     publishSnapshots();
   } else if (shellSubscriber !== undefined) {
@@ -831,7 +847,9 @@ export function installFakeEnvironment(
       return json({
         authenticated: true,
         auth,
-        scopes: AuthStandardClientScopes,
+        ...(sessionPermissions === undefined
+          ? { scopes: AuthStandardClientScopes }
+          : authScopeResponse(sessionPermissions)),
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
@@ -846,10 +864,12 @@ export function installFakeEnvironment(
       globalThis.fetch = realFetch;
       threads = [];
       additionalProjects = [];
+      replaceDefaultProject = false;
       configGate = null;
       providers = [CODEX_PROVIDER];
       holdDispatchCommand = null;
       settingsOverride = {};
+      sessionPermissions = undefined;
       scratchWorkspaceRoot = undefined;
     },
   };

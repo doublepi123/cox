@@ -9,6 +9,9 @@ import type { ScopedSettingsPatch } from "./scopedSettings";
 const state = vi.hoisted(() => ({
   workflowsEnabled: true,
   mixed: false,
+  environment: { environmentId: "laptop" } as {
+    readonly environmentId: string;
+  } | null,
   updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
 }));
 
@@ -30,8 +33,38 @@ vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   SettingsRow: ({ control }) => <div>{control}</div>,
 }));
+vi.mock(import("./SettingsScopeContext"), async (original) => ({
+  ...(await original()),
+  useSettingsScope: () => ({ environment: state.environment }) as never,
+}));
 
-import { WorkflowSkippedRunsRow } from "./WorkflowSettings";
+import { WorkflowSettings, WorkflowSkippedRunsRow } from "./WorkflowSettings";
+
+describe("WorkflowsRow", () => {
+  it("opens workflows on the settings environment when workflows are on", async () => {
+    state.workflowsEnabled = true;
+    state.mixed = false;
+    state.environment = { environmentId: "laptop" };
+    state.updateSettings.mockReset();
+    await using screen = await render(<WorkflowSettings />);
+
+    const open = screen.getByRole("link", { name: "Open workflows" });
+    await expect.element(open).toHaveAttribute("href", "/workflows?env=laptop");
+    await expect.element(screen.getByRole("switch", { name: "Workflows" })).toBeChecked();
+  });
+
+  it("does not offer Open workflows while workflows are off", async () => {
+    state.workflowsEnabled = false;
+    state.mixed = false;
+    state.environment = { environmentId: "laptop" };
+    await using screen = await render(<WorkflowSettings />);
+
+    await expect.element(screen.getByRole("switch", { name: "Workflows" })).not.toBeChecked();
+    await expect
+      .element(screen.getByRole("link", { name: "Open workflows" }))
+      .not.toBeInTheDocument();
+  });
+});
 
 describe("WorkflowSkippedRunsRow", () => {
   it("saves the number of skipped runs kept when the field is left", async () => {

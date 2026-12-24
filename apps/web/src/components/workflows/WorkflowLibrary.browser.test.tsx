@@ -1,0 +1,438 @@
+import {
+  AuthOrchestrationReadScope,
+  AuthTerminalReadScope,
+  type WorkflowRun,
+  type WorkflowStudioEntry,
+  type WorkflowStudioInput,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { ENVIRONMENT_ID, openWorkflowApp, PROJECT_ID } from "../../../test/workflowApp";
+
+const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
+
+const entry = (overrides: Partial<WorkflowStudioEntry> = {}): WorkflowStudioEntry => ({
+  name: "release",
+  version: 2,
+  file: "release.ts",
+  fingerprint: "release-v2",
+  schema: { type: "object" },
+  description: "Ship a release.",
+  phases: ["Prepare", "Publish"],
+  triggers: ["daily at 09:00"],
+  enabled: false,
+  ...overrides,
+});
+
+const run = (
+  runId: string,
+  workflow: string,
+  title: string,
+  overrides: Partial<WorkflowRun> = {},
+): WorkflowRun => ({
+  runId,
+  workflow,
+  version: 2,
+  title,
+  status: "completed",
+  detail: null,
+  result: null,
+  pauses: 0,
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+  startedAt: at(0),
+  updatedAt: at(0),
+  endedAt: at(1),
+  ...overrides,
+});
+
+const failedRun = (runId: string, workflow: string, title: string): WorkflowRun =>
+  run(runId, workflow, title, {
+    status: "paused",
+    detail: "Publish failed",
+    pauses: 1,
+    endedAt: null,
+    progress: { done: 1, failed: 1, step: null },
+  });
+
+async function openLibrary() {
+  const button = page.getByRole("button", { name: "Workflow library", exact: true });
+  await expect.element(button).toBeVisible();
+  await userEvent.click(button);
+  const dialog = page.getByRole("dialog", { name: "Workflow library" });
+  await expect.element(dialog).toBeVisible();
+  return dialog;
+}
+
+describe("WorkflowLibrary", () => {
+  it("shows saved workflows, details, versions and recent runs on a wide screen", async () => {
+    const entries = [
+      entry({
+        lastFire: { at: at(1), outcome: "Shipped", reason: "Shipped", runId: "run-release" },
+      }),
+      entry({ version: 1, fingerprint: "release-v1" }),
+      entry({
+        name: "triage",
+        version: 1,
+        file: "triage.ts",
+        fingerprint: "triage-v1",
+        description: "Triage issues.",
+        phases: ["Sort"],
+        triggers: [],
+      }),
+    ];
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openWorkflowApp({
+      studio: (input) => {
+        calls.push(input);
+        return input.action === "catalog" ? { entries } : {};
+      },
+      snapshot: {
+        workflows: [],
+        runs: [
+          run("run-release", "release", "Release 2.4", { startedAt: at(5) }),
+          run("run-triage", "triage", "Triage 10", { startedAt: at(4) }),
+        ],
+        questions: [],
+      },
+    });
+    const dialog = await openLibrary();
+
+    await expect.element(dialog.getByRole("heading", { name: "release" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: /triage/i }).query()).not.toBeNull();
+    await expect
+      .element(dialog.getByRole("region", { name: "Description" }).getByText("Ship a release."))
+      .toBeVisible();
+    expect(dialog.getByText("Prepare").query()).not.toBeNull();
+    expect(dialog.getByText("Publish").query()).not.toBeNull();
+    expect(dialog.getByText("Shipped").first().query()).not.toBeNull();
+    expect(dialog.getByText("Release 2.4").query()).not.toBeNull();
+
+    await userEvent.click(dialog.getByRole("button", { name: "v1", exact: true }));
+    await expect
+      .element(dialog.getByRole("button", { name: "v1", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(dialog.getByRole("button", { name: /triage/i }));
+    await expect.element(dialog.getByRole("heading", { name: "triage" })).toBeVisible();
+    await expect
+      .element(dialog.getByRole("region", { name: "Description" }).getByText("Triage issues."))
+      .toBeVisible();
+    expect(dialog.getByText("Sort").query()).not.toBeNull();
+    expect(
+      dialog.getByText("Started by hand only. This workflow declares no triggers.").query(),
+    ).not.toBeNull();
+    expect(calls.filter((call) => call.action === "catalog")).toHaveLength(1);
+    void app;
+  });
+
+  it("moves from the list to the detail and back on a narrow screen", async () => {
+    const entries = [
+      entry(),
+      entry({
+        name: "triage",
+        version: 1,
+        file: "triage.ts",
+        fingerprint: "triage-v1",
+        description: "Triage issues.",
+        phases: ["Sort"],
+        triggers: [],
+      }),
+    ];
+    await using app = await openWorkflowApp({
+      studio: (input) => (input.action === "catalog" ? { entries } : {}),
+      width: 420,
+      height: 800,
+    });
+    const dialog = await openLibrary();
+
+    await expect.element(dialog.getByRole("button", { name: /release/i })).toBeVisible();
+    expect(dialog.getByRole("button", { name: /triage/i }).query()).not.toBeNull();
+    expect(dialog.getByRole("heading", { name: "release" }).query()).toBeNull();
+
+    await userEvent.click(dialog.getByRole("button", { name: /release/i }));
+    await expect.element(dialog.getByRole("heading", { name: "release" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: /triage/i }).query()).toBeNull();
+
+    await userEvent.click(dialog.getByRole("button", { name: "Back to workflows" }));
+    await expect.element(dialog.getByRole("button", { name: /triage/i })).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: /triage/i }));
+    await expect.element(dialog.getByRole("heading", { name: "triage" })).toBeVisible();
+    void app;
+  });
+
+  it("filters recent runs to failures and opens the picked run", async () => {
+    await using app = await openWorkflowApp({
+      studio: (input) => (input.action === "catalog" ? { entries: [entry()] } : {}),
+      snapshot: {
+        workflows: [],
+        runs: [
+          run("run-ok", "release", "Release 2.4", { startedAt: at(1) }),
+          failedRun("run-bad", "release", "Release 2.5"),
+        ],
+        questions: [],
+      },
+    });
+    const dialog = await openLibrary();
+
+    await expect.element(dialog.getByText("Release 2.4")).toBeVisible();
+    expect(dialog.getByText("Release 2.5").query()).not.toBeNull();
+
+    await userEvent.click(dialog.getByRole("button", { name: /Failed/ }));
+    expect(dialog.getByText("Release 2.4").query()).toBeNull();
+    expect(dialog.getByText("Release 2.5").query()).not.toBeNull();
+
+    await userEvent.click(dialog.getByRole("button", { name: /Release 2\.5/ }));
+    await expect
+      .poll(() => app.router.state.location.search)
+      .toMatchObject({ env: ENVIRONMENT_ID, run: "run-bad" });
+    await expect
+      .element(page.getByRole("dialog", { name: "Workflow library" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("opens the deep search result and closes the library on the picked run", async () => {
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openWorkflowApp({
+      studio: (input) => {
+        calls.push(input);
+        if (input.action === "catalog") return { entries: [entry()] };
+        if (input.action === "search") return { runs: [run("run-deep", "release", "Deep run")] };
+        return {};
+      },
+    });
+    const dialog = await openLibrary();
+
+    await userEvent.click(dialog.getByRole("button", { name: "Search workflow runs" }));
+    const search = page.getByRole("searchbox", { name: "Search all workflow runs" });
+    await userEvent.fill(search, "deep");
+    await userEvent.click(page.getByRole("button", { name: "Search", exact: true }));
+    const result = page.getByRole("button", { name: /Deep run/ });
+    await expect.element(result).toBeVisible();
+    await userEvent.click(result);
+
+    await expect
+      .poll(() => app.router.state.location.search)
+      .toMatchObject({ env: ENVIRONMENT_ID, run: "run-deep" });
+    await expect
+      .element(page.getByRole("dialog", { name: "Workflow library" }))
+      .not.toBeInTheDocument();
+    expect(calls.filter((call) => call.action === "search")).toEqual([
+      { action: "search", query: "deep" },
+    ]);
+  });
+
+  it("retries a failed catalog load", async () => {
+    let fail = true;
+    await using app = await openWorkflowApp({
+      studio: (input) => {
+        if (input.action !== "catalog") return {};
+        if (fail) {
+          fail = false;
+          throw new Error("Catalog unavailable.");
+        }
+        return { entries: [entry()] };
+      },
+    });
+    const dialog = await openLibrary();
+
+    await expect
+      .element(dialog.getByText("Could not load saved workflows", { exact: true }))
+      .toBeVisible();
+    await expect.element(dialog.getByText("Catalog unavailable.", { exact: true })).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Try again", exact: true }));
+    await expect.element(dialog.getByRole("heading", { name: "release" })).toBeVisible();
+    void app;
+  });
+
+  it("confirms automatic triggers explicitly and sends the pinned fingerprint", async () => {
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openWorkflowApp({
+      studio: (input) => {
+        calls.push(input);
+        return input.action === "catalog" ? { entries: [entry({ enabled: false })] } : {};
+      },
+    });
+    const dialog = await openLibrary();
+    const toggle = dialog.getByRole("switch", { name: "Run release automatically" });
+    await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+
+    await userEvent.click(toggle);
+    const confirmTitle = page.getByRole("heading", {
+      name: /Turn on automatic triggers for release\?/,
+    });
+    await expect.element(confirmTitle).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Cancel", exact: true }));
+    await expect.element(confirmTitle).not.toBeInTheDocument();
+    expect(calls.some((call) => call.action === "triggers")).toBe(false);
+    await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+
+    await userEvent.click(toggle);
+    await expect
+      .element(page.getByRole("heading", { name: /Turn on automatic triggers for release\?/ }))
+      .toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Confirm", exact: true }));
+    await expect.poll(() => calls.some((call) => call.action === "triggers")).toBe(true);
+    expect(calls.find((call) => call.action === "triggers")).toEqual({
+      action: "triggers",
+      workflow: "release",
+      version: 2,
+      fingerprint: "release-v2",
+      enabled: true,
+    });
+    await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+    void app;
+  });
+
+  it("hands global entries to the agent author with their file source and creates new ones", async () => {
+    await using app = await openWorkflowApp({
+      studio: (input) => (input.action === "catalog" ? { entries: [entry()] } : {}),
+      definitions: {
+        revision: 1,
+        directory: "/workflows",
+        single: false,
+        problem: null,
+        problems: [],
+        files: [
+          {
+            name: "release.ts",
+            source: "const release = 1;",
+            workflows: ["release@2", "release@1"],
+            problems: [],
+          },
+        ],
+      },
+    });
+    const dialog = await openLibrary();
+
+    await userEvent.click(dialog.getByRole("button", { name: "Modify with agent" }));
+    await expect
+      .element(page.getByRole("dialog", { name: "Edit workflow release.ts" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "Workflow source" }))
+      .toHaveValue("const release = 1;");
+
+    await userEvent.click(
+      page
+        .getByRole("dialog", { name: "Edit workflow release.ts" })
+        .getByRole("button", { name: "Close", exact: true })
+        .last(),
+    );
+    await expect.element(dialog.getByRole("heading", { name: "release" })).toBeVisible();
+
+    await userEvent.click(dialog.getByRole("button", { name: "New workflow" }));
+    await expect.element(page.getByRole("dialog", { name: "New workflow" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Manual code", exact: true }));
+    await expect.element(page.getByRole("textbox", { name: "Workflow source" })).toHaveValue("");
+    void app;
+  });
+
+  it("opens the project panel for managed project snapshots and reloads on change", async () => {
+    const entries = [
+      entry({
+        name: "project-release",
+        file: "deploy-release.ts",
+        fingerprint: "project-v1",
+        projectId: PROJECT_ID,
+      }),
+      entry({ name: "release" }),
+    ];
+    const calls: WorkflowStudioInput[] = [];
+    let trusted = false;
+    await using app = await openWorkflowApp({
+      studio: (input) => {
+        calls.push(input);
+        if (input.action === "catalog") return { entries };
+        if (input.action === "project") {
+          return {
+            files: [
+              {
+                file: "deploy-release.ts",
+                source: "const release = 1;",
+                fingerprint: "project-v1",
+                trusted,
+                dependencies: [],
+              },
+            ],
+          };
+        }
+        if (input.action === "trust") {
+          trusted = input.enabled;
+          return {};
+        }
+        return {};
+      },
+    });
+    const dialog = await openLibrary();
+
+    await userEvent.click(dialog.getByRole("button", { name: /project-release/i }));
+    await expect.element(dialog.getByRole("heading", { name: "project-release" })).toBeVisible();
+    await expect.element(dialog.getByText("Project snapshot", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("deploy-release.ts", { exact: true })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Modify with agent" }).query()).toBeNull();
+    expect(calls.filter((call) => call.action === "project")).toEqual([]);
+
+    await userEvent.click(dialog.getByRole("button", { name: "Open project panel" }));
+    const fileButton = dialog.getByRole("button", { name: /deploy-release\.ts/ });
+    await expect.element(fileButton).toBeVisible();
+    await userEvent.click(fileButton);
+    const trust = dialog.getByRole("button", { name: "Trust", exact: true });
+    await expect.element(trust).toBeVisible();
+    const catalogs = calls.filter((call) => call.action === "catalog").length;
+    await userEvent.click(trust);
+    await expect
+      .poll(() => calls.filter((call) => call.action === "catalog").length)
+      .toBe(catalogs + 1);
+    expect(calls.find((call) => call.action === "trust")).toEqual({
+      action: "trust",
+      projectId: PROJECT_ID,
+      file: "deploy-release.ts",
+      fingerprint: "project-v1",
+      enabled: true,
+    });
+    void app;
+  });
+
+  it("stays read-only and does not read the catalog without permission", async () => {
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openWorkflowApp({
+      permissions: [AuthOrchestrationReadScope, AuthTerminalReadScope],
+      studio: (input) => {
+        calls.push(input);
+        return input.action === "catalog" ? { entries: [entry()] } : {};
+      },
+    });
+    const dialog = await openLibrary();
+
+    await expect
+      .element(dialog.getByText("Workflow library is read-only here", { exact: true }))
+      .toBeVisible();
+    expect(dialog.getByRole("button", { name: "New workflow" }).query()).toBeNull();
+    expect(dialog.getByRole("button", { name: "Run", exact: true }).query()).toBeNull();
+    expect(calls).toEqual([]);
+    void app;
+  });
+
+  it("closes the launcher back to the library without starting a run", async () => {
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openWorkflowApp({
+      studio: (input) => {
+        calls.push(input);
+        return input.action === "catalog" ? { entries: [entry()] } : {};
+      },
+    });
+    const library = await openLibrary();
+    await userEvent.click(library.getByRole("button", { name: "Run", exact: true }));
+    const dialog = page.getByRole("dialog", { name: "Run release" });
+    await expect.element(dialog).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(page.getByRole("dialog", { name: "Workflow library" })).toBeVisible();
+    expect(calls.some((call) => call.action === "start")).toBe(false);
+    void app;
+  });
+});

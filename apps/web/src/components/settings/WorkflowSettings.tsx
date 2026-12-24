@@ -1,11 +1,15 @@
 import { useTranslation } from "../../i18n";
+import { Link } from "@tanstack/react-router";
+import { ArrowUpRightIcon } from "lucide-react";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts/settings";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { useSettingsScope } from "./SettingsScopeContext";
 import { searchableSetting } from "./settingsSearch";
 import {
   useScopedSettings,
@@ -27,6 +31,7 @@ function WorkflowsRow() {
   const { t } = useTranslation();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const { environment } = useSettingsScope();
   return (
     <SettingsRow
       serverScoped
@@ -36,11 +41,23 @@ function WorkflowsRow() {
         "Run workflows from this server's Cox home. Open Workflows from the command palette. When turned off, runs wait until it is on again.",
       )}
       control={
-        <Switch
-          checked={settings.workflowsEnabled}
-          onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
-          aria-label={t("Workflows")}
-        />
+        <>
+          <Switch
+            checked={settings.workflowsEnabled}
+            onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
+            aria-label={t("Workflows")}
+          />
+          {settings.workflowsEnabled && environment !== null ? (
+            <Button
+              size="sm"
+              variant="outline"
+              render={<Link to="/workflows" search={{ env: environment.environmentId }} />}
+            >
+              {t("Open workflows")}
+              <ArrowUpRightIcon aria-hidden="true" />
+            </Button>
+          ) : null}
+        </>
       }
     />
   );

@@ -14,7 +14,10 @@ export interface ThreadUsageAmount {
   readonly estimated: boolean;
 }
 
-type Prices = Partial<Pick<ServerSettings, "usagePriceOverrides" | "modelServices">>;
+export type ThreadUsagePrices = Partial<
+  Pick<ServerSettings, "usagePriceOverrides" | "modelServices">
+>;
+type Prices = ThreadUsagePrices;
 interface UsageProjection {
   readonly providerTurns: ReadonlyArray<{
     readonly turnTokenUsage?: TurnTokenUsage | undefined;
@@ -129,6 +132,22 @@ function turnAmount(usage: TurnTokenUsage, model: string | null, settings?: Pric
     model,
     settings,
     missing || usage.usageStatus !== "complete",
+  );
+}
+
+export function combineThreadUsageAmounts(rows: readonly ThreadUsageAmount[]): ThreadUsageAmount {
+  return sum(rows);
+}
+
+export function summarizeTurnUsage(
+  turns: readonly TurnTokenUsage[],
+  model: string | null,
+  settings?: Prices | null,
+): ThreadUsageAmount {
+  return sum(
+    turns
+      .filter((turn) => turn.localCommand !== true)
+      .map((turn) => turnAmount(turn, model, settings)),
   );
 }
 

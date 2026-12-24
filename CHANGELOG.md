@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.115 — 2026-12-24
 
+- Create workflows from a description, a template or code. Review agent drafts before saving, start runs from a form, or run again with editable inputs and a warning when the definition has changed.
+- In chat, review a proposed workflow, follow progress, answer questions and read the report. Waking the agent when work finishes is optional.
+- Share workflows in a project's `.cox/workflows` folder. Review the source and its local helpers before trusting them. Automatic triggers require separate approval, and changing a project definition or helper invalidates trust.
+- Inspect phases, agent activity, usage, reports, source snapshots and logs. Search past runs and check when triggers last fired and why they did or did not start a run.
 - Oh My Pi limits live tool previews so a command with very large output no longer interrupts other agents in the same session. Final results and saved output remain available.
 
 ## 0.2.114 — 2026-12-24

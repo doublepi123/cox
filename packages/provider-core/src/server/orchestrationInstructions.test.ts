@@ -69,6 +69,23 @@ describe("local agent instructions", () => {
     assert.include(prompt, "prefer your own available native subagent tools");
   });
 
+  it("guides native and non-native agents to propose Cox workflows only when asked", () => {
+    for (const section of [
+      t3CodeOrchestrationSections(true)[1]!,
+      t3CodeOrchestrationSections(false)[1]!,
+    ]) {
+      assert.include(section, "explicitly asks in chat for a Cox workflow proposal");
+      assert.include(section, "not an OMP/OMO workflow or a CLI request");
+      assert.include(section, "show the stages and models");
+      assert.include(section, "`cox-workflow` TypeScript definition");
+      assert.include(section, "`cox-run` JSON `{workflow,input,plan?,models?,phases?}`");
+      assert.include(section, "registered workflow");
+      assert.include(section, "no secret parameters");
+      assert.include(section, "proposal alone never grants permission to execute, save, or write");
+      assert.isBelow(Buffer.byteLength(section), 4000);
+    }
+  });
+
   it("gives OMO its configured native task roles and never a hidden Cox fallback", () => {
     assert.include(OMO_CODE_ORCHESTRATION_INSTRUCTIONS, "OMO's native `task`");
     for (const role of ["atlas", "explore", "oracle"])

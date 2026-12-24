@@ -26,11 +26,14 @@ import {
   CircleAlertIcon,
   HourglassIcon,
   MoonIcon,
+  RotateCcwIcon,
   SquareIcon,
 } from "lucide-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
 import {
   createContext,
+  lazy,
+  Suspense,
   useContext,
   useRef,
   useState,
@@ -85,6 +88,14 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
+import { WorkflowReport } from "./WorkflowReport";
+
+const WorkflowInsights = lazy(() =>
+  import("./WorkflowInsights").then((module) => ({ default: module.WorkflowInsights })),
+);
+const WorkflowLauncher = lazy(() =>
+  import("./WorkflowLauncher").then((module) => ({ default: module.WorkflowLauncher })),
+);
 
 /** An agent's thread, as a step names it: the linked environment it is in, or null for this one. */
 export interface WorkflowThreadTarget {
@@ -268,9 +279,11 @@ export function WorkflowRunFeed({
   const parent = listedParent ?? parentDetail.data?.run ?? null;
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
+  const canRerun = useAtomValue(serverEnvironment.workflowStudio.permissionAtom(environmentId));
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });
   const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, { label: "workflow cancel" });
   const [busy, setBusy] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
   const target = { environmentId, input: { runId: run.runId } };
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const answerDrafts = {
@@ -360,34 +373,35 @@ export function WorkflowRunFeed({
       kept={(steps ?? []).some((step) => step.status === "completed")}
     />
   );
-  const beatCard = (beat: WorkflowBeat) => {
-    if (beat === pausedAt) {
-      // The step's own card stays, so its transcript can be read before resuming.
-      return (
-        <div className="flex flex-col gap-3">
-          {pause(beat.name, beat.attempts, beat.detail ?? run.detail)}
-          {stepCard(beat)}
-        </div>
-      );
-    }
-    return stepCard(beat);
+  const stepCard = (beat: WorkflowBeat) => {
+    const card = (
+      <WorkflowBeatCard
+        environmentId={environmentId}
+        beat={beat}
+        child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
+        nowMs={nowMs}
+        open={
+          beat.thread !== null &&
+          openThread !== null &&
+          beat.thread.threadId === openThread.thread &&
+          (beat.thread.environmentId ?? undefined) === openThread.env
+        }
+        onSelect={onSelect}
+        onOpenThread={onOpenThread}
+      />
+    );
+    return beat.kind !== "agent" &&
+      beat.status === "failed" &&
+      beat.detail !== null &&
+      beat !== pausedAt ? (
+      <>
+        {card}
+        <FailureReason detail={beat.detail} />
+      </>
+    ) : (
+      card
+    );
   };
-  const stepCard = (beat: WorkflowBeat) => (
-    <WorkflowBeatCard
-      environmentId={environmentId}
-      beat={beat}
-      child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
-      nowMs={nowMs}
-      open={
-        beat.thread !== null &&
-        openThread !== null &&
-        beat.thread.threadId === openThread.thread &&
-        (beat.thread.environmentId ?? undefined) === openThread.env
-      }
-      onSelect={onSelect}
-      onOpenThread={onOpenThread}
-    />
-  );
   // A list sends a large result cut short; the run itself has all of it.
   const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
   const pausedApart = run.status === "paused" && pausedAt === null;
@@ -517,12 +531,27 @@ export function WorkflowRunFeed({
               {gt("Part of {title}", { title: parent.title })}
             </button>
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
               <bdi dir={textDirection(run.title)}>{run.title}</bdi>
             </h2>
             <WorkflowStateWord node={node} />
-            {ended ? null : (
+            {ended ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canRerun}
+                title={
+                  canRerun
+                    ? undefined
+                    : gt("You do not have permission to run workflows on this server.")
+                }
+                onClick={() => setRerunning(true)}
+              >
+                <RotateCcwIcon className="size-3" />
+                {gt("Run again")}
+              </Button>
+            ) : (
               <Button
                 size="xs"
                 variant="ghost-destructive"
@@ -589,12 +618,6 @@ export function WorkflowRunFeed({
                 {gt("Loading steps…")}
               </p>
             ) : null}
-            {/* A question the run already asks is answerable without its step history. */}
-            {run.status === "paused" ? (
-              <div className="mt-4 border-t border-border pt-4">
-                <div className="max-w-2xl">{pause(null, run.pauses, run.detail)}</div>
-              </div>
-            ) : null}
           </>
         ) : null}
         {/* Above the steps, so a waiting question is read at full width without scrolling to it.
@@ -613,6 +636,33 @@ export function WorkflowRunFeed({
             )}
           </div>
         ))}
+        {run.status === "paused" ? (
+          <div key="run-pause" className="mt-4 max-w-2xl">
+            {pause(
+              pausedAt?.name ?? null,
+              pausedAt?.attempts ?? run.pauses,
+              pausedAt?.detail ?? run.detail,
+            )}
+          </div>
+        ) : null}
+        {feed !== null ? (
+          <div className="mt-4 min-w-0 border-b border-border pb-4">
+            <Suspense
+              fallback={
+                <p role="status" className="text-xs text-muted-foreground">
+                  {gt("Loading run insights…")}
+                </p>
+              }
+            >
+              <WorkflowInsights
+                environmentId={environmentId}
+                run={detail.data?.run ?? run}
+                steps={steps ?? []}
+                onOpenThread={onOpenThread}
+              />
+            </Suspense>
+          </div>
+        ) : null}
         {withoutSteps ? null : (
           <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
             <WorkflowTimeline
@@ -637,7 +687,7 @@ export function WorkflowRunFeed({
               {shownBeat !== undefined ? (
                 // Keyed by the step: a reason typed for one question must not follow to the next.
                 <div key={shownBeat.name} data-step={shownBeat.name}>
-                  {beatCard(shownBeat)}
+                  {stepCard(shownBeat)}
                   {(() => {
                     // With one reference, the header already says it.
                     const touched =
@@ -653,9 +703,7 @@ export function WorkflowRunFeed({
                 </div>
               ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
                 <WorkflowQuickStepsCard row={shownQuick} />
-              ) : asking ? null : focus === "pause" ? (
-                pause(null, run.pauses, run.detail)
-              ) : focus === "end" ? (
+              ) : asking || focus === "pause" ? null : focus === "end" ? (
                 <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
                   <CardHead
                     mark={
@@ -669,7 +717,6 @@ export function WorkflowRunFeed({
                   {run.status !== "completed" && run.detail ? (
                     <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
                   ) : null}
-                  <ResultLines lines={resultLines} />
                 </FeedCard>
               ) : (
                 <p className="text-xs text-muted-foreground">{gt("Nothing yet.")}</p>
@@ -677,6 +724,16 @@ export function WorkflowRunFeed({
             </section>
           </div>
         )}
+        {rerunning ? (
+          <Suspense fallback={null}>
+            <WorkflowLauncher
+              environmentId={environmentId}
+              run={run}
+              onStarted={(runId) => onSelect(runId)}
+              onClose={() => setRerunning(false)}
+            />
+          </Suspense>
+        ) : null}
       </article>
     </AnswerDrafts.Provider>
   );
@@ -1467,24 +1524,13 @@ function CardHead({
   );
 }
 
-function ResultLines({
-  lines,
-}: {
-  readonly lines: ReadonlyArray<{ readonly label: string | null; readonly value: string }>;
-}) {
-  if (lines.length === 0) return null;
-  if (lines.every((line) => line.label === null)) {
-    return (
-      <div className="mt-3 space-y-1 text-sm">
-        {lines.map((line) => (
-          <p key={line.value} className="break-words whitespace-pre-wrap">
-            {line.value}
-          </p>
-        ))}
-      </div>
-    );
-  }
-  return <Facts facts={lines.map((line) => ({ label: line.label ?? "", value: line.value }))} />;
+function FailureReason({ detail }: { readonly detail: string }) {
+  return (
+    <p className="mt-3 flex gap-1.5 text-sm text-destructive">
+      <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="min-w-0 break-words whitespace-pre-wrap">{detail}</span>
+    </p>
+  );
 }
 
 /** What a step left behind, as a list of names and values. */
@@ -1531,7 +1577,11 @@ function WorkflowQuickStepsCard({ row }: { readonly row: WorkflowQuickSteps }) {
         {row.steps.map((step) => (
           <li key={step.name} className="break-words">
             <span className="font-semibold">{step.name}</span>
-            <ResultLines lines={workflowResultLines(step.result)} />
+            {step.result === null ? null : (
+              <div className="mt-1">
+                <WorkflowReport result={step.result} compact />
+              </div>
+            )}
           </li>
         ))}
       </ul>
@@ -1560,6 +1610,7 @@ function WorkflowBeatCard({
   const { t: m } = useTranslation();
   const sessionId = useEnvironmentSessionId(environmentId);
   const under = beat.status === "running";
+  const failed = beat.status === "failed";
   const length = formatWorkflowDuration(elapsedOf(beat), m);
   const tries = beat.attempts > 1 ? ` · ${nthTry(beat.attempts, m)}` : "";
   switch (beat.kind) {
@@ -1619,7 +1670,10 @@ function WorkflowBeatCard({
       );
     }
     case "sleep": {
-      if (!under) return <Note label={beat.name}>{`${gt("slept")} · ${length}`}</Note>;
+      if (!under)
+        return (
+          <Note label={beat.name}>{`${failed ? gt("failed") : gt("slept")} · ${length}`}</Note>
+        );
       const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
       return (
         <FeedCard tone="quiet" label={beat.name}>
@@ -1638,7 +1692,10 @@ function WorkflowBeatCard({
       );
     }
     case "wait":
-      if (!under) return <Note label={beat.name}>{`${gt("waited")} · ${length}`}</Note>;
+      if (!under)
+        return (
+          <Note label={beat.name}>{`${failed ? gt("failed") : gt("waited")} · ${length}`}</Note>
+        );
       return (
         <FeedCard tone="quiet" label={beat.name}>
           <CardHead
@@ -1649,7 +1706,10 @@ function WorkflowBeatCard({
         </FeedCard>
       );
     case "queue":
-      if (!under) return <Note label={beat.name}>{`${gt("queued")} · ${length}`}</Note>;
+      if (!under)
+        return (
+          <Note label={beat.name}>{`${failed ? gt("failed") : gt("queued")} · ${length}`}</Note>
+        );
       return (
         <FeedCard tone="quiet" label={beat.name}>
           <CardHead
@@ -1699,10 +1759,18 @@ function WorkflowBeatCard({
           </FeedCard>
         );
       }
-      const lines = workflowResultLines(beat.result);
       return (
-        <Note label={beat.name} detail={<ResultLines lines={lines} />}>
-          {beat.status === "failed" ? `${gt("failed")} · ${length}` : length}
+        <Note
+          label={beat.name}
+          detail={
+            beat.result === null ? undefined : (
+              <div className="mt-2">
+                <WorkflowReport result={beat.result} compact />
+              </div>
+            )
+          }
+        >
+          {failed ? `${gt("failed")} · ${length}` : length}
           {tries}
         </Note>
       );
@@ -1809,12 +1877,7 @@ function WorkflowAgentCard({
           )
         }
       />
-      {beat.status === "failed" && beat.detail ? (
-        <p className="mt-3 flex gap-1.5 text-sm text-destructive">
-          <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          <span className="break-words whitespace-pre-wrap">{beat.detail}</span>
-        </p>
-      ) : null}
+      {beat.status === "failed" && beat.detail ? <FailureReason detail={beat.detail} /> : null}
       {summary.said === null ? null : (
         // Set off from the head, so headings in the reply read as the agent's, not the page's.
         <div className="mt-3 border-t border-border/60 pt-3">

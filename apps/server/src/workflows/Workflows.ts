@@ -7,6 +7,7 @@ import {
   applyWorkflowRunsUpdate,
   type WorkflowRunsSnapshot,
   type WorkflowRunsUpdate,
+  type WorkflowStudioEntry,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
@@ -90,6 +91,12 @@ export class Workflows extends Context.Service<
         readonly version?: number;
         /** What a new run is about. A start that finds its run already there leaves it be. */
         readonly subject?: WorkflowStore.ReferenceInput;
+        /** The accepted definition to run, for a start a person made after reading it. */
+        readonly studio?: {
+          readonly fingerprint: string;
+          readonly threadId?: string | undefined;
+          readonly wake?: boolean | undefined;
+        };
       },
     ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
     /**
@@ -181,6 +188,8 @@ export class Workflows extends Context.Service<
     >;
     /** The hook URLs of the registered workflows. */
     readonly hooks: Effect.Effect<ReadonlyArray<WorkflowHook>, WorkflowInputError>;
+    /** The definitions the studio may offer, when this service can list them. */
+    readonly catalog?: Effect.Effect<ReadonlyArray<WorkflowStudioEntry>, WorkflowInputError>;
     /**
      * Start the run a request to a hook asks for. Nothing, for a hook or token that is not known.
      * `deliveryId` names the delivery when its carrier vouches for one, so its retry is one run.
@@ -244,6 +253,7 @@ export const disabled = Workflows.of({
   questions: Effect.succeed([]),
   unfinished: Effect.succeed([]),
   hooks: Effect.succeed([]),
+  catalog: Effect.succeed<ReadonlyArray<WorkflowStudioEntry>>([]),
   deliver: Effect.fn("Workflows.deliver")(function* () {
     return yield* Effect.succeed(Option.none<{ readonly runId: string }>());
   }),
@@ -294,6 +304,7 @@ export const off = Workflows.of({
   about: refuseOff,
   questions: refuseOff(),
   hooks: refuseOff(),
+  catalog: refuseOff(),
   stored: refuseOff,
   storeSet: refuseOff,
   storeDelete: refuseOff,

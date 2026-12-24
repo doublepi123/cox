@@ -13,6 +13,7 @@ export { cancel, runs, signal, signalAll, start, store, withdraw } from "./stepS
 export { PullRequest, PullRequestStanding } from "./WorkflowForge.ts";
 export {
   invoke,
+  log,
   skip,
   sleep,
   step,

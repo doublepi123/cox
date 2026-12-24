@@ -332,6 +332,35 @@ Filter unwanted deliveries in the body with `skip("not a push to main")` so they
 
 Start any workflow manually with `cox workflow start <name> --input '<json>' --key <key>`. A `key` identifies one run of that workflow across all versions.
 
+## Included example: upstream-watch
+
+`skills/cox-workflows/upstream-watch.ts` is a self-contained, deployable workflow for the Cox repository. It checks all seven upstreams (`t3`, `omo`, `omp`, `pi`, `opencode`, `cliproxyapi`, `dsh`) read-only with bounded fanout, maps its deterministic steps to the `Check`, `Audit`, and `Report` phases, journals progress with `Cox.log`, and keeps DSH's npm version and `acp-plus` commit checks separate with conservative compatibility gates. OMP/DSH adaptation opportunities appear in a separate Markdown table, and the result includes structured recommendations and adaptations. Manual runs ask which upstream to follow next unless `askNext` is false; scheduled runs never ask.
+
+Install it directly (no live data is fetched by installation):
+
+```sh
+mkdir -p ~/.cox/workflows   # or use the folder/file COX_WORKFLOWS points at
+cp skills/cox-workflows/upstream-watch.ts ~/.cox/workflows/upstream-watch.ts
+```
+
+Before the weekly schedule can run, edit `DEFAULT_PROJECT` at the top of the copied file to the Cox checkout path, or set `COX_WORKFLOW_PROJECT` for the Cox server. `CHECK_MODEL` and `REPORT_MODEL` are optional: leave both unset to use the project's default model for both, or set each to `{ instanceId, model }`. A manual start can also override them in its input.
+
+Turn workflows on, then start a manual run, for example:
+
+```sh
+cox workflow start upstream-watch \
+  --input '{"project":"/path/to/cox","askNext":true}' \
+  --key manual-2026-12-24
+```
+
+The file includes `triggers: [every("7 days")]`, so once installed it also runs on a weekly schedule (the first run comes seven days after the file loads); scheduled runs are silent even if `askNext` is true. Remove the trigger if you only want manual runs. A manual run with follow candidates waits on the `ask-next` question; answer it in Cox or start with `"askNext":false`. Manual input also accepts `checkModel` and `reportModel` objects with `instanceId` and `model`. Editing the workflow while runs are unfinished follows the versioning rule below.
+
+The offline fixture tests execute the actual TypeScript file with isolated step/agent doubles and no network:
+
+```sh
+node --test scripts/cox-upstream-watch.test.mjs
+```
+
 ## Rules you must not break
 
 1. **The body is replayed from the top.** After every wait or restart, the body runs again and completed primitives return their stored values. Put all side effects, I/O, clock reads, randomness, and `store`/API reads inside `step` or `agent`. Code between calls must be deterministic given `payload` and earlier results.

@@ -21,6 +21,8 @@ import {
   type InFlight,
   type InStep,
   KeyValues,
+  Logs,
+  logsFor,
   Runs,
 } from "./stepServices.ts";
 import {
@@ -70,6 +72,10 @@ export class RunContext extends Context.Service<
     readonly runId: string;
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
+    /** The phases the workflow gives its named steps, in declaration order. */
+    readonly stepPhases: Readonly<Record<string, string>>;
+    /** Keeps the phase of a named step for this run, once. */
+    readonly recordStepPhase: (name: string) => Effect.Effect<void>;
     /** Names used so far in this pass over the body: two steps with one name would share a result. */
     readonly names: Set<string>;
     /** What the code of the step `name` may use. */
@@ -85,6 +91,14 @@ export class RunContext extends Context.Service<
     readonly placesFreed: Effect.Effect<void>;
   }
 >()("cox/workflows/workflow/RunContext") {}
+
+/** Keep the phase a named step belongs to before it starts, when the workflow declares one. */
+const recordingPhase = <A, E, R>(
+  run: RunContext["Service"],
+  name: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  run.stepPhases[name] === undefined ? effect : Effect.andThen(run.recordStepPhase(name), effect);
 
 /** What a workflow body may require: the run it is in, the engine, and somewhere to run agents. */
 export type InRun =
@@ -215,7 +229,7 @@ export const journaled = <A, I, E>(
     name: action,
     success: returns,
     error: StepFailed,
-    execute: run.inFlight.track(run.runId, execute).pipe(
+    execute: run.inFlight.track(run.runId, recordingPhase(run, name, execute)).pipe(
       // A result the journal cannot store is this step's failure, found before it is journaled.
       Effect.tap((value) => Effect.catch(encodable(value), (error) => unstorable(error, value))),
       // The engine reads its own 64-bit ids as BigInt. What a step calls must not inherit that.
@@ -333,7 +347,12 @@ const stepAs = <A, I, X, E>(
     // A step that dies is a failed try like any other, so `retry` runs it again.
     const execute = Effect.andThen(
       run.store.stepStarted(run.runId, name, "step"),
-      Effect.suspend(() => Effect.provideContext(code, run.forStep(name))),
+      Effect.suspend(() =>
+        // The workflow's own context stays, so a log written by the step is still journaled.
+        Effect.flatMap(Effect.context<never>(), (ambient) =>
+          Effect.provideContext(code, Context.merge(ambient, run.forStep(name))),
+        ),
+      ),
     ).pipe(
       Effect.catchCause((cause) =>
         Cause.hasDies(cause) && !Cause.hasInterrupts(cause)
@@ -388,12 +407,16 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
   // Listed like any step, with when it wakes, so a run that sleeps for days says so.
   yield* Activity.make({
     name: `sleep/${name}/open`,
-    execute: Effect.gen(function* () {
-      const wakes = DateTime.addDuration(yield* DateTime.now, length);
-      yield* run.store.stepStarted(run.runId, name, "sleep");
-      yield* run.store.stepDetail(run.runId, name, DateTime.formatIso(wakes));
-      yield* run.store.runStatus(run.runId, "waiting", `sleep ${name}`);
-    }),
+    execute: recordingPhase(
+      run,
+      name,
+      Effect.gen(function* () {
+        const wakes = DateTime.addDuration(yield* DateTime.now, length);
+        yield* run.store.stepStarted(run.runId, name, "sleep");
+        yield* run.store.stepDetail(run.runId, name, DateTime.formatIso(wakes));
+        yield* run.store.runStatus(run.runId, "waiting", `sleep ${name}`);
+      }),
+    ),
   });
   // Effect keeps a short sleep in memory, where a restart would start it over.
   yield* DurableClock.sleep({
@@ -605,37 +628,42 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
   const firstToken = yield* DurableDeferred.token(first);
   yield* Activity.make({
     name: `wait/${name}/open`,
-    execute: Effect.gen(function* () {
-      const timeout =
-        options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
-      const deadline =
-        timeout === undefined || !Duration.isFinite(timeout)
-          ? null
-          : DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, timeout));
-      yield* run.store.stepStarted(run.runId, name, kind);
-      yield* run.store.waitOpened({
-        runId: run.runId,
-        name,
-        workflow: run.workflow,
-        key: options.channel,
-        token: firstToken,
-        schemaJson: question.schemaJson,
-        requestJson: options.request === undefined ? null : WorkflowStore.jsonText(options.request),
-        watchJson: options.watch === undefined ? null : WorkflowStore.jsonText(options.watch),
-        deadline,
-      });
-      if (options.pool !== undefined) {
-        yield* run.store.stepDetail(run.runId, name, options.pool.name);
-        yield* run.placeAsked(name, options.pool.name, options.pool.size);
-      }
-      yield* run.store.runStatus(
-        run.runId,
-        "waiting",
-        options.pool === undefined ? name : `queue ${options.pool.name}`,
-      );
-      // Only the pool lets a queued step in, so no signal kept for its name is delivered.
-      if (options.pool === undefined) yield* deliverEarly(first, firstToken);
-    }),
+    execute: recordingPhase(
+      run,
+      name,
+      Effect.gen(function* () {
+        const timeout =
+          options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
+        const deadline =
+          timeout === undefined || !Duration.isFinite(timeout)
+            ? null
+            : DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, timeout));
+        yield* run.store.stepStarted(run.runId, name, kind);
+        yield* run.store.waitOpened({
+          runId: run.runId,
+          name,
+          workflow: run.workflow,
+          key: options.channel,
+          token: firstToken,
+          schemaJson: question.schemaJson,
+          requestJson:
+            options.request === undefined ? null : WorkflowStore.jsonText(options.request),
+          watchJson: options.watch === undefined ? null : WorkflowStore.jsonText(options.watch),
+          deadline,
+        });
+        if (options.pool !== undefined) {
+          yield* run.store.stepDetail(run.runId, name, options.pool.name);
+          yield* run.placeAsked(name, options.pool.name, options.pool.size);
+        }
+        yield* run.store.runStatus(
+          run.runId,
+          "waiting",
+          options.pool === undefined ? name : `queue ${options.pool.name}`,
+        );
+        // Only the pool lets a queued step in, so no signal kept for its name is delivered.
+        if (options.pool === undefined) yield* deliverEarly(first, firstToken);
+      }),
+    ),
   });
   // A value that fit the wait's JSON Schema can still fail its codec. It was not for this wait,
   // so the wait opens again under a fresh wake instead of breaking the run on every replay.
@@ -778,6 +806,51 @@ export const within = <A, E, R>(
   });
 };
 
+/**
+ * Keep a line in the run's log for a person reading it later. Each log is a journaled step, so
+ * replaying the run returns the line it kept instead of keeping it again, and a step that retries
+ * keeps the line from its first try. `name` tells calls apart; a name used more than once in one
+ * pass numbers itself, so every call is its own step.
+ */
+export const log = (name: string, message: string): Effect.Effect<void, never, never> => {
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new Error('log\'s name must be text, as in log("start", "started").');
+  }
+  if (typeof message !== "string") {
+    throw new Error("log's message must be text.");
+  }
+  return Effect.suspend(() =>
+    Effect.gen(function* () {
+      const run = yield* Effect.serviceOption(RunContext);
+      const logs = yield* Effect.serviceOption(Logs);
+      if (Option.isNone(logs)) {
+        return yield* Effect.die(new Error("log is for inside a workflow run."));
+      }
+      const engine = yield* Effect.serviceOption(WorkflowEngine.WorkflowEngine);
+      const instance = yield* Effect.serviceOption(WorkflowEngine.WorkflowInstance);
+      if (Option.isSome(run) && Option.isSome(engine) && Option.isSome(instance)) {
+        const activity = logs.value.activity(name, logs.value.next(name));
+        const kept = journaled(
+          run.value,
+          activity,
+          activity,
+          Schema.Void,
+          logs.value.write(name, message),
+        );
+        yield* kept.pipe(
+          Effect.provideService(WorkflowEngine.WorkflowEngine, engine.value),
+          Effect.provideService(WorkflowEngine.WorkflowInstance, instance.value),
+          // A line that could not be kept is not the run's to stop over.
+          Effect.ignore,
+        );
+        return;
+      }
+      // Cleanup runs without the engine to journal to; the line is still kept.
+      yield* logs.value.write(name, message);
+    }),
+  );
+};
+
 /** End the run by the workflow's own decision. It ends as `stopped`, which is not a failure. */
 export const stop = (reason: string): Effect.Effect<never, WorkflowStop> =>
   Effect.fail(new WorkflowStop({ reason }));
@@ -883,6 +956,70 @@ const checkAskKinds = (workflow: string, asks: unknown): AskKinds => {
   return { ...(asks as AskKinds) };
 };
 
+/** The phases and their step mapping a workflow was given, refused when they do not read. */
+const checkPhases = (
+  workflowName: string,
+  phases: unknown,
+  stepPhases: unknown,
+): {
+  readonly phases: ReadonlyArray<string>;
+  readonly stepPhases: Readonly<Record<string, string>>;
+} => {
+  const phaseName = (what: string, value: unknown): string => {
+    if (typeof value !== "string" || value.trim() === "") {
+      throw new Error(`${what} must be a non-empty phase name.`);
+    }
+    return value;
+  };
+  let listed: ReadonlyArray<string> | undefined;
+  if (phases !== undefined) {
+    if (!Array.isArray(phases)) {
+      throw new Error(`workflow("${workflowName}")'s phases must be a list of phase names.`);
+    }
+    const seen = new Set<string>();
+    listed = phases.map((value, index) => {
+      const phase = phaseName(`workflow("${workflowName}")'s phases[${index}]`, value);
+      if (seen.has(phase)) {
+        throw new Error(`workflow("${workflowName}")'s phases names "${phase}" more than once.`);
+      }
+      seen.add(phase);
+      return phase;
+    });
+  }
+  const mapped: Record<string, string> = {};
+  if (stepPhases !== undefined) {
+    if (typeof stepPhases !== "object" || stepPhases === null || Array.isArray(stepPhases)) {
+      throw new Error(
+        `workflow("${workflowName}")'s stepPhases maps each step name to a phase name.`,
+      );
+    }
+    for (const [step, value] of Object.entries(stepPhases)) {
+      if (step.trim() === "") {
+        throw new Error(`workflow("${workflowName}")'s stepPhases has a step with no name.`);
+      }
+      const phase = phaseName(`workflow("${workflowName}")'s stepPhases["${step}"]`, value);
+      if (listed !== undefined && !listed.includes(phase)) {
+        throw new Error(
+          `workflow("${workflowName}")'s stepPhases puts "${step}" in phase "${phase}", which is not in its phases.`,
+        );
+      }
+      mapped[step] = phase;
+    }
+  }
+  return {
+    phases: listed ?? [...new Set(Object.values(mapped))],
+    stepPhases: mapped,
+  };
+};
+
+const checkDescription = (workflowName: string, description: unknown): string => {
+  if (description === undefined) return "";
+  if (typeof description !== "string") {
+    throw new Error(`workflow("${workflowName}")'s description must be text.`);
+  }
+  return description;
+};
+
 // The defaults are every workflow: a registry holds workflows of every payload and result type.
 export interface WorkflowDefinition<P = never, A = unknown> {
   /** Types only: what a run is started with and what it returns, for `start` and `invoke`. */
@@ -896,6 +1033,20 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>;
   /** The kinds of question it asks, each with the label a list shows, in the order to show them. */
   readonly asks: AskKinds;
+  /** The file the definition was loaded from, when the runtime loaded it from one. */
+  readonly file?: string;
+  /** A digest of the accepted source, as the runtime loaded it. */
+  readonly fingerprint?: string;
+  /** The accepted source text, as the runtime loaded it. */
+  readonly source?: string;
+  /** The project whose workflow file this came from, when one owns it. */
+  readonly projectId?: string;
+  /** The phases a run moves through, in order. */
+  readonly phases?: readonly string[];
+  /** The phase each named step belongs to. */
+  readonly stepPhases?: Readonly<Record<string, string>>;
+  /** What the workflow is for, as its author describes it. */
+  readonly description?: string;
   /** How many of its runs may go on at once; undefined for no limit. */
   readonly concurrency: number | undefined;
   /** Fails with the reason as text: by here nothing reads the error but a person. */
@@ -1017,6 +1168,12 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
      * listed as Other.
      */
     readonly asks?: AskKinds;
+    /** The phases a run moves through, in the order to show them. */
+    readonly phases?: ReadonlyArray<string>;
+    /** The phase each named step belongs to, as `{ stepName: phaseName }`. */
+    readonly stepPhases?: Readonly<Record<string, string>>;
+    /** What the workflow is for, as a person reading the catalog sees it. */
+    readonly description?: string;
     /** How many runs of this workflow go on at once, across its versions. Later ones queue. */
     readonly concurrency?: number;
     /**
@@ -1038,6 +1195,9 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     "resumeAfter",
     "triggers",
     "asks",
+    "phases",
+    "stepPhases",
+    "description",
     "concurrency",
     "onEnd",
   ]);
@@ -1058,6 +1218,8 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     durationOf(`workflow("${name}")'s resumeAfter`, rest);
   checkTriggers(name, options.triggers ?? []);
   checkAskKinds(name, options.asks);
+  checkPhases(name, options.phases, options.stepPhases);
+  checkDescription(name, options.description);
   return definitionOf(name, options, body);
 };
 
@@ -1065,24 +1227,31 @@ const definitionOf = <P, PI, A, AI, EndError>(
   name: string,
   options: Parameters<typeof workflow<P, PI, A, AI, EndError>>[1],
   body: Parameters<typeof workflow<P, PI, A, AI, EndError>>[2],
-): WorkflowDefinition<P, A> => ({
-  name,
-  version: options.version,
-  // Erased here, once: the registry holds workflows of every payload and result type.
-  payload: options.payload as Schema.Codec<unknown, unknown>,
-  // Without a schema the result is whatever JSON the body returned: dropping it would be a
-  // surprise, and a value that is not JSON pauses the run with the reason.
-  returns: (options.returns ?? ANY_JSON) as Schema.Codec<unknown, unknown>,
-  resumeAfter: options.resumeAfter ?? DEFAULT_RESUME_AFTER,
-  triggers: options.triggers ?? [],
-  asks: checkAskKinds(name, options.asks),
-  concurrency: options.concurrency,
-  onEnd:
-    options.onEnd === undefined
-      ? undefined
-      : (payload, end) => options.onEnd!(payload, end).pipe(Effect.asVoid, Effect.mapError(text)),
-  body,
-});
+): WorkflowDefinition<P, A> => {
+  const { phases, stepPhases } = checkPhases(name, options.phases, options.stepPhases);
+  const description = checkDescription(name, options.description);
+  return {
+    name,
+    version: options.version,
+    // Erased here, once: the registry holds workflows of every payload and result type.
+    payload: options.payload as Schema.Codec<unknown, unknown>,
+    // Without a schema the result is whatever JSON the body returned: dropping it would be a
+    // surprise, and a value that is not JSON pauses the run with the reason.
+    returns: (options.returns ?? ANY_JSON) as Schema.Codec<unknown, unknown>,
+    resumeAfter: options.resumeAfter ?? DEFAULT_RESUME_AFTER,
+    triggers: options.triggers ?? [],
+    asks: checkAskKinds(name, options.asks),
+    phases,
+    stepPhases,
+    description,
+    concurrency: options.concurrency,
+    onEnd:
+      options.onEnd === undefined
+        ? undefined
+        : (payload, end) => options.onEnd!(payload, end).pipe(Effect.asVoid, Effect.mapError(text)),
+    body,
+  };
+};
 
 export const engineTag = (definition: Pick<WorkflowDefinition, "name" | "version">) =>
   `${definition.name}@${definition.version}`;
@@ -1133,6 +1302,9 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       }
       const input = (yield* Effect.orDie(decodePayload(payload.input))) as never;
       const body = definition.body(input, { id: runId });
+      const stepPhases = definition.stepPhases ?? {};
+      const recordedPhases = new Set<string>();
+      const logs = logsFor(keyValues, runId);
       const outcome = yield* (
         definition.concurrency === undefined
           ? body
@@ -1186,12 +1358,20 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
               ),
         ),
         Effect.provideService(WorkflowForge, forge),
+        Effect.provideService(Logs, logs),
         Effect.provideService(
           RunContext,
           RunContext.of({
             runId,
             workflow: definition.name,
             store,
+            stepPhases,
+            recordStepPhase: Effect.fn("RunContext.recordStepPhase")(function* (name: string) {
+              const phase = stepPhases[name];
+              if (phase === undefined || recordedPhases.has(name)) return;
+              yield* keyValues.stepPhase(runId, name, phase);
+              recordedPhases.add(name);
+            }),
             names: new Set(),
             forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
             inFlight: link.inFlight,

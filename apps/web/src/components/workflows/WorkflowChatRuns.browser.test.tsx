@@ -1,0 +1,479 @@
+import {
+  AuthOrchestrationReadScope,
+  WS_METHODS,
+  type WorkflowQuestion,
+  type WorkflowRun,
+  type WorkflowRunDetail,
+  type WorkflowRunsSnapshot,
+  type WorkflowStudioInput,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { ENVIRONMENT_ID, openWorkflowApp, threadWithHistory } from "../../../test/workflowApp";
+
+const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
+const threadRoute = (threadId: string) => `/${ENVIRONMENT_ID}/${threadId}`;
+
+const run = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
+  runId: "run-1",
+  workflow: "release",
+  version: 1,
+  title: "Release 1.4",
+  status: "running",
+  detail: null,
+  result: null,
+  pauses: 0,
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+  startedAt: at(0),
+  updatedAt: at(1),
+  endedAt: null,
+  ...overrides,
+});
+
+const snapshot = (
+  runs: ReadonlyArray<WorkflowRun>,
+  questions: ReadonlyArray<WorkflowQuestion> = [],
+): WorkflowRunsSnapshot => ({
+  workflows: [],
+  runs,
+  questions,
+});
+
+const question = (overrides: Partial<WorkflowQuestion> = {}): WorkflowQuestion => ({
+  runId: "run-1",
+  name: "ship",
+  request: {
+    title: "Ship 1.4?",
+    choices: ["Ship", "Hold"],
+    choiceDetails: [
+      { value: "Hold", description: "Signals the release is not ready", requireReason: true },
+    ],
+    data: { body: "The release notes are ready." },
+    links: [{ label: "Release notes", url: "https://example.com/release" }],
+  },
+  askedAt: at(2),
+  thread: null,
+  ...overrides,
+});
+
+describe("WorkflowChatRuns", () => {
+  it("shows progress, controls, links, and inline answers with a required reason", async () => {
+    const threadId = "thread-runs-progress";
+    const studioCalls: WorkflowStudioInput[] = [];
+    const actions: Array<{ readonly method: string; readonly input: unknown }> = [];
+    const detailCalls: string[] = [];
+    const paused = run({
+      status: "paused",
+      detail: "Waiting for a person",
+      subject: {
+        kind: "url",
+        key: "release-notes",
+        address: { url: "https://example.com/release" },
+        title: "Release page",
+        url: "https://example.com/release",
+      },
+      progress: {
+        done: 1,
+        failed: 0,
+        step: { name: "prepare", kind: "step", status: "completed", startedAt: at(1) },
+      },
+    });
+    await using app = await openWorkflowApp({
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      snapshot: snapshot([], [question({ thread: { threadId: "agent-1", environmentId: null } })]),
+      detail: (runId) => {
+        detailCalls.push(runId);
+        return { run: paused, steps: [], references: [] };
+      },
+      studio: (input) => {
+        studioCalls.push(input);
+        return input.action === "thread" ? { runs: [paused] } : {};
+      },
+      onAction: (method, input) => {
+        actions.push({ method, input });
+      },
+    });
+    const { screen } = app;
+    await expect.element(screen.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
+
+    const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+    await expect.element(runs.getByText("Release 1.4", { exact: true })).toBeVisible();
+    await expect.element(runs.getByText("On prepare", { exact: true })).toBeVisible();
+    await expect.element(runs.getByText("1 finished", { exact: true })).toBeVisible();
+    await expect.element(runs.getByText("Waiting for a person", { exact: true })).toBeVisible();
+    await expect.element(runs.getByText("Ship 1.4?", { exact: true })).toBeVisible();
+    await expect
+      .element(runs.getByText("The release notes are ready.", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(runs.getByRole("link", { name: "Release page" }))
+      .toHaveAttribute("href", "https://example.com/release");
+    await expect
+      .element(runs.getByRole("link", { name: "Release notes" }))
+      .toHaveAttribute("href", "https://example.com/release");
+    await expect
+      .element(runs.getByRole("link", { name: "Open agent thread" }))
+      .toHaveAttribute("href", `/${ENVIRONMENT_ID}/agent-1`);
+    await expect
+      .element(runs.getByRole("link", { name: "Open Workflows", exact: true }))
+      .toHaveAttribute("href", `/workflows?env=${ENVIRONMENT_ID}`);
+    await expect
+      .element(runs.getByRole("link", { name: "Open run", exact: true }))
+      .toHaveAttribute("href", `/workflows?env=${ENVIRONMENT_ID}&run=run-1`);
+
+    await userEvent.click(runs.getByRole("button", { name: "Resume", exact: true }));
+    await expect.poll(() => actions.length).toBe(1);
+    expect(actions[0]).toEqual({
+      method: WS_METHODS.workflowsResume,
+      input: { runId: "run-1" },
+    });
+
+    await userEvent.click(runs.getByRole("button", { name: "Stop", exact: true }));
+    await expect.poll(() => actions.length).toBe(2);
+    expect(actions[1]).toEqual({
+      method: WS_METHODS.workflowsCancel,
+      input: { runId: "run-1" },
+    });
+
+    await userEvent.click(runs.getByRole("button", { name: "Hold", exact: true }));
+    const reason = runs.getByRole("textbox", { name: "Reason for Ship 1.4?" });
+    await expect.element(reason).toBeVisible();
+    await expect.element(runs.getByText("Hold needs a reason.", { exact: true })).toBeVisible();
+    const sendAnswer = runs.getByRole("button", { name: "Send answer", exact: true });
+    await expect.element(sendAnswer).toBeDisabled();
+    expect(actions).toHaveLength(2);
+    await userEvent.fill(reason, "Not ready for release");
+    await expect.element(sendAnswer).toBeEnabled();
+    await userEvent.click(sendAnswer);
+    await expect.poll(() => actions.length).toBe(3);
+    expect(actions[2]).toEqual({
+      method: WS_METHODS.workflowsAnswer,
+      input: {
+        runId: "run-1",
+        name: "ship",
+        choice: "Hold",
+        reason: "Not ready for release",
+      },
+    });
+    expect(studioCalls).toEqual([{ action: "thread", threadId }]);
+    expect(detailCalls).toEqual([]);
+  });
+
+  it("does not load workflow runs when workflows are off or the studio is not authorized", async () => {
+    const offCalls: WorkflowStudioInput[] = [];
+    {
+      const threadId = "thread-runs-off";
+      await using app = await openWorkflowApp({
+        threads: [threadWithHistory(threadId, 1)],
+        route: threadRoute(threadId),
+        settings: { workflowsEnabled: false },
+        snapshot: snapshot([run()], [question()]),
+        studio: (input) => {
+          offCalls.push(input);
+          return { runs: [run()] };
+        },
+      });
+      await expect.element(app.screen.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
+      await expect
+        .element(app.screen.getByRole("region", { name: "Workflow runs in this chat" }))
+        .not.toBeInTheDocument();
+      expect(offCalls).toEqual([]);
+    }
+
+    const deniedCalls: WorkflowStudioInput[] = [];
+    {
+      const threadId = "thread-runs-denied";
+      await using app = await openWorkflowApp({
+        threads: [threadWithHistory(threadId, 1)],
+        route: threadRoute(threadId),
+        permissions: [AuthOrchestrationReadScope],
+        snapshot: snapshot([run()], [question()]),
+        studio: (input) => {
+          deniedCalls.push(input);
+          return { runs: [run()] };
+        },
+      });
+      await expect.element(app.screen.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
+      await expect
+        .element(app.screen.getByRole("region", { name: "Workflow runs in this chat" }))
+        .not.toBeInTheDocument();
+      expect(deniedCalls).toEqual([]);
+    }
+  });
+
+  it("loads the full latest report, collapses older history, and keeps collapsed history unqueried", async () => {
+    const threadId = "thread-runs-history";
+    const newest = run({
+      runId: "new",
+      title: "New report",
+      status: "completed",
+      endedAt: at(5),
+      updatedAt: at(5),
+      result: { summary: "Preview newest report" },
+    });
+    const older = run({
+      runId: "old",
+      title: "Older report",
+      status: "completed",
+      endedAt: at(4),
+      updatedAt: at(4),
+      result: { summary: "Preview older report" },
+    });
+    const fullNewest = { ...newest, result: { summary: "Full newest report" } };
+    const fullOlder = { ...older, result: { summary: "Full older report" } };
+    const detailCalls: string[] = [];
+    await using app = await openWorkflowApp({
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      snapshot: snapshot([newest, older]),
+      studio: (input) => (input.action === "thread" ? { runs: [newest, older] } : {}),
+      detail: (runId) => {
+        detailCalls.push(runId);
+        return {
+          run: runId === "new" ? fullNewest : fullOlder,
+          steps: [],
+          references: [],
+        };
+      },
+    });
+    const { screen } = app;
+    const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+    await expect.element(runs.getByText("New report", { exact: true })).toBeVisible();
+    const compactTrigger = runs.getByRole("button", { name: /Compact report/ });
+    await expect.element(compactTrigger).toBeVisible();
+    await expect.element(compactTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.container.textContent).not.toContain("Preview newest report");
+    expect(screen.container.textContent).not.toContain("Full newest report");
+
+    await userEvent.click(runs.getByRole("button", { name: "Complete report" }));
+    const dialog = page.getByRole("dialog", { name: "Workflow report: New report" });
+    await expect.element(dialog).toBeVisible();
+    await expect.element(dialog).toMatchTextContent(/Full newest report/);
+    expect(dialog.element().textContent).not.toContain("Preview newest report");
+    await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    await userEvent.click(compactTrigger);
+    await expect.element(runs.getByText(/Full newest report/)).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Preview newest report");
+
+    expect(detailCalls).not.toContain("old");
+    const history = runs.getByRole("button", { name: /History/ });
+    await expect.element(history).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(history);
+    await expect.poll(() => detailCalls.includes("old")).toBe(true);
+    await expect.element(runs.getByText("Older report", { exact: true })).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Full older report");
+    await userEvent.click(runs.getByRole("button", { name: /Compact report/ }).nth(1));
+    await expect.element(runs.getByText(/Full older report/)).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Preview older report");
+  });
+
+  it("shows loading, error, retry, and recovered states for the full report", async () => {
+    const threadId = "thread-runs-retry";
+    const completed = run({
+      runId: "new",
+      title: "New report",
+      status: "completed",
+      endedAt: at(5),
+      updatedAt: at(5),
+      result: { summary: "Preview" },
+    });
+    const full = { ...completed, result: { summary: "Recovered full report" } };
+    const detailCalls: string[] = [];
+    const waiting: Array<(reason: Error) => void> = [];
+    let recovered = false;
+    await using _app = await openWorkflowApp({
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      snapshot: snapshot([completed]),
+      studio: (input) => (input.action === "thread" ? { runs: [completed] } : {}),
+      detail: (runId) => {
+        detailCalls.push(runId);
+        if (recovered) return { run: full, steps: [], references: [] };
+        return new Promise<WorkflowRunDetail>((_resolve, reject) => {
+          waiting.push(reject);
+        });
+      },
+    });
+    const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+    await expect.element(runs.getByText("Loading the full report…", { exact: true })).toBeVisible();
+    await expect.poll(() => detailCalls.includes("new")).toBe(true);
+    await expect.poll(() => waiting.length).toBeGreaterThan(0);
+    for (const fail of waiting.splice(0)) fail(new Error("Permission denied for this run."));
+
+    await expect
+      .element(runs.getByRole("alert"))
+      .toMatchTextContent(/Permission denied for this run\./);
+    const callsBeforeRetry = detailCalls.length;
+    recovered = true;
+    await userEvent.click(runs.getByRole("button", { name: "Try again", exact: true }));
+    await expect.poll(() => detailCalls.length).toBeGreaterThan(callsBeforeRetry);
+    const compactTrigger = runs.getByRole("button", { name: /Compact report/ });
+    await expect.element(compactTrigger).toBeVisible();
+    await userEvent.click(compactTrigger);
+    await expect.element(runs.getByText(/Recovered full report/)).toBeVisible();
+  });
+
+  it("keeps a long inline result collapsed by default and shows the complete report on demand", async () => {
+    const threadId = "thread-runs-long";
+    const longMarker = "LONG-REPORT-MARKER";
+    const longText = `${longMarker} ${"detail ".repeat(4000)}`;
+    const newest = run({
+      runId: "new",
+      title: "Long report",
+      status: "completed",
+      endedAt: at(5),
+      updatedAt: at(5),
+      result: { summary: "Preview" },
+    });
+    const full = { ...newest, result: { summary: longText } };
+    await using app = await openWorkflowApp({
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      snapshot: snapshot([newest]),
+      studio: (input) => (input.action === "thread" ? { runs: [newest] } : {}),
+      detail: () => ({ run: full, steps: [], references: [] }),
+    });
+    const { screen } = app;
+    const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+    const compactTrigger = runs.getByRole("button", { name: /Compact report/ });
+    await expect.element(compactTrigger).toBeVisible();
+    expect(screen.container.textContent).not.toContain(longMarker);
+
+    await userEvent.click(runs.getByRole("button", { name: "Complete report" }));
+    const dialog = page.getByRole("dialog", { name: "Workflow report: Long report" });
+    await expect.element(dialog).toBeVisible();
+    const completeText = dialog.element().textContent ?? "";
+    expect(completeText).toContain(longMarker);
+    expect((completeText.match(/detail/g) ?? []).length).toBeGreaterThan(3000);
+    await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    await userEvent.click(compactTrigger);
+    const inlineText = runs.element().textContent ?? "";
+    expect(inlineText).toContain(longMarker);
+    expect((inlineText.match(/detail/g) ?? []).length).toBeGreaterThan(3000);
+  });
+
+  it("merges a completed live run over its mapped run and loads the full persisted report without refetching the thread", async () => {
+    const threadId = "thread-runs-mapped";
+    const mapped = run({
+      status: "running",
+      endedAt: null,
+      result: { summary: "Mapped preview" },
+    });
+    const completed = run({
+      status: "completed",
+      endedAt: at(4),
+      updatedAt: at(4),
+      result: { summary: "Preview result" },
+    });
+    const liveCompleted = { ...completed, result: { summary: "Live preview result" } };
+    const full = { ...completed, result: { summary: "Full persisted report" } };
+    const studioCalls: WorkflowStudioInput[] = [];
+    const detailCalls: string[] = [];
+    await using app = await openWorkflowApp({
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      snapshot: snapshot([liveCompleted]),
+      studio: (input) => {
+        studioCalls.push(input);
+        return input.action === "thread" ? { runs: [mapped] } : {};
+      },
+      detail: (runId) => {
+        detailCalls.push(runId);
+        return { run: full, steps: [], references: [] };
+      },
+    });
+    const { screen } = app;
+    const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+    const compactTrigger = runs.getByRole("button", { name: /Compact report/ });
+    await expect.element(compactTrigger).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Live preview result");
+    expect(screen.container.textContent).not.toContain("Preview result");
+
+    await userEvent.click(runs.getByRole("button", { name: "Complete report" }));
+    const dialog = page.getByRole("dialog", { name: "Workflow report: Release 1.4" });
+    await expect.element(dialog).toBeVisible();
+    await expect.element(dialog).toMatchTextContent(/Full persisted report/);
+    expect(dialog.element().textContent).not.toContain("Preview result");
+    expect(studioCalls).toEqual([{ action: "thread", threadId }]);
+    expect(detailCalls).toContain("run-1");
+  });
+
+  it("shows pending questions first in the real sidebar badge and opens Workflows from it", async () => {
+    const activeThreadId = "thread-runs-badge";
+    {
+      await using app = await openWorkflowApp({
+        route: threadRoute(activeThreadId),
+        threads: [threadWithHistory(activeThreadId, 1)],
+        snapshot: snapshot([run()]),
+      });
+      await expect
+        .element(app.screen.getByText("1 active workflow run", { exact: true }))
+        .toBeInTheDocument();
+      const sidebarElement = document.querySelector<HTMLElement>('[data-slot="sidebar"]');
+      expect(sidebarElement).not.toBeNull();
+      const badgeElement = sidebarElement!.querySelector<HTMLElement>(
+        '[data-slot="workflow-chat-badge"]',
+      );
+      expect(badgeElement).not.toBeNull();
+      const badge = page.elementLocator(badgeElement!);
+      await expect.element(badge).toBeVisible();
+      await expect.element(badge).toMatchTextContent(/1 active workflow run/);
+      await expect.element(badge.getByText("1", { exact: true })).toBeVisible();
+      const sidebar = page.elementLocator(sidebarElement!);
+      await userEvent.click(sidebar.getByRole("button", { name: "Workflows", exact: true }));
+      await expect.poll(() => app.router.state.location.pathname).toBe("/workflows");
+    }
+
+    const questionThreadId = "thread-runs-badge-questions";
+    {
+      await using app = await openWorkflowApp({
+        route: threadRoute(questionThreadId),
+        threads: [threadWithHistory(questionThreadId, 1)],
+        snapshot: {
+          workflows: [],
+          runs: [run()],
+          questions: [question()],
+          unlisted: { runs: 1, questions: 2 },
+        },
+      });
+      await expect
+        .element(app.screen.getByText("3 workflow questions need you", { exact: true }))
+        .toBeInTheDocument();
+      const sidebarElement = document.querySelector<HTMLElement>('[data-slot="sidebar"]');
+      expect(sidebarElement).not.toBeNull();
+      const badgeElement = sidebarElement!.querySelector<HTMLElement>(
+        '[data-slot="workflow-chat-badge"]',
+      );
+      expect(badgeElement).not.toBeNull();
+      const badge = page.elementLocator(badgeElement!);
+      await expect.element(badge).toBeVisible();
+      await expect.element(badge).toMatchTextContent(/3 workflow questions need you/);
+      await expect.element(badge.getByText("3", { exact: true })).toBeVisible();
+      expect(badge.element().textContent).not.toContain("active workflow run");
+    }
+
+    const offThreadId = "thread-runs-badge-off";
+    {
+      await using app = await openWorkflowApp({
+        route: threadRoute(offThreadId),
+        threads: [threadWithHistory(offThreadId, 1)],
+        snapshot: snapshot([run()], [question()]),
+        settings: { workflowsEnabled: false },
+      });
+      await expect.element(app.screen.getByText(`Answer 0 for ${offThreadId}.`)).toBeVisible();
+      expect(
+        document.querySelector('[data-slot="sidebar"] [data-slot="workflow-chat-badge"]'),
+      ).toBeNull();
+    }
+  });
+});

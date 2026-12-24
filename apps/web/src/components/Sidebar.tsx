@@ -85,6 +85,7 @@ import {
   ListFilterIcon,
   PlusIcon,
   SettingsIcon,
+  WorkflowIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -276,7 +277,14 @@ import {
   ComboboxTrigger,
   useComboboxFilter,
 } from "./ui/combobox";
-import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
+import {
+  SidebarContent,
+  SidebarGroup,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebarMobile,
+} from "./ui/sidebar";
 import { textDirection } from "../textDirection";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -306,6 +314,8 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { WorkflowChatBadge } from "./workflows/WorkflowChatBadge";
+import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -1002,6 +1012,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
+  const workflowEnvironmentIds = useWorkflowEnvironmentIds();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -3541,6 +3552,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (canReuseCurrentProject ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const openWorkflows = useStableCallback(
+    (target?: { readonly environmentId: EnvironmentId; readonly runId?: string | undefined }) => {
+      if (isMobile) setOpenMobile(false);
+      if (target === undefined) {
+        void router.navigate({ to: "/workflows" });
+        return;
+      }
+      void router.navigate({
+        to: "/workflows",
+        search: {
+          env: target.environmentId,
+          ...(target.runId === undefined ? {} : { run: target.runId }),
+        },
+      });
+    },
+  );
   return (
     <>
       <ThreadContextDragGhost />
@@ -3829,6 +3856,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <div className="mt-1 pointer-coarse:mt-2.5 pointer-coarse:[&_button]:min-h-11">
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    type="button"
+                    aria-label={t("Workflows")}
+                    onClick={() => openWorkflows()}
+                  >
+                    <WorkflowIcon aria-hidden className="size-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate pe-10">{t("Workflows")}</span>
+                  </SidebarMenuButton>
+                  <WorkflowChatBadge
+                    environmentIds={workflowEnvironmentIds}
+                    onOpen={openWorkflows}
+                    className="pointer-events-none absolute inset-y-0 right-2"
+                  />
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </div>
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2 [&>button]:max-w-full">
                 <SharedTooltipTrigger

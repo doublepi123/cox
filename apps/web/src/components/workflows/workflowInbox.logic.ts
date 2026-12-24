@@ -12,8 +12,10 @@ import {
   type WorkflowRun,
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
+  type WorkflowStep,
 } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
+import { buildWorkflowReport, type ReportTable, type ReportValue } from "./workflowReport.logic";
 
 /** A question open on a run: what a row is decided by. */
 export interface WorkflowInboxAsk {
@@ -229,4 +231,85 @@ export function workflowInboxLinks(
   }
   for (const link of row.ask?.view.links ?? []) addExternal(link.label, link.url);
   return { inApp, external };
+}
+
+const MAX_EVIDENCE_ROWS = 3;
+const MAX_EVIDENCE_PART = 120;
+const MAX_EVIDENCE_TEXT = 320;
+
+const shortenEvidence = (text: string) =>
+  text.length > MAX_EVIDENCE_PART ? `${text.slice(0, MAX_EVIDENCE_PART).trimEnd()}…` : text;
+
+const reportValueText = (value: ReportValue): string => {
+  switch (value.kind) {
+    case "text":
+    case "code":
+    case "json":
+    case "category":
+    case "number":
+      return value.text;
+    case "boolean":
+      return value.value ? "true" : "false";
+    case "null":
+    case "missing":
+      return "";
+    case "array":
+      return value.items
+        .map(reportValueText)
+        .filter((part) => part !== "")
+        .map(shortenEvidence)
+        .join(", ");
+    case "object":
+      return value.entries
+        .map((entry) => {
+          const text = reportValueText(entry.value);
+          return text === "" ? entry.label : `${entry.label}: ${text}`;
+        })
+        .filter((part) => part !== "")
+        .join(", ");
+  }
+};
+
+const reportTableText = (table: ReportTable): string =>
+  table.rows
+    .slice(0, MAX_EVIDENCE_ROWS)
+    .map((row) =>
+      row.cells
+        .map((cell, index) => {
+          const text = reportValueText(cell);
+          if (text === "") return "";
+          const label = table.columns[index]?.label ?? "";
+          return label === "" ? text : `${label}: ${text}`;
+        })
+        .filter((part) => part !== "")
+        .join(", "),
+    )
+    .filter((part) => part !== "")
+    .map(shortenEvidence)
+    .join("; ");
+
+/**
+ * What a step left behind, as a short line: its closing words when it said any, else its result
+ * with structured values read as fields rather than raw JSON.
+ */
+export function workflowInboxEvidenceText(
+  step: Pick<WorkflowStep, "said" | "status" | "result">,
+): string {
+  if (step.said !== null && step.said.trim() !== "") return step.said;
+  if (step.result === null) return step.status;
+  const model = buildWorkflowReport(step.result);
+  const parts = [
+    model.rootValue === null ? "" : reportValueText(model.rootValue),
+    ...model.badges.map((badge) => `${badge.label}: ${badge.value}`),
+    ...model.facts
+      .map((fact) => {
+        const text = reportValueText(fact.value);
+        return text === "" ? "" : `${fact.label}: ${text}`;
+      })
+      .filter((part) => part !== ""),
+    ...model.tables.map(reportTableText).filter((part) => part !== ""),
+  ].filter((part) => part !== "");
+  if (parts.length === 0) return model.markdown ?? step.status;
+  const text = parts.join(" · ");
+  return text.length > MAX_EVIDENCE_TEXT ? `${text.slice(0, MAX_EVIDENCE_TEXT).trimEnd()}…` : text;
 }

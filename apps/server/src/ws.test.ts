@@ -14,6 +14,7 @@ import {
   AcpRegistryOperationError,
   type WorkflowRun,
   type WorkflowStep,
+  type WorkflowStudioEntry,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -2544,6 +2545,98 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.mock(ServerBrowser.ServerBrowser)({}),
 );
 
+const studioTags = [
+  WS_METHODS.workflowsStudio,
+  WS_METHODS.workflowsSaveDefinition,
+  WS_METHODS.workflowsDeleteDefinition,
+] as const;
+const studioRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof studioTags)[number]
+    > => !(studioTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+const studioEntry: WorkflowStudioEntry = {
+  name: "release",
+  version: 2,
+  file: "release.ts",
+  fingerprint: "fp-1",
+  schema: { type: "object" },
+  description: "Ship the release",
+  phases: ["build", "publish"],
+  triggers: ["manual"],
+  enabled: false,
+};
+
+/** A client for the studio and definition RPCs; `calls` records what reached the services. */
+const makeStudioClient = Effect.fn("test.makeStudioClient")(function* (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  calls: Array<unknown>,
+) {
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      findThread: (threadId) =>
+        Effect.succeed(
+          threadId === ThreadId.make("thread-1")
+            ? ({ id: threadId, deletedAt: null } as never)
+            : null,
+        ),
+    }),
+    Layer.mock(WorkflowRuntime.WorkflowDefinitions)({
+      save: (name, source) =>
+        Effect.sync(() => {
+          calls.push({ save: [name, source] });
+          return { changed: true, problems: [] };
+        }),
+      remove: (name) =>
+        Effect.sync(() => {
+          calls.push({ remove: name });
+          return { changed: true, problems: [] };
+        }),
+    }),
+    Layer.succeed(
+      Workflows.Workflows,
+      Workflows.Workflows.of({
+        ...Workflows.disabled,
+        catalog: Effect.succeed([studioEntry]),
+        start: (workflow, input, options) =>
+          Effect.sync(() => {
+            calls.push({ start: { workflow, input, options } });
+            return { runId: "studio-run-1" };
+          }),
+      }),
+    ),
+  );
+  return yield* RpcTest.makeClient(studioRpcs).pipe(
+    Effect.provide(
+      layerWsRpc(
+        {
+          sessionId: AuthSessionId.make("studio-test"),
+          subject: "studio-test",
+          method: "browser-session-cookie",
+          scopes: [...scopes],
+        },
+        {},
+        yield* ServerBrowser.ServerBrowser,
+        () => Effect.void,
+      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+    ),
+  );
+});
+
 it.effect(
   "worktree requests run a project's layout commands only for a session that may run commands",
   () =>
@@ -2785,6 +2878,106 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
       Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
     );
     assert.deepEqual(calls, []);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect(
+  "workflow studio needs terminal permission to open and orchestration operate to start",
+  () =>
+    Effect.gen(function* () {
+      const calls: Array<unknown> = [];
+      const startInput = {
+        action: "start" as const,
+        workflow: "release",
+        version: 2,
+        key: "owner/repo#1",
+        input: { target: "main" },
+        fingerprint: "fp-1",
+        threadId: "thread-1",
+        wake: true,
+      };
+
+      const readOnly = yield* makeStudioClient([AuthOrchestrationReadScope], calls);
+      const refusedOpen = yield* readOnly[WS_METHODS.workflowsStudio]({
+        action: "catalog",
+      }).pipe(Effect.flip);
+      assert.equal(refusedOpen._tag, "EnvironmentAuthorizationError");
+
+      const terminalOnly = yield* makeStudioClient([AuthTerminalOperateScope], calls);
+      assert.deepEqual(yield* terminalOnly[WS_METHODS.workflowsStudio]({ action: "catalog" }), {
+        entries: [studioEntry],
+      });
+      const refusedStart = yield* terminalOnly[WS_METHODS.workflowsStudio](startInput).pipe(
+        Effect.flip,
+      );
+      assert.equal(refusedStart._tag, "EnvironmentAuthorizationError");
+      assert.deepEqual(calls, []);
+
+      const operator = yield* makeStudioClient(
+        [AuthTerminalOperateScope, AuthOrchestrationOperateScope],
+        calls,
+      );
+      assert.deepEqual(yield* operator[WS_METHODS.workflowsStudio](startInput), {
+        runId: "studio-run-1",
+      });
+      assert.deepEqual(calls, [
+        {
+          start: {
+            workflow: "release",
+            input: { target: "main" },
+            options: {
+              idempotencyKey: "owner/repo#1",
+              version: 2,
+              studio: { fingerprint: "fp-1", threadId: "thread-1", wake: true },
+            },
+          },
+        },
+      ]);
+
+      const stale = yield* operator[WS_METHODS.workflowsStudio]({
+        ...startInput,
+        key: "owner/repo#2",
+        fingerprint: "fp-old",
+      }).pipe(Effect.flip);
+      assert.equal(stale._tag, "WorkflowRequestError");
+      assert.isTrue(stale.message.includes("changed"));
+      assert.equal(calls.length, 1);
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("old definition RPCs refuse managed project snapshot files", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const client = yield* makeStudioClient([AuthTerminalOperateScope], calls);
+
+    const saved = yield* client[WS_METHODS.workflowsSaveDefinition]({
+      name: "cox-project-p1-release.ts",
+      source: "export default workflow",
+    });
+    assert.isFalse(saved.changed);
+    assert.isTrue(saved.problems[0]?.message.includes("cox-project-"));
+    const deleted = yield* client[WS_METHODS.workflowsDeleteDefinition]({
+      name: "cox-project-p1-release.ts",
+    });
+    assert.isFalse(deleted.changed);
+    assert.isTrue(deleted.problems[0]?.message.includes("cox-project-"));
+    assert.deepEqual(calls, []);
+
+    assert.deepEqual(
+      yield* client[WS_METHODS.workflowsSaveDefinition]({
+        name: "release.ts",
+        source: "export default workflow",
+      }),
+      { changed: true, problems: [] },
+    );
+    assert.deepEqual(yield* client[WS_METHODS.workflowsDeleteDefinition]({ name: "release.ts" }), {
+      changed: true,
+      problems: [],
+    });
+    assert.deepEqual(calls, [
+      { save: ["release.ts", "export default workflow"] },
+      { remove: "release.ts" },
+    ]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 

@@ -1,7 +1,11 @@
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workflowInboxNext, workflowInboxRows } from "./workflowInbox.logic";
+import {
+  workflowInboxEvidenceText,
+  workflowInboxNext,
+  workflowInboxRows,
+} from "./workflowInbox.logic";
 
 const run = (runId: string, title: string, url: string) => ({
   runId,
@@ -71,6 +75,29 @@ describe("workflow inbox queue", () => {
     } finally {
       URL.parse = parse;
     }
+  });
+
+  it("summarizes structured step results as readable fields instead of raw JSON", () => {
+    expect(
+      workflowInboxEvidenceText({
+        status: "completed",
+        said: null,
+        result: [
+          { upstream: "OMP", recommendation: "fix" },
+          { upstream: "Claude", recommendation: "keep" },
+        ],
+      }),
+    ).toBe("Upstream: OMP, Recommendation: fix; Upstream: Claude, Recommendation: keep");
+    expect(
+      workflowInboxEvidenceText({
+        status: "completed",
+        said: "Reviewed the diff.",
+        result: [{ upstream: "OMP" }],
+      }),
+    ).toBe("Reviewed the diff.");
+    expect(workflowInboxEvidenceText({ status: "failed", said: null, result: null })).toBe(
+      "failed",
+    );
   });
 
   it("advances to the next open row, then back, then to nothing at the end", () => {

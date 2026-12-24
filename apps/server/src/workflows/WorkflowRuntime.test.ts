@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import type { WorkflowStudioEntry } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -27,6 +29,7 @@ import WorkflowPrunedRunReceiptsMigration from "../persistence/Migrations/103_Wo
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/104_WorkflowRunTagIndex.ts";
 import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/105_WorkflowRunReferenceLookup.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/115_WorkflowRunResultPreviews.ts";
+import WorkflowStudioMigration from "../persistence/Migrations/160_WorkflowStudio.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -76,6 +79,7 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunReferenceLookupMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
+      Effect.andThen(WorkflowStudioMigration),
     ),
     database,
   );
@@ -97,7 +101,7 @@ const setup = Effect.fn("setup")(function* (
     directory,
     Effect.succeed(true),
   ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(fileSystem, folder)));
-  return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
+  return { fileSystem, at, directory, made, database, runtime: Layer.effectContext(made) };
 });
 
 it.effect(
@@ -965,6 +969,197 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+// Imported helpers are observed by Node's module loader, which the Vitest runner bypasses.
+it.live(
+  "accepted definitions keep exact source, file and a fingerprint over their helpers, and last good keeps them",
+  () =>
+    Effect.gen(function* () {
+      const { fileSystem, at, directory } = yield* setup();
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const helper = (value: string) => `export const value = ${JSON.stringify(value)};\n`;
+      const demo = `import { value } from "./helpers/lib.ts";\nCox.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(value));\n`;
+      const edited = demo.replace("Effect.succeed(value)", 'Effect.succeed("edited")');
+      yield* fileSystem.makeDirectory(at("helpers"));
+      yield* fileSystem.writeFileString(at("helpers/lib.ts"), helper("first"));
+      yield* fileSystem.writeFileString(at("demo.ts"), demo);
+      const checked = `
+        import * as NodeFS from "node:fs";
+        import * as NodePath from "node:path";
+        import * as NodeServices from "@effect/platform-node/NodeServices";
+        import * as Context from "effect/Context";
+        import * as Effect from "effect/Effect";
+        import * as Layer from "effect/Layer";
+        import * as WorkflowRuntime from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+        import * as Workflows from ${JSON.stringify(new URL("./Workflows.ts", import.meta.url).href)};
+        const directory = process.argv.at(-5);
+        const demo = process.argv.at(-4);
+        const edited = process.argv.at(-3);
+        const other = process.argv.at(-2);
+        const secondHelper = process.argv.at(-1);
+        const builds = [];
+        const program = Effect.gen(function* () {
+          const context = yield* WorkflowRuntime.make(
+            Effect.succeed((definitions) =>
+              Layer.sync(Workflows.Workflows, () => {
+                builds.push(definitions);
+                return Workflows.disabled;
+              }),
+            ),
+            directory,
+            Effect.succeed(true),
+          );
+          const definitions = Context.get(context, WorkflowRuntime.WorkflowDefinitions);
+          const demoDefinition = () => {
+            const definition = builds.at(-1).find((entry) => entry.name === "demo");
+            return {
+              file: definition.file,
+              source: definition.source,
+              projectId: definition.projectId,
+              fingerprint: definition.fingerprint,
+            };
+          };
+          const initial = demoDefinition();
+          NodeFS.writeFileSync(NodePath.join(directory, "helpers", "lib.ts"), secondHelper);
+          const afterHelperSave = yield* definitions.save("demo.ts", demo);
+          const afterHelper = demoDefinition();
+          NodeFS.writeFileSync(NodePath.join(directory, "demo.ts"), "Cox.workflow(");
+          const otherSave = yield* definitions.save("other.ts", other);
+          const lastGood = demoDefinition();
+          const editedSave = yield* definitions.save("demo.ts", edited);
+          const saved = demoDefinition();
+          return {
+            initial,
+            afterHelper,
+            lastGood,
+            saved,
+            changed: [afterHelperSave.changed, otherSave.changed, editedSave.changed],
+          };
+        });
+        console.log(JSON.stringify(await Effect.runPromise(Effect.scoped(Effect.provide(program, NodeServices.layer)))));
+        process.exit(0);
+      `;
+      const child = yield* spawner.spawn(
+        ChildProcess.make(
+          process.execPath,
+          [
+            "--input-type=module",
+            "--eval",
+            checked,
+            directory,
+            demo,
+            edited,
+            greet("other"),
+            helper("second"),
+          ],
+          { cwd: import.meta.dirname },
+        ),
+      );
+      const [stdout, stderr] = yield* Effect.all(
+        [
+          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const { initial, afterHelper, lastGood, saved, changed } = JSON.parse(
+        stdout.trim().split("\n").at(-1) || "{}",
+      );
+      assert.deepStrictEqual(changed, [true, true, true], stderr);
+      assert.equal(initial.file, "demo.ts");
+      assert.equal(initial.source, demo);
+      assert.equal(initial.projectId, undefined);
+      assert.isTrue(/^[a-f0-9]{64}$/.test(initial.fingerprint ?? ""));
+      assert.equal(afterHelper.source, demo);
+      assert.isTrue(afterHelper.fingerprint !== initial.fingerprint);
+      assert.equal(lastGood.source, demo);
+      assert.equal(lastGood.fingerprint, afterHelper.fingerprint);
+      assert.equal(saved.file, "demo.ts");
+      assert.equal(saved.source, edited);
+      assert.isTrue(saved.fingerprint !== afterHelper.fingerprint);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "managed project files resolve their project from the mapping table and keep the managed file name",
+  () =>
+    Effect.gen(function* () {
+      const builds: Array<ReadonlyArray<WorkflowDefinition>> = [];
+      const { fileSystem, at, made, database } = yield* setup(undefined, (definitions) => {
+        builds.push(definitions);
+        return Layer.succeed(Workflows.Workflows, Workflows.disabled);
+      });
+      const managed = "cox-project-demo.ts";
+      const source = greet("managed");
+      yield* Effect.provide(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO workflow_project_files (project_id, file, root, fingerprint, managed)
+            VALUES (${"project-1"}, ${"greet.ts"}, ${"/project"}, ${"project-fingerprint"}, ${managed})
+          `;
+        }),
+        database,
+      );
+      yield* fileSystem.writeFileString(at(managed), source);
+      const runtime = Layer.effectContext(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* made.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        }),
+      ).pipe(Layer.provideMerge(database));
+      yield* Effect.gen(function* () {
+        const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        const decorated = builds.at(-1)!.find((definition) => definition.name === "greet")!;
+        assert.equal(decorated.file, managed);
+        assert.equal(decorated.projectId, "project-1");
+        assert.equal(decorated.source, source);
+        assert.isTrue(/^[a-f0-9]{64}$/.test(decorated.fingerprint ?? ""));
+
+        const edited = greet("edited");
+        assert.isTrue((yield* definitions.save(managed, edited)).changed);
+        const saved = builds.at(-1)!.find((definition) => definition.name === "greet")!;
+        assert.equal(saved.file, managed);
+        assert.equal(saved.projectId, "project-1");
+        assert.equal(saved.source, edited);
+      }).pipe(Effect.provide(runtime), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("the runtime forwards the workflow catalog and studio start options", () =>
+  Effect.gen(function* () {
+    const entry: WorkflowStudioEntry = {
+      name: "hold",
+      version: 1,
+      file: "hold.ts",
+      fingerprint: "fingerprint",
+      schema: {},
+      description: "Hold a run.",
+      phases: [],
+      triggers: [],
+      enabled: true,
+    };
+    type StartOptions = Parameters<Workflows.Workflows["Service"]["start"]>[2];
+    let seen: StartOptions | undefined;
+    const engine = Workflows.Workflows.of({
+      ...Workflows.disabled,
+      catalog: Effect.succeed<ReadonlyArray<WorkflowStudioEntry>>([entry]),
+      start: (_workflow: string, _input: unknown, options: StartOptions) => {
+        seen = options;
+        return Effect.succeed({ runId: "run-1" });
+      },
+    });
+    const { runtime } = yield* setup(undefined, () => Layer.succeed(Workflows.Workflows, engine));
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      assert.deepStrictEqual(yield* workflows.catalog!, [entry]);
+      const studio = { fingerprint: "fingerprint", threadId: "thread-1", wake: true };
+      const started = yield* workflows.start("hold", {}, { idempotencyKey: "k", studio });
+      assert.equal(started.runId, "run-1");
+      assert.deepStrictEqual(seen?.studio, studio);
+    }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "workflows are off until turned on, and a run left waiting when they are turned off goes on once they are on again",
   () =>
@@ -984,6 +1179,7 @@ it.effect(
 
         assert.equal((yield* Effect.flip(start)).message, Workflows.OFF);
         assert.equal((yield* Effect.flip(workflows.list())).message, Workflows.OFF);
+        assert.equal((yield* Effect.flip(workflows.catalog!)).message, Workflows.OFF);
         assert.deepStrictEqual((yield* definitions.read).files, []);
         assert.equal(loads(), 0);
 

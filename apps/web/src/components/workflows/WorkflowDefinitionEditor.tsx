@@ -344,7 +344,9 @@ function Surface({
   );
 }
 
-const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
+const MANAGED_WORKFLOW_PREFIX = "cox-project-";
+
+const NEW_FILE = `const { workflow, step, agent, ask, stop } = Cox;
 
 workflow(
   "my-workflow",
@@ -483,6 +485,19 @@ export default function WorkflowDefinitionEditor({
   );
 
   if (file !== null) {
+    if (file.startsWith(MANAGED_WORKFLOW_PREFIX)) {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {between}
+          <WorkflowsEmpty
+            title={gt("Managed project workflow")}
+            description={gt(
+              "This file is an immutable snapshot of an approved project workflow. Edit the project draft through the workflow library instead.",
+            )}
+          />
+        </div>
+      );
+    }
     const shown = files.find((candidate) => candidate.name === file) ?? null;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -507,6 +522,9 @@ export default function WorkflowDefinitionEditor({
     );
   }
 
+  const editableFiles = files.filter(
+    (candidate) => !candidate.name.startsWith(MANAGED_WORKFLOW_PREFIX),
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {between}
@@ -561,15 +579,19 @@ export default function WorkflowDefinitionEditor({
               </form>
             )}
           </div>
-          {files.length === 0 ? (
+          {editableFiles.length === 0 ? (
             <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              {gt(
-                "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
-              )}
+              {files.length === 0
+                ? gt(
+                    "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
+                  )
+                : gt(
+                    "No editable workflow files here. Managed project workflows are edited from the workflow library.",
+                  )}
             </p>
           ) : (
             <ul className="divide-y rounded-lg border">
-              {files.map((candidate) => (
+              {editableFiles.map((candidate) => (
                 <li key={candidate.name}>
                   <button
                     type="button"

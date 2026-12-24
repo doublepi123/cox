@@ -10,7 +10,6 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   listedWorkflowRuns,
-  workflowResultLines,
   workflowRunInvolves,
   workflowRunLists,
   type WorkflowQuestionChoice,
@@ -77,6 +76,7 @@ import {
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
+  workflowInboxEvidenceText,
   workflowInboxLinks,
   workflowInboxNext,
   workflowInboxPrimaryLink,
@@ -101,7 +101,8 @@ const workflowReasonsAtom = Atom.family((_environmentId: EnvironmentId) =>
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
-const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
+const WORKFLOWS_GUIDE_URL =
+  "https://github.com/doublepi123/cox/blob/main/docs/internals/workflows.md";
 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -218,6 +219,7 @@ export function WorkflowInbox({
   onCloseLinked,
   onOpenThread,
   onOpenDefinitions,
+  onOpenLibrary,
 }: {
   readonly environmentId: EnvironmentId;
   readonly scope: WorkflowsScope;
@@ -241,6 +243,8 @@ export function WorkflowInbox({
   /** Shows an agent step's thread in place of the detail, on the environment it runs in. */
   readonly onOpenThread: (runId: string, thread: WorkflowThreadTarget) => void;
   readonly onOpenDefinitions: () => void;
+  /** Opens the saved workflow library, where workflows can be browsed, started and edited. */
+  readonly onOpenLibrary?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   const wide = useMediaQuery("md");
@@ -1055,7 +1059,7 @@ export function WorkflowInbox({
       }
     />
   );
-  if (snapshot !== undefined && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
+  if (snapshot !== undefined && snapshot.runs.length === 0) {
     // A link to an item or a run still shows, saying why it cannot, rather than vanishing.
     if (viewer !== null) {
       return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{viewer}</div>;
@@ -1067,27 +1071,41 @@ export function WorkflowInbox({
         <WorkflowsEmpty
           title={t("No workflow runs yet")}
           description={
-            <>
-              {t(
-                "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under",
-              )}{" "}
-              <button
-                type="button"
-                className="underline underline-offset-2 hover:text-foreground"
-                onClick={onOpenDefinitions}
-              >
-                {t("Definitions")}
-              </button>
-              {t(", or ask an agent to.")}{" "}
-              <a
-                href={WORKFLOWS_GUIDE_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2 hover:text-foreground"
-              >
-                {t("Read the guide")}
-              </a>
-            </>
+            <div className="space-y-3">
+              <p>
+                {t(
+                  "A workflow ties agents, code, schedules and questions to you into one run that survives restarts.",
+                )}
+              </p>
+              {onOpenLibrary === undefined ? null : (
+                <div className="flex justify-center">
+                  <Button size="sm" onClick={onOpenLibrary}>
+                    {t("Open workflow library")}
+                  </Button>
+                </div>
+              )}
+              <p>
+                {onOpenLibrary === undefined
+                  ? t("Write one under")
+                  : t("Browse saved workflows there, or write a new one under")}{" "}
+                <button
+                  type="button"
+                  className="underline underline-offset-2 hover:text-foreground"
+                  onClick={onOpenDefinitions}
+                >
+                  {t("Definitions")}
+                </button>
+                {t(", or ask an agent to.")}{" "}
+                <a
+                  href={WORKFLOWS_GUIDE_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-2 hover:text-foreground"
+                >
+                  {t("Read the guide")}
+                </a>
+              </p>
+            </div>
           }
         />
       </div>
@@ -2078,14 +2096,11 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
             >
               {step.name}
             </span>
-            <span dir="auto" className="min-w-0 flex-1 truncate text-muted-foreground">
-              {(step.said ??
-                workflowResultLines(step.result)
-                  .map((line) =>
-                    line.label === null ? line.value : `${line.label}: ${line.value}`,
-                  )
-                  .join(", ")) ||
-                step.status}
+            <span
+              dir="auto"
+              className="line-clamp-2 min-w-0 flex-1 break-words text-muted-foreground"
+            >
+              {workflowInboxEvidenceText(step)}
             </span>
           </li>
         ))}

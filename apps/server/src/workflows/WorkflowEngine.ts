@@ -77,12 +77,14 @@ import {
 } from "./WorkflowForge.ts";
 import {
   hookId as hookIdOf,
+  type WorkflowError,
   WorkflowHookBusyError,
   WorkflowInputError,
   WorkflowNotRegisteredError,
   WorkflowRunNotFoundError,
   Workflows,
 } from "./Workflows.ts";
+import * as WorkflowAdmission from "./WorkflowAdmission.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
@@ -141,6 +143,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const agents = yield* WorkflowAgents;
   const stopTurn = plain(agents.interrupt);
   const random = yield* SecureRandom.SecureRandom;
+  const sql = yield* SqlClient.SqlClient;
+  const withSql = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+    Effect.provideService(effect, SqlClient.SqlClient, sql);
   const context = yield* Effect.context<WorkflowEngine.WorkflowEngine>();
   // The engine keeps 64-bit ids, which this SQLite client only reads when asked for BigInts.
   // Callers keep their own span annotations, so a user's start or cancel is not marked routine.
@@ -331,92 +336,134 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       problem: `The run of ${name} under this key was skipped and has since been deleted. Give the start a key of its own.`,
     });
 
-  const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
-    function* (name, input, options) {
-      // A parent written against one version of a child must not get another one's payload.
-      const found =
-        options.version === undefined
-          ? latest(name)
-          : registered.find(
-              ([candidate]) => candidate.name === name && candidate.version === options.version,
-            );
-      if (found === undefined) {
-        return yield* new WorkflowNotRegisteredError({
-          workflow: name,
-          ...(options.version === undefined ? {} : { version: options.version }),
+  type StartOptions = Parameters<Workflows["Service"]["start"]>[2];
+  const startRun = Effect.fn("Workflows.start")(function* (
+    origin: WorkflowAdmission.WorkflowStartOrigin,
+    name: string,
+    input: unknown,
+    options: StartOptions,
+  ): Effect.fn.Return<
+    { readonly runId: string },
+    WorkflowError | WorkflowAdmission.WorkflowAdmissionBlocked
+  > {
+    // A parent written against one version of a child must not get another one's payload.
+    const found =
+      options.version === undefined
+        ? latest(name)
+        : registered.find(
+            ([candidate]) => candidate.name === name && candidate.version === options.version,
+          );
+    if (found === undefined) {
+      return yield* new WorkflowNotRegisteredError({
+        workflow: name,
+        ...(options.version === undefined ? {} : { version: options.version }),
+      });
+    }
+    const [definition, engine] = found;
+    // A key is one run of the workflow: the engine's own id also counts the version, so a
+    // start after a new version would otherwise begin the same work again.
+    const other = Effect.fnUntraced(function* (earlier: WorkflowStore.RunRow) {
+      if (
+        options.parent !== undefined &&
+        (earlier.parent_run_id !== options.parent.runId ||
+          earlier.parent_wait !== options.parent.wait)
+      ) {
+        return yield* new WorkflowInputError({
+          problem: `Run ${earlier.run_id} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
         });
       }
-      const [definition, engine] = found;
-      // A key is one run of the workflow: the engine's own id also counts the version, so a
-      // start after a new version would otherwise begin the same work again.
-      const other = Effect.fnUntraced(function* (earlier: WorkflowStore.RunRow) {
-        if (
-          options.parent !== undefined &&
-          (earlier.parent_run_id !== options.parent.runId ||
-            earlier.parent_wait !== options.parent.wait)
-        ) {
-          return yield* new WorkflowInputError({
-            problem: `Run ${earlier.run_id} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
-          });
-        }
-        if (earlier.ended_at === null) yield* handOver(earlier.run_id, dispatch(earlier));
-        return { runId: earlier.run_id };
-      });
-      const earlier = yield* store.runByKey(name, options.idempotencyKey);
-      // An ended run's journal may be pruned, so executing it again would start the work over.
-      if (
-        earlier !== undefined &&
-        (earlier.engine_tag !== engineTag(definition) || earlier.ended_at !== null)
-      ) {
-        return yield* other(earlier);
+      if (earlier.ended_at === null) yield* handOver(earlier.run_id, dispatch(earlier));
+      return { runId: earlier.run_id };
+    });
+    const earlier = yield* store.runByKey(name, options.idempotencyKey);
+    // An ended run's journal may be pruned, so executing it again would start the work over.
+    if (
+      earlier !== undefined &&
+      (earlier.engine_tag !== engineTag(definition) || earlier.ended_at !== null)
+    ) {
+      return yield* other(earlier);
+    }
+    if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {
+      return yield* prunedRunError(name);
+    }
+    // Every new run is admitted, however it was asked for: CLI, studio, an invoke, or a trigger.
+    if (earlier === undefined) {
+      const decision = yield* withSql(
+        WorkflowAdmission.admitStart({
+          definition,
+          origin,
+          ...(options.studio === undefined ? {} : { studio: options.studio }),
+        }),
+      );
+      if (!decision.allowed) return yield* WorkflowAdmission.blockedError(decision);
+    }
+    const payloadCodec = Schema.toCodecJson(definition.payload);
+    const encode = Schema.encodeUnknownEffect(payloadCodec);
+    const encoded = yield* encode(input).pipe(
+      Effect.mapError(
+        (error) =>
+          new WorkflowInputError({
+            problem: `The payload does not fit workflow ${name}: ${text(error)}`,
+          }),
+      ),
+    );
+    const payload = { idempotencyKey: options.idempotencyKey, input: encoded as Schema.Json };
+    // The row is written first, with who waits for it: the run's own first step writes the same
+    // row without that, and whichever write lands first is the one that stays.
+    const runId = yield* engine.executionId(payload);
+    yield* store.runStarted({
+      runId,
+      workflow: definition.name,
+      version: definition.version,
+      engineTag: engineTag(definition),
+      idempotencyKey: options.idempotencyKey,
+      input: payload.input,
+      parent: options.parent,
+    });
+    // The key is unique, so the row holding it is the run, even one another version started.
+    const holder = yield* store.runByKey(name, options.idempotencyKey);
+    if (holder === undefined) return yield* prunedRunError(name);
+    if (holder.run_id !== runId) return yield* other(holder);
+    yield* withSql(
+      WorkflowAdmission.persistRunSnapshot({
+        runId,
+        origin,
+        definition,
+        input: payload.input,
+        ...(options.studio?.threadId === undefined ? {} : { threadId: options.studio.threadId }),
+        ...(options.studio?.wake === undefined ? {} : { wake: options.studio.wake }),
+      }),
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not keep a workflow run's studio record", Cause.pretty(cause)),
+      ),
+    );
+    if (earlier === undefined && options.subject !== undefined) {
+      yield* subjectSet(store, runId, options.subject);
+    }
+    yield* handOver(runId, withEngine(engine.execute(payload, { discard: true })));
+    if (options.parent !== undefined) {
+      // The key named a run that someone else started: it would never tell this parent.
+      const row = yield* store.run(runId);
+      if (row?.parent_run_id !== options.parent.runId || row.parent_wait !== options.parent.wait) {
+        return yield* new WorkflowInputError({
+          problem: `Run ${runId} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
+        });
       }
-      if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {
-        return yield* prunedRunError(name);
-      }
-      const payloadCodec = Schema.toCodecJson(definition.payload);
-      const encode = Schema.encodeUnknownEffect(payloadCodec);
-      const encoded = yield* encode(input).pipe(
-        Effect.mapError(
-          (error) =>
-            new WorkflowInputError({
-              problem: `The payload does not fit workflow ${name}: ${text(error)}`,
-            }),
+    }
+    return { runId };
+  });
+  const publicOrigin = (options: StartOptions): WorkflowAdmission.WorkflowStartOrigin =>
+    options.studio !== undefined ? "studio" : options.parent !== undefined ? "invoke" : "manual";
+  const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
+    function* (name, input, options) {
+      return yield* startRun(publicOrigin(options), name, input, options).pipe(
+        Effect.mapError((error): WorkflowError =>
+          error._tag === "WorkflowAdmissionBlocked"
+            ? new WorkflowInputError({ problem: error.problem })
+            : error,
         ),
       );
-      const payload = { idempotencyKey: options.idempotencyKey, input: encoded as Schema.Json };
-      // The row is written first, with who waits for it: the run's own first step writes the same
-      // row without that, and whichever write lands first is the one that stays.
-      const runId = yield* engine.executionId(payload);
-      yield* store.runStarted({
-        runId,
-        workflow: definition.name,
-        version: definition.version,
-        engineTag: engineTag(definition),
-        idempotencyKey: options.idempotencyKey,
-        input: payload.input,
-        parent: options.parent,
-      });
-      // The key is unique, so the row holding it is the run, even one another version started.
-      const holder = yield* store.runByKey(name, options.idempotencyKey);
-      if (holder === undefined) return yield* prunedRunError(name);
-      if (holder.run_id !== runId) return yield* other(holder);
-      if (earlier === undefined && options.subject !== undefined) {
-        yield* subjectSet(store, runId, options.subject);
-      }
-      yield* handOver(runId, withEngine(engine.execute(payload, { discard: true })));
-      if (options.parent !== undefined) {
-        // The key named a run that someone else started: it would never tell this parent.
-        const row = yield* store.run(runId);
-        if (
-          row?.parent_run_id !== options.parent.runId ||
-          row.parent_wait !== options.parent.wait
-        ) {
-          return yield* new WorkflowInputError({
-            problem: `Run ${runId} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
-          });
-        }
-      }
-      return { runId };
     },
   );
 
@@ -450,69 +497,172 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ),
   );
   const unrepresentableSchedules = new Set<string>();
+  const noteTriggerFailure = (workflow: string, trigger: string, reason: unknown) =>
+    Effect.logWarning("A scheduled workflow run did not start", { trigger, reason }).pipe(
+      Effect.asVoid,
+    );
+  const recordTriggerOutcome = (
+    workflow: string,
+    outcome: string,
+    at: string | undefined,
+    reason?: string,
+    runId?: string,
+    nextAt?: string,
+  ) =>
+    withSql(
+      WorkflowAdmission.recordTriggerFire({
+        workflow,
+        outcome,
+        ...(at === undefined ? {} : { at }),
+        ...(reason === undefined ? {} : { reason }),
+        ...(runId === undefined ? {} : { runId }),
+        ...(nextAt === undefined ? {} : { nextAt }),
+      }),
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not record a workflow trigger's last fire", {
+          workflow,
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.asVoid),
+      ),
+    );
+  const noteTriggerNext = (workflow: string, nextAt: string) =>
+    withSql(WorkflowAdmission.setTriggerNext(workflow, nextAt)).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not record a workflow trigger's next run", {
+          workflow,
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.asVoid),
+      ),
+    );
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
+    const at = DateTime.formatIso(now);
     for (const definition of latestDefinitions) {
-      for (const trigger of definition.triggers) {
-        if (trigger.kind !== "schedule") continue;
-        const id = stateId(definition, trigger);
-        const due = yield* store.triggerNext(id);
-        let intervalDueAt: DateTime.DateTime | undefined;
-        let nextAfter: DateTime.DateTime = now;
-        if (due !== undefined) {
-          const dueAt = DateTime.makeUnsafe(due);
-          const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
-          if (rezoned !== null) {
-            // A crash can leave a time saved whose run has started: its new time is that same run.
-            if (!(yield* store.runSeen(definition.name, `trigger:${id}:${due}`))) {
-              yield* store.triggerSet(id, DateTime.formatIso(rezoned));
+      // One workflow that cannot be checked does not hold back the others in this sweep.
+      yield* Effect.gen(function* () {
+        for (const trigger of definition.triggers) {
+          if (trigger.kind !== "schedule") continue;
+          const id = stateId(definition, trigger);
+          const due = yield* store.triggerNext(id);
+          let intervalDueAt: DateTime.DateTime | undefined;
+          let nextAfter: DateTime.DateTime = now;
+          let blocked: string | undefined;
+          let startedRunId: string | undefined;
+          if (due !== undefined) {
+            const dueAt = DateTime.makeUnsafe(due);
+            const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
+            if (rezoned !== null) {
+              // A crash can leave a time saved whose run has started: its new time is that same run.
+              if (!(yield* store.runSeen(definition.name, `trigger:${id}:${due}`))) {
+                const rezonedAt = DateTime.formatIso(rezoned);
+                yield* store.triggerSet(id, rezonedAt);
+                yield* noteTriggerNext(definition.name, rezonedAt);
+                continue;
+              }
+              nextAfter = rezoned;
+            }
+            if (DateTime.isLessThan(now, dueAt)) {
+              yield* noteTriggerNext(definition.name, due);
               continue;
             }
-            nextAfter = rezoned;
-          }
-          if (DateTime.isLessThan(now, dueAt)) continue;
-          const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
-          // A missed daily time does not skip a later one the server is back in time for.
-          const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
-          if (slot !== null) {
-            const scheduledAt = missed ? DateTime.formatIso(slot) : due;
-            // The key is the time it was due, so a crash before the next line starts no second run.
-            const started = yield* start(
-              definition.name,
-              { scheduledAt },
-              { idempotencyKey: `trigger:${id}:${scheduledAt}` },
-            ).pipe(
-              Effect.as(true),
-              Effect.catch((error) =>
-                Effect.as(
-                  Effect.logWarning("A scheduled workflow run did not start", {
-                    trigger: id,
-                    error,
-                  }),
-                  false,
+            const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
+            // A missed daily time does not skip a later one the server is back in time for.
+            const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
+            if (slot !== null) {
+              const scheduledAt = missed ? DateTime.formatIso(slot) : due;
+              // The key is the time it was due, so a crash before the next line starts no second run.
+              const attempt = yield* startRun(
+                "schedule",
+                definition.name,
+                { scheduledAt },
+                { idempotencyKey: `trigger:${id}:${scheduledAt}` },
+              ).pipe(
+                Effect.map((started) => ({ ok: true as const, runId: started.runId })),
+                Effect.catchTags({
+                  WorkflowAdmissionBlocked: (error) =>
+                    Effect.succeed({ ok: false as const, blocked: error.problem }),
+                  WorkflowInputError: (error) =>
+                    Effect.succeed({ ok: false as const, failed: error.message }),
+                }),
+                Effect.catchCause((cause) =>
+                  Effect.succeed({ ok: false as const, failed: text(Cause.squash(cause)) }),
                 ),
-              ),
+              );
+              if (!attempt.ok) {
+                if ("failed" in attempt) {
+                  yield* noteTriggerFailure(definition.name, id, attempt.failed);
+                  yield* recordTriggerOutcome(
+                    definition.name,
+                    "failed",
+                    at,
+                    WorkflowAdmission.safeReason(attempt.failed),
+                  );
+                  yield* noteTriggerNext(definition.name, due);
+                  // Not moved past a time it has not started: the next sweep tries that one again.
+                  continue;
+                }
+                blocked = attempt.blocked;
+              } else {
+                startedRunId = attempt.runId;
+              }
+            }
+            if (!missed) intervalDueAt = dueAt;
+          }
+          const next = nextScheduledRunAt(trigger.schedule, nextAfter, intervalDueAt);
+          if (next === null) {
+            if (blocked !== undefined) {
+              yield* recordTriggerOutcome(
+                definition.name,
+                "blocked",
+                at,
+                WorkflowAdmission.safeReason(blocked),
+              );
+            }
+            continue;
+          }
+          const nextAt = DateTime.toDateUtc(next);
+          if (Number.isNaN(nextAt.getTime())) {
+            if (!unrepresentableSchedules.has(id)) {
+              unrepresentableSchedules.add(id);
+              yield* Effect.logWarning("A scheduled workflow's next run time is out of range", {
+                trigger: id,
+              });
+            }
+            continue;
+          }
+          const nextIso = nextAt.toISOString();
+          yield* store.triggerSet(id, nextIso);
+          yield* noteTriggerNext(definition.name, nextIso);
+          if (blocked !== undefined) {
+            yield* recordTriggerOutcome(
+              definition.name,
+              "blocked",
+              at,
+              WorkflowAdmission.safeReason(blocked),
+              undefined,
+              nextIso,
             );
-            // Not moved past a time it has not started: the next sweep tries that one again.
-            if (!started) continue;
+          } else if (startedRunId !== undefined) {
+            yield* recordTriggerOutcome(
+              definition.name,
+              "started",
+              at,
+              undefined,
+              startedRunId,
+              nextIso,
+            );
           }
-          if (!missed) intervalDueAt = dueAt;
         }
-        const next = nextScheduledRunAt(trigger.schedule, nextAfter, intervalDueAt);
-        if (next === null) continue;
-        const nextAt = DateTime.toDateUtc(next);
-        if (Number.isNaN(nextAt.getTime())) {
-          if (!unrepresentableSchedules.has(id)) {
-            unrepresentableSchedules.add(id);
-            yield* Effect.logWarning("A scheduled workflow's next run time is out of range", {
-              trigger: id,
-            });
-          }
-          continue;
-        }
-        yield* store.triggerSet(id, nextAt.toISOString());
-      }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("A scheduled workflow could not be checked", {
+            workflow: definition.name,
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.asVoid),
+        ),
+      );
     }
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
 
@@ -568,6 +718,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
    */
   const fireOpened = Effect.gen(function* () {
     const now = yield* DateTime.now;
+    const atText = DateTime.formatIso(now);
     for (const definition of latestDefinitions) {
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "pullRequests") continue;
@@ -581,6 +732,28 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const at = DateTime.toEpochMillis(now);
         if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
         lookedAt.set(id, at);
+        const decision = yield* withSql(
+          WorkflowAdmission.admitStart({
+            definition,
+            origin: "pullRequest",
+          }),
+        );
+        if (!decision.allowed) {
+          yield* withSql(
+            WorkflowAdmission.recordTriggerBlockedOnce({
+              workflow: definition.name,
+              reason: decision.problem,
+            }),
+          ).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not record a blocked workflow trigger", {
+                trigger: id,
+                cause: Cause.pretty(cause),
+              }),
+            ),
+          );
+          continue;
+        }
         const sinceMillis = millisOf(since) ?? at;
         const found = newlyOpenedPullRequests(trigger, sinceMillis);
         yield* found.pipe(
@@ -604,25 +777,76 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 // The key is the address, so a pull request seen twice is still one run. One the
                 // workflow turns down is passed over, so it does not hold back the ones after it.
                 const key = `trigger:${id}:${entry.url}`;
+                let admitted = true;
                 if (!turnedDown.has(key) && !(yield* store.runSeen(definition.name, key))) {
-                  yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
+                  const attempt = yield* startRun("pullRequest", definition.name, entry, {
+                    idempotencyKey: key,
+                  }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
-                      noteFor(store, runId, null, pullRequestReferenceOf(entry, entry)),
+                      noteFor(store, runId, null, pullRequestReferenceOf(entry, entry)).pipe(
+                        Effect.andThen(
+                          recordTriggerOutcome(
+                            definition.name,
+                            "started",
+                            atText,
+                            undefined,
+                            runId,
+                          ),
+                        ),
+                        Effect.as({ ok: true as const }),
+                      ),
                     ),
                     Effect.catchTags({
+                      WorkflowAdmissionBlocked: (error) =>
+                        Effect.logWarning("A workflow trigger is not allowed to start a run", {
+                          trigger: id,
+                          item: entry.url,
+                          error,
+                        }).pipe(
+                          Effect.andThen(
+                            recordTriggerOutcome(definition.name, "blocked", atText, error.problem),
+                          ),
+                          Effect.as({ ok: false as const, blocked: true as const }),
+                        ),
                       WorkflowInputError: (error) =>
-                        Effect.andThen(
-                          Effect.sync(() => turnedDown.add(key)),
-                          Effect.logWarning("A workflow turned down an item it was started on", {
-                            trigger: id,
-                            item: entry.url,
-                            error,
-                          }),
+                        Effect.sync(() => turnedDown.add(key)).pipe(
+                          Effect.andThen(
+                            Effect.logWarning("A workflow turned down an item it was started on", {
+                              trigger: id,
+                              item: entry.url,
+                              error,
+                            }),
+                          ),
+                          Effect.andThen(
+                            recordTriggerOutcome(definition.name, "failed", atText, error.message),
+                          ),
+                          Effect.as({ ok: false as const, blocked: false as const }),
                         ),
                     }),
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("A workflow could not start on an item", {
+                        trigger: id,
+                        item: entry.url,
+                        cause: Cause.pretty(cause),
+                      }).pipe(
+                        Effect.andThen(
+                          recordTriggerOutcome(
+                            definition.name,
+                            "failed",
+                            atText,
+                            text(Cause.squash(cause)),
+                          ),
+                        ),
+                        Effect.as({ ok: false as const, blocked: false as const }),
+                      ),
+                    ),
                   );
+                  if (!attempt.ok && "blocked" in attempt && attempt.blocked) {
+                    admitted = false;
+                  }
                 }
+                if (!admitted) break;
                 // A failed repository read may hide an earlier opening until the next poll.
                 if (!incomplete)
                   yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
@@ -693,6 +917,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         hookId,
         token,
         trigger,
+        definition,
         workflow: definition.name,
         name: trigger.name,
         path: `/api/hooks/${encodeURIComponent(hookId)}/${token}`,
@@ -706,13 +931,36 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // A wrong token reads the same as an unknown hook, so the URL does not say which exist.
       const known = hook !== undefined && constantTimeEquals(delivery.token, hook.token);
       if (!known) return Option.none();
+      // Checked before the authored key: the key function runs workflow code, and a disabled
+      // trigger must not run it at all.
+      const decision = yield* withSql(
+        WorkflowAdmission.admitStart({
+          definition: hook.definition,
+          origin: "webhook",
+        }),
+      );
+      if (!decision.allowed) {
+        yield* recordTriggerOutcome(hook.workflow, "blocked", undefined, decision.problem);
+        return yield* new WorkflowInputError({ problem: decision.problem });
+      }
       const authored = yield* Effect.try({
         try: () => hook.trigger.key?.(delivery.request),
-        catch: (error) =>
-          new WorkflowInputError({
-            problem: `The key of hook ${hook.name} could not be read from the request: ${text(error)}`,
-          }),
-      });
+        catch: (error) => {
+          const reason = WorkflowAdmission.safeReason(text(error));
+          return new WorkflowInputError({
+            problem: `The key of hook ${hook.name} could not be read from the request: ${reason}`,
+          });
+        },
+      }).pipe(
+        Effect.tapError(() =>
+          recordTriggerOutcome(
+            hook.workflow,
+            "failed",
+            undefined,
+            "The hook's key could not be read from the request.",
+          ),
+        ),
+      );
       // A sender's own delivery id is kept on its retry, so the retry is the same run.
       const sent = DELIVERY_HEADERS.find((header) => delivery.request.headers[header]);
       const key =
@@ -721,8 +969,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         delivery.deliveryId ??
         (yield* random.uuidV4());
       const idempotencyKey = `hook:${hook.hookId}:${key}`;
+      const seen = yield* store.runSeen(hook.workflow, idempotencyKey);
       // A retry of a run that exists starts nothing, so it takes none of the minute.
-      if (!(yield* store.runSeen(hook.workflow, idempotencyKey))) {
+      if (!seen) {
         const now = DateTime.toEpochMillis(yield* DateTime.now);
         const recent = (hookStarts.get(hook.hookId) ?? []).filter((at) => now - at < 60_000);
         if (recent.length >= HOOK_RUNS_PER_MINUTE) {
@@ -730,7 +979,26 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         }
         hookStarts.set(hook.hookId, [...recent, now]);
       }
-      return Option.some(yield* start(hook.workflow, delivery.request, { idempotencyKey }));
+      const started = yield* startRun("webhook", hook.workflow, delivery.request, {
+        idempotencyKey,
+      }).pipe(
+        Effect.tap(({ runId }) =>
+          seen
+            ? Effect.void
+            : recordTriggerOutcome(hook.workflow, "started", undefined, undefined, runId),
+        ),
+        Effect.catchTags({
+          WorkflowAdmissionBlocked: (error) =>
+            recordTriggerOutcome(hook.workflow, "blocked", undefined, error.problem).pipe(
+              Effect.andThen(Effect.fail(new WorkflowInputError({ problem: error.problem }))),
+            ),
+          WorkflowInputError: (error) =>
+            recordTriggerOutcome(hook.workflow, "failed", undefined, error.problem).pipe(
+              Effect.andThen(Effect.fail(error)),
+            ),
+        }),
+      );
+      return Option.some(started);
     },
   );
 
@@ -1038,23 +1306,43 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     });
   });
   const questions = Effect.flatMap(store.requests, questionsOf);
-  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
-    if (trigger.kind === "webhook") return `webhook ${trigger.name}`;
-    if (trigger.kind !== "schedule") {
-      return `new pull requests in ${trigger.project}`;
+  const scheduleNextAt = Effect.fnUntraced(function* (definition: WorkflowDefinition) {
+    let earliest: string | undefined;
+    for (const trigger of definition.triggers) {
+      if (trigger.kind !== "schedule") continue;
+      const next = yield* store.triggerNext(stateId(definition, trigger));
+      if (next !== undefined && (earliest === undefined || next < earliest)) earliest = next;
     }
-    if (trigger.schedule.type === "interval") {
-      return `every ${Duration.format(Duration.millis(trigger.schedule.everyMs))}`;
-    }
-    // Read as the schedule does: repeats once, in order, and all seven are every day.
-    const days = [...new Set(trigger.schedule.weekdays)].toSorted();
-    return `daily at ${trigger.schedule.timeOfDay}${
-      days.length > 0 && days.length < 7
-        ? ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
-        : ""
-    }`;
-  };
+    return earliest;
+  });
+  const catalog: NonNullable<Workflows["Service"]["catalog"]> = Effect.gen(function* () {
+    const controls = yield* withSql(WorkflowAdmission.readTriggerControls());
+    const mappings = yield* withSql(WorkflowAdmission.readProjectMappings());
+    return yield* Effect.forEach(
+      registered.map(([definition]) => definition),
+      (definition) =>
+        Effect.gen(function* () {
+          const file = WorkflowAdmission.definitionFile(definition);
+          const mapping = mappings.get(file);
+          const project = mapping !== undefined || WorkflowAdmission.isManagedWorkflowFile(file);
+          const control = controls.get(definition.name);
+          const scheduled = definition.triggers.some((trigger) => trigger.kind === "schedule");
+          const nextAt =
+            (yield* scheduleNextAt(definition)) ??
+            (scheduled ? (control?.next_at ?? undefined) : undefined);
+          const enabled =
+            WorkflowAdmission.triggerEnabled(definition, control, project) &&
+            (!project || WorkflowAdmission.projectMappingReady(definition, mapping));
+          const lastFire = WorkflowAdmission.lastFireOf(control);
+          return yield* WorkflowAdmission.catalogEntry(definition, {
+            enabled,
+            ...(mapping === undefined ? {} : { file: mapping.file, projectId: mapping.project_id }),
+            ...(nextAt === undefined ? {} : { nextAt }),
+            ...(lastFire === undefined ? {} : { lastFire }),
+          });
+        }),
+    );
+  });
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
     (name) => {
       const found = latest(name);
@@ -1064,7 +1352,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             {
               name,
               version: found[0].version,
-              triggers: found[0].triggers.map(triggerText),
+              triggers: found[0].triggers.map(WorkflowAdmission.triggerLabel),
               ...(Object.keys(found[0].asks).length === 0
                 ? {}
                 : {
@@ -1393,7 +1681,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const threads = yield* store.runningThreads(runId);
     const stopped = yield* Effect.filter(
       threads,
-      ({ name, turn }) =>
+      ({ turn }) =>
         Effect.gen(function* () {
           const result = yield* stopTurn(turn).pipe(
             Effect.result,
@@ -1535,6 +1823,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   return Workflows.of({
     start,
     hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
+    catalog,
     // A cancelled run whose cleanup has not worked yet still needs its version to run it.
     unfinished: Effect.map(
       Effect.all([store.unfinished, store.runsToEnd(END_STEP, END_TRIES, endTags)]),

@@ -1,11 +1,22 @@
+import type {
+  EnvironmentId,
+  WorkflowInspection,
+  WorkflowRun,
+  WorkflowStep,
+} from "@t3tools/contracts";
 import {
   workflowRunState,
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import { useTranslation } from "../../i18n";
+import { lazy, Suspense } from "react";
 
+import { useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
+
+const WorkflowActivity = lazy(() =>
+  import("./WorkflowActivity").then((module) => ({ default: module.WorkflowActivity })),
+);
 
 const SLOTS = 8;
 // Past this long without a change, a run that says it is working is worth a second look.
@@ -92,4 +103,102 @@ export function useWorkflowRunPhase(
     tone: stalled ? "input" : state.tone,
     since: ended ? (run.endedAt ?? run.updatedAt) : onStep ? step.startedAt : run.updatedAt,
   };
+}
+
+/**
+ * A run's progress as an accessible summary, with its activity underneath. The bar counts every
+ * step the run has taken so far; finished, failed and running steps each keep their own colour.
+ */
+export function WorkflowProgressView({
+  environmentId,
+  run,
+  steps,
+  onOpenThread,
+  inspection,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly run: WorkflowRun;
+  readonly steps: ReadonlyArray<WorkflowStep>;
+  readonly onOpenThread: (thread: {
+    readonly threadId: string;
+    readonly environmentId: string | null;
+  }) => void;
+  readonly inspection?: WorkflowInspection | undefined;
+}) {
+  const { t: gt } = useTranslation();
+  const total = steps.length;
+  const done = steps.filter((step) => step.status === "completed").length;
+  const failed = steps.filter((step) => step.status === "failed").length;
+  const running = steps.filter((step) => step.status === "running").length;
+  const share = (count: number) => (total === 0 ? 0 : Math.min(100, (count / total) * 100));
+  const summary = gt("{done} of {total} steps finished", { done, total });
+  const detail = [
+    summary,
+    failed === 0 ? null : gt("{count} failed", { count: failed }),
+    running === 0 ? null : gt("{count} running", { count: running }),
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+  return (
+    <div className="min-w-0 space-y-4">
+      <section aria-label={gt("Run progress")} className="min-w-0 space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h3 className="text-sm font-semibold">{gt("Progress")}</h3>
+          <p className="text-xs text-muted-foreground tabular-nums">{detail}</p>
+        </div>
+        {total === 0 ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {gt("No steps have run yet.")}
+          </p>
+        ) : (
+          <div
+            role="progressbar"
+            aria-label={gt("Run progress")}
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={done}
+            aria-valuetext={detail}
+            className="flex h-2 w-full overflow-hidden rounded-full bg-muted"
+          >
+            {done === 0 ? null : (
+              <span
+                aria-hidden
+                className="h-full bg-success transition-[width] motion-reduce:transition-none"
+                style={{ width: `${share(done)}%` }}
+              />
+            )}
+            {failed === 0 ? null : (
+              <span
+                aria-hidden
+                className="h-full bg-destructive"
+                style={{ width: `${share(failed)}%` }}
+              />
+            )}
+            {running === 0 ? null : (
+              <span
+                aria-hidden
+                className="h-full bg-info"
+                style={{ width: `${share(running)}%` }}
+              />
+            )}
+          </div>
+        )}
+      </section>
+      <Suspense
+        fallback={
+          <p role="status" className="text-xs text-muted-foreground">
+            {gt("Loading activity…")}
+          </p>
+        }
+      >
+        <WorkflowActivity
+          environmentId={environmentId}
+          run={run}
+          steps={steps}
+          onOpenThread={onOpenThread}
+          {...(inspection === undefined ? {} : { inspection })}
+        />
+      </Suspense>
+    </div>
+  );
 }
