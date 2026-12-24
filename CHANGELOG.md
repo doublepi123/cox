@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.111 — 2026-12-24
+
 - Oh My Pi: running subagent counts now exclude workpool summaries. The workflow graph still shows the full pool.
 - Oh My Pi session controls: **Thread details → Oh My Pi → Session controls** adds Loop, Guided Goal and editable goal budgets. Loops arm for repeats after the first prompt or a time limit; shell conditions require terminal permission, **Full access** in **Default** mode, confirmation and Session controls, so typed `/loop` commands with `--until` or `--while` are refused even in **Full access**. Pausing interrupts the turn, the next prompt resumes, and turning off stops further repeats. Guided Goal starts a managed interview that may continue and spend tokens; active or budget-limited goal budgets can be edited or cleared.
 - Oh My Pi settings and memory: **Cap subagent effort at parent** (on by default) and **Thinking titles** for supported Claude/Anthropic models appear when the OMP version supports them. Session controls check, turn on with per-model confirmation, turn off or reset dangerous text tools; changes require Session controls, **Full access** in **Default** mode and an idle turn, so typed `/text-tools on`, `off` or `reset` is refused even in **Full access**. Local memory lists, searches, edits and deletes project lessons; reads need provider-management permission, while edits and deletes also need **Full access** in **Default** mode, an idle turn and a current revision.
