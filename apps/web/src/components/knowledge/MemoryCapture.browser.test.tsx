@@ -129,7 +129,7 @@ it("starts collapsed and off, requires a model, and confirms finished-reply capt
     .toBeVisible();
   await expect.element(page.getByText(/Check for new batches every 5 minutes/)).toBeVisible();
   await expect
-    .element(page.getByText(/Filtered and interrupted batches still count/))
+    .element(page.getByText(/Set a limit of 1–20 completed batches per project per UTC day/))
     .toBeVisible();
 
   await enabled.click();
@@ -222,7 +222,7 @@ it("snapshots revisions for consent, omits them for reductions and disabling, an
   await screen.rerender(
     <MemoryMaintenanceView {...props} state={{ ...state, capture: modelCapture }} />,
   );
-  const limit = page.getByRole("spinbutton", { name: "Daily reserved attempt limit" });
+  const limit = page.getByRole("spinbutton", { name: "Daily capture limit" });
   expect((limit.element() as HTMLInputElement).value).toBe("3");
   await limit.fill("21");
   await button("Save limit").click();
@@ -232,7 +232,7 @@ it("snapshots revisions for consent, omits them for reductions and disabling, an
   await limit.fill("5");
   await button("Save limit").click();
   await expect.element(page.getByRole("alertdialog")).toBeVisible();
-  await expect.element(page.getByText(/up to 5 per project each UTC day/)).toBeVisible();
+  await expect.element(page.getByText(/Up to 5 completed batches per UTC day/)).toBeVisible();
   expect(actions).toHaveLength(1);
   await button("Allow and save changes").click();
   expect(actions).toHaveLength(2);
@@ -285,7 +285,7 @@ it("shows capture status, saved titles, localized errors, and a narrow Chinese l
         dailyLimit: 3,
       },
       lastRunAt: "2026-12-22T10:30:00.000Z",
-      error: "Memory capture failed. Check the selected model.",
+      error: "Memory capture failed: http_status (HTTP 403)",
       saved: 2,
       usedToday: 2,
       lastTitles: ["部署窗口", "回滚负责人"],
@@ -293,15 +293,24 @@ it("shows capture status, saved titles, localized errors, and a narrow Chinese l
     const { props, state } = fixture(capture);
     await using screen = await render(<MemoryMaintenanceView {...props} />);
     await page.getByText("自动提取项目记忆", { exact: true }).click();
-    await expect.element(page.getByText("记忆提取失败。请检查所选模型。")).toBeVisible();
-    await expect.element(page.getByText("今日预留尝试（UTC）：2 / 3")).toBeVisible();
+    await expect
+      .element(page.getByText("提取失败：模型服务返回 HTTP 403。请检查服务、模型和凭据。"))
+      .toBeVisible();
+    await expect
+      .element(
+        page.getByText("本批次未扣减配额。Cox 会在一小时后重试，也可以先更换模型。", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    await expect.element(page.getByText("今日已完成批次（UTC）：2 / 3")).toBeVisible();
     await expect.element(page.getByText("已保存项目记忆：2")).toBeVisible();
     await expect.element(page.getByText(/上次提取/)).toBeVisible();
     await expect.element(page.getByText("部署窗口", { exact: true })).toBeVisible();
     await expect.element(page.getByText("回滚负责人", { exact: true })).toBeVisible();
     await expect.element(page.getByText(/最多 5 个目标轮次/)).toBeVisible();
     await expect.element(page.getByText(/每个目标轮次都会附带上一轮作为上下文/)).toBeVisible();
-    await expect.element(page.getByText(/已过滤或中断的批次也会计入/)).toBeVisible();
+    await expect.element(page.getByText(/每天（UTC）可完成 1–20 批提取/)).toBeVisible();
     await expect.element(page.getByText(/每 5 分钟检查一次新批次/)).toBeVisible();
 
     const dialog = page.getByRole("dialog", { name: /记忆维护/ }).element();
@@ -322,6 +331,122 @@ it("shows capture status, saved titles, localized errors, and a narrow Chinese l
     );
     await expect.element(page.getByText("记忆提取已中断。")).toBeVisible();
     expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
+  } finally {
+    setLanguagePreference("en");
+  }
+});
+
+it("localizes capture failures without raw upstream detail and clears the error after a retry", async () => {
+  setLanguagePreference("zh");
+  try {
+    const failureCases: readonly (readonly [string, string])[] = [
+      [
+        "Memory capture failed: http_status (HTTP 403)",
+        "提取失败：模型服务返回 HTTP 403。请检查服务、模型和凭据。",
+      ],
+      [
+        "Memory capture failed: incomplete_output (max_output_tokens)",
+        "提取失败：模型在完成前达到了输出上限。请重试或选择输出上限更大的模型。",
+      ],
+      [
+        "Memory capture failed: incomplete_output (content_filter)",
+        "提取失败：服务提供商拦截了模型输出。请检查提供商的安全设置或选择其他模型。",
+      ],
+      [
+        "Memory capture failed: incomplete_output",
+        "提取失败：模型返回了不完整的响应。请重试或选择其他模型。",
+      ],
+      ["Memory capture failed: empty_output", "提取失败：模型返回了空输出。请检查所选模型后重试。"],
+      [
+        "Memory capture failed: json_parse_error",
+        "提取失败：模型返回了格式错误的 JSON。请重试或选择其他模型。",
+      ],
+      [
+        "Memory capture failed: validation_rejected",
+        "提取失败：模型输出未通过验证。请重试或选择其他模型。",
+      ],
+      ["Memory capture failed: timeout", "提取失败：模型请求超时。请稍后重试或选择更快的模型。"],
+      [
+        "Memory capture failed: source_changed",
+        "提取失败：所选服务或对话来源在提取前发生了变化。批次仍保留在队列中，请重试。",
+      ],
+      [
+        "Memory capture failed: input_limit",
+        "提取失败：输入超过大小限制。请删除不需要的项目记忆后重试。",
+      ],
+      [
+        "Memory capture failed: response_limit",
+        "提取失败：模型响应超过大小限制。请重试或选择其他模型。",
+      ],
+      [
+        "Memory capture failed: model_unavailable",
+        "提取失败：所选模型不可用。请选择已启用的服务和可用模型。",
+      ],
+      [
+        "Memory capture failed: request_failed",
+        "提取失败：无法连接到模型服务。请检查服务 URL 和网络后重试。",
+      ],
+      [
+        "Memory capture failed: upstream_error",
+        "提取失败：服务提供商返回了上游错误。请稍后重试或选择其他模型。",
+      ],
+      ["Memory capture failed. Check the selected model.", "记忆提取失败。请检查所选模型后重试。"],
+      ["Memory capture interrupted.", "记忆提取已中断。"],
+      ["upstream reflected raw-provider-secret", "记忆提取失败。请检查所选模型后重试。"],
+    ];
+    const baseCapture: MemoryCaptureState = {
+      ...defaultCapture,
+      settings: { ...defaultSettings, enabled: true, model: primaryModel },
+    };
+    const { props, state } = fixture({ ...baseCapture, error: failureCases[0]![0] });
+    await using screen = await render(<MemoryMaintenanceView {...props} />);
+    await page.getByText("自动提取项目记忆", { exact: true }).click();
+    for (const [wire, localized] of failureCases) {
+      await screen.rerender(
+        <MemoryMaintenanceView
+          {...props}
+          state={{ ...state, capture: { ...baseCapture, error: wire } }}
+        />,
+      );
+      await expect.element(page.getByText(localized, { exact: true })).toBeVisible();
+    }
+    expect(document.body.textContent).not.toContain("raw-provider-secret");
+
+    await screen.rerender(
+      <MemoryMaintenanceView
+        {...props}
+        state={{
+          ...state,
+          capture: {
+            ...baseCapture,
+            error: "Memory capture failed: upstream_error (raw-provider-secret)",
+          },
+        }}
+      />,
+    );
+    await expect
+      .element(
+        page.getByText("提取失败：服务提供商返回了上游错误。请稍后重试或选择其他模型。", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("raw-provider-secret");
+
+    await screen.rerender(
+      <MemoryMaintenanceView
+        {...props}
+        state={{ ...state, capture: { ...baseCapture, error: null } }}
+      />,
+    );
+    await expect
+      .element(
+        page.getByText("提取失败：服务提供商返回了上游错误。请稍后重试或选择其他模型。", {
+          exact: true,
+        }),
+      )
+      .not.toBeInTheDocument();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   } finally {
     setLanguagePreference("en");
   }

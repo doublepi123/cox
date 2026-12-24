@@ -2,8 +2,10 @@ import {
   KnowledgeError,
   type MemoryMaintenanceInput,
   type MemoryMaintenanceState,
+  type ProjectId,
   type ServerSettings,
   type ModelServiceId,
+  type ModelServiceProtocol,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -17,15 +19,103 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { type KnowledgeScope, readMaintenance, writeMaintenance } from "./ProjectKnowledge.ts";
 import { analyzeMemories, extractMemories } from "./memoryAnalysis.ts";
 import {
+  MemoryAnalysisError,
+  memoryCaptureFailureMessage,
+  type CaptureWarning,
+  type MemoryFailureCode,
+} from "./memoryAnalysisError.ts";
+import {
   captureDirections,
   captureEndpoint,
   type CaptureCursor,
   type CaptureDirection,
+  type StoredCapture,
 } from "./capturePolicy.ts";
 import { readCaptureTurns, type CaptureTurn } from "./captureTurns.ts";
 
 const day = 86_400_000;
 const active = new Set<string>();
+
+export type CaptureFailureDetails = {
+  readonly protocol?: ModelServiceProtocol;
+  readonly httpStatus?: number;
+  readonly reason?: "max_output_tokens" | "content_filter" | "other";
+};
+
+export type CaptureDiagnostic =
+  | {
+      readonly kind: "warning";
+      readonly projectId: ProjectId;
+      readonly direction: CaptureDirection;
+      readonly code: "validation_rejected";
+      readonly rejected: number;
+    }
+  | {
+      readonly kind: "failure";
+      readonly projectId: ProjectId;
+      readonly direction: CaptureDirection;
+      readonly code: MemoryFailureCode;
+      readonly details: CaptureFailureDetails;
+    };
+
+function captureFailureDetails(error: MemoryAnalysisError): CaptureFailureDetails {
+  const { protocol, httpStatus: status, reason } = error.details;
+  return {
+    ...(protocol !== undefined ? { protocol } : {}),
+    ...(status !== undefined && Number.isInteger(status) ? { httpStatus: status } : {}),
+    ...(reason === "max_output_tokens" || reason === "content_filter" || reason === "other"
+      ? { reason }
+      : {}),
+  };
+}
+
+function sameTurnBatch(left: readonly CaptureTurn[], right: readonly CaptureTurn[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((turn, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        turn.id === other.id &&
+        turn.at === other.at &&
+        turn.threadId === other.threadId &&
+        turn.user === other.user &&
+        turn.assistant === other.assistant &&
+        turn.previous?.at === other.previous?.at &&
+        turn.previous?.user === other.previous?.user &&
+        turn.previous?.assistant === other.previous?.assistant &&
+        turn.previous?.failed === other.previous?.failed
+      );
+    })
+  );
+}
+
+function captureInputCurrent(
+  capture: StoredCapture,
+  services: ServerSettings["modelServices"],
+  model: { readonly serviceId: string; readonly modelId: string },
+) {
+  return (
+    captureEndpoint(capture.view.settings, services) === capture.endpoint &&
+    services[model.serviceId as ModelServiceId]?.revision === capture.serviceRevision
+  );
+}
+
+function logCaptureDiagnostic(diagnostic: CaptureDiagnostic) {
+  if (diagnostic.kind === "warning")
+    return Effect.logWarning(`Project memory capture rejected ${diagnostic.rejected} item(s).`, {
+      projectId: diagnostic.projectId,
+      direction: diagnostic.direction,
+      code: diagnostic.code,
+      rejected: diagnostic.rejected,
+    });
+  return Effect.logWarning(`Project memory capture failed: ${diagnostic.code}.`, {
+    projectId: diagnostic.projectId,
+    direction: diagnostic.direction,
+    code: diagnostic.code,
+    ...diagnostic.details,
+  });
+}
 
 export function maintenanceDue(state: MemoryMaintenanceState, now: number) {
   const { schedule } = state.settings;
@@ -141,50 +231,101 @@ export async function captureProject(
   ) => Promise<readonly CaptureTurn[]>,
   services: () => Promise<ServerSettings["modelServices"]>,
   extract = extractMemories,
-) {
+): Promise<CaptureDiagnostic | null> {
   const key = `${scope.stateDir}\0${scope.projectId}`;
-  const { state, entries, capture } = await readMaintenance(scope);
+  const { state, capture } = await readMaintenance(scope);
   if (!capture || !capture.view.settings.model || state.suggestions.length || active.has(key))
-    return;
+    return null;
   const model = capture.view.settings.model;
   const at = DateTime.formatIso(DateTime.makeUnsafe(now));
+  const directions = captureDirections(capture, at);
+  if (!directions.length) return null;
   active.add(key);
   try {
-    for (const direction of captureDirections(capture, at)) {
+    for (const direction of directions) {
       const cursor = direction === "new" ? capture.next : capture.older;
       const batch = await read(cursor, direction, capture.since);
-      const last = batch.at(-1);
-      if (!last) continue;
+      if (!batch.length) continue;
       const reserved = await writeMaintenance(scope, state.revision, {
         type: "captureReserve",
         at,
         direction,
-        cursor: { at: last.at, id: last.id },
       });
-      let facts = null;
+      const revision = reserved.revision;
+      let fresh: readonly CaptureTurn[] = [];
+      let facts: readonly { readonly title: string; readonly body: string }[] = [];
+      let rejected = 0;
+      let failure: MemoryAnalysisError | null = null;
       try {
-        const fresh = await read(cursor, direction, capture.since);
-        if (fresh.length !== batch.length || fresh.some((turn, i) => turn.id !== batch[i]?.id))
-          throw new Error("Turns changed");
+        fresh = await read(cursor, direction, capture.since);
+        if (!sameTurnBatch(batch, fresh)) throw new MemoryAnalysisError("source_changed");
+        const currentServices = await services();
+        const latest = await readMaintenance(scope);
+        if (latest.state.revision !== revision || !latest.capture) return null;
+        const reservedCapture = latest.capture;
+        if (!captureInputCurrent(reservedCapture, currentServices, model))
+          throw new MemoryAnalysisError("source_changed");
         const turns = fresh.map(({ previous, ...turn }) =>
-          previous && (direction === "history" || previous.at >= capture.since)
+          previous && (direction === "history" || previous.at >= reservedCapture.since)
             ? { ...turn, previous }
             : turn,
         );
-        const current = await services();
-        if (
-          captureEndpoint(capture.view.settings, current) !== capture.endpoint ||
-          current[model.serviceId as ModelServiceId]?.revision !== capture.serviceRevision
-        )
-          throw new Error("Service changed");
-        if ((await readMaintenance(scope)).state.revision !== reserved.revision) return;
-        facts = await extract(turns, entries, model, current);
-      } catch {
-        facts = null;
+        facts = await extract(
+          turns,
+          latest.entries,
+          model,
+          currentServices,
+          (warning: CaptureWarning) => {
+            if (
+              warning.code === "validation_rejected" &&
+              Number.isInteger(warning.rejected) &&
+              warning.rejected > 0
+            )
+              rejected += warning.rejected;
+          },
+        );
+        if ((await readMaintenance(scope)).state.revision !== revision) return null;
+        const after = await read(cursor, direction, reservedCapture.since);
+        if (!sameTurnBatch(fresh, after)) throw new MemoryAnalysisError("source_changed");
+        const savedServices = await services();
+        if (!captureInputCurrent(reservedCapture, savedServices, model))
+          throw new MemoryAnalysisError("source_changed");
+        if ((await readMaintenance(scope)).state.revision !== revision) return null;
+      } catch (cause) {
+        failure = cause instanceof MemoryAnalysisError ? cause : new MemoryAnalysisError();
       }
-      await writeMaintenance(scope, reserved.revision, { type: "captureResult", facts });
-      return;
+      if (failure) {
+        await writeMaintenance(scope, revision, {
+          type: "captureFailure",
+          error: memoryCaptureFailureMessage(failure),
+        });
+        return {
+          kind: "failure",
+          projectId: scope.projectId,
+          direction,
+          code: failure.code,
+          details: captureFailureDetails(failure),
+        };
+      }
+      const last = fresh.at(-1)!;
+      await writeMaintenance(scope, revision, {
+        type: "captureResult",
+        at,
+        direction,
+        cursor: { at: last.at, id: last.id },
+        facts,
+      });
+      return rejected > 0
+        ? {
+            kind: "warning",
+            projectId: scope.projectId,
+            direction,
+            code: "validation_rejected",
+            rejected,
+          }
+        : null;
     }
+    return null;
   } finally {
     active.delete(key);
   }
@@ -217,7 +358,7 @@ export const startMemoryMaintenance = Effect.gen(function* () {
         Effect.catch(() => Effect.logWarning("Project memory maintenance skipped.")),
       );
       if (result?.capture && (result.capture.settings.enabled || result.capture.settings.history)) {
-        yield* Effect.tryPromise(() =>
+        const diagnostic = yield* Effect.tryPromise(() =>
           captureProject(
             scope,
             now,
@@ -225,7 +366,12 @@ export const startMemoryMaintenance = Effect.gen(function* () {
               run(readCaptureTurns(row.projectId, cursor, direction, since)),
             currentServices,
           ),
-        ).pipe(Effect.catch(() => Effect.logWarning("Project memory capture skipped.")));
+        ).pipe(
+          Effect.catch(() =>
+            Effect.logWarning("Project memory capture skipped.").pipe(Effect.as(null)),
+          ),
+        );
+        if (diagnostic) yield* logCaptureDiagnostic(diagnostic);
       }
     }
   });

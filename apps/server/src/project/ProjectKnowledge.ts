@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import {
   StoredCapture,
   captureView,
+  commitCapture,
   configureCapture,
   reserveCapture,
   type CaptureCursor,
@@ -120,13 +121,16 @@ export type MaintenanceMutation =
   | {
       readonly type: "captureReserve";
       readonly direction: CaptureDirection;
-      readonly cursor: CaptureCursor;
       readonly at: string;
     }
   | {
       readonly type: "captureResult";
-      readonly facts: readonly { title: string; body: string }[] | null;
+      readonly direction: CaptureDirection;
+      readonly cursor: CaptureCursor;
+      readonly facts: readonly { title: string; body: string }[];
+      readonly at: string;
     }
+  | { readonly type: "captureFailure"; readonly error: string }
   | { readonly type: "settings"; readonly settings: MemoryMaintenanceSettings }
   | {
       readonly type: "result";
@@ -966,7 +970,17 @@ export function writeMaintenance(
       );
     } else if (change.type === "captureReserve") {
       if (!enabled || !capture) throw new KnowledgeFailure("Memory is disabled.");
-      capture = reserveCapture(capture, change.at, change.direction, change.cursor);
+      capture = reserveCapture(capture, checkAt(change.at), change.direction);
+    } else if (change.type === "captureFailure") {
+      if (!enabled || !capture || !capture.view.lastRunAt)
+        throw new KnowledgeFailure("Memory is disabled.");
+      capture = {
+        ...capture,
+        view: {
+          ...capture.view,
+          error: change.error,
+        },
+      };
     } else if (change.type === "captureResult") {
       if (!enabled || !capture || !capture.view.lastRunAt)
         throw new KnowledgeFailure("Memory is disabled.");
@@ -981,8 +995,8 @@ export function writeMaintenance(
       };
       for (const entry of local.snapshot.entries)
         if (entry.kind === "memory") unique(entry.title, entry.body);
-      const at = capture.view.lastRunAt;
-      const additions = (change.facts ?? []).flatMap(({ title, body }) => {
+      const at = checkAt(change.at);
+      const additions = change.facts.flatMap(({ title, body }) => {
         if (!body.trim() || unsafeOutput(title, body) || !unique(title, body)) return [];
         return [
           decodeCapturedEntry({
@@ -991,13 +1005,13 @@ export function writeMaintenance(
           }),
         ];
       });
+      capture = commitCapture(capture, at, change.direction, change.cursor);
       capture = {
         ...capture,
         view: {
           ...capture.view,
-          error: change.facts === null ? "Memory capture failed. Check the selected model." : null,
           saved: capture.view.saved + additions.length,
-          lastTitles: additions.map((e) => e.title),
+          lastTitles: additions.length ? additions.map((e) => e.title) : capture.view.lastTitles,
         },
       };
       if (additions.length) {

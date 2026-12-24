@@ -9443,10 +9443,10 @@ export const en = {
   "Capture model": "Capture model",
   "Used only for memory capture, not for chats or maintenance.":
     "Used only for memory capture, not for chats or maintenance.",
-  "Daily reserved attempt limit": "Daily reserved attempt limit",
+  "Daily capture limit": "Daily capture limit",
   "Save limit": "Save limit",
-  "Reserve 1–20 attempts per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily the number of billable calls.":
-    "Reserve 1–20 attempts per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily the number of billable calls.",
+  "Set a limit of 1–20 completed batches per project per UTC day. Failed requests may still incur provider charges.":
+    "Set a limit of 1–20 completed batches per project per UTC day. Failed requests may still incur provider charges.",
   "Enter a whole number from 1 to 20.": "Enter a whole number from 1 to 20.",
   "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.":
     "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.",
@@ -9455,13 +9455,45 @@ export const en = {
   "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.":
     "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.",
   "Last capture": "Last capture",
-  "Reserved attempts today (UTC): {used} / {limit}":
-    "Reserved attempts today (UTC): {used} / {limit}",
+  "Completed batches today (UTC): {used} / {limit}":
+    "Completed batches today (UTC): {used} / {limit}",
   "Project memories saved: {count}": "Project memories saved: {count}",
   "Latest saved titles": "Latest saved titles",
-  "Memory capture failed. Check the selected model.":
-    "Memory capture failed. Check the selected model.",
+  "Memory capture failed. Check the selected model and try again.":
+    "Memory capture failed. Check the selected model and try again.",
   "Memory capture interrupted.": "Memory capture interrupted.",
+  "This batch did not count toward the daily limit. Cox will retry after an hour unless you change settings first.":
+    "This batch did not count toward the daily limit. Cox will retry after an hour unless you change settings first.",
+  "Capture failed: the model service returned HTTP {status}. Check the service, model, and credentials.":
+    "Capture failed: the model service returned HTTP {status}. Check the service, model, and credentials.",
+  "Capture failed: the model service returned an HTTP error. Check the service, model, and credentials.":
+    "Capture failed: the model service returned an HTTP error. Check the service, model, and credentials.",
+  "Capture failed: the model hit its output limit before finishing. Try again or choose a model with a larger output limit.":
+    "Capture failed: the model hit its output limit before finishing. Try again or choose a model with a larger output limit.",
+  "Capture failed: the provider blocked the model output. Check the provider's safety settings or choose another model.":
+    "Capture failed: the provider blocked the model output. Check the provider's safety settings or choose another model.",
+  "Capture failed: the model returned an incomplete response. Try again or choose another model.":
+    "Capture failed: the model returned an incomplete response. Try again or choose another model.",
+  "Capture failed: the model returned empty output. Check the selected model and try again.":
+    "Capture failed: the model returned empty output. Check the selected model and try again.",
+  "Capture failed: the model returned malformed JSON. Try again or choose another model.":
+    "Capture failed: the model returned malformed JSON. Try again or choose another model.",
+  "Capture failed: the model output did not pass validation. Try again or choose another model.":
+    "Capture failed: the model output did not pass validation. Try again or choose another model.",
+  "Capture failed: the model request timed out. Try again later or choose a faster model.":
+    "Capture failed: the model request timed out. Try again later or choose a faster model.",
+  "Capture failed: the selected service or conversation source changed before capture. The batch stays queued; try again.":
+    "Capture failed: the selected service or conversation source changed before capture. The batch stays queued; try again.",
+  "Capture failed: the input is over the size limit. Remove unneeded project memories and try again.":
+    "Capture failed: the input is over the size limit. Remove unneeded project memories and try again.",
+  "Capture failed: the model response is over the size limit. Try again or choose another model.":
+    "Capture failed: the model response is over the size limit. Try again or choose another model.",
+  "Capture failed: the selected model is unavailable. Choose an enabled service and available model.":
+    "Capture failed: the selected model is unavailable. Choose an enabled service and available model.",
+  "Capture failed: could not reach the model service. Check the service URL and network, then try again.":
+    "Capture failed: could not reach the model service. Check the service URL and network, then try again.",
+  "Capture failed: the provider returned an upstream error. Try again later or choose another model.":
+    "Capture failed: the provider returned an upstream error. Try again later or choose another model.",
   "Allow automatic memory capture?": "Allow automatic memory capture?",
   "Change memory capture settings?": "Change memory capture settings?",
   "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.":
@@ -9470,8 +9502,8 @@ export const en = {
     "Weekly history is on, so older conversations are also included.",
   "Weekly history is off, so older conversations are not included.":
     "Weekly history is off, so older conversations are not included.",
-  "Each request reserves one attempt, up to {count} per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily a count of billable calls. Model charges and the provider's privacy terms apply.":
-    "Each request reserves one attempt, up to {count} per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily a count of billable calls. Model charges and the provider's privacy terms apply.",
+  "Up to {count} completed batches per UTC day. The provider's privacy terms apply and it may charge for failed requests too.":
+    "Up to {count} completed batches per UTC day. The provider's privacy terms apply and it may charge for failed requests too.",
   "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.":
     "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.",
   "Allow and turn on": "Allow and turn on",

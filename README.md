@@ -208,9 +208,12 @@ a proposed plan with a link back to the conversation.
   model and opt in to completed replies, weekly history review, or both. Cox checks every five
   minutes while running. Each batch covers up to five eligible turns, using ordinary user text,
   final answers, prior-turn context and eligible project memories. The model may charge for
-  requests. Both sources share a daily UTC budget (default three, maximum twenty); attempts
-  are reserved before dispatch and interrupted batches aren't automatically retried. New facts
-  are saved as project memories, never as personal entries or edits to existing memories.
+  requests, including failed requests. Both sources share a daily UTC budget of completed
+  batches (default three, maximum twenty). Failed or interrupted batches keep their place
+  and do not use this budget. Cox waits an hour before retrying unless you change the capture
+  settings. Capture status shows the cause of a failure. Unsafe or invalid items are excluded
+  without discarding valid facts in the same response. New facts are saved as project memories,
+  never as personal entries or edits to existing memories.
 
   Check for duplicates locally or choose a model service for semantic merges, conflict review,
   distillation and archiving. The model receives eligible project memory text and may charge

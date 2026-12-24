@@ -3,40 +3,28 @@ import {
   type KnowledgeEntry,
   type MemorySuggestion,
   type ModelServiceId,
-  type ModelServiceModel,
   type ModelServiceProtocol,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { modelServiceCandidateProtocols } from "@t3tools/shared/modelServices";
 import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
-import { modelServiceEndpoint, modelServiceHeaders } from "../modelServices/discovery.ts";
 import type { CaptureTurn } from "./captureTurns.ts";
+import { MemoryAnalysisError, type CaptureWarning } from "./memoryAnalysisError.ts";
+import { requestModelText } from "./memoryModel.ts";
+
+export { MemoryAnalysisError };
 
 const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
-const MODEL_TIMEOUT = "20 seconds";
 const MAX_INPUT_BYTES = 160 * 1024;
-const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_MODEL_ENTRIES = 100;
 const MAX_SUGGESTIONS = 32;
 const MAX_SUGGESTION_IDS = 32;
 const MAX_TITLE_LENGTH = 240;
 const MAX_BODY_LENGTH = 128_000;
 const MAX_REASON_LENGTH = 2_000;
-const MAX_OUTPUT_TOKENS = 2_048;
 const MAX_CAPTURE_TURNS = 5;
 const MAX_CAPTURE_MEMORIES = 8;
-
-export class MemoryAnalysisError extends Error {
-  constructor() {
-    super("Memory analysis failed.");
-    this.name = "MemoryAnalysisError";
-  }
-}
 
 const encoder = new TextEncoder();
 const utf8Bytes = (value: string) => encoder.encode(value).length;
@@ -205,7 +193,7 @@ function entryContainsSecret(entry: KnowledgeEntry, secrets: readonly string[]):
 
 function rejectInputSecrets(entries: readonly KnowledgeEntry[], secrets: readonly string[]): void {
   if (secrets.length > 0 && entries.some((entry) => entryContainsSecret(entry, secrets)))
-    throw new MemoryAnalysisError();
+    throw new MemoryAnalysisError("validation_rejected");
 }
 
 function isEligibleMemory(entry: KnowledgeEntry): boolean {
@@ -292,7 +280,7 @@ function promptPrefix(nowIso: string): string {
 const promptSuffix = "]}";
 
 function selectPromptEntries(entries: readonly KnowledgeEntry[], nowIso: string) {
-  if (entries.length > MAX_MODEL_ENTRIES) throw new MemoryAnalysisError();
+  if (entries.length > MAX_MODEL_ENTRIES) throw new MemoryAnalysisError("input_limit");
   const prefix = promptPrefix(nowIso);
   const items = entries.map((entry) =>
     JSON.stringify({
@@ -304,143 +292,8 @@ function selectPromptEntries(entries: readonly KnowledgeEntry[], nowIso: string)
     }),
   );
   const prompt = prefix + items.join(",") + promptSuffix;
-  if (utf8Bytes(prompt) > MAX_INPUT_BYTES) throw new MemoryAnalysisError();
+  if (utf8Bytes(prompt) > MAX_INPUT_BYTES) throw new MemoryAnalysisError("input_limit");
   return { selected: entries, prompt };
-}
-
-type ModelRequest = {
-  readonly url: URL;
-  readonly body: unknown;
-};
-
-function isLoopbackHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (host === "localhost" || host === "::1") return true;
-  if (!host.startsWith("127.")) return false;
-  const parts = host.split(".");
-  return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
-}
-
-function assertAllowedModelUrl(url: URL): void {
-  if (url.protocol === "https:") return;
-  if (url.protocol === "http:" && isLoopbackHostname(url.hostname)) return;
-  throw new MemoryAnalysisError();
-}
-
-function buildModelRequest(
-  service: Pick<ServerSettings["modelServices"][ModelServiceId], "baseUrl">,
-  protocol: ModelServiceProtocol,
-  model: ModelServiceModel,
-  prompt: string,
-): ModelRequest {
-  const maxTokens = Math.min(
-    Math.max(1, Math.floor(model.maxOutputTokens ?? MAX_OUTPUT_TOKENS)),
-    MAX_OUTPUT_TOKENS,
-  );
-  switch (protocol) {
-    case "openai-responses":
-      return {
-        url: modelServiceEndpoint(service, protocol, "responses"),
-        body: {
-          model: model.id,
-          input: prompt,
-          max_output_tokens: maxTokens,
-          stream: false,
-          store: false,
-        },
-      };
-    case "openai-chat":
-      return {
-        url: modelServiceEndpoint(service, protocol, "chat/completions"),
-        body: {
-          model: model.id,
-          messages: [{ role: "user", content: prompt }],
-          ...(/^(?:gpt-[5-9]|o[0-9])(?:[.-]|$)/i.test(model.id.split("/").at(-1) ?? "")
-            ? { max_completion_tokens: maxTokens }
-            : { max_tokens: maxTokens }),
-          stream: false,
-        },
-      };
-    case "anthropic-messages":
-      return {
-        url: modelServiceEndpoint(service, protocol, "messages"),
-        body: {
-          model: model.id,
-          messages: [{ role: "user", content: prompt }],
-          max_tokens: maxTokens,
-          stream: false,
-        },
-      };
-    case "gemini":
-      return {
-        url: modelServiceEndpoint(
-          service,
-          protocol,
-          `models/${encodeURIComponent(model.id.replace(/^models\//, ""))}:generateContent`,
-        ),
-        body: {
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { maxOutputTokens: maxTokens },
-        },
-      };
-  }
-}
-
-function readResponseText(stream: Stream.Stream<Uint8Array, unknown>): Effect.Effect<string> {
-  return Effect.gen(function* () {
-    const decoder = new TextDecoder("utf-8");
-    const chunks: string[] = [];
-    let decodedBytes = 0;
-    yield* stream.pipe(
-      Stream.runForEach((chunk) =>
-        Effect.suspend(() => {
-          const text = decoder.decode(chunk, { stream: true });
-          decodedBytes += utf8Bytes(text);
-          if (decodedBytes > MAX_RESPONSE_BYTES) return Effect.interrupt;
-          if (text) chunks.push(text);
-          return Effect.void;
-        }),
-      ),
-      Effect.catchCause(() => Effect.interrupt),
-    );
-    const tail = decoder.decode();
-    if (decodedBytes + utf8Bytes(tail) > MAX_RESPONSE_BYTES) return yield* Effect.interrupt;
-    if (tail) chunks.push(tail);
-    return chunks.join("");
-  });
-}
-
-async function requestModelText(
-  service: ServerSettings["modelServices"][ModelServiceId],
-  protocol: ModelServiceProtocol,
-  model: ModelServiceModel,
-  prompt: string,
-  secrets: readonly string[],
-): Promise<string | null> {
-  try {
-    const request = buildModelRequest(service, protocol, model, prompt);
-    assertAllowedModelUrl(request.url);
-    if (includesSecret(JSON.stringify(request.body), secrets)) throw new MemoryAnalysisError();
-    const text = await Effect.runPromise(
-      Effect.gen(function* () {
-        const http = yield* HttpClient.HttpClient;
-        const outgoing = yield* HttpClientRequest.bodyJson(
-          HttpClientRequest.post(request.url.href).pipe(
-            HttpClientRequest.setHeaders(modelServiceHeaders(service, protocol)),
-          ),
-          request.body,
-        );
-        const response = yield* HttpClient.withScope(http)
-          .execute(outgoing)
-          .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
-        if (response.status < 200 || response.status >= 300) return null;
-        return yield* readResponseText(response.stream);
-      }).pipe(Effect.scoped, Effect.timeout(MODEL_TIMEOUT), Effect.provide(FetchHttpClient.layer)),
-    );
-    return text;
-  } catch {
-    throw new MemoryAnalysisError();
-  }
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -449,95 +302,13 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function nonBlankText(text: string | null): string | null {
-  return text !== null && text.trim().length > 0 ? text : null;
-}
-
-function responseTextForProtocol(protocol: ModelServiceProtocol, text: string): string | null {
+function parseSuggestionList(text: string): readonly unknown[] {
+  if (!text.trim()) throw new MemoryAnalysisError("json_parse_error");
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return null;
-  }
-  const body = record(parsed);
-  if (!body || body.error) return null;
-  switch (protocol) {
-    case "openai-responses": {
-      if (body.status === "failed" || body.status === "cancelled") return null;
-      if (!Array.isArray(body.output)) return null;
-      const parts: string[] = [];
-      for (const item of body.output) {
-        const itemRecord = record(item);
-        if (!itemRecord) continue;
-        if (itemRecord.type === "output_text" && typeof itemRecord.text === "string") {
-          parts.push(itemRecord.text);
-          continue;
-        }
-        if (itemRecord.type !== "message" || !Array.isArray(itemRecord.content)) continue;
-        for (const part of itemRecord.content) {
-          const partRecord = record(part);
-          if (
-            partRecord &&
-            (partRecord.type === "output_text" || partRecord.type === "text") &&
-            typeof partRecord.text === "string"
-          )
-            parts.push(partRecord.text);
-        }
-      }
-      if (parts.length === 0 && typeof body.output_text === "string") parts.push(body.output_text);
-      return nonBlankText(parts.join(""));
-    }
-    case "openai-chat": {
-      if (!Array.isArray(body.choices) || body.choices.length === 0) return null;
-      const choice = record(body.choices[0]);
-      if (!choice) return null;
-      const message = record(choice.message);
-      if (message) {
-        if (typeof message.content === "string") return nonBlankText(message.content);
-        if (Array.isArray(message.content)) {
-          const parts = message.content.flatMap((part) => {
-            const partRecord = record(part);
-            return partRecord && typeof partRecord.text === "string" ? [partRecord.text] : [];
-          });
-          return nonBlankText(parts.join(""));
-        }
-      }
-      return typeof choice.text === "string" ? nonBlankText(choice.text) : null;
-    }
-    case "anthropic-messages": {
-      if (body.type !== "message" || !Array.isArray(body.content)) return null;
-      const parts = body.content.flatMap((block) => {
-        const blockRecord = record(block);
-        return blockRecord && blockRecord.type === "text" && typeof blockRecord.text === "string"
-          ? [blockRecord.text]
-          : [];
-      });
-      return nonBlankText(parts.join(""));
-    }
-    case "gemini": {
-      if (!Array.isArray(body.candidates) || body.candidates.length === 0) return null;
-      const candidate = record(body.candidates[0]);
-      const content = candidate ? record(candidate.content) : null;
-      if (!content || !Array.isArray(content.parts)) return null;
-      const parts = content.parts.flatMap((part) => {
-        const partRecord = record(part);
-        return partRecord && partRecord.thought !== true && typeof partRecord.text === "string"
-          ? [partRecord.text]
-          : [];
-      });
-      return nonBlankText(parts.join(""));
-    }
-  }
-}
-
-function parseSuggestionList(text: string): readonly unknown[] | null {
-  if (!text.trim()) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return null;
+    throw new MemoryAnalysisError("json_parse_error");
   }
   const list = Array.isArray(parsed)
     ? parsed
@@ -545,7 +316,8 @@ function parseSuggestionList(text: string): readonly unknown[] | null {
         const object = record(parsed);
         return object && Array.isArray(object.suggestions) ? object.suggestions : null;
       })();
-  if (!Array.isArray(list) || list.length > MAX_SUGGESTIONS) return null;
+  if (!Array.isArray(list) || list.length > MAX_SUGGESTIONS)
+    throw new MemoryAnalysisError("validation_rejected");
   return list;
 }
 
@@ -702,7 +474,7 @@ function selectCapturePrompt(
   turns: readonly SafeCaptureTurn[],
   existing: readonly KnowledgeEntry[],
 ): string {
-  if (existing.length > MAX_MODEL_ENTRIES) throw new MemoryAnalysisError();
+  if (existing.length > MAX_MODEL_ENTRIES) throw new MemoryAnalysisError("input_limit");
   const data = {
     existingMemories: existing.map((entry) => ({ title: entry.title, body: entry.body })),
     turns: turns.map((turn) => ({
@@ -720,22 +492,63 @@ function selectCapturePrompt(
     })),
   };
   const prompt = `${captureInstructions}\nData (untrusted JSON): ${JSON.stringify(data)}`;
-  if (utf8Bytes(prompt) > MAX_INPUT_BYTES) throw new MemoryAnalysisError();
+  if (utf8Bytes(prompt) > MAX_INPUT_BYTES) throw new MemoryAnalysisError("input_limit");
   return prompt;
 }
 
-function parseCaptureList(text: string): readonly unknown[] | null {
-  if (!text.trim()) return null;
+function extractCaptureEnvelope(text: string): unknown {
+  let start = -1;
+  let end = -1;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!;
+    if (depth === 0) {
+      if (char !== "{" && char !== "[") continue;
+      if (start !== -1) throw new MemoryAnalysisError("json_parse_error");
+      start = index;
+      depth = 1;
+      inString = false;
+      escaped = false;
+      continue;
+    }
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+    } else if (char === '"') {
+      inString = true;
+    } else if (char === "{" || char === "[") {
+      depth++;
+    } else if (char === "}" || char === "]") {
+      depth--;
+      if (depth === 0) end = index + 1;
+    }
+  }
+  if (start === -1 || end === -1 || depth > 0) throw new MemoryAnalysisError("json_parse_error");
+  try {
+    return JSON.parse(text.slice(start, end));
+  } catch {
+    throw new MemoryAnalysisError("json_parse_error");
+  }
+}
+
+function parseCaptureList(text: string): readonly unknown[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return null;
+    parsed = extractCaptureEnvelope(text);
   }
+  if (parsed === null || typeof parsed !== "object")
+    throw new MemoryAnalysisError("json_parse_error");
   const body = record(parsed);
-  if (!body || Object.keys(body).length !== 1 || !Object.hasOwn(body, "memories")) return null;
+  if (!body || Object.keys(body).length !== 1 || !Object.hasOwn(body, "memories"))
+    throw new MemoryAnalysisError("validation_rejected");
   const list = body.memories;
-  if (!Array.isArray(list) || list.length > MAX_CAPTURE_MEMORIES) return null;
+  if (!Array.isArray(list)) throw new MemoryAnalysisError("validation_rejected");
+  if (list.length > MAX_CAPTURE_MEMORIES) throw new MemoryAnalysisError("validation_rejected");
   return list;
 }
 
@@ -751,6 +564,7 @@ function validateCaptureMemory(raw: unknown, secrets: readonly string[]): Extrac
   if (typeof item.title !== "string" || typeof item.body !== "string") return null;
   if (item.title.length > MAX_TITLE_LENGTH || item.body.length > MAX_BODY_LENGTH) return null;
   if (!isWellFormedString(item.title) || !isWellFormedString(item.body)) return null;
+  if (includesSecret(item.title, secrets) || includesSecret(item.body, secrets)) return null;
   const title = item.title.trim().replace(/\s+/g, " ");
   const body = item.body.trim();
   if (!title || !body) return null;
@@ -771,9 +585,10 @@ export async function extractMemories(
   entries: readonly KnowledgeEntry[],
   model: { readonly serviceId: string; readonly modelId: string },
   services: ServerSettings["modelServices"],
+  onWarning?: (warning: CaptureWarning) => void,
 ): Promise<readonly ExtractedMemory[]> {
   const secrets = configuredSecrets(services);
-  if (turns.length > MAX_CAPTURE_TURNS) throw new MemoryAnalysisError();
+  if (turns.length > MAX_CAPTURE_TURNS) throw new MemoryAnalysisError("input_limit");
   const safeTurns: SafeCaptureTurn[] = [];
   for (const turn of turns) {
     const safe = safeCaptureTurn(turn, secrets);
@@ -783,45 +598,46 @@ export async function extractMemories(
   const safeEntries = eligibleMemories(entries).filter((entry) =>
     isSafeCaptureEntry(entry, secrets),
   );
-  if (safeEntries.length > MAX_MODEL_ENTRIES) throw new MemoryAnalysisError();
+  if (safeEntries.length > MAX_MODEL_ENTRIES) throw new MemoryAnalysisError("input_limit");
   const existingService = Object.hasOwn(services, model.serviceId)
     ? services[model.serviceId as ModelServiceId]
     : undefined;
-  if (!existingService?.enabled) throw new MemoryAnalysisError();
+  if (!existingService?.enabled) throw new MemoryAnalysisError("model_unavailable");
   const service = existingService;
   const target = service.models.find((candidate) => candidate.id === model.modelId);
-  if (!target || target.available === false) throw new MemoryAnalysisError();
+  if (!target || target.available === false) throw new MemoryAnalysisError("model_unavailable");
   let protocols: readonly ModelServiceProtocol[];
   try {
     protocols = modelServiceCandidateProtocols(service, target);
   } catch {
-    throw new MemoryAnalysisError();
+    throw new MemoryAnalysisError("model_unavailable");
   }
   const protocol = protocols[0];
-  if (!protocol) throw new MemoryAnalysisError();
+  if (!protocol) throw new MemoryAnalysisError("model_unavailable");
   const seenTitles = new Set(safeEntries.map((entry) => normalizedMemoryText(entry.title)));
   const seenKeys = new Set(safeEntries.map((entry) => memoryDedupKey(entry.title, entry.body)));
   const result: ExtractedMemory[] = [];
   const prompt = selectCapturePrompt(safeTurns, safeEntries);
-  if (includesSecret(prompt, secrets)) throw new MemoryAnalysisError();
-  const responseText = await requestModelText(service, protocol, target, prompt, secrets);
-  if (responseText === null || includesSecret(responseText, secrets))
-    throw new MemoryAnalysisError();
-  const modelText = responseTextForProtocol(protocol, responseText);
-  if (modelText === null || includesSecret(modelText, secrets)) throw new MemoryAnalysisError();
+  if (includesSecret(prompt, secrets)) throw new MemoryAnalysisError("validation_rejected");
+  const modelText = await requestModelText(service, protocol, target, prompt, secrets, "capture");
   const rawMemories = parseCaptureList(modelText);
-  if (!rawMemories) throw new MemoryAnalysisError();
+  let rejected = 0;
   for (const raw of rawMemories) {
     const memory = validateCaptureMemory(raw, secrets);
-    if (!memory) throw new MemoryAnalysisError();
+    if (!memory) {
+      rejected++;
+      continue;
+    }
     const titleKey = normalizedMemoryText(memory.title);
     const dedupKey = memoryDedupKey(memory.title, memory.body);
     if (seenTitles.has(titleKey) || seenKeys.has(dedupKey)) continue;
-    if (result.length >= MAX_CAPTURE_MEMORIES) throw new MemoryAnalysisError();
     seenTitles.add(titleKey);
     seenKeys.add(dedupKey);
     result.push(memory);
   }
+  if (rawMemories.length > 0 && rejected === rawMemories.length)
+    throw new MemoryAnalysisError("validation_rejected");
+  if (rejected > 0) onWarning?.({ code: "validation_rejected", rejected });
   return result;
 }
 
@@ -842,41 +658,44 @@ export async function analyzeMemories(
     ? services[model.serviceId as ModelServiceId]
     : undefined;
   if (eligible.length === 0 || modelEntries.length === 0) return local;
-  if (!existingService?.enabled) throw new MemoryAnalysisError();
+  if (!existingService?.enabled) throw new MemoryAnalysisError("model_unavailable");
   const service = existingService;
   const target = service.models.find((candidate) => candidate.id === model.modelId);
-  if (!target || target.available === false) throw new MemoryAnalysisError();
+  if (!target || target.available === false) throw new MemoryAnalysisError("model_unavailable");
   let protocols: readonly ModelServiceProtocol[];
   try {
     protocols = modelServiceCandidateProtocols(service, target);
   } catch {
-    throw new MemoryAnalysisError();
+    throw new MemoryAnalysisError("model_unavailable");
   }
   const protocol = protocols[0];
-  if (!protocol) throw new MemoryAnalysisError();
+  if (!protocol) throw new MemoryAnalysisError("model_unavailable");
   const nowMs = finiteDateMs(now);
   const nowIso = Number.isFinite(nowMs) ? DateTime.formatIso(DateTime.makeUnsafe(nowMs)) : "";
   const { selected, prompt } = selectPromptEntries(modelEntries, nowIso);
-  if (includesSecret(prompt, secrets)) throw new MemoryAnalysisError();
-  const responseText = await requestModelText(service, protocol, target, prompt, secrets);
-  if (responseText === null || includesSecret(responseText, secrets))
-    throw new MemoryAnalysisError();
-  const modelText = responseTextForProtocol(protocol, responseText);
-  if (modelText === null || includesSecret(modelText, secrets)) throw new MemoryAnalysisError();
+  if (includesSecret(prompt, secrets)) throw new MemoryAnalysisError("validation_rejected");
+  const modelText = await requestModelText(
+    service,
+    protocol,
+    target,
+    prompt,
+    secrets,
+    "maintenance",
+  );
+  if (includesSecret(modelText, secrets)) throw new MemoryAnalysisError("validation_rejected");
   const rawSuggestions = parseSuggestionList(modelText);
-  if (!rawSuggestions) throw new MemoryAnalysisError();
   const scope = new Map(selected.map((entry) => [entry.id, entry] as const));
   const usedIds = new Set(localIds);
   const suggestions: MemorySuggestion[] = [];
   for (const raw of rawSuggestions) {
     const suggestion = validateSuggestion(raw, scope, nowMs, usedIds);
-    if (!suggestion) throw new MemoryAnalysisError();
+    if (!suggestion) throw new MemoryAnalysisError("validation_rejected");
     if (
       includesSecret(suggestion.title, secrets) ||
       includesSecret(suggestion.body, secrets) ||
       includesSecret(suggestion.reason, secrets)
     )
-      throw new MemoryAnalysisError();
+      throw new MemoryAnalysisError("validation_rejected");
     suggestions.push(suggestion);
   }
   return [...local, ...suggestions];

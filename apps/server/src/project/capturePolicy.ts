@@ -91,11 +91,27 @@ export function reserveCapture(
   stored: StoredCapture,
   at: string,
   direction: CaptureDirection,
+): StoredCapture {
+  if (!captureDirections(stored, at).includes(direction))
+    throw new Error("Memory capture unavailable");
+  const view = captureView(stored, at);
+  return {
+    ...stored,
+    view: {
+      ...view,
+      lastRunAt: at,
+      error: "Memory capture interrupted.",
+    },
+  };
+}
+
+export function commitCapture(
+  stored: StoredCapture,
+  at: string,
+  direction: CaptureDirection,
   cursor: CaptureCursor,
 ): StoredCapture {
   const view = captureView(stored, at);
-  if (!captureDirections(stored, at).includes(direction))
-    throw new Error("Memory capture unavailable");
   return {
     ...stored,
     ...(direction === "new" ? { next: cursor } : { older: cursor, historyAt: at }),
@@ -103,7 +119,7 @@ export function reserveCapture(
       ...view,
       lastRunAt: at,
       usedToday: view.usedToday + 1,
-      error: "Memory capture interrupted.",
+      error: null,
     },
   };
 }

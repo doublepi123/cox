@@ -54,6 +54,96 @@ function modelKey(model: MemoryCaptureSettings["model"]): string {
   return model ? JSON.stringify([model.serviceId, model.modelId]) : "";
 }
 
+type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
+
+type CaptureFailure =
+  | { readonly kind: "legacy" }
+  | { readonly kind: "interrupted" }
+  | { readonly kind: "code"; readonly code: string; readonly detail: string | undefined };
+
+function parseCaptureFailure(error: string): CaptureFailure {
+  if (error === "Memory capture interrupted.") return { kind: "interrupted" };
+  const prefix = "Memory capture failed: ";
+  if (!error.startsWith(prefix)) return { kind: "legacy" };
+  const match = /^([a-z_]+)(?: \(([^()]*)\))?$/.exec(error.slice(prefix.length));
+  if (!match) return { kind: "legacy" };
+  return { kind: "code", code: match[1]!, detail: match[2] };
+}
+
+function captureErrorMessage(error: string | null | undefined, t: Translate): string | null {
+  if (!error) return null;
+  const failure = parseCaptureFailure(error);
+  if (failure.kind === "interrupted") return t("Memory capture interrupted.");
+  if (failure.kind === "code") {
+    switch (failure.code) {
+      case "http_status": {
+        const status = /^HTTP ([1-5]\d\d)$/.exec(failure.detail ?? "")?.[1];
+        return status
+          ? t(
+              "Capture failed: the model service returned HTTP {status}. Check the service, model, and credentials.",
+              { status },
+            )
+          : t(
+              "Capture failed: the model service returned an HTTP error. Check the service, model, and credentials.",
+            );
+      }
+      case "incomplete_output":
+        return failure.detail === "max_output_tokens"
+          ? t(
+              "Capture failed: the model hit its output limit before finishing. Try again or choose a model with a larger output limit.",
+            )
+          : failure.detail === "content_filter"
+            ? t(
+                "Capture failed: the provider blocked the model output. Check the provider's safety settings or choose another model.",
+              )
+            : t(
+                "Capture failed: the model returned an incomplete response. Try again or choose another model.",
+              );
+      case "empty_output":
+        return t(
+          "Capture failed: the model returned empty output. Check the selected model and try again.",
+        );
+      case "json_parse_error":
+        return t(
+          "Capture failed: the model returned malformed JSON. Try again or choose another model.",
+        );
+      case "validation_rejected":
+        return t(
+          "Capture failed: the model output did not pass validation. Try again or choose another model.",
+        );
+      case "timeout":
+        return t(
+          "Capture failed: the model request timed out. Try again later or choose a faster model.",
+        );
+      case "source_changed":
+        return t(
+          "Capture failed: the selected service or conversation source changed before capture. The batch stays queued; try again.",
+        );
+      case "input_limit":
+        return t(
+          "Capture failed: the input is over the size limit. Remove unneeded project memories and try again.",
+        );
+      case "response_limit":
+        return t(
+          "Capture failed: the model response is over the size limit. Try again or choose another model.",
+        );
+      case "model_unavailable":
+        return t(
+          "Capture failed: the selected model is unavailable. Choose an enabled service and available model.",
+        );
+      case "request_failed":
+        return t(
+          "Capture failed: could not reach the model service. Check the service URL and network, then try again.",
+        );
+      case "upstream_error":
+        return t(
+          "Capture failed: the provider returned an upstream error. Try again later or choose another model.",
+        );
+    }
+  }
+  return t("Memory capture failed. Check the selected model and try again.");
+}
+
 export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProps) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
@@ -96,12 +186,7 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
         new Date(capture.lastRunAt),
       )
     : t("Not run yet");
-  const captureError =
-    capture?.error === "Memory capture failed. Check the selected model."
-      ? t("Memory capture failed. Check the selected model.")
-      : capture?.error === "Memory capture interrupted."
-        ? t("Memory capture interrupted.")
-        : capture?.error;
+  const captureError = captureErrorMessage(capture?.error, t);
 
   function serviceRevisionFor(next: MemoryCaptureSettings): number | undefined {
     const reducing = next.dailyLimit < settings.dailyLimit;
@@ -303,7 +388,7 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
 
             <div className="grid min-w-0 content-start gap-1.5">
               <label htmlFor="memory-capture-daily-limit" className="text-xs font-medium">
-                {t("Daily reserved attempt limit")}
+                {t("Daily capture limit")}
               </label>
               <div className="flex min-w-0 items-start gap-2">
                 <Input
@@ -346,7 +431,7 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
                 className="text-xs leading-relaxed text-muted-foreground"
               >
                 {t(
-                  "Reserve 1–20 attempts per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily the number of billable calls.",
+                  "Set a limit of 1–20 completed batches per project per UTC day. Failed requests may still incur provider charges.",
                 )}
               </p>
               {limitError && (
@@ -400,7 +485,7 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
                 <time dateTime={capture?.lastRunAt ?? undefined}>{lastRun}</time>
               </span>
               <span className="tabular-nums">
-                {t("Reserved attempts today (UTC): {used} / {limit}", {
+                {t("Completed batches today (UTC): {used} / {limit}", {
                   used: capture?.usedToday ?? 0,
                   limit: settings.dailyLimit,
                 })}
@@ -415,7 +500,16 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
                 className="mt-2.5 flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs wrap-anywhere text-destructive-foreground"
               >
                 <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-                <span className="min-w-0 select-text">{captureError}</span>
+                <div className="min-w-0 space-y-1">
+                  <p className="select-text">{captureError}</p>
+                  {capture?.error?.startsWith("Memory capture failed: ") && (
+                    <p className="text-muted-foreground">
+                      {t(
+                        "This batch did not count toward the daily limit. Cox will retry after an hour unless you change settings first.",
+                      )}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
             {capture && capture.lastTitles.length > 0 && (
@@ -472,7 +566,7 @@ export function MemoryCapture({ capture, busy, models, send }: MemoryCaptureProp
                     </span>
                     <span className="block">
                       {t(
-                        "Each request reserves one attempt, up to {count} per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily a count of billable calls. Model charges and the provider's privacy terms apply.",
+                        "Up to {count} completed batches per UTC day. The provider's privacy terms apply and it may charge for failed requests too.",
                         { count: pending.settings.dailyLimit },
                       )}
                     </span>

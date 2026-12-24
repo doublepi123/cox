@@ -9090,10 +9090,10 @@ export const zh = {
   "Capture model": "提取模型",
   "Used only for memory capture, not for chats or maintenance.":
     "仅用于提取记忆，不影响聊天或维护模型。",
-  "Daily reserved attempt limit": "每日预留尝试上限",
+  "Daily capture limit": "每日提取上限",
   "Save limit": "保存上限",
-  "Reserve 1–20 attempts per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily the number of billable calls.":
-    "每个项目每个 UTC 日可预留 1–20 次尝试。已过滤或中断的批次也会计入，因此此数字不一定是实际计费调用次数。",
+  "Set a limit of 1–20 completed batches per project per UTC day. Failed requests may still incur provider charges.":
+    "每个项目每天（UTC）可完成 1–20 批提取。请求失败时，模型服务商仍可能收费。",
   "Enter a whole number from 1 to 20.": "请输入 1 到 20 之间的整数。",
   "{model} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Model charges and the provider's privacy terms apply.":
     "{model} 每次请求会收到最多 5 个目标轮次的用户消息和助手最终回复文本。每个目标轮次都会附带上一轮作为上下文，并附现有项目记忆。启用每周历史记录后，还会包含较早的对话。可能产生模型费用，并适用服务提供商的隐私条款。",
@@ -9102,11 +9102,44 @@ export const zh = {
   "Cox automatically saves only new project memories. Personal memories are not included, and no personal entries are created.":
     "Cox 只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
   "Last capture": "上次提取",
-  "Reserved attempts today (UTC): {used} / {limit}": "今日预留尝试（UTC）：{used} / {limit}",
+  "Completed batches today (UTC): {used} / {limit}": "今日已完成批次（UTC）：{used} / {limit}",
   "Project memories saved: {count}": "已保存项目记忆：{count}",
   "Latest saved titles": "最近保存的标题",
-  "Memory capture failed. Check the selected model.": "记忆提取失败。请检查所选模型。",
+  "Memory capture failed. Check the selected model and try again.":
+    "记忆提取失败。请检查所选模型后重试。",
   "Memory capture interrupted.": "记忆提取已中断。",
+  "This batch did not count toward the daily limit. Cox will retry after an hour unless you change settings first.":
+    "本批次未扣减配额。Cox 会在一小时后重试，也可以先更换模型。",
+  "Capture failed: the model service returned HTTP {status}. Check the service, model, and credentials.":
+    "提取失败：模型服务返回 HTTP {status}。请检查服务、模型和凭据。",
+  "Capture failed: the model service returned an HTTP error. Check the service, model, and credentials.":
+    "提取失败：模型服务返回 HTTP 错误。请检查服务、模型和凭据。",
+  "Capture failed: the model hit its output limit before finishing. Try again or choose a model with a larger output limit.":
+    "提取失败：模型在完成前达到了输出上限。请重试或选择输出上限更大的模型。",
+  "Capture failed: the provider blocked the model output. Check the provider's safety settings or choose another model.":
+    "提取失败：服务提供商拦截了模型输出。请检查提供商的安全设置或选择其他模型。",
+  "Capture failed: the model returned an incomplete response. Try again or choose another model.":
+    "提取失败：模型返回了不完整的响应。请重试或选择其他模型。",
+  "Capture failed: the model returned empty output. Check the selected model and try again.":
+    "提取失败：模型返回了空输出。请检查所选模型后重试。",
+  "Capture failed: the model returned malformed JSON. Try again or choose another model.":
+    "提取失败：模型返回了格式错误的 JSON。请重试或选择其他模型。",
+  "Capture failed: the model output did not pass validation. Try again or choose another model.":
+    "提取失败：模型输出未通过验证。请重试或选择其他模型。",
+  "Capture failed: the model request timed out. Try again later or choose a faster model.":
+    "提取失败：模型请求超时。请稍后重试或选择更快的模型。",
+  "Capture failed: the selected service or conversation source changed before capture. The batch stays queued; try again.":
+    "提取失败：所选服务或对话来源在提取前发生了变化。批次仍保留在队列中，请重试。",
+  "Capture failed: the input is over the size limit. Remove unneeded project memories and try again.":
+    "提取失败：输入超过大小限制。请删除不需要的项目记忆后重试。",
+  "Capture failed: the model response is over the size limit. Try again or choose another model.":
+    "提取失败：模型响应超过大小限制。请重试或选择其他模型。",
+  "Capture failed: the selected model is unavailable. Choose an enabled service and available model.":
+    "提取失败：所选模型不可用。请选择已启用的服务和可用模型。",
+  "Capture failed: could not reach the model service. Check the service URL and network, then try again.":
+    "提取失败：无法连接到模型服务。请检查服务 URL 和网络后重试。",
+  "Capture failed: the provider returned an upstream error. Try again later or choose another model.":
+    "提取失败：服务提供商返回了上游错误。请稍后重试或选择其他模型。",
   "Allow automatic memory capture?": "允许自动提取项目记忆吗？",
   "Change memory capture settings?": "更改记忆提取设置吗？",
   "{model} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories.":
@@ -9115,8 +9148,8 @@ export const zh = {
     "每周历史记录已开启，因此还会包含较早的对话。",
   "Weekly history is off, so older conversations are not included.":
     "每周历史记录已关闭，因此不会包含较早的对话。",
-  "Each request reserves one attempt, up to {count} per project each UTC day. Filtered and interrupted batches still count, so this is not necessarily a count of billable calls. Model charges and the provider's privacy terms apply.":
-    "每次请求会预留一次尝试，每个项目每个 UTC 日最多 {count} 次。已过滤或中断的批次也会计入预留次数，因此此数字不一定是实际计费调用次数。可能产生模型费用，并适用服务提供商的隐私条款。",
+  "Up to {count} completed batches per UTC day. The provider's privacy terms apply and it may charge for failed requests too.":
+    "每天（UTC）最多完成 {count} 批。适用模型服务商的隐私条款，即使请求失败也可能产生费用。",
   "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.":
     "只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
   "Allow and turn on": "允许并开启",
