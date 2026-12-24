@@ -1786,12 +1786,15 @@ it.effect("publishes a merge for immediate settlement only after host confirmati
       confirmationFails = false;
       state = "merged";
       yield* TestClock.setTime(Date.parse(mergedAt) + 60_000);
-      yield* service.runAction({
+      const confirmed = yield* service.runAction({
         ...reference,
         repository: " ACME/WEB ",
         action: "merge",
         mergeMethod: "merge",
+        replyWithSummary: true,
       });
+      assert.equal(confirmed?.state, "merged");
+      assert.equal(confirmed?.mergedAt, mergedAt);
 
       assert.deepStrictEqual(Option.getOrThrow(yield* Fiber.join(observedMerge)), {
         ...reference,
@@ -2116,6 +2119,7 @@ it.effect("gates arming a merge for later exactly as it gates merging now", () =
 
 it.effect("keeps two hosts of one provider kind as two accounts", () =>
   Effect.gen(function* () {
+    const cloudSearch = yield* Deferred.make<void>();
     const viewerFor: Record<string, string> = { "/cloud": "bilal", "/enterprise": "b.hassan" };
     const service = yield* makeService({
       projects: [
@@ -2130,12 +2134,19 @@ it.effect("keeps two hosts of one provider kind as two accounts", () =>
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getViewer: (input) => Effect.succeed(viewerFor[input.cwd] ?? "unknown"),
-          listChangeRequests: () =>
-            Effect.succeed({
-              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
-              truncated: false,
-              continues: true,
+          getViewer: ({ cwd }) =>
+            (cwd === "/enterprise" ? Deferred.await(cloudSearch) : Effect.void).pipe(
+              Effect.as(viewerFor[cwd] ?? "unknown"),
+            ),
+          listChangeRequests: ({ cwd, viewer }) =>
+            Effect.gen(function* () {
+              assert.equal(viewer, viewerFor[cwd]);
+              if (cwd === "/cloud") yield* Deferred.succeed(cloudSearch, undefined);
+              return {
+                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: true,
+              };
             }),
         }),
       ],
@@ -3553,7 +3564,7 @@ it.effect("asks on its own for a repository a search could not vouch for", () =>
       {
         projectId: "p2" as ProjectId,
         projectTitle: "docs",
-        message: "acme/docs could not be read.",
+        message: "acme/docs could not be read due to a rate limit. Try again later.",
         reason: "rate-limited",
       },
     ]);

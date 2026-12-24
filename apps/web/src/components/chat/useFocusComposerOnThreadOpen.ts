@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 
+import { focusActiveSideChatComposer } from "../../lib/sideChatPane";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 
 /** Restores thread focus as soon as the composer mounts. */
@@ -22,6 +23,7 @@ export function useFocusComposerOnThreadOpen(
         active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")
       )
         return;
+      if (focusActiveSideChatComposer(threadRef, root.ownerDocument)) return;
       focusComposer();
     });
     return () => {

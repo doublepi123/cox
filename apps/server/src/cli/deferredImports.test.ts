@@ -15,6 +15,7 @@ import { FetchHttpClient } from "effect/http";
 import { vi } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -40,6 +41,10 @@ vi.mock("../claudeHistoryWorker.ts", async () => {
   hooks.historyImportStarted.resolve();
   await hooks.releaseHistoryImport.promise;
   return { runClaudeHistoryWorker: hooks.runClaudeHistoryWorker };
+});
+vi.mock("../project/ProjectService.ts", () => {
+  hooks.importsAttempted.push("projectService");
+  throw new Error("projectService import failed");
 });
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NetService.layer);
@@ -95,7 +100,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
 
       assert.isTrue(Exit.hasDies(exit));
       assert.isTrue(yield* fs.exists(runtimeStatePath));
-      assert.isFalse(yield* fs.exists(NodePath.join(baseDir, "userdata", "server-owner.sqlite")));
+      assert.isFalse(ServerOwnership.isServerOwnershipHeld(runtimeStatePath));
     }),
   );
 

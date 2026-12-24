@@ -8,6 +8,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   isOrchestrationV2WorkActive,
+  type RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -700,8 +701,51 @@ export const make = Effect.gen(function* () {
             resolvedAt: now,
           },
         });
+        // A run this pass cuts ends its own cards below. A background subagent's belong to no run.
+        const inCutRun = (runId: RunId | null) => runs.some((run) => run.id === runId);
+        const node = projection.nodes.find((candidate) => candidate.id === request.nodeId);
+        if (
+          node !== undefined &&
+          !messageRequestNodeIds.has(node.id) &&
+          !delegatedTaskNodeIds.has(node.id) &&
+          !inCutRun(node.runId)
+        ) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "node.updated",
+            threadId: projection.thread.id,
+            ...(node.runId === null ? {} : { runId: node.runId }),
+            nodeId: node.id,
+            occurredAt: now,
+            payload: { ...node, status: "cancelled", completedAt: now },
+          });
+        }
+        const card = projection.turnItems.find(
+          (item) =>
+            (item.type === "approval_request" || item.type === "user_input_request") &&
+            item.requestId === request.id,
+        );
+        if (card !== undefined && !inCutRun(card.runId)) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            threadId: projection.thread.id,
+            ...(card.runId === null ? {} : { runId: card.runId }),
+            ...(card.nodeId === null ? {} : { nodeId: card.nodeId }),
+            occurredAt: now,
+            payload: cancelledItem(card, now),
+          });
+        }
       }
       for (const run of runs) {
+        // A cancelled run is skipped by the next send. Keep an unbound worktree setup
+        // retryable like Stop does, or that send would start in the project checkout.
+        const status =
+          run.status === "preparing" &&
+          run.workspacePreparation?.type === "worktree" &&
+          projection.thread.worktreePath === null
+            ? "interrupted"
+            : "cancelled";
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -709,7 +753,7 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+          payload: { ...run, status, queuePosition: null, completedAt: now },
         });
         for (const attempt of projection.attempts.filter(
           (candidate) =>
@@ -724,7 +768,7 @@ export const make = Effect.gen(function* () {
             nodeId: attempt.rootNodeId,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...attempt, status: "cancelled", completedAt: now },
+            payload: { ...attempt, status, completedAt: now },
           });
         }
         for (const node of projection.nodes.filter(
@@ -744,7 +788,7 @@ export const make = Effect.gen(function* () {
             nodeId: node.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...node, status: "cancelled", completedAt: now },
+            payload: { ...node, status, completedAt: now },
           });
         }
         for (const providerTurn of projection.providerTurns.filter(
@@ -805,7 +849,46 @@ export const make = Effect.gen(function* () {
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: cancelledItem(item, now),
+            payload:
+              status === "interrupted" && item.type === "command_execution"
+                ? {
+                    ...item,
+                    status,
+                    title: "Workspace preparation interrupted",
+                    output: detail,
+                    completedAt: now,
+                    updatedAt: now,
+                  }
+                : cancelledItem(item, now),
+          });
+        }
+        if (status === "interrupted") {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-result" }),
+              threadId: projection.thread.id,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: run.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "run_interrupt_result" as const,
+              status,
+              title: "Interrupted",
+              message: `The server ${trigger === "startup" ? "restarted" : "shut down"} during worktree setup.`,
+            },
           });
         }
       }

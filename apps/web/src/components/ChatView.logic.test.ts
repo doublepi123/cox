@@ -713,6 +713,17 @@ describe("resolveComposerProviderSelection", () => {
     ).toBe("Sign in to Antigravity in provider settings before sending.");
   });
 
+  it("says it is still checking while the first provider status is pending", () => {
+    const provider = {
+      driver: "antigravity",
+      installed: false,
+      status: "warning",
+      auth: { status: "unknown" },
+      models: [],
+    } as unknown as Parameters<typeof getAntigravitySendBlockReason>[0];
+    expect(getAntigravitySendBlockReason(provider, "gemini-pro")).toBe("Checking Antigravity.");
+  });
+
   it("blocks a saved model that a ready catalog no longer lists", () => {
     const provider = entry("antigravity", "google_work", {
       status: "ready",

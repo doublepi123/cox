@@ -398,12 +398,21 @@ export function pullRequestReviewOutcomeLabel(outcome: PullRequestReviewOutcome)
 
 export function PullRequestReviewOutcomeBadge({
   outcome,
+  historical,
   className,
 }: {
   outcome: PullRequestReviewOutcome;
+  historical: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
+  if (historical) {
+    return (
+      <Badge size="sm" variant="outline" className={className}>
+        {t("Previously approved")}
+      </Badge>
+    );
+  }
   const presentation = REVIEW_OUTCOME_PRESENTATION[outcome];
   return (
     <Badge size="sm" variant={presentation.badgeVariant} className={className}>

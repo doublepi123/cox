@@ -12,7 +12,7 @@ describe("OmO main-agent model profiles", () => {
     expect(decode({ modelProfile: "daily-heavy" }).modelProfile).toBe("daily-heavy");
   });
 
-  it("follows the OMO Native v5.1.141 builtin profile lanes", () => {
+  it("follows the OMO Native v5.1.188 builtin profile lanes", () => {
     expect(
       Object.fromEntries(
         Object.entries(OMO_MODEL_PROFILE_CANDIDATES).map(([profile, lane]) => [
@@ -21,8 +21,8 @@ describe("OmO main-agent model profiles", () => {
         ]),
       ),
     ).toEqual({
-      "daily-normal": ["claude-opus-5-5 medium", "claude-fable-5-2 medium", "kimi-k3.1-pro max"],
-      "daily-heavy": ["claude-fable-5-2 high", "claude-fable-5-1 xhigh"],
+      "daily-normal": ["claude-opus-5-6 medium", "claude-fable-5-2 medium", "kimi-k3.1-pro max"],
+      "daily-heavy": ["claude-opus-5-6 xhigh", "claude-fable-5-2 high", "claude-fable-5-1 xhigh"],
       "geeky-normal": [
         "gpt-6.3-astra medium",
         "gpt-6.2-astra medium",

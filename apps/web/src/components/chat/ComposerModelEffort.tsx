@@ -13,6 +13,7 @@ import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
+import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { cn } from "~/lib/utils";
 import {
   Menu,
@@ -264,11 +265,14 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
     event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-effort-row]:not(:disabled)"),
   );
   const index = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
+  const nextLevel = (key: string) =>
+    [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
+      row.dataset.effortLevel?.toLowerCase().startsWith(key.toLowerCase()),
+    );
+  // The typed letter goes first, so a translated level is found by its own first letter.
   const next = arrow
     ? rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))]
-    : [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
-        row.dataset.effortLevel?.toLowerCase().startsWith(event.key.toLowerCase()),
-      );
+    : (nextLevel(event.key) ?? nextLevel(surfaceShortcutKey(event.nativeEvent) ?? event.key));
   if (!next) return;
   event.preventDefault();
   event.stopPropagation();
@@ -694,12 +698,12 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
       {/* Matches the search row's box, so one rule runs across the top of the popup. */}
       <div className="shrink-0 px-3 pt-2.5 max-sm:pt-1.5">
         <div className="flex h-8.25 -translate-y-px items-center gap-2 border-b border-border/70 pb-1.5 text-sm max-sm:h-7 max-sm:pb-1">
-          <span className="text-muted-foreground">
+          <span dir="auto" className="max-w-2/3 shrink-0 truncate text-muted-foreground">
             {effort ? t(effort.descriptor.label) : t("Effort")}
           </span>
           {visibility?.modelIsUnavailable ? null : (
             <span
-              className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
+              className="ms-auto min-w-0 truncate text-muted-foreground"
               title={picker.modelLabel}
             >
               {picker.modelLabel}

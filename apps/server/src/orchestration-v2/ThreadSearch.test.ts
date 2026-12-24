@@ -2227,3 +2227,42 @@ it("keeps bracketed source text intact and still resolves a trailing inline link
   assert.isNull(readableSearchText(code));
   assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
 });
+
+it.effect("finds Markdown escapes outside links and keeps code escapes literal", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const search = yield* ThreadSearch.ThreadSearch;
+    const project = ProjectId.make("project:escaped-prose");
+    const threadId = ThreadId.make("thread:escaped-prose");
+    yield* createProject(project);
+    yield* Effect.forEach(
+      [
+        thread(threadId, project),
+        message(
+          threadId,
+          "escaped-prose",
+          "assistant",
+          "Edit \\_\\_prose\\_\\_.py and foo\\_bar\\_baz from C:\\Users\\me\\.t3\\shot.png per \\d+\\.\\d+ or `raw\\_span`\n\n```\nfenced\\_kept\n```",
+        ),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+    const snippets = (query: string) =>
+      search
+        .search({ query })
+        .pipe(Effect.map(({ matches }) => matches.map((match) => match.snippet)));
+    assert.include(
+      (yield* snippets("__prose__.py"))[0],
+      String.raw`Edit __prose__.py and foo_bar_baz from C:\Users\me\.t3\shot.png per \d+.\d+`,
+    );
+    assert.include((yield* snippets("raw\\_span"))[0], String.raw`raw\_span`);
+    assert.include((yield* snippets("fenced\\_kept"))[0], String.raw`fenced\_kept`);
+    assert.deepEqual(yield* snippets("fenced_kept"), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it("keeps a globstar path intact in a search snippet", () => {
+  const text = "Update src/**/nested/needle.ts now";
+  assert.equal(ThreadSearch.buildSearchSnippet(text, text.indexOf("needle")), text);
+});

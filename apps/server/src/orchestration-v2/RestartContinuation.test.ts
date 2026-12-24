@@ -416,9 +416,9 @@ it.effect.each(["running", "waiting"])(
         {
           runId,
           restartCancelledBackgroundWork: [
-            { kind: "subagent", label: "Sleeper (id agent-1)", id: "item:native" },
+            { kind: "subagent", label: "Sleeper (id agent-1)", id: "item:native", runId },
             ...(status === "waiting"
-              ? [{ kind: "shell" as const, label: "ls", id: "item:shell" }]
+              ? [{ kind: "shell" as const, label: "ls", id: "item:shell", runId }]
               : []),
           ],
         },
@@ -646,6 +646,7 @@ const backgroundSubagent = {
     kind: "subagent" as const,
     label: "Background reviewer",
     id: "turn-item:background-subagent",
+    runId,
   },
 };
 const devServer = {
@@ -661,7 +662,7 @@ const devServer = {
     nativeItemRef: { driver, nativeId: "sh_dev", strength: "strong" },
   },
   pendingBackgroundTasks: [{ taskId: "sh_dev", kind: "command", description: "vp run dev" }],
-  work: { kind: "shell" as const, label: "vp run dev", id: "turn-item:dev-server" },
+  work: { kind: "shell" as const, label: "vp run dev", id: "turn-item:dev-server", runId },
 };
 const awaitedBuild = {
   turnItem: {
@@ -678,6 +679,7 @@ const awaitedBuild = {
     label: "cargo build",
     id: "turn-item:awaited-build",
     awaited: true as const,
+    runId,
   },
 };
 

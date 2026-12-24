@@ -449,7 +449,8 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
-          spawn,
+          // Kilo persists session/new immediately and does not advertise session/delete.
+          spawn: { ...spawn, env: { ...(spawn.env ?? input.environment), KILO_DB: ":memory:" } },
           cwd: input.cwd,
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
@@ -534,7 +535,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       yield* Deferred.await(commandsAdvertised).pipe(
         Effect.timeoutOption(COMMAND_ADVERTISEMENT_GRACE),
       );
-      return { resolved, started, runtime, commands: yield* Ref.get(commandsRef) };
+      return { resolved, started, runtime, commandsRef };
     }).pipe(
       Effect.timeoutOrElse({
         duration: PROBE_TIMEOUT,
@@ -553,6 +554,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     return yield* Effect.gen(function* () {
       const result = yield* openSession;
       const modelConfigurations = yield* discoverAcpRegistryModelOptions(result.runtime);
+      const commands = yield* Ref.get(result.commandsRef);
       return {
         probe: acpRegistryProbeResult(
           input.instanceId,
@@ -563,8 +565,8 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             args: result.resolved.spawn.args,
           },
         ),
-        slashCommands: result.commands.slashCommands,
-        skills: result.commands.skills,
+        slashCommands: commands.slashCommands,
+        skills: commands.skills,
         modelConfigurations,
         supportsAudioInput:
           result.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,

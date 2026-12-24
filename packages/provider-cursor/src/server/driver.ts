@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -34,6 +35,8 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+import { DEFAULT_CURSOR_API_ENDPOINT } from "./apiKey.ts";
+import { readCursorEnabledPlugins } from "./enabledPlugins.ts";
 import { probeCursorSkills } from "./skills.ts";
 import { makeCursorAuth } from "./auth.ts";
 import * as CursorCredentialStore from "./credentialStore.ts";
@@ -131,6 +134,7 @@ export const CursorDriver: ProviderDriver<
           }),
       ),
     );
+    let invalidatePlugins: Effect.Effect<void> = Effect.void;
     const auth = yield* makeCursorAuth({
       instanceId,
       displayName: displayName ?? "Cursor",
@@ -139,7 +143,8 @@ export const CursorDriver: ProviderDriver<
       store: credentials.store,
       credentialBinding: credentials.binding,
       onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
-        snapshot.refresh.pipe(
+        invalidatePlugins.pipe(
+          Effect.andThen(snapshot.refresh),
           Effect.flatMap((provider) =>
             !signedIn || provider.auth.status === "authenticated"
               ? Effect.void
@@ -153,6 +158,25 @@ export const CursorDriver: ProviderDriver<
           ),
         ),
     });
+    const endpoint = config.apiEndpoint?.trim() || processEnv.CURSOR_API_ENDPOINT?.trim();
+    const [enabledPlugins, invalidate] = yield* Effect.cachedInvalidateWithTTL(
+      endpoint && endpoint.replace(/\/$/, "") !== DEFAULT_CURSOR_API_ENDPOINT
+        ? Effect.succeed([])
+        : auth.requireApiKey.pipe(
+            Effect.flatMap(readCursorEnabledPlugins),
+            Effect.tapError((error) =>
+              Effect.logDebug("Cursor plugin lookup unavailable", {
+                instanceId,
+                reason: error._tag,
+              }),
+            ),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+          ),
+      (exit) => (Exit.isSuccess(exit) ? "30 seconds" : "3 seconds"),
+    );
+    invalidatePlugins = invalidate;
+    const readEnabledPlugins = enabledPlugins.pipe(Effect.orElseSucceed(() => []));
+
     const stampSnapshot: typeof stampIdentity = (draft) =>
       stampIdentity({
         ...draft,
@@ -170,6 +194,7 @@ export const CursorDriver: ProviderDriver<
     const orchestrationAdapter = yield* makeCursorAdapterV2({
       instanceId,
       environment: processEnv,
+      readEnabledPlugins,
       getModels: () => catalogModels,
     }).pipe(
       Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
@@ -335,7 +360,7 @@ export const CursorDriver: ProviderDriver<
           ? snapshot.getSnapshot
           : Effect.all([
               snapshot.getSnapshot,
-              probeCursorSkills(cwd, processEnv).pipe(
+              probeCursorSkills(cwd, processEnv, readEnabledPlugins).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
                 Effect.mapError(

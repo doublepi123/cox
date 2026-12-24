@@ -92,7 +92,7 @@ describe("resolveOmpAutoRoles", () => {
     });
   });
 
-  it("matches the 19.8.9 claude-opus-5-6 entries before older opus slow models", () => {
+  it("matches the 19.8.12 claude-opus-5-6 entries before older opus slow models", () => {
     const models = catalog([
       {
         slug: "cox/opus-5-5",

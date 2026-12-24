@@ -1,6 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   ModelSelection,
+  NonBlankString,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -404,9 +405,28 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       );
   };
 
-  const containingMatch = containingRoots(target, requestedPath)[0];
-  if (resolvedTarget !== undefined && containingMatch !== undefined) return containingMatch.project;
   const projectNotFound = () => new ThreadProjectNotFoundError({ identifier });
+  const selectProject = Effect.fnUntraced(function* (matches: typeof roots) {
+    const [first, second] = matches;
+    if (first === undefined) return yield* projectNotFound();
+    // A Windows registration can keep different casing from the path returned by realPath.
+    const sameRoot = (value: string) => path.relative(first.root, value) === "";
+    if (!second || !sameRoot(second.root) || contains(first.project.workspaceRoot, requestedPath)) {
+      return first.project;
+    }
+    const tied = matches.filter(({ root }) => sameRoot(root));
+    const physical = tied.find(({ project }) => sameRoot(project.workspaceRoot));
+    if (physical) return physical.project;
+    const names = tied.map(({ project }) => `${project.title} (${project.id})`);
+    return yield* new ThreadUsageError({
+      detail: `'${identifier}' matches several projects: ${names.join(", ")}. Pass a project id instead.`,
+    });
+  });
+  const containing = containingRoots(target, requestedPath);
+  if (resolvedTarget !== undefined && containing.length > 0) {
+    return yield* selectProject(containing);
+  }
+  const containingMatch = containing[0];
   const statIfExists = (value: string) =>
     fileSystem.stat(value).pipe(
       Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
@@ -429,8 +449,8 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     gitDirectory = yield* realPath(existing);
     checkoutTarget = path.join(gitDirectory, path.relative(existing, target));
     if (info.type === "File") gitDirectory = path.dirname(gitDirectory);
-    const canonical = containingRoots(checkoutTarget, requestedPath)[0];
-    if (canonical !== undefined) {
+    const canonical = containingRoots(checkoutTarget, requestedPath);
+    if (canonical[0] !== undefined) {
       // A registration whose own root is absent only matches by spelling; keep it unless the
       // canonical match is closer.
       const depth = (root: string, candidate: string) => {
@@ -438,9 +458,9 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
         return relative === "" ? 0 : relative.split(path.sep).length;
       };
       return containingMatch?.absent &&
-        depth(containingMatch.root, target) <= depth(canonical.root, checkoutTarget)
+        depth(containingMatch.root, target) <= depth(canonical[0].root, checkoutTarget)
         ? containingMatch.project
-        : canonical.project;
+        : yield* selectProject(canonical);
     }
   }
   if (containingMatch?.absent) return containingMatch.project;
@@ -868,6 +888,7 @@ export const listProjectThreads = Effect.fn("cli.thread.listProjectThreads")(fun
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
+    Flag.withSchema(NonBlankString),
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
   ),
@@ -929,6 +950,7 @@ const launchModelSelection = Effect.fn("cli.thread.launchModelSelection")(functi
 const threadStartCommand = Command.make("start", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
+    Argument.withSchema(NonBlankString),
     Argument.withDescription("Project id or a path inside the project, such as ."),
   ),
   message: messageArgument,
@@ -1060,6 +1082,7 @@ export const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion
   tools: ThreadTools,
   threadId: ThreadId,
   message: string,
+  fresh: boolean,
 ) {
   const { requestIds } = yield* tools.call(
     "cox_pending_request",
@@ -1068,6 +1091,11 @@ export const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion
   );
   const [requestId, ...others] = requestIds;
   if (requestId === undefined) return null;
+  if (fresh) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session. Answer the question first (send without --fresh, or in Cox).`,
+    });
+  }
   if (others.length > 0) {
     return yield* new ThreadUsageError({
       detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in Cox.`,
@@ -1101,6 +1129,12 @@ const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
   message: messageArgument,
+  fresh: Flag.Boolean("fresh").pipe(
+    Flag.withDescription(
+      "Start a new provider session without the thread's earlier context, like /clear in the composer.",
+    ),
+    Flag.withDefault(false),
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1116,7 +1150,7 @@ const threadSendCommand = Command.make("send", {
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.send")(function* (tools) {
-          const requestId = yield* answerPendingQuestion(tools, threadId, message);
+          const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
@@ -1140,7 +1174,13 @@ const threadSendCommand = Command.make("send", {
           }
           const sent = yield* tools.call(
             "cox_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            {
+              threadId,
+              message,
+              mode: "queue",
+              ...(flags.fresh ? { freshContext: true } : {}),
+              ...output,
+            },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {

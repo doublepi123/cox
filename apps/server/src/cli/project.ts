@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
@@ -27,26 +28,16 @@ import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 import * as ServerConfig from "../config.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as ProjectService from "../project/ProjectService.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { projectMutationOperation } from "../project/ProjectMutation.ts";
-import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import {
   clearPersistedServerRuntimeState,
   readPersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { discoverFolders, mergeProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -61,7 +52,6 @@ type ProjectCliDispatchCommand = ProjectMutation;
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
-const isProjectServiceNotEmptyError = Schema.is(ProjectService.ProjectNotEmptyError);
 
 export class ProjectCommandIdGenerationError extends Schema.TaggedError<ProjectCommandIdGenerationError>()(
   "ProjectCommandIdGenerationError",
@@ -284,21 +274,6 @@ const projectCommandUuid = SecureRandom.SecureRandom.pipe(
   ),
 );
 
-const makeProjectCliRuntimeLayer = (layerProjectService: typeof RuntimeLayer.layerProjectService) =>
-  layerProjectService.pipe(
-    Layer.provideMerge(ProjectEnrichmentService.layer),
-    Layer.provideMerge(RepositoryIdentityResolver.layer),
-    Layer.provideMerge(
-      ProjectFaviconResolver.layer.pipe(
-        Layer.provide(WorkspacePaths.layer),
-        Layer.provide(T3ProjectFileLoader.layer),
-      ),
-    ),
-    Layer.provideMerge(WorkspacePaths.layer),
-    Layer.provideMerge(ServerSettings.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-    Layer.provideMerge(SqlitePersistence.layerConfig),
-  );
-
 const PROJECT_CLI_LIVE_SERVER_PROBE_TIMEOUT = Duration.seconds(1);
 const PROJECT_CLI_LIVE_SERVER_REQUEST_TIMEOUT = Duration.seconds(10);
 const withProjectCliSessionToken = <A, E, R>(
@@ -333,7 +308,7 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
   }
   // Windows drops trailing spaces from file names; POSIX keeps them, so "ws " is a sibling of "ws".
   if (yield* HostProcess.isWindows) {
-    input = input.trimEnd();
+    input = input.replace(/[ \t\n\v\f\r]+$/, "");
   }
   return yield* workspacePaths.normalizeWorkspaceRoot(input);
 });
@@ -399,7 +374,10 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
       ? normalizedWorkspaceRootResult.success
       : normalizedWorkspaceRootResult.failure.normalizedWorkspaceRoot;
 
-  const exactWorkspaceMatch = findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot);
+  const exactWorkspaceMatch =
+    normalizedWorkspaceRoot === normalizedWorkspaceRoot.trimEnd()
+      ? findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot)
+      : undefined;
 
   // Stored roots keep the path the project was added with, which may pass through a
   // symlink (macOS /tmp), while a shell inside it reports the real folder for `.`.
@@ -465,11 +443,6 @@ const dispatchLiveOrchestrationCommand = Effect.fn("project.dispatchLiveOrchestr
       Effect.mapError(projectCommandErrorFromLiveServerRequest),
     ),
 );
-
-const getOfflineSnapshot = Effect.fn("getOfflineSnapshot")(function* () {
-  const projects = yield* ProjectService.ProjectService;
-  return yield* projects.snapshot;
-});
 
 const tryResolveLiveProjectExecutionMode = Effect.fn("tryResolveLiveProjectExecutionMode")(
   function* (
@@ -547,10 +520,10 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
       );
     }
 
-    const { layerProjectService } = yield* Effect.promise(
-      () => import("../orchestration-v2/runtimeLayer.ts"),
+    const { layerProjectOffline, projectService } = yield* Effect.promise(
+      () => import("./projectOffline.ts"),
     );
-    const layerOfflineRuntime = makeProjectCliRuntimeLayer(layerProjectService).pipe(
+    const layerOfflineRuntime = layerProjectOffline.pipe(
       Layer.provide(ServerConfig.layer(config)),
       Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
     );
@@ -561,8 +534,8 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
     );
     yield* clearPersistedServerRuntimeState(config.serverRuntimeStatePath);
     return yield* Effect.gen(function* () {
-      const snapshot = yield* getOfflineSnapshot();
-      const projects = yield* ProjectService.ProjectService;
+      const projects = yield* projectService;
+      const snapshot = yield* projects.snapshot;
       const output = yield* run({
         snapshot,
         dispatch: (command) => projectMutationOperation(projects, command).pipe(Effect.asVoid),
@@ -680,6 +653,9 @@ const projectAddCommand = Command.make("add", {
 
         const title = yield* resolveProjectTitle(workspaceRoot, Option.getOrUndefined(flags.title));
         // Found here, not by a running server: this command runs on the server's machine.
+        const { discoverFolders, mergeProjectFolders } = yield* Effect.promise(
+          () => import("../workspace/WorkspaceFolders.ts"),
+        );
         const found = yield* discoverFolders(workspaceRoot);
         if (named.length > PROJECT_TRACKED_FOLDERS_MAX) {
           return yield* new ProjectTooManyTrackedFoldersError({
@@ -743,7 +719,7 @@ const projectRemoveCommand = Command.make("remove", {
         }).pipe(
           Effect.catchIf(
             (cause) =>
-              isProjectServiceNotEmptyError(cause) ||
+              Predicate.isTagged(cause, "ProjectNotEmptyError") ||
               (isProjectLiveServerDeclaredResponseError(cause) &&
                 isEnvironmentRequestInvalidError(cause.cause) &&
                 cause.cause.reason === "project_not_empty"),

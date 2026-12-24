@@ -21,6 +21,7 @@ import {
   type YrsPositionProjection,
 } from "@betteroffice/docx/yrs";
 import { withWholeMissingGlyphs } from "./word-glyphs";
+import { constrainWordColumns } from "./word-columns";
 import { wordFonts } from "./fonts";
 import { createBitmapImageResolver } from "./word-images";
 import { layerFont, type WordMethods, type WordPageSize, type WordSpan } from "./word-protocol";
@@ -132,6 +133,8 @@ async function open(bytes: Uint8Array) {
     numericIds: {},
     mediaTokens: true,
   });
+
+  constrainWordColumns(request.regions.sections);
 
   const requirements = decodeFontRequirements(
     session.layoutFontRequirementsJson(JSON.stringify(request)),

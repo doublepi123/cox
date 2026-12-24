@@ -24,6 +24,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -165,7 +166,15 @@ const layerTest = Layer.mergeAll(
 );
 
 const layerContinuationWorkerTest = ProviderContinuationService.layer.pipe(
-  Layer.provide(Layer.merge(ProviderContinuationRequests.layer, IdAllocator.layer)),
+  Layer.provide(
+    Layer.mergeAll(
+      ProviderContinuationRequests.layer,
+      IdAllocator.layer,
+      Layer.mock(EffectOutbox.EffectOutboxV2)({
+        awaitRestartContinuations: () => Effect.void,
+      }),
+    ),
+  ),
   Layer.provideMerge(layerTest),
 );
 

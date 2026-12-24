@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatWorkflowDuration } from "@t3tools/shared/orchestrationTiming";
 import { graphemeCutIndex } from "@t3tools/shared/String";
+import { isWebUrl } from "@t3tools/shared/url";
 
 export type WorkflowMessageResolver = (
   message: string,
@@ -60,11 +61,6 @@ const parseUrl = (url: string): URL | null => {
   } catch {
     return null;
   }
-};
-
-const isWebUrl = (url: string) => {
-  const protocol = parseUrl(url)?.protocol;
-  return protocol === "https:" || protocol === "http:";
 };
 
 /**

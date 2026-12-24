@@ -13,19 +13,19 @@ it("names the model an OMO profile resolves to in the bound inventory", () => {
     modelProfile: "daily-normal",
     modelServiceManaged: true,
     customModels: [
-      { slug: "cox/cox-ms-opus", name: "Claude Opus 5.5" },
+      { slug: "cox/cox-ms-opus", name: "Claude Opus 5.6" },
       { slug: "cox/cox-ms-glm" },
     ],
-    modelServiceUpstreamIds: { "cox/cox-ms-opus": "claude-opus-5-5", "cox/cox-ms-glm": "glm-5.3" },
+    modelServiceUpstreamIds: { "cox/cox-ms-opus": "claude-opus-5-6", "cox/cox-ms-glm": "glm-5.3" },
   });
   const opus = {
     provider: "cox",
     id: "cox-ms-opus",
-    name: "Claude Opus 5.5 · Anthropic",
+    name: "Claude Opus 5.6 · Anthropic",
     reasoning: true,
   };
   const glm = { provider: "cox", id: "cox-ms-glm", name: "GLM-5.3", reasoning: true };
-  expect(omoProfileModelName(managed, [glm, opus])).toBe("Daily · Normal → Claude Opus 5.5");
+  expect(omoProfileModelName(managed, [glm, opus])).toBe("Daily · Normal → Claude Opus 5.6");
   expect(omoProfileModelName(managed, [glm])).toBe("Daily · Normal → no matching model");
   expect(omoProfileModelName(managed, undefined)).toBe("OMO profile: Daily · Normal");
   expect(omoProfileModelName(settings({}), [opus])).toBe("OMO default");

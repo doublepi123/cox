@@ -74,7 +74,6 @@ function ThreadNowLine({
     <ThreadNowDisclosureContext value={{ open, setOpen, panelId }}>
       <div className="mx-auto w-full max-w-(--chat-content-max-width)">
         <div
-          role={announce ? "alert" : undefined}
           className={cn(lineClassName, "items-baseline", open && item.details && "pb-0.5")}
           data-thread-now-line="true"
         >
@@ -86,7 +85,12 @@ function ThreadNowLine({
           </span>
           {/* Title and detail read as one line that gives way before the actions, so Stop stays
               reachable; when it is cut, its details button shows all of it. */}
-          <span dir="auto" ref={textRef} className="min-w-0 truncate">
+          <span
+            role={announce ? "alert" : undefined}
+            dir="auto"
+            ref={textRef}
+            className="min-w-0 truncate"
+          >
             {item.title}
             {item.description ? (
               <>

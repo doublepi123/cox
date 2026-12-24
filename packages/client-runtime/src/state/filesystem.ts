@@ -145,18 +145,42 @@ export function getFilesystemBrowseTabCompletion(
   filterQuery: string,
 ): { readonly name: string; readonly isComplete: boolean } | null {
   const lowerQuery = filterQuery.toLowerCase();
-  const [first, ...rest] = visibleEntries;
+  const lowerNormalizedQuery = filterQuery.normalize("NFC").toLowerCase();
+  const foldedQuery = foldSearchText(filterQuery);
+  const startsAsTyped = (entry: FilesystemBrowseEntry) =>
+    entry.name.normalize("NFC").toLowerCase().startsWith(lowerNormalizedQuery);
+  const foldAccents = !visibleEntries.some(startsAsTyped);
+  const prefixEntries = visibleEntries.filter(
+    (entry) =>
+      startsAsTyped(entry) ||
+      entry.name.toLowerCase().startsWith(lowerQuery) ||
+      (foldAccents && foldSearchText(entry.name).startsWith(foldedQuery)),
+  );
+  const [first, ...rest] = prefixEntries;
   if (first === undefined) return null;
   if (rest.length === 0) return { name: first.name, isComplete: true };
-  const rawName = sharedNamePrefix(visibleEntries, lowerQuery, (entryName) => entryName);
-  if (rawName !== null) return { name: rawName, isComplete: false };
-  // A shared accented prefix spelled decomposed (macOS) and composed has no raw match;
-  // compare composed forms, which must still extend the composed query.
-  const lowerNormalizedQuery = filterQuery.normalize("NFC").toLowerCase();
-  const composedName = sharedNamePrefix(visibleEntries, lowerNormalizedQuery, (entryName) =>
+  const extendsFolded = (name: string) => {
+    const foldedName = foldSearchText(name);
+    return (
+      foldAccents && foldedName.length > foldedQuery.length && foldedName.startsWith(foldedQuery)
+    );
+  };
+  const rawName = sharedNamePrefix(prefixEntries, lowerQuery, (entryName) => entryName);
+  if (rawName !== null) {
+    const lowerNormalizedRawName = rawName.normalize("NFC").toLowerCase();
+    if (
+      rawName.toLowerCase().startsWith(lowerQuery) ||
+      (lowerNormalizedRawName.length > lowerNormalizedQuery.length &&
+        lowerNormalizedRawName.startsWith(lowerNormalizedQuery)) ||
+      extendsFolded(rawName)
+    )
+      return { name: rawName, isComplete: false };
+  }
+  const composedName = sharedNamePrefix(prefixEntries, lowerNormalizedQuery, (entryName) =>
     entryName.normalize("NFC"),
   );
-  return composedName?.toLowerCase().startsWith(lowerNormalizedQuery)
+  return composedName !== null &&
+    (composedName.toLowerCase().startsWith(lowerNormalizedQuery) || extendsFolded(composedName))
     ? { name: composedName, isComplete: false }
     : null;
 }

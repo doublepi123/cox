@@ -69,6 +69,14 @@ export function backendEnvironment(input: {
     if (/^(?:COX_|T3CODE_|VITE_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)/i.test(name))
       delete environment[name];
   }
+  if (input.platform === "win32") {
+    const compatLayer = environment.__COMPAT_LAYER
+      ?.split(" ")
+      .filter((layer) => !/^Detectors/i.test(layer))
+      .join(" ");
+    if (compatLayer) environment.__COMPAT_LAYER = compatLayer;
+    else delete environment.__COMPAT_LAYER;
+  }
   const pathKey = Object.keys(environment).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
   const separator = input.platform === "win32" ? ";" : ":";
   const { join } = input.platform === "win32" ? win32 : posix;

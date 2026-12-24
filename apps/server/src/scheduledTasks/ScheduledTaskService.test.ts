@@ -997,6 +997,492 @@ it.effect.each([
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect(
+  "follows a usage-limit continuation after a cancelled unsent retry and clears the failure",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:usage-limit-continuation");
+      const threadId = ThreadId.make("thread:usage-limit-continuation");
+      const sent = yield* Ref.make("");
+      const continued = yield* Ref.make(false);
+      const rootNodeId = "node:root";
+      const endedAt = DateTime.makeUnsafe("2026-11-01T07:00:00.000Z");
+      const runs = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([
+        {
+          id: "run:2",
+          status: "failed",
+          rootNodeId,
+          ordinal: 1,
+          userMessageId: "",
+          startedAt: endedAt,
+          requestedAt: endedAt,
+          completedAt: endedAt,
+        },
+        {
+          id: "run:3",
+          status: "cancelled",
+          rootNodeId,
+          ordinal: 2,
+          userMessageId: "message:cancelled-retry",
+          startedAt: null,
+          requestedAt: endedAt,
+          completedAt: endedAt,
+          usageLimitContinuationOfRunId: "run:2",
+        },
+      ]);
+      const errorItem = (runId: string) => ({
+        type: "error",
+        status: "failed",
+        runId,
+        nodeId: rootNodeId,
+        failure: {
+          class: "usage_limit",
+          message: "Weekly usage limit reached",
+          code: null,
+          retryable: null,
+        },
+      });
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              getThreadEventSequence: () => Effect.succeed(0),
+              streamStoredEventsFrom: (input) =>
+                input?.eventType !== undefined
+                  ? Stream.never
+                  : Stream.fromEffect(
+                      Effect.gen(function* () {
+                        const messageId = yield* Ref.get(sent);
+                        const current = yield* Ref.get(runs);
+                        yield* Ref.set(continued, true);
+                        yield* Ref.set(runs, [
+                          ...current,
+                          {
+                            id: "run:4",
+                            status: "completed",
+                            rootNodeId,
+                            ordinal: 3,
+                            userMessageId: "message:continuation",
+                            startedAt: endedAt,
+                            requestedAt: endedAt,
+                            completedAt: endedAt,
+                            usageLimitContinuationOfRunId: "run:2",
+                          },
+                        ]);
+                        return {
+                          event: {
+                            type: "run.created",
+                            payload: { id: "run:4", userMessageId: messageId },
+                          },
+                        } as never;
+                      }),
+                    ),
+              getProjectThreadRecords: (_thread, _fields, filter) =>
+                Effect.gen(function* () {
+                  const messageId = yield* Ref.get(sent);
+                  const current = yield* Ref.get(runs).pipe(
+                    Effect.map((all) =>
+                      all.map((run) =>
+                        run.id === "run:2" ? { ...run, userMessageId: messageId } : run,
+                      ),
+                    ),
+                  );
+                  const requestedRunIds =
+                    filter?.runIds ??
+                    (filter?.turnItemRunId === undefined ? undefined : [filter.turnItemRunId]);
+                  const selected =
+                    requestedRunIds === undefined
+                      ? current
+                      : current.filter((run) => requestedRunIds.includes(run.id as never));
+                  const turnItemTypes = filter?.turnItemTypes;
+                  return {
+                    runs: selected,
+                    messages: [{ id: messageId, runId: "run:2" }],
+                    turnItems:
+                      turnItemTypes?.includes("error") === true
+                        ? selected
+                            .filter((run) => run.status === "failed")
+                            .map((run) => errorItem(run.id as string))
+                        : [],
+                  } as never;
+                }),
+              waitForThread: (input) =>
+                Effect.gen(function* () {
+                  const current = yield* Ref.get(runs);
+                  const run = current.find((candidate) => candidate.id === input.runId);
+                  return {
+                    threadId: input.threadId,
+                    run: run ?? null,
+                    timedOut: false,
+                  } as never;
+                }),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Scheduler.layer,
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:usage-limit-continuation"),
+          title: "Usage limit continuation",
+          prompt: "Update the notes",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        const recordedOutcome = yield* service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter(
+            (current) =>
+              current?.lastRunStatus === "succeeded" &&
+              current.lastRunError === null &&
+              current.lastRunInProgress !== true,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* service.runNow({ id: task.id });
+        const recorded = Option.getOrUndefined(
+          yield* TestClock.withLive(Fiber.join(recordedOutcome).pipe(Effect.timeout("2 seconds"))),
+        );
+        assert.equal(recorded?.lastRunStatus, "succeeded");
+        assert.equal(recorded?.lastRunError, null);
+        assert.isTrue(yield* Ref.get(continued));
+        assert.equal(recorded?.runCount, 1);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "does not treat an unrelated new run as a usage-limit continuation and still follows the real one",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:usage-limit-unrelated");
+      const threadId = ThreadId.make("thread:usage-limit-unrelated");
+      const sent = yield* Ref.make("");
+      const continued = yield* Ref.make(false);
+      const rootNodeId = "node:root";
+      const endedAt = DateTime.makeUnsafe("2026-11-01T07:00:00.000Z");
+      const runs = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([
+        {
+          id: "run:2",
+          status: "failed",
+          rootNodeId,
+          ordinal: 1,
+          userMessageId: "",
+          startedAt: endedAt,
+          requestedAt: endedAt,
+          completedAt: endedAt,
+        },
+        {
+          id: "run:3",
+          status: "completed",
+          rootNodeId,
+          ordinal: 2,
+          userMessageId: "message:unrelated",
+          startedAt: DateTime.makeUnsafe("2026-11-01T06:58:00.000Z"),
+          requestedAt: DateTime.makeUnsafe("2026-11-01T06:58:00.000Z"),
+          completedAt: DateTime.makeUnsafe("2026-11-01T06:59:00.000Z"),
+        },
+      ]);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              getThreadEventSequence: () => Effect.succeed(0),
+              streamStoredEventsFrom: (input) =>
+                input?.eventType !== undefined
+                  ? Stream.never
+                  : Stream.fromEffect(
+                      Effect.gen(function* () {
+                        const messageId = yield* Ref.get(sent);
+                        const current = yield* Ref.get(runs);
+                        yield* Ref.set(continued, true);
+                        yield* Ref.set(runs, [
+                          ...current,
+                          {
+                            id: "run:4",
+                            status: "completed",
+                            rootNodeId,
+                            ordinal: 3,
+                            userMessageId: "message:continuation",
+                            startedAt: endedAt,
+                            requestedAt: endedAt,
+                            completedAt: endedAt,
+                            usageLimitContinuationOfRunId: "run:2",
+                          },
+                        ]);
+                        return {
+                          event: {
+                            type: "run.created",
+                            payload: { id: "run:4", userMessageId: messageId },
+                          },
+                        } as never;
+                      }),
+                    ),
+              getProjectThreadRecords: (_thread, _fields, filter) =>
+                Effect.gen(function* () {
+                  const messageId = yield* Ref.get(sent);
+                  const current = yield* Ref.get(runs).pipe(
+                    Effect.map((all) =>
+                      all.map((run) =>
+                        run.id === "run:2" ? { ...run, userMessageId: messageId } : run,
+                      ),
+                    ),
+                  );
+                  const requestedRunIds =
+                    filter?.runIds ??
+                    (filter?.turnItemRunId === undefined ? undefined : [filter.turnItemRunId]);
+                  const selected =
+                    requestedRunIds === undefined
+                      ? current
+                      : current.filter((run) => requestedRunIds.includes(run.id as never));
+                  return {
+                    runs: selected,
+                    messages: [{ id: messageId, runId: "run:2" }],
+                    turnItems:
+                      filter?.turnItemTypes?.includes("error") === true
+                        ? selected
+                            .filter((run) => run.status === "failed")
+                            .map((run) => ({
+                              type: "error",
+                              status: "failed",
+                              runId: run.id,
+                              nodeId: rootNodeId,
+                              failure: {
+                                class: "usage_limit",
+                                message: "Weekly usage limit reached",
+                                code: null,
+                                retryable: null,
+                              },
+                            }))
+                        : [],
+                  } as never;
+                }),
+              waitForThread: (input) =>
+                Effect.gen(function* () {
+                  const current = yield* Ref.get(runs);
+                  return {
+                    threadId: input.threadId,
+                    run: current.find((candidate) => candidate.id === input.runId) ?? null,
+                    timedOut: false,
+                  } as never;
+                }),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Scheduler.layer,
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:usage-limit-unrelated"),
+          title: "Usage limit unrelated",
+          prompt: "Update the notes",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        const recordedOutcome = yield* service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter(
+            (current) =>
+              current?.lastRunStatus === "succeeded" &&
+              current.lastRunError === null &&
+              current.lastRunInProgress !== true,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* service.runNow({ id: task.id });
+        const recorded = Option.getOrUndefined(
+          yield* TestClock.withLive(Fiber.join(recordedOutcome).pipe(Effect.timeout("2 seconds"))),
+        );
+        assert.equal(recorded?.lastRunStatus, "succeeded");
+        assert.equal(recorded?.lastRunError, null);
+        assert.isTrue(yield* Ref.get(continued));
+        assert.equal(recorded?.runCount, 1);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "follows a manual continuation of a failed run and skips a cancelled unsent manual retry",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:manual-continuation");
+      const threadId = ThreadId.make("thread:manual-continuation");
+      const sent = yield* Ref.make("");
+      const rootNodeId = "node:root";
+      const endedAt = DateTime.makeUnsafe("2026-11-01T07:00:00.000Z");
+      const runs = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([
+        {
+          id: "run:2",
+          status: "failed",
+          rootNodeId,
+          ordinal: 1,
+          userMessageId: "",
+          startedAt: endedAt,
+          requestedAt: endedAt,
+          completedAt: endedAt,
+        },
+        {
+          id: "run:3",
+          status: "cancelled",
+          rootNodeId,
+          ordinal: 2,
+          userMessageId: "message:manual-cancelled",
+          startedAt: null,
+          requestedAt: endedAt,
+          completedAt: endedAt,
+          manualContinuationOfRunId: "run:2",
+        },
+        {
+          id: "run:4",
+          status: "completed",
+          rootNodeId,
+          ordinal: 3,
+          userMessageId: "message:manual-continuation",
+          startedAt: endedAt,
+          requestedAt: endedAt,
+          completedAt: endedAt,
+          manualContinuationOfRunId: "run:2",
+        },
+      ]);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              getThreadEventSequence: () => Effect.succeed(0),
+              streamStoredEventsFrom: () => Stream.never,
+              getProjectThreadRecords: (_thread, _fields, filter) =>
+                Effect.gen(function* () {
+                  const messageId = yield* Ref.get(sent);
+                  const current = yield* Ref.get(runs).pipe(
+                    Effect.map((all) =>
+                      all.map((run) =>
+                        run.id === "run:2" ? { ...run, userMessageId: messageId } : run,
+                      ),
+                    ),
+                  );
+                  const requestedRunIds =
+                    filter?.runIds ??
+                    (filter?.turnItemRunId === undefined ? undefined : [filter.turnItemRunId]);
+                  const selected =
+                    requestedRunIds === undefined
+                      ? current
+                      : current.filter((run) => requestedRunIds.includes(run.id as never));
+                  return {
+                    runs: selected,
+                    messages: [{ id: messageId, runId: "run:2" }],
+                    turnItems:
+                      filter?.turnItemTypes?.includes("error") === true
+                        ? selected
+                            .filter((run) => run.status === "failed")
+                            .map((run) => ({
+                              type: "error",
+                              status: "failed",
+                              runId: run.id,
+                              nodeId: rootNodeId,
+                              failure: {
+                                class: "usage_limit",
+                                message: "Weekly usage limit reached",
+                                code: null,
+                                retryable: null,
+                              },
+                            }))
+                        : [],
+                  } as never;
+                }),
+              waitForThread: (input) =>
+                Effect.gen(function* () {
+                  const current = yield* Ref.get(runs);
+                  return {
+                    threadId: input.threadId,
+                    run: current.find((candidate) => candidate.id === input.runId) ?? null,
+                    timedOut: false,
+                  } as never;
+                }),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Scheduler.layer,
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:manual-continuation"),
+          title: "Manual continuation",
+          prompt: "Update the notes",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        const recordedOutcome = yield* service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter(
+            (current) =>
+              current?.lastRunStatus === "succeeded" &&
+              current.lastRunError === null &&
+              current.lastRunInProgress !== true,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* service.runNow({ id: task.id });
+        const recorded = Option.getOrUndefined(
+          yield* TestClock.withLive(Fiber.join(recordedOutcome).pipe(Effect.timeout("2 seconds"))),
+        );
+        assert.equal(recorded?.lastRunStatus, "succeeded");
+        assert.equal(recorded?.lastRunError, null);
+        assert.equal(recorded?.runCount, 1);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a bound run follows its thread when promotion moves it mid-send", () =>
   Effect.gen(function* () {
     const scratch = ProjectId.make("project:scratch");

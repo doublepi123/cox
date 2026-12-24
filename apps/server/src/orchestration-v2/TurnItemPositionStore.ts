@@ -27,7 +27,8 @@ export interface TurnItemPositionStoreV2Shape {
     readonly keepExisting?: boolean;
     readonly moveToEnd?: boolean;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
-    readonly placement?: "append" | "run_start";
+    // `newest_run` puts an item with no run after the items of the newest run that left the queue.
+    readonly placement?: "append" | "run_start" | "newest_run";
   }) => Effect.Effect<number, TurnItemPositionStoreError>;
   readonly normalize: (
     item: OrchestrationV2TurnItem,
@@ -57,7 +58,10 @@ export function preparePosition(
   const run =
     runOrdinal !== undefined
       ? sql`${runOrdinal}`
-      : sql`(SELECT ordinal FROM orchestration_v2_projection_runs
+      : placement === "newest_run"
+        ? sql`(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs
+    WHERE thread_id = ${threadId} AND status <> 'queued')`
+        : sql`(SELECT ordinal FROM orchestration_v2_projection_runs
     WHERE thread_id = ${threadId} AND run_id = ${runId})`;
   const bounds = sql`WITH bounds AS (SELECT ${run} * ${TURN_ITEM_RUN_ORDINAL_STRIDE} AS base)`;
   const position = sql<{
@@ -130,6 +134,14 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           moveToRun: item.type === "user_message" && item.status !== "pending",
           moveToEnd,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
+          ...(item.runId === null &&
+          item.nodeId !== null &&
+          (item.type === "approval_request" ||
+            item.type === "user_input_request" ||
+            item.type === "user_message" ||
+            item.type === "error")
+            ? { placement: "newest_run" as const }
+            : {}),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),
     });

@@ -128,17 +128,17 @@ describe("server browser element refs", () => {
 
     const absent = await failure(".definitely-no-such-t3-target");
     expect(absent.tag).toBe("PreviewAutomationTimeoutError");
-    expect(absent.message).toBe(
-      'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
+    expect(absent.message).toContain(
+      "Click dispatch is unknown. Check the page before retrying. No elements matched after the timeout. Take a fresh snapshot and use its locator.",
     );
+    expect(absent.message).not.toContain(".definitely-no-such-t3-target");
     expect(absent.cause).toMatchObject({ name: "TimeoutError" });
     const longEmoji = await failure(`text=x${"🎉".repeat(150)}`);
-    expect(longEmoji.message).toContain(`${"🎉".repeat(96)}...`);
     expect(longEmoji.message.isWellFormed()).toBe(true);
     const hidden = await failure("button");
     expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
-    expect(hidden.message).toBe(
-      'The click may have happened; check the page before retrying. "button" still matches an element after the timeout.',
+    expect(hidden.message).toContain(
+      "Click dispatch is unknown. Check the page before retrying. After the timeout, 1 element matched.",
     );
   });
 
@@ -200,6 +200,16 @@ describe("server browser element refs", () => {
     expect(await page.locator("p").allTextContents()).toEqual(["new", "keep"]);
     await ServerBrowserPage.type(page, { locator: "input", clear: true, text: "inside" });
     expect(await page.locator("input").inputValue()).toBe("inside");
+  });
+
+  it.each([
+    { caret: "in another paragraph", focusFirst: true },
+    { caret: "outside the editor", focusFirst: false },
+  ])("types into the targeted paragraph when the caret starts $caret", async ({ focusFirst }) => {
+    await page.setContent("<div contenteditable><p id=a>first</p><p id=b>second</p></div>");
+    if (focusFirst) await page.locator("#a").click();
+    await ServerBrowserPage.type(page, { locator: "#b", text: "X" });
+    expect(await page.locator("p").allTextContents()).toEqual(["first", "secondX"]);
   });
 
   it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {

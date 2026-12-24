@@ -66,6 +66,15 @@ describe("collectThreadFindRanges", () => {
     ]);
   });
 
+  it("finds and selects text inside a typeset formula", () => {
+    const container = row(
+      '<span data-markdown-math="inline" data-thread-find-math="x^2 + y^2">svg</span>',
+    );
+    const ranges = collectThreadFindRanges(container, "x^2");
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0]!.range.startContainer.nodeType).toBe(1);
+  });
+
   it("finds a search snippet's phrase across the message's repeated spaces", () => {
     const container = row('<span class="whitespace-pre-wrap">Please deploy  Café today</span>');
     expect(

@@ -245,9 +245,6 @@ describe("searchSettings", () => {
     expect(searchSettings("mcp", searchItems).map((item) => item.to)).toEqual(
       expect.arrayContaining(["/settings/tools"]),
     );
-    expect(searchSettings("mcp gateway", searchItems).map((item) => item.id)).toContain(
-      "mcp-gateway-beta",
-    );
   });
 
   it("orders navigation groups under the new headings and labels", () => {
@@ -298,7 +295,6 @@ describe("searchSettings", () => {
     expect(destinations.get("background-compaction-beta")).toBe("/settings/threads");
     expect(destinations.get("workflows-beta")).toBe("/settings/scheduled-tasks");
     expect(destinations.get("workflow-skipped-runs")).toBe("/settings/scheduled-tasks");
-    expect(destinations.get("mcp-gateway-beta")).toBe("/settings/tools");
     expect(destinations.get("computer-control")).toBe("/settings/tools");
     expect(destinations.get("thread-notifications")).toBe("/settings/notifications");
     expect(destinations.get("in-app-notifications")).toBe("/settings/notifications");
@@ -643,6 +639,20 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/chat", "tool-call-visibility")).toBeNull();
     expect(movedSettingsPath("/settings/tools", "mcp-gateway-beta")).toBeNull();
   });
+});
+
+it("finds Colors & themes and each displayed language name", () => {
+  for (const [language, query] of [
+    ["en", "Colors & themes"],
+    ["zh", "颜色与主题"],
+    ["en", "简体中文"],
+    ["en", "Chinese (Simplified)"],
+  ] as const) {
+    const ids = searchSettings(query, undefined, language).map(({ id }) => id);
+    expect(ids, `${language} ${query}`).toContain(
+      query === "Colors & themes" || query === "颜色与主题" ? "theme" : "language",
+    );
+  }
 });
 
 it("finds controls by their section heading in both languages", () => {

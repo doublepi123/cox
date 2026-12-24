@@ -107,15 +107,25 @@ describe("planShellResume", () => {
     after: number,
     head: number,
     rawPayloadBytes = 0,
+    holdsCursor = true,
   ) =>
     planShellResume(
       {
+        holdsCursor: () => holdsCursor,
         getReplayStats: () => Effect.succeed({ eventCount: head - after, rawPayloadBytes }),
         shellChangesAfter: (afterSequence) => Effect.sync(() => log.changesAfter(afterSequence)),
       },
       after,
       head,
     );
+
+  it.effect("takes a snapshot when the log does not hold the cursor", () =>
+    Effect.gen(function* () {
+      const log = makeShellChangeLog();
+      const resume = yield* plan(log, 5, 5, 0, false);
+      expect(resume.kind).toBe("snapshot");
+    }),
+  );
 
   it.effect("replays changed rows across short and long gaps with few keys", () =>
     Effect.gen(function* () {

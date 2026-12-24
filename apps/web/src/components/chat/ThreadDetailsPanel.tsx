@@ -272,8 +272,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       {(density) => {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
-          environment: density === "full" && visible.environment && machine !== undefined,
-          workspace: density === "full" && visible.workspace,
+          environment: visible.environment && machine !== undefined,
+          workspace: visible.workspace,
           openIn: visible.openIn && props.showOpenInPicker,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: offersGit && folderIsRepo && visible.branch,
@@ -314,6 +314,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   <div className="flex flex-col">
                     {show.environment && machine ? (
                       <span
+                        data-thread-details-block-id="environment"
                         className={cn(
                           "inline-flex items-center",
                           THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
@@ -329,12 +330,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                       </span>
                     ) : null}
                     {show.workspace ? (
-                      <BranchToolbar
-                        layout="panel"
-                        panelSection="workspace"
-                        {...branchToolbarProps}
-                        showGitControls={props.offersWorkspaceModes}
-                      />
+                      <div data-thread-details-block-id="workspace">
+                        <BranchToolbar
+                          layout="panel"
+                          panelSection="workspace"
+                          {...branchToolbarProps}
+                          showGitControls={props.offersWorkspaceModes}
+                        />
+                      </div>
                     ) : null}
                     {show.openIn ? (
                       <OpenInPicker

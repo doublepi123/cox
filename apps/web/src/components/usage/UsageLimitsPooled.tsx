@@ -497,42 +497,47 @@ function SegmentTriggers({
           <button
             ref={segmentRef}
             type="button"
-            style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
+            style={{ gridColumn: index, gridRow: 1 }}
             aria-label={segmentLabel}
             className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
       >
         <div aria-hidden className="absolute inset-0 overflow-hidden rounded-md">
-          {/* Clipped inside the rounded clip so the bar's own corners keep their antialiasing. */}
-          <div className="absolute inset-0" style={paceMark?.gap}>
+          <div
+            aria-hidden
+            className="absolute inset-y-0 left-0 rounded-md opacity-35"
+            style={{ width: `${displayed}%`, backgroundColor: color }}
+          />
+          {remaining < 100 && reset && refillPercent > 0 ? (
             <div
               aria-hidden
-              className="absolute inset-y-0 left-0 rounded-md opacity-35"
-              style={{ width: `${displayed}%`, backgroundColor: color }}
+              className="absolute inset-y-0 opacity-20"
+              style={{
+                right: showUsed ? `${100 - displayed}%` : 0,
+                width: `${Math.min(100 - remaining, refillPercent)}%`,
+                // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
+                backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
+                backgroundSize: "7px 7px",
+              }}
             />
-            {remaining < 100 && reset && refillPercent > 0 ? (
-              <div
-                aria-hidden
-                className="absolute inset-y-0 opacity-20"
-                style={{
-                  right: showUsed ? `${100 - displayed}%` : 0,
-                  width: `${Math.min(100 - remaining, refillPercent)}%`,
-                  // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
-                  backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
-                  backgroundSize: "7px 7px",
-                }}
-              />
-            ) : null}
-          </div>
+          ) : null}
+          {paceMark
+            ? (["top", "bottom"] as const).map((edge) => (
+                <span
+                  key={edge}
+                  className={
+                    edge === "top"
+                      ? "absolute top-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px"
+                      : "absolute bottom-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px"
+                  }
+                  style={paceMark.tick}
+                >
+                  <span className="h-full w-0.5 rounded-full bg-foreground" />
+                </span>
+              ))
+            : null}
         </div>
-        {paceMark ? (
-          <span
-            aria-hidden
-            className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
-            style={paceMark.tick}
-          />
-        ) : null}
         <span
           aria-hidden
           className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"

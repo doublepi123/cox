@@ -26,7 +26,10 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+const LONG_MATH_OPEN = /^ {0,3}\${3}/;
 const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
+const QUOTED_MATH_FENCE = /^ {0,3}\$\$[ \t]*\r?$/;
+const DISPLAY_MATH_CLOSE = /(?:^|[^\\$]|\\\$)(?:\\\\)*\$\$[ \t]*\r?$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
@@ -1145,10 +1148,15 @@ function splitMarkdownBlocks(
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
+  let quotedMathDepth = 0;
+  let openedDollarMath = false;
+  let mathOutOfSync = false;
   let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
   let openWrappers = 0;
+  let itemHtmlIndent = 0;
+  let wrappersBeforeItemHtml = 0;
   let heldCut = 0;
   let inFootnoteDef = false;
   let activeFootnoteLabel: string | null = null;
@@ -1336,6 +1344,15 @@ function splitMarkdownBlocks(
     const continued = whitespace.includes("\t")
       ? " ".repeat(indent) + line.slice(whitespace.length)
       : line;
+    if (
+      itemHtmlIndent &&
+      !blank &&
+      indent < itemHtmlIndent &&
+      (afterBlankLine || closes === closesAtBlankLine)
+    ) {
+      openWrappers = Math.min(openWrappers, wrappersBeforeItemHtml);
+      itemHtmlIndent = 0;
+    }
     if (closes && blockIndent && !blank && indent < blockIndent) {
       closes = null;
       displayMathStart = -1;
@@ -1350,6 +1367,7 @@ function splitMarkdownBlocks(
     let closedBlock = false;
     let plainProse = false;
     let closedQuoteLeaf = false;
+    let closesQuotedMath = false;
     let quotedTextDepth = 0;
     let quotedList = false;
     let quotedDefinition = false;
@@ -1376,6 +1394,13 @@ function splitMarkdownBlocks(
       // After a blank line the lines are separate blocks (code, lists), not one paragraph.
       if (blank) displayMathStart = -1;
       if (closes(continued)) {
+        if (
+          openedDollarMath &&
+          (INLINE_MATH_CLOSE.test(continued) || !DISPLAY_MATH_CLOSE.test(continued))
+        ) {
+          openedStandaloneBlock = false;
+          mathOutOfSync = true;
+        }
         if (displayMathStart >= 0 && isBodyLine !== null && INLINE_MATH_CLOSE.test(continued)) {
           for (let i = displayMathStart; i <= lineIndex; i++) {
             const candidate = sourceLines[i]!;
@@ -1691,14 +1716,39 @@ function splitMarkdownBlocks(
                   afterClosedBlock)));
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
           blockIndent = indentedCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
+          const htmlOnMarkerLine =
+            !knownLines &&
+            itemFenceIndent > 0 &&
+            !listCloser &&
+            itemContent.startsWith("<") &&
+            (HTML_BLOCK_TAG.test(itemContent) || HTML_STANDALONE_TAG.test(itemContent));
           const closer: ReturnType<typeof blockCloser> = indentedCode
             ? neverCloses
             : listCloser
               ? (next: string) => listCloser(next.slice(fenceIndent))
-              : blockCloser(line, math);
+              : htmlOnMarkerLine
+                ? closesAtBlankLine
+                : blockCloser(line, math);
+          const opensDisplayMath: boolean =
+            Boolean(closer) &&
+            math &&
+            mathHtmlBlocks &&
+            (DISPLAY_MATH_OPEN.test(line) || BRACKET_MATH_OPEN.test(line));
+          openedDollarMath = opensDisplayMath && DISPLAY_MATH_OPEN.test(line);
+          if (
+            LONG_MATH_OPEN.test(line) ||
+            (opensDisplayMath && line.startsWith(" ")) ||
+            (closer === null &&
+              DISPLAY_MATH_OPEN.test(line) &&
+              !DISPLAY_MATH_CLOSE.test(line) &&
+              !INLINE_MATH_LINE.test(line))
+          ) {
+            mathOutOfSync = true;
+          }
           // An undefined closer means this line holds no fence or spanning opener.
           openedStandaloneBlock =
             Boolean(listCloser) ||
+            (opensDisplayMath && !mathOutOfSync) ||
             (closer !== undefined &&
               ((FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
                 TEXT_SPANNING_BLOCKS.some(([open]) => open.test(line))));
@@ -1759,6 +1809,11 @@ function splitMarkdownBlocks(
             }
             if (lineIndex === flowStart || htmlStarts?.has(lineIndex)) closes = closesAtBlankLine;
             else if (lineIndex >= parsedThrough) ambiguousHtml = true;
+          }
+          if (closes === closesAtBlankLine && !knownLines) {
+            blockIndent = fenceIndent;
+            itemHtmlIndent = fenceIndent;
+            wrappersBeforeItemHtml = openWrappers;
           }
           if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
             // An ordered list can interrupt a paragraph only when it starts at 1.
@@ -1834,10 +1889,18 @@ function splitMarkdownBlocks(
           } else if (quoted === undefined) {
             quotedFence = undefined;
             quotedMath = false;
+            quotedMathDepth = 0;
           } else {
             const marker = FENCE_OPEN.exec(quotedContent)?.[1];
             quotedFence = marker === undefined ? undefined : { marker, depth };
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
+            if (depth < quotedMathDepth) quotedMathDepth = 0;
+            if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
+              closesQuotedMath = quotedMathDepth > 0;
+              if (quotedMathDepth >= 0) quotedMathDepth = closesQuotedMath ? 0 : depth;
+            } else if (quotedContent.includes("$$")) {
+              quotedMathDepth = -1;
+            }
           }
           const quotedProse =
             quoted !== undefined &&
@@ -1853,6 +1916,7 @@ function splitMarkdownBlocks(
               (quotedProse &&
                 depth === afterQuotedTextDepth &&
                 SETEXT_UNDERLINE.test(quotedContent)));
+          if (mathHtmlBlocks && closesQuotedMath && !mathOutOfSync) closedQuoteLeaf = true;
           const lazyQuoteLine =
             quoted === undefined &&
             afterQuote &&
@@ -1927,6 +1991,7 @@ function splitMarkdownBlocks(
       ambiguousHtml = false;
       quotedFence = undefined;
       quotedMath = false;
+      quotedMathDepth = 0;
       resetFlow(lineIndex + 1, false);
     }
     afterClosedQuoteLeaf = closedQuoteLeaf;

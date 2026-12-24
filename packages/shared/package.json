@@ -352,6 +352,10 @@
       "types": "./src/imageDimensions.ts",
       "import": "./src/imageDimensions.ts"
     },
+    "./png": {
+      "types": "./src/png.ts",
+      "import": "./src/png.ts"
+    },
     "./video": {
       "types": "./src/video.ts",
       "import": "./src/video.ts"
@@ -484,6 +488,10 @@
       "types": "./src/codexMarkdownDirectives.ts",
       "import": "./src/codexMarkdownDirectives.ts"
     },
+    "./codexQuestionBlocks": {
+      "types": "./src/codexQuestionBlocks.ts",
+      "import": "./src/codexQuestionBlocks.ts"
+    },
     "./markdownGithubAlerts": {
       "types": "./src/markdownGithubAlerts.ts",
       "import": "./src/markdownGithubAlerts.ts"
@@ -603,10 +611,6 @@
     "./markdownFileIcon": {
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
-    },
-    "./png": {
-      "types": "./src/png.ts",
-      "import": "./src/png.ts"
     },
     "./socketFrameParts": {
       "types": "./src/socketFrameParts.ts",
@@ -794,7 +798,7 @@
     "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "effect": "catalog:",
-    "ffi-rs": "1.3.2",
+    "ffi-rs": "1.3.7",
     "get-east-asian-width": "^1.6.0",
     "gt-i18n": "2.0.0-samsara.15",
     "hast-util-sanitize": "^5.0.2",

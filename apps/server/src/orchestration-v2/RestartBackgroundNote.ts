@@ -7,6 +7,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Run,
@@ -14,10 +15,12 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  isOrchestrationV2WorkActive,
   type RunId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import * as DateTime from "effect/DateTime";
 
@@ -46,6 +49,7 @@ export function cancelledTurnItemWork(
   item: OrchestrationV2TurnItem,
   resumeId?: string,
 ): Work | undefined {
+  const owner = item.runId === null ? {} : { runId: item.runId };
   switch (item.type) {
     case "subagent": {
       const nativeId =
@@ -61,6 +65,7 @@ export function cancelledTurnItemWork(
           item.origin === "provider_native" && resumeId !== undefined
             ? `resume:${item.driver}:${resumeId}`
             : item.id,
+        ...owner,
       };
     }
     case "command_execution":
@@ -68,6 +73,8 @@ export function cancelledTurnItemWork(
         kind: item.monitor === true ? "monitor" : "shell",
         label: compactLabel(item.input) ?? compactLabel(item.title) ?? "background command",
         id: item.id,
+        ...(item.completionWake === "always" ? { awaited: true as const } : {}),
+        ...owner,
       };
     case "dynamic_tool": {
       const monitor =
@@ -78,6 +85,7 @@ export function cancelledTurnItemWork(
         kind: monitor ? "monitor" : "task",
         label: compactLabel(item.title) ?? compactLabel(item.toolName) ?? "background tool",
         id: item.id,
+        ...owner,
       };
     }
     default:
@@ -113,11 +121,13 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
 }
 
 export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTask): Work {
+  const owner = task.runId === undefined ? {} : { runId: task.runId };
   if (task.parentTaskId !== undefined) {
     return {
       kind: "subagent",
       label: labelWithId(task.description, "background task", ` (subagent ${task.parentTaskId})`),
       id: task.parentTaskId,
+      ...owner,
     };
   }
   const kind = restartWorkKind(task);
@@ -130,6 +140,7 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
       ) ?? "background task",
     id: task.taskId,
     ...(task.awaited === true ? { awaited: true as const } : {}),
+    ...owner,
   };
 }
 
@@ -353,6 +364,19 @@ export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
 }
 
+/**
+ * Lost work is recorded on the latest run, whose continuation restarts it. This tells whether that
+ * continuation restarts awaited work of the given runs, so their wait stays open for it.
+ */
+export function carriesAwaitedWorkOf(
+  source: Pick<OrchestrationV2Run, "restartCancelledBackgroundWork">,
+  owns: (runId: RunId) => boolean,
+): boolean {
+  return (source.restartCancelledBackgroundWork ?? []).some(
+    (work) => work.runId !== undefined && isAwaitedWork(work) && owns(work.runId),
+  );
+}
+
 export function runOutcome(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
 ): OrchestrationV2Run["status"] {
@@ -392,6 +416,98 @@ export function cancelledBeforeStart(
   run: Pick<OrchestrationV2Run, "status" | "startedAt" | "restartContinuationOfRunId">,
 ): boolean {
   return run.status === "cancelled" && neverStarted(run);
+}
+
+/** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
+export function delegatedTaskRuns(
+  projection: {
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly messages: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion">
+    >;
+  },
+  taskId: NodeId,
+): ReadonlyArray<OrchestrationV2Run> {
+  const owned = new Set(
+    projection.runs.filter((run) => run.delegatedTaskId === taskId).map((run) => run.id),
+  );
+  const untagged = new Set(
+    projection.runs.filter((run) => run.delegatedTaskId === undefined).map((run) => run.id),
+  );
+  for (let grew = owned.size > 0; grew;) {
+    grew = false;
+    for (const { runId, delegatedCompletion } of projection.messages) {
+      if (
+        runId === null ||
+        !untagged.has(runId) ||
+        owned.has(runId) ||
+        delegatedCompletion === undefined ||
+        !owned.has(delegatedCompletion.parentRunId)
+      )
+        continue;
+      owned.add(runId);
+      grew = true;
+    }
+  }
+  return projection.runs.filter((run) => owned.has(run.id));
+}
+
+/**
+ * A follow-up task's runs still owe a subagent they started its result, or still await
+ * background work they started, as the original task waits on both.
+ */
+export function delegatedTaskAwaitsWork(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  child: {
+    readonly subagents: ReadonlyArray<
+      Pick<OrchestrationV2Subagent, "runId" | "status" | "completionDelivery">
+    >;
+    readonly providerThreads: ReadonlyArray<
+      Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks">
+    >;
+  },
+): boolean {
+  const runIds = new Set<string | null>(runs.map((run) => run.id));
+  const subagentHolds = (task: Pick<OrchestrationV2Subagent, "status" | "completionDelivery">) =>
+    isOrchestrationV2WorkActive(task.status) ||
+    (task.status !== "idle" &&
+      (task.completionDelivery?.state === "pending" ||
+        task.completionDelivery?.state === "claimed"));
+  return (
+    child.subagents.some((task) => runIds.has(task.runId) && subagentHolds(task)) ||
+    child.providerThreads.some((thread) =>
+      backgroundWorkHoldsCompletion(
+        (thread.pendingBackgroundTasks ?? []).filter(
+          (task) => task.runId !== undefined && runIds.has(task.runId),
+        ),
+      ),
+    )
+  );
+}
+
+/**
+ * A follow-up task's latest run, passing over queued work it no longer waits on, as the original
+ * task does. A held answer to its question is still its next work; a cancelled task passes no
+ * messages, as it waits for none.
+ */
+export function delegatedTaskResultRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "id" | "runId">>,
+): OrchestrationV2Run | undefined {
+  const answerRunIds = new Set(
+    messages.flatMap((message) => (message.id.startsWith("async-answer:") ? [message.runId] : [])),
+  );
+  const taskRuns = runs.toSorted((a, b) => b.ordinal - a.ordinal);
+  const awaited = taskRuns.filter(
+    (run) =>
+      !cancelledBeforeStart(run) &&
+      !(run.status === "queued" && run.queueHeld === true && !answerRunIds.has(run.id)),
+  );
+  // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
+  const executing = awaited.find((run) =>
+    ["preparing", "starting", "running", "waiting"].includes(run.status),
+  );
+  return executing ?? awaited.find((run) => run.status === "queued") ?? awaited[0] ?? taskRuns[0];
 }
 
 /** The provider never accepted this continuation's prompt, so starting it again repeats nothing. */
@@ -548,7 +664,10 @@ export function restartContinuationBlockReason(
       >
     >;
     readonly providerTurns: ReadonlyArray<
-      Pick<OrchestrationV2ProviderTurn, "id" | "runAttemptId" | "ordinal" | "status">
+      Pick<
+        OrchestrationV2ProviderTurn,
+        "id" | "runAttemptId" | "ordinal" | "status" | "promptDropped"
+      >
     >;
     readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
   },
@@ -566,6 +685,7 @@ export function restartContinuationBlockReason(
   if (
     !settled &&
     turn !== undefined &&
+    isDeliveredProviderTurn(turn) &&
     (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
   )
     return "provider-turn-ended";

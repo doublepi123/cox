@@ -5,6 +5,7 @@ import {
   type OrchestrationV2TurnItem,
   type SecretProviderId,
   type SecretRequestAnswerInput,
+  type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
@@ -15,6 +16,11 @@ export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "secret_request" }
 >;
+
+/** Whether a setting on this environment can name a secret provider reference instead of a value. */
+export const supportsSecretReferences = (
+  config: Pick<ServerConfig, "featureFlags" | "secretReferences"> | null | undefined,
+): boolean => config?.featureFlags?.secretProviders === true && config.secretReferences === true;
 
 export const secretRequestPrivacyLabel = (item: Pick<SecretRequestItem, "delivery">) =>
   item.delivery === "file" ? "Agent access for 24h" : "Hidden from agent";

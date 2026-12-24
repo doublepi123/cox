@@ -1,6 +1,5 @@
 import type {
   AgentMessage,
-  AgentOptions,
   InteractionUpdate,
   McpServerConfig,
   RunResult,
@@ -33,6 +32,7 @@ import {
   type ServerProviderModel,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -52,6 +52,7 @@ import { backgroundWorkNotification } from "@t3tools/provider-core/server/notifi
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import type { CursorEnabledPlugin } from "./enabledPlugins.ts";
 import { CursorTransportFailure } from "./transportFailure.ts";
 import {
   cursorContextWindowTokens,
@@ -60,6 +61,8 @@ import {
 } from "./sdkModel.ts";
 import { cursorRememberedSdkModels } from "./status.ts";
 import {
+  appendCursorInvokedSkills,
+  cursorSlashSkillNames,
   discoverCursorSkills,
   hasCursorSkillMention,
   rewriteCursorSkillMentions,
@@ -344,7 +347,7 @@ export function makeCursorAgentOptions(input: {
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly threadId: ThreadId;
   readonly platform: NodeJS.Platform;
-}): AgentOptions {
+}): CursorAgentSdk.CursorAgentSdkOpenInput["options"] {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
   return {
     model: cursorSdkModelSelection(input.modelSelection, input.models, cursorRememberedSdkModels()),
@@ -396,13 +399,32 @@ class CursorModelUnavailableError extends Schema.TaggedError<CursorModelUnavaila
   }
 }
 
-// Uncoded SDK model rejections are identifiable only by message prefix.
-const classifyCursorModelRejection =
-  (modelSelection: ModelSelection) => (error: CursorAgentSdk.CursorAgentSdkRunnerError) =>
-    isCursorSdkError(error.cause, "ConfigurationError") &&
-    error.cause.message.startsWith("Cannot use this model:")
+class CursorSandboxUnavailableError extends Schema.TaggedError<CursorSandboxUnavailableError>()(
+  "CursorSandboxUnavailableError",
+  {
+    platform: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return this.platform === "win32"
+      ? "Grok Build has no command sandbox on Windows, and this thread's access mode needs one. Switch the thread to Supervised, Auto, or Full access."
+      : 'Grok Build could not start its command sandbox on this host. On Ubuntu 23.10 and later, AppArmor blocks it until you add a profile: follow "Sandbox blocked on Ubuntu" in https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-grok.md, then restart T3 Code. Full access runs without the sandbox.';
+  }
+}
+
+// Uncoded SDK rejections are identifiable only by message text.
+const classifyCursorRejection =
+  (modelSelection: ModelSelection, platform: NodeJS.Platform) =>
+  (error: CursorAgentSdk.CursorAgentSdkRunnerError) => {
+    if (CursorAgentSdk.cursorSandboxUnsupported(error.cause)) {
+      return new CursorSandboxUnavailableError({ platform, cause: error.cause });
+    }
+    return isCursorSdkError(error.cause, "ConfigurationError") &&
+      error.cause.message.startsWith("Cannot use this model:")
       ? new CursorModelUnavailableError({ model: modelSelection.model, cause: error.cause })
       : error;
+  };
 
 function stableJson(value: unknown): string {
   try {
@@ -1133,6 +1155,7 @@ interface CursorLiveAgent {
 export interface CursorAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly environment: NodeJS.ProcessEnv;
+  readonly readEnabledPlugins?: Effect.Effect<ReadonlyArray<CursorEnabledPlugin>>;
   readonly getModels?: () => ReadonlyArray<ServerProviderModel>;
 }
 
@@ -3016,7 +3039,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             .pipe(
               // The SDK session lives until this session closes it, not until the caller's scope ends.
               Scope.provide(sessionScope),
-              Effect.mapError(classifyCursorModelRejection(openInput.modelSelection)),
+              Effect.mapError(classifyCursorRejection(openInput.modelSelection, platform)),
               Effect.onError(() => emitStartupPhase(undefined)),
             );
           const next = {
@@ -3033,7 +3056,47 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           return next;
         });
 
-        let cursorSkillNames: ReadonlySet<string> | undefined;
+        // Coalesce bursts of steers without keeping stale plugin permissions for the whole session.
+        const cursorSkills = yield* Cache.make({
+          capacity: 1,
+          timeToLive: "10 seconds",
+          lookup: (cwd: string | undefined) =>
+            discoverCursorSkills(
+              cwd,
+              adapterOptions.environment,
+              adapterOptions.readEnabledPlugins,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.map(
+                (skills) =>
+                  new Map(
+                    skills
+                      .filter((skill) => skill.enabled && skill.userInvocable !== false)
+                      .map((skill) => [skill.name, skill]),
+                  ),
+              ),
+            ),
+        });
+        const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(function* (
+          rawText: string,
+          cwd: string | undefined,
+        ) {
+          if (!hasCursorSkillMention(rawText) && cursorSlashSkillNames(rawText).size === 0)
+            return rawText;
+          const skillsByName = yield* Cache.get(cursorSkills, cwd);
+          const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
+          const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
+            const skill = skillsByName.get(name);
+            return skill?.userInvocationOnly === true
+              ? fileSystem.readFileString(skill.path).pipe(
+                  Effect.map((contents) => [{ name, contents }]),
+                  Effect.orElseSucceed(() => []),
+                )
+              : Effect.succeed([]);
+          });
+          return appendCursorInvokedSkills(text, invoked.flat());
+        });
         const resolveUserMessage = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           mcpServers: Record<string, McpServerConfig> | undefined,
@@ -3051,26 +3114,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
-          if (hasCursorSkillMention(rawText) && cursorSkillNames === undefined) {
-            const skills = yield* discoverCursorSkills(
-              turnInput.runtimePolicy.cwd ?? undefined,
-              adapterOptions.environment,
-            ).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            );
-            cursorSkillNames = new Set(
-              skills
-                .filter((skill) => skill.enabled && skill.userInvocable !== false)
-                .map((skill) => skill.name),
-            );
-          }
           const newText = t3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
-              text:
-                cursorSkillNames === undefined
-                  ? rawText
-                  : rewriteCursorSkillMentions(rawText, cursorSkillNames),
+              text: yield* resolveCursorSkillText(
+                rawText,
+                turnInput.runtimePolicy.cwd ?? undefined,
+              ),
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -3230,7 +3279,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
                 })
-                .pipe(Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)));
+                .pipe(Effect.mapError(classifyCursorRejection(turnInput.modelSelection, platform)));
               return { sdkRun, mcpServers, hasBrowserTools, prompt, runtimeInstructions };
             });
             // The SDK names every blocked server at once, so one retry without them is enough.

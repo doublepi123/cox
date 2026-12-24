@@ -133,11 +133,12 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   getUserQueuedThreadRuns,
+  hasPendingMergeBack,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
-import { HandoffRow } from "./chat/V2LifecycleRow";
+import { HandoffRow, PendingMergeBackRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
   isCompleteTurnItemRow,
@@ -256,7 +257,11 @@ import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
-import { isInSideChatPane, type SideChatParentPanel } from "~/lib/sideChatPane";
+import {
+  focusActiveSideChatComposer,
+  isInSideChatPane,
+  type SideChatParentPanel,
+} from "~/lib/sideChatPane";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
@@ -2567,12 +2572,19 @@ export default function ChatView(props: ChatViewProps) {
       ) {
         return;
       }
+      if (activeThreadRef && focusActiveSideChatComposer(activeThreadRef, document)) return;
       focusComposerStable();
     });
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, [activeThread?.id, embedded, focusComposerStable, terminalUiState.terminalOpen]);
+  }, [
+    activeThread?.id,
+    activeThreadRef,
+    embedded,
+    focusComposerStable,
+    terminalUiState.terminalOpen,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus
   useEffect(() => {
     if (embedded || !activeThread?.id || terminalUiState.terminalOpen || isMobileViewport) return;
@@ -2931,6 +2943,10 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     freshSessionPending,
   );
+  // A send in flight is already taking the merged context along.
+  const mergeBackPending =
+    !isSendBusy &&
+    hasPendingMergeBack(serverProjection?.thread.id, serverProjection?.contextTransfers);
   const compactThreadUnavailable =
     !canOperateThread ||
     !activeThread ||
@@ -3241,7 +3257,9 @@ export default function ChatView(props: ChatViewProps) {
     if (activeThreadRef && !embedded) {
       return focusTerminalOnThreadEnter(activeThreadRef, {
         doc: document,
-        focusComposer: focusComposerStable,
+        focusComposer: () => {
+          if (!focusActiveSideChatComposer(activeThreadRef, document)) focusComposerStable();
+        },
       });
     }
   }, [activeThreadRef, embedded, focusComposerStable]);
@@ -4030,11 +4048,16 @@ export default function ChatView(props: ChatViewProps) {
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
-    !hasThreadNow && threadStatusLine === null && !hasQueuedTurns ? (
+    !mergeBackPending && !hasThreadNow && threadStatusLine === null && !hasQueuedTurns ? (
       pendingHandoff
     ) : (
       <>
         {pendingHandoff}
+        {mergeBackPending ? (
+          <div className="chat-content-lane">
+            <PendingMergeBackRow />
+          </div>
+        ) : null}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
         {threadStatusLine}
         {hasQueuedTurns ? queuedRunsControl : null}

@@ -1,3 +1,4 @@
+import * as ServerConfig from "../config.ts";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
@@ -94,6 +95,11 @@ const layerTest = ThreadManagementService.layer.pipe(
   ),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+  Layer.provideMerge(
+    Layer.succeed(ServerConfig.ServerConfig, {
+      attachmentsDir: "/tmp/cox-test-attachments",
+    } as unknown as ServerConfig.ServerConfig["Service"]),
+  ),
 );
 
 const encodeEffectRequest = Schema.encodeSync(Schema.fromJsonString(OrchestrationEffectRequestV2));
@@ -1290,7 +1296,7 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
 );
 
 it.effect.each([
-  { ending: "cancelled", question: "resolved" },
+  { ending: "cancelled", question: "pending" },
   { ending: "interrupted", question: "resolved" },
   { ending: "completed", question: "pending" },
   { ending: "failed", question: "pending" },
@@ -2572,6 +2578,11 @@ it.effect.each([
           Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
           Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
           Layer.provide(NodeCrypto.layer),
+          Layer.provide(
+            Layer.succeed(ServerConfig.ServerConfig, {
+              attachmentsDir: "/tmp/cox-test-attachments",
+            } as unknown as ServerConfig.ServerConfig["Service"]),
+          ),
           Layer.provideMerge(layerLive),
         );
 
@@ -2816,6 +2827,7 @@ it.effect(
         (run) => run.userMessageId === resumeMessageId,
       )!;
       assert.isDefined(resumed.delegatedTaskId);
+      assert.equal(resumed.manualContinuationOfRunId, interrupted.id);
 
       const now = yield* DateTime.now;
       yield* projections.apply({

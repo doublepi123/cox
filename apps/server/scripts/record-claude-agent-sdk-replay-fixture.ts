@@ -56,6 +56,7 @@ import {
   CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT,
   CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT,
 } from "../src/orchestration-v2/testkit/fixtures/claude_background_subagent_lifecycle/input.ts";
+import { CLAUDE_BACKGROUND_MCP_TASK_PROMPT } from "../src/orchestration-v2/testkit/fixtures/claude_background_mcp_task/input.ts";
 import { CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT } from "../src/orchestration-v2/testkit/fixtures/claude_background_monitor_wake/input.ts";
 import { CLAUDE_NESTED_BACKGROUND_SUBAGENT_WAKE_PROMPT } from "../src/orchestration-v2/testkit/fixtures/claude_nested_background_subagent_wake/input.ts";
 import { CLAUDE_NESTED_SUBAGENT_MODEL_PROMPT } from "../src/orchestration-v2/testkit/fixtures/claude_nested_subagent_model/input.ts";
@@ -199,6 +200,13 @@ const CLAUDE_RECORDINGS = {
     queryMode: "streaming",
     enableTools: true,
     backgroundWakeCounts: [1, 0],
+  },
+  claude_background_mcp_task: {
+    prompts: [CLAUDE_BACKGROUND_MCP_TASK_PROMPT],
+    defaultTranscriptFile: "fixtures/claude_background_mcp_task/claude_transcript.ndjson",
+    queryMode: "streaming",
+    enableTools: true,
+    backgroundWakeCounts: [1],
   },
   claude_background_monitor_wake: {
     prompts: [CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT],

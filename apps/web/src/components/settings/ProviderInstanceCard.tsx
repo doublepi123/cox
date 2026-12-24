@@ -64,6 +64,7 @@ import {
   reconcileRowsDraft,
   seedRowsDraft,
 } from "./ProviderSettingsForm";
+import { withProviderEnabled } from "./ProviderSettingsPanel.logic";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -605,7 +606,13 @@ export function ProviderEnvironmentSection(props: {
             );
           })}
           <p className="text-xs text-muted-foreground">
-            {translateUi("Sensitive values are stored separately and never returned to the app.")}
+            {rows.some((row) => row.valueRedacted === true)
+              ? translateUi(
+                  "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
+                )
+              : translateUi(
+                  "Sensitive values are stored separately and never returned to the app.",
+                )}
           </p>
         </div>
       ) : null}
@@ -617,7 +624,8 @@ function ProjectOverrideInheritance({
   projectEnabled,
   deviceEnabled,
 }: {
-  readonly projectEnabled: boolean;
+  /** Null when the project's checkouts disagree. */
+  readonly projectEnabled: boolean | null;
   readonly deviceEnabled: boolean;
 }) {
   const { t } = useTranslation();
@@ -668,7 +676,7 @@ function ProjectOverrideInheritance({
                   layer.effective ? "text-foreground" : "text-muted-foreground",
                 )}
               >
-                {layer.enabled ? t("On") : t("Off")}
+                {layer.enabled === null ? t("Mixed") : layer.enabled ? t("On") : t("Off")}
                 {layer.effective ? (
                   <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
                 ) : (
@@ -684,8 +692,12 @@ function ProjectOverrideInheritance({
 }
 
 interface ProjectOverrideControl {
-  readonly value: boolean | undefined;
+  readonly overridden: boolean;
+  readonly mixed: boolean;
   readonly effectiveEnabled: boolean;
+  readonly disabled: boolean;
+  /** Why this environment cannot take a choice for the project. */
+  readonly denial: string | undefined;
   readonly onChange: (next: boolean) => void;
   readonly onReset: () => void;
 }
@@ -779,7 +791,9 @@ export function ProviderInstanceCard({
   projectOverride,
 }: ProviderInstanceCardProps) {
   const { t, language } = useTranslation();
-  const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  const switchedOn = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  // On in some of a project's checkouts still runs there, so its status shows.
+  const enabled = switchedOn || projectOverride?.mixed === true;
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
@@ -899,7 +913,7 @@ export function ProviderInstanceCard({
       projectOverride.onChange(value);
       return;
     }
-    onUpdate({ ...instance, enabled: value });
+    onUpdate(withProviderEnabled(instance, value));
   };
 
   const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
@@ -955,8 +969,9 @@ export function ProviderInstanceCard({
   const updateGenericEnvironment = (
     environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
   ) => {
-    const dedicatedEnvironment = (instance.environment ?? []).filter((variable) =>
-      environmentFieldNames.has(variable.name),
+    const names = new Set(environment.map((variable) => variable.name));
+    const dedicatedEnvironment = (instance.environment ?? []).filter(
+      (variable) => environmentFieldNames.has(variable.name) && !names.has(variable.name),
     );
     updateEnvironment([...dedicatedEnvironment, ...environment]);
   };
@@ -1286,23 +1301,27 @@ export function ProviderInstanceCard({
               </SharedTooltipTrigger>
             </>
           ) : null}
-          {projectOverride?.value !== undefined ? (
+          {projectOverride?.overridden ? (
             <span className="flex items-center">
               <ProjectOverrideInheritance
-                projectEnabled={projectOverride.value}
+                projectEnabled={projectOverride.mixed ? null : projectOverride.effectiveEnabled}
                 deviceEnabled={resolveProviderInstanceEnabled(instance)}
               />
               <SettingResetButton
                 label={t("{name} enablement", { name: displayName })}
                 tooltip={t("Reset to the device setting")}
-                disabled={readOnly || !canWriteSettings}
+                disabled={readOnly || projectOverride.disabled}
                 onClick={projectOverride.onReset}
               />
             </span>
           ) : null}
           <Switch
-            checked={enabled}
-            disabled={readOnly || (projectOverride !== undefined && !canWriteSettings)}
+            checked={switchedOn}
+            mixed={projectOverride?.mixed === true}
+            disabled={
+              readOnly ||
+              (projectOverride !== undefined ? projectOverride.disabled : !canWriteSettings)
+            }
             onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
             aria-label={t("Enable {name}", { name: displayName })}
           />

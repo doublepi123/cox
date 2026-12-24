@@ -250,6 +250,16 @@ const makeImporter = Effect.fn(function* (
                     (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
                   ),
                 ),
+            getThreadLinkMetadata: (threadIds) =>
+              projections.getThreadLinkMetadata(threadIds).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new Orchestrator.OrchestratorProjectionError({
+                      threadId: threadIds[0] ?? ThreadId.make("none"),
+                      cause,
+                    }),
+                ),
+              ),
           }),
           lockOverride === undefined
             ? ThreadCommandExecutor.layer

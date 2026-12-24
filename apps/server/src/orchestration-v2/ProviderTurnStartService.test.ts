@@ -1692,6 +1692,8 @@ function makeLocalCommandHarness(input: {
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getThreadRecords,
           getHandoffItems,
+          getBoundedHandoffItems: getHandoffItems,
+          getProviderSwitchHistory: () => Effect.succeed([]),
           getTurnItem: () => Effect.succeed(null),
           getTurnStartContext,
           getInheritedBackgroundTurnItems,

@@ -234,9 +234,17 @@ export interface GhosttyMouseInput {
 }
 
 const MODIFIED_F3 = /^\x1b\[13;(\d+)~$/;
-// Ghostty's legacy fixterms encoder sends Ctrl+` as CSI 96;5u, which shells do not parse. xterm
-// maps Ctrl+` to NUL like Ctrl+@; keep CSI-u when an app enabled the Kitty keyboard protocol.
-const CTRL_BACKQUOTE = "\x1b[96;5u";
+// Ghostty's legacy fixterms encoder sends these chords as CSI-u, which plain shells do not parse.
+// Match xterm's control bytes unless an app enabled the Kitty keyboard protocol.
+const LEGACY_CTRL_CSI_U = new Map([
+  ["\x1b[96;5u", "\x00"], // Ctrl+`
+  ["\x1b[64;5u", "\x00"], // Ctrl+@ (Ctrl+Shift+2)
+  ["\x1b[105;5u", "\t"], // Ctrl+I
+  ["\x1b[73;5u", "\t"], // Ctrl+CapsLock+I
+  ["\x1b[109;5u", "\r"], // Ctrl+M
+  ["\x1b[77;5u", "\r"], // Ctrl+CapsLock+M
+  ["\x1b[91;5u", "\x1b"], // Ctrl+[
+]);
 /** Exports and style offsets `readCell` resolves once per core instead of per cell. */
 interface CellReader {
   readonly getMulti: ReturnType<GhosttyRuntime["fn"]>;
@@ -769,7 +777,15 @@ export class GhosttyTerminalCore {
         written,
       ),
     );
-    if (encoded === CTRL_BACKQUOTE && this.kittyKeyboardFlags() === 0) return "\x00";
+    // With Caps Lock on, Ghostty can report Ctrl+Shift+I and Ctrl+Shift+M without the Shift modifier.
+    const legacy = LEGACY_CTRL_CSI_U.get(encoded);
+    if (
+      legacy !== undefined &&
+      !event.metaKey &&
+      !(event.shiftKey && /^[im]$/i.test(event.key)) &&
+      this.kittyKeyboardFlags() === 0
+    )
+      return legacy;
     return MODIFIED_F3.test(encoded) && this.modeEnabled(66) && this.kittyKeyboardFlags() === 0
       ? encoded.replace(MODIFIED_F3, "\x1b[1;$1R")
       : encoded;

@@ -76,6 +76,7 @@ import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { T3Wordmark } from "../T3Wordmark";
 import { SubagentTaskDetails } from "./SubagentTaskDetails";
 import { presentSubagentActivity } from "./subagentActivity";
@@ -773,6 +774,17 @@ export function useModelSwitchNote(
   if (label === null) return null;
   return (
     <span className="min-w-0 text-end text-xs text-muted-foreground wrap-break-word">{label}</span>
+  );
+}
+
+/** Ends a thread that a fork was merged into, until the next message takes the context along. */
+export function PendingMergeBackRow() {
+  const { t } = useTranslation();
+  return (
+    <TimelineSystemDivider
+      label={t("Context merged back. Your next message will include it.")}
+      icon={PullRequestGlyph.merged}
+    />
   );
 }
 

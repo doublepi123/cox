@@ -83,7 +83,6 @@ export function mergeOlderHistoryIntoProjection(
     return projection;
   }
 
-  const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageUserInputs = new Set(
     olderItems.flatMap(({ visibility, sourceThreadId, item }) =>
       visibility === "local" &&
@@ -94,22 +93,15 @@ export function mergeOlderHistoryIntoProjection(
         : [],
     ),
   );
-  const currentRows =
-    work !== undefined || pageUserInputs.size === 0
-      ? projection.visibleTurnItems
-      : projection.visibleTurnItems.filter((row) => {
-          if (
-            row.visibility !== "local" ||
-            row.sourceThreadId !== projection.thread.id ||
-            row.item.type !== "user_message" ||
-            !pageUserInputs.has(row.item.messageId)
-          )
-            return true;
-          const retained = turnItemById.get(row.sourceItemId);
-          if (retained !== undefined && retained.status !== "pending") return true;
-          turnItemById.delete(row.sourceItemId);
-          return false;
-        });
+  const isOwnRow = (row: OrchestrationV2ProjectedTurnItem) =>
+    row.sourceThreadId === projection.thread.id;
+  const keyOf =
+    olderItems.every(isOwnRow) && projection.visibleTurnItems.every(isOwnRow)
+      ? sourceItemKey
+      : projectedItemKey;
+  const requestedKeys = new Set(olderItems.map(keyOf));
+  const requestedIds =
+    keyOf === sourceItemKey ? requestedKeys : new Set(olderItems.map(sourceItemKey));
   const start =
     work === undefined
       ? -1
@@ -125,13 +117,46 @@ export function mergeOlderHistoryIntoProjection(
   ) {
     return projection;
   }
-  const isOwnRow = (row: OrchestrationV2ProjectedTurnItem) =>
-    row.sourceThreadId === projection.thread.id;
-  // When every row comes from this thread, its item ID alone identifies it.
-  const keyOf =
-    olderItems.every(isOwnRow) && currentRows.every(isOwnRow) ? sourceItemKey : projectedItemKey;
-  // Index only the visible rows the page names; the last of any duplicate wins.
-  const requestedKeys = new Set(olderItems.map(keyOf));
+  const neededIds = new Set(requestedIds);
+  if (anchor) neededIds.add(anchor.item.id);
+  if (work === undefined && pageUserInputs.size > 0) {
+    for (const row of projection.visibleTurnItems) {
+      if (
+        row.visibility === "local" &&
+        row.sourceThreadId === projection.thread.id &&
+        row.item.type === "user_message" &&
+        pageUserInputs.has(row.item.messageId)
+      )
+        neededIds.add(row.sourceItemId);
+    }
+  }
+  const turnItems = projection.turnItems.slice();
+  const turnItemIndex = new Map<string, number>();
+  for (let index = 0; index < turnItems.length; index++) {
+    const id = turnItems[index]!.id;
+    if (neededIds.has(id)) turnItemIndex.set(id, index);
+  }
+  const removedIndices = new Set<number>();
+  const currentRows =
+    work !== undefined || pageUserInputs.size === 0
+      ? projection.visibleTurnItems
+      : projection.visibleTurnItems.filter((row) => {
+          if (
+            row.visibility !== "local" ||
+            row.sourceThreadId !== projection.thread.id ||
+            row.item.type !== "user_message" ||
+            !pageUserInputs.has(row.item.messageId)
+          )
+            return true;
+          const index = turnItemIndex.get(row.sourceItemId);
+          const retained = index === undefined ? undefined : turnItems[index];
+          if (retained !== undefined && retained.status !== "pending") return true;
+          if (index !== undefined) {
+            removedIndices.add(index);
+            turnItemIndex.delete(row.sourceItemId);
+          }
+          return false;
+        });
   const currentIndex = new Map<string, number>();
   currentRows.forEach((row, index) => {
     const key = keyOf(row);
@@ -163,7 +188,8 @@ export function mergeOlderHistoryIntoProjection(
     const held = currentAt !== undefined;
     let row = held ? currentRows[currentAt]! : pageRow;
     if (!held && (row.visibility === "local" || row.sourceThreadId === projection.thread.id)) {
-      const currentItem = turnItemById.get(String(row.sourceItemId));
+      const index = turnItemIndex.get(row.sourceItemId);
+      const currentItem = index === undefined ? undefined : turnItems[index];
       if (currentItem !== undefined) {
         if (
           (currentItem.type !== "run_interrupt_request" &&
@@ -185,9 +211,11 @@ export function mergeOlderHistoryIntoProjection(
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
-      !turnItemById.has(String(row.sourceItemId))
-    )
-      turnItemById.set(String(row.sourceItemId), row.item);
+      !turnItemIndex.has(row.sourceItemId)
+    ) {
+      turnItemIndex.set(row.sourceItemId, turnItems.length);
+      turnItems.push(row.item);
+    }
   }
   if (page.length === 0 && work === undefined) return projection;
   let visible: OrchestrationV2ProjectedTurnItem[];
@@ -219,7 +247,13 @@ export function mergeOlderHistoryIntoProjection(
       ...ordered,
       ...projection.visibleTurnItems.slice(end),
     ];
-    if (anchor.visibility === "local") turnItemById.set(String(updated.item.id), updated.item);
+    if (anchor.visibility === "local") {
+      const index = turnItemIndex.get(updated.item.id);
+      if (index === undefined) {
+        turnItemIndex.set(updated.item.id, turnItems.length);
+        turnItems.push(updated.item);
+      } else turnItems[index] = updated.item;
+    }
   } else {
     visible = detached
       ? placeByOrdinal(currentRows, page, keyOf, currentIndex)
@@ -234,7 +268,7 @@ export function mergeOlderHistoryIntoProjection(
     return projection;
   return {
     ...projection,
-    turnItems: [...turnItemById.values()],
+    turnItems: turnItems.filter((_, index) => !removedIndices.has(index)),
     visibleTurnItems: renumberVisible(visible),
   };
 }
@@ -244,8 +278,9 @@ export function mergeOlderSubagentsIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   olderSubagents: ReadonlyArray<OrchestrationV2Subagent> | undefined,
 ): OrchestrationV2ThreadProjection {
+  if (!olderSubagents?.length) return projection;
   const held = new Set(projection.subagents.map((agent) => agent.id));
-  const added = olderSubagents?.filter((agent) => !held.has(agent.id)) ?? [];
+  const added = olderSubagents.filter((agent) => !held.has(agent.id));
   if (added.length === 0) return projection;
   return { ...projection, subagents: [...added, ...projection.subagents] };
 }

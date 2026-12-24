@@ -12532,7 +12532,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           projectionStore,
           (yield* projectionStore.getThreadRecords(targetThreadId, [])).thread,
         );
-        assert.deepEqual(visibleTexts(handoff.map((item) => ({ item }))), expected.slice(0, -1));
+        assert.deepEqual(
+          visibleTexts(handoff.flatMap((item) => ("unread" in item ? [] : [{ item }]))),
+          expected.slice(0, -1),
+        );
         const target = yield* projectionStore.getThreadProjection(targetThreadId);
         assert.deepEqual(visibleTexts(target.visibleTurnItems), expected);
         const page = yield* projectionStore.getTimelinePage(targetThreadId, {
@@ -12837,7 +12840,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .pipe(Effect.withTracer(tracer))).runs.map((run) => run.id),
         [runId, newerRunId],
       );
-      assert.lengthOf(statements, 2);
+      assert.lengthOf(statements, 1);
+      assert.include(statements[0]!, "orchestration_v2_projection_threads");
       // Live-item filters must hit the active partial indexes, not walk the thread's history.
       const sql = yield* SqlClient.SqlClient;
       for (const statement of statements.filter((query) => query.includes("turn_items"))) {
@@ -16875,4 +16879,109 @@ it.effect(
       // Deleting 100 runs (600 items) should barely change vmStep (only 1-2 fewer coarse bucket rows).
       assert.isAtMost(fullSteps, trimmedSteps * 1.25);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("threadTouch writes only updated_at and thread readers overlay it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:column-only-touch");
+    const createdAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+    const touchedAt = DateTime.makeUnsafe("2026-12-01T00:05:00.000Z");
+    const thread = {
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      id: threadId,
+      projectId: ProjectId.make("project:column-only-touch"),
+      title: "Column-only touch",
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt,
+      updatedAt: createdAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    yield* store.apply({
+      id: EventId.make("event:column-only-touch:create"),
+      type: "thread.created",
+      threadId,
+      occurredAt: createdAt,
+      payload: thread,
+    });
+    const [before] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+    `;
+    const runId = RunId.make("run:column-only-touch");
+    const rootNodeId = NodeId.make("node:column-only-touch");
+    yield* store.apply({
+      id: EventId.make("event:column-only-touch:run"),
+      type: "run.created",
+      threadId,
+      runId,
+      nodeId: rootNodeId,
+      driver,
+      providerInstanceId,
+      occurredAt: touchedAt,
+      payload: {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("message:column-only-touch"),
+        rootNodeId,
+        activeAttemptId: null,
+        status: "running" as const,
+        requestedAt: touchedAt,
+        startedAt: touchedAt,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    const [after] = yield* sql<{ readonly updated_at: string; readonly payload_json: string }>`
+      SELECT updated_at, payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+    `;
+    const touchedIso = DateTime.formatIso(touchedAt);
+    assert.strictEqual(after?.updated_at, touchedIso);
+    assert.strictEqual(after?.payload_json, before?.payload_json);
+    assert.strictEqual(
+      DateTime.formatIso((yield* store.getThread(threadId)).updatedAt),
+      touchedIso,
+    );
+    assert.strictEqual(
+      DateTime.formatIso((yield* store.findThread(threadId))!.updatedAt),
+      touchedIso,
+    );
+    assert.strictEqual(
+      DateTime.formatIso((yield* store.getThreadShell(threadId))!.updatedAt),
+      touchedIso,
+    );
+    const snapshot = yield* store.getShellSnapshot({ location: "active" });
+    assert.strictEqual(
+      DateTime.formatIso(snapshot.threads.find((row) => row.id === threadId)!.updatedAt),
+      touchedIso,
+    );
+    const recovery = yield* store.getRuntimeRecoveryProjection(threadId);
+    assert.strictEqual(DateTime.formatIso(recovery.thread.updatedAt), touchedIso);
+    const triggers = yield* sql<{ readonly name: string; readonly sql: string }>`
+      SELECT name, sql FROM sqlite_master
+      WHERE type = 'trigger' AND name LIKE 'orchestration_v2_%search_thread_%'
+    `;
+    assert.isNotEmpty(triggers);
+    for (const trigger of triggers) {
+      assert.include(trigger.sql, "AFTER UPDATE OF deleted_at, archived_at, payload_json");
+    }
+  }).pipe(Effect.provide(layerTest)),
 );

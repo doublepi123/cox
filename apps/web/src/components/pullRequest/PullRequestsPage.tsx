@@ -568,7 +568,7 @@ export function PullRequestsPage() {
   const listData = answered ?? carried;
   const showingCarried = answered === null && carried !== null;
   const loadingMore = listQuery.isPending && listData !== null;
-  const firstLoad = listQuery.isPending && listData === null;
+  const firstLoad = listQuery.awaitingFirstAnswer && listData === null;
   if (
     answered !== null &&
     !listQuery.isPending &&
@@ -1283,6 +1283,7 @@ export function PullRequestsPage() {
             search.host !== undefined
           }
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
+          searchErrors={answered?.errors ?? []}
           canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}

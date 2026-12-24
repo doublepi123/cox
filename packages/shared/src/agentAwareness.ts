@@ -44,6 +44,22 @@ export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
  * coordinator answers child questions, but not user-only cards. A wait only the user can end
  * has no card and outlives the run, so it skips the live-run gate; it is all a side chat sends.
  */
+export function requestOutlivesRun(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest" | "runningSubagentCount">,
+): boolean {
+  const request = thread.pendingRuntimeRequest;
+  if (request === null) return false;
+  return (
+    request.userOnly === true ||
+    (request.kind !== "user_input" && (thread.runningSubagentCount ?? 0) > 0)
+  );
+}
+
+/**
+ * What a T3 subagent or side chat waits on the user for, keyed so each wait alerts once. The
+ * coordinator answers child questions, but not user-only cards. A wait only the user can end
+ * has no card and outlives the run, so it skips the live-run gate; it is all a side chat sends.
+ */
 export function subagentUserWait(
   thread: Pick<
     OrchestrationV2ThreadShell,
@@ -52,6 +68,7 @@ export function subagentUserWait(
     | "lineage"
     | "pendingBackgroundTasks"
     | "pendingRuntimeRequest"
+    | "runningSubagentCount"
   >,
 ): { readonly id: string; readonly waitsForInput: boolean } | null {
   const subagent =
@@ -64,8 +81,7 @@ export function subagentUserWait(
     request.kind !== "auth_refresh" &&
     (request.kind !== "user_input" || request.userOnly === true) &&
     // The activity run stays set when a follow-up is queued behind a blocked run.
-    // A link card still asks the user after the run that posted it ends.
-    (thread.activityRunStatus != null || request.kind === "user_input")
+    (thread.activityRunStatus != null || requestOutlivesRun(thread))
   ) {
     return { id: request.id, waitsForInput: request.kind === "user_input" };
   }
@@ -130,11 +146,14 @@ export function projectThreadAwarenessV2(
   input: ProjectThreadAwarenessV2Input,
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
-  if (!isListedThreadLineage(thread.lineage)) return null;
+  const sideChat = thread.lineage.sideChat === true;
+  if (!sideChat && !isListedThreadLineage(thread.lineage)) return null;
   const phase = resolveThreadAwarenessPhaseV2(thread);
   if (phase === null) {
     return null;
   }
+  // A side chat only announces its result; its waits reach the user through its parent.
+  if (sideChat && phase !== "completed" && phase !== "failed") return null;
   if (phase === "completed" && thread.latestRunStopRequested === true) return null;
   // Like a local subagent's, a linked environment's task outcome reaches the user through its parent.
   if (thread.delegatedFrom != null && (phase === "completed" || phase === "failed")) {

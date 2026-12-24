@@ -10,12 +10,14 @@ import type * as Scope from "effect/Scope";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
+  appendCursorInvokedSkills,
   cursorSlashSkillNames,
   discoverCursorSkills,
   hasCursorSkillMention,
   probeCursorSkills,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
+import type { CursorEnabledPlugin } from "./enabledPlugins.ts";
 
 const runNode = <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>,
@@ -402,6 +404,95 @@ describe("Cursor skills", () => {
         }),
       ),
   );
+
+  it("discovers skills from local Cursor plugins and carries explicit-only bodies", async () =>
+    await runNode(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fileSystem
+          .makeTempDirectoryScoped({
+            directory: NodeOS.tmpdir(),
+            prefix: "cursor-skills-home-",
+          })
+          .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+        const writeSkill = Effect.fn(function* (root: string, name: string, contents: string) {
+          yield* fileSystem.makeDirectory(path.join(root, name), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(root, name, "SKILL.md"), contents);
+        });
+
+        const local = path.join(userHome, ".cursor", "plugins", "local", "acme");
+        yield* fileSystem.makeDirectory(path.join(local, ".cursor-plugin"), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(local, ".cursor-plugin", "plugin.json"),
+          JSON.stringify({ name: "acme", skills: "./skills" }),
+        );
+        yield* writeSkill(
+          path.join(local, "skills"),
+          "deploy",
+          "---\nname: acme-deploy\ndescription: Deploy\n---\nbody",
+        );
+        yield* writeSkill(
+          path.join(local, "skills"),
+          "private",
+          "---\nname: private\nuser-invocable: false\n---\nbody",
+        );
+
+        const cache = path.join(userHome, ".cursor", "plugins", "cache");
+        const cachedPlugin = (marketplace: string, name: string) => {
+          const root = path.join(cache, marketplace, name, "revision");
+          return Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(root, { recursive: true });
+            yield* fileSystem.writeFileString(path.join(root, ".cache-complete"), "");
+            yield* fileSystem.writeFileString(
+              path.join(root, "SKILL.md"),
+              `---\nname: ${name}-skill\n---\nbody`,
+            );
+          });
+        };
+        yield* cachedPlugin("cursor-public", "demo");
+        yield* cachedPlugin("team", "paid");
+        const enabled: ReadonlyArray<CursorEnabledPlugin> = [
+          { marketplace: "cursor-public", name: "demo" },
+          { marketplace: "team", name: "paid" },
+        ];
+
+        const skills = yield* discoverCursorSkills(
+          undefined,
+          { HOME: userHome },
+          Effect.succeed(enabled),
+        );
+        expect(
+          skills.map(({ name, scope, userInvocable, userInvocationOnly }) => ({
+            name,
+            scope,
+            userInvocable,
+            userInvocationOnly,
+          })),
+        ).toEqual([
+          {
+            name: "acme-deploy",
+            scope: "user",
+            userInvocable: undefined,
+            userInvocationOnly: undefined,
+          },
+          {
+            name: "demo-skill",
+            scope: "user",
+            userInvocable: undefined,
+            userInvocationOnly: undefined,
+          },
+          { name: "paid-skill", scope: "user", userInvocable: undefined, userInvocationOnly: true },
+          { name: "private", scope: "user", userInvocable: false, userInvocationOnly: undefined },
+        ]);
+        const paid = skills.find((skill) => skill.name === "paid-skill")!;
+        expect(
+          appendCursorInvokedSkills("use /paid-skill", [
+            { name: paid.name, contents: yield* fileSystem.readFileString(paid.path) },
+          ]),
+        ).toContain('<skill name="paid-skill">');
+      }),
+    ));
 
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
     expect(hasCursorSkillMention("use $Review_Pr:V2 here")).toBe(true);

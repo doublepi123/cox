@@ -1,7 +1,7 @@
 import { translateCurrent, useTranslation } from "../../i18n";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import {
   FileSurfaceFailure,
@@ -26,6 +26,7 @@ export default function OfficeViewer(
   },
 ) {
   const { t } = useTranslation();
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
@@ -74,6 +75,7 @@ export default function OfficeViewer(
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       clearTimeout(timer);
+      if (event.data.type !== "error") handleLoad();
       if (event.data.type === "password") setIncorrectPassword(event.data.incorrect);
       else if (event.data.type === "error") failure(new Error(event.data.message));
       else if ("bytes" in event.data) {

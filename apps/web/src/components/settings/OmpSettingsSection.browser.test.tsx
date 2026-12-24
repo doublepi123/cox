@@ -59,7 +59,7 @@ const scenarioModels: readonly OmpRoleModel[] = [
   ["terra", "GPT-6.1 Terra", "gpt-6.1-terra"],
   ["sol", "GPT-6.2 Sol", "gpt-6.2-sol"],
   ["kimi", "Kimi K3.1 Pro", "kimi-k3.1-pro"],
-  ["luna", "GPT-6 Luna", "gpt-6-luna"],
+  ["custom", "GPT-6 Custom", "gpt-6-custom"],
   ["astra", "GPT-6.3 Astra", "gpt-6.3-astra"],
 ].map(([id, name, modelId]) => ({
   slug: `cox/${id}`,
@@ -665,7 +665,7 @@ describe("Oh My Pi native settings", () => {
     await expect.element(dialog.getByRole("status").last()).toHaveTextContent("1 role will change");
     const smol = dialog.getByRole("combobox", { name: "Model for Fast model" });
     await expect.element(smol).toHaveValue("");
-    await smol.selectOptions("cox/luna");
+    await smol.selectOptions("cox/custom");
     await expect
       .element(dialog.getByRole("checkbox", { name: "Use recommendation for Fast model" }))
       .toBeChecked();
@@ -675,7 +675,7 @@ describe("Oh My Pi native settings", () => {
     await dialog.getByRole("button", { name: "Add recommendations to draft" }).click();
     expect(savedDraft).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        roleModels: { slow: "cox/astra", smol: "cox/luna" },
+        roleModels: { slow: "cox/astra", smol: "cox/custom" },
       }),
     );
     expect(close).toHaveBeenCalledOnce();

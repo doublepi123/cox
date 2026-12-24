@@ -221,6 +221,7 @@ function shouldShowLocalTurnItem(
 
 function activeVisibleTurnItems(
   projection: OrchestrationV2ThreadProjection,
+  restoreQueued?: { readonly runId?: OrchestrationV2Run["id"] },
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
   const isVisible = createOrchestrationV2TurnItemVisibility({
@@ -228,17 +229,54 @@ function activeVisibleTurnItems(
     attempts: projection.attempts,
     items: projection.turnItems,
   });
+  let queued: Array<OrchestrationV2TurnItem> | undefined;
+  if (restoreQueued !== undefined) {
+    for (const item of projection.turnItems) {
+      if (
+        item.type === "user_message" &&
+        item.inputIntent === "queued_turn" &&
+        item.status !== "pending" &&
+        (restoreQueued.runId === undefined || item.runId === restoreQueued.runId) &&
+        isVisible(item)
+      ) {
+        queued ??= [];
+        queued.push(item);
+      }
+    }
+  }
   let next: Array<(typeof rows)[number]> | null = null;
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
-    const keep = row.visibility !== "local" || isVisible(row.item);
-    if (!keep) {
-      next ??= rows.slice(0, index);
-      continue;
+    if (row.visibility === "local") {
+      if (!isVisible(row.item)) {
+        next ??= rows.slice(0, index);
+        continue;
+      }
+      const queuedAt = queued?.findIndex((item) => matchesVisibleTurnItem(row, item));
+      const item = queuedAt === undefined || queuedAt < 0 ? undefined : queued![queuedAt];
+      if (item && item.threadId === row.sourceThreadId && item.ordinal === row.item.ordinal) {
+        queued!.splice(queuedAt!, 1);
+        if (item !== row.item) {
+          next ??= rows.slice(0, index);
+          next.push({ ...row, item });
+          continue;
+        }
+      }
     }
     next?.push(row);
   }
-  return next === null ? rows : renumberVisibleItems(next);
+  let visibleTurnItems = next === null ? rows : renumberVisibleItems(next);
+  if (queued) {
+    for (const item of queued) {
+      visibleTurnItems = upsertVisibleTurnItem(
+        { ...projection, visibleTurnItems },
+        item,
+        false,
+        null,
+      );
+    }
+  }
+  return visibleTurnItems;
 }
 
 function oldestLocalTurnOrdinal(
@@ -388,32 +426,6 @@ function upsertVisibleTurnItem(
   return updated;
 }
 
-// A user item retained for a queued run stays hidden until the run leaves the
-// queue, and its update can arrive before or after that run update. Items in
-// `turnItems` were loaded or streamed, so they skip the partial-window check;
-// items never received stay absent.
-function restoreQueuedUserItems(
-  projection: OrchestrationV2ThreadProjection,
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
-  let visibleTurnItems = projection.visibleTurnItems;
-  for (const item of projection.turnItems) {
-    if (
-      item.type !== "user_message" ||
-      item.inputIntent !== "queued_turn" ||
-      item.status === "pending"
-    )
-      continue;
-    if (!shouldShowLocalTurnItem(projection, item)) continue;
-    visibleTurnItems = upsertVisibleTurnItem(
-      { ...projection, visibleTurnItems },
-      item,
-      false,
-      null,
-    );
-  }
-  return visibleTurnItems;
-}
-
 function matchesRunUserInput(item: OrchestrationV2TurnItem, run: OrchestrationV2Run): boolean {
   return (
     item.runId === run.id &&
@@ -524,10 +536,7 @@ function showRunUserInput(
 export function restoreCachedProjectionVisibility(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
-  const visibleTurnItems = restoreQueuedUserItems({
-    ...projection,
-    visibleTurnItems: activeVisibleTurnItems(projection),
-  });
+  const visibleTurnItems = activeVisibleTurnItems(projection, {});
   return visibleTurnItems === projection.visibleTurnItems
     ? projection
     : { ...projection, visibleTurnItems };

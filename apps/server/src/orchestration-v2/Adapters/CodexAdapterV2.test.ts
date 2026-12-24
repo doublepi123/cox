@@ -6070,6 +6070,114 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("a skill mentioned in a steer declines so it runs as the next turn", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "steer-skill-native-thread";
+      const nativeTurnId = "steer-skill-native-turn";
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "steer-skill-mention",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." }),
+            {
+              type: "expect_outbound",
+              label: "skills/list",
+              frame: { id: 4, method: "skills/list", params: { cwds: ["/workspace"] } },
+            },
+            {
+              type: "emit_inbound",
+              label: "skills/list",
+              frame: {
+                id: 4,
+                result: {
+                  data: [
+                    {
+                      cwd: "/workspace",
+                      errors: [],
+                      skills: [
+                        {
+                          name: "zebra-probe",
+                          description: "Prints the probe code.",
+                          enabled: true,
+                          path: "/workspace/.agents/skills/zebra-probe/SKILL.md",
+                          scope: "repo",
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("steer-skill-mention"),
+        text: "Work.",
+      });
+      yield* harness.runtime.startTurn(turnInput);
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId,
+        ),
+      );
+      const providerTurnId = harness.events.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0];
+      assert.isDefined(providerTurnId);
+      if (providerTurnId === undefined) return;
+      const steered = yield* harness.runtime
+        .steerTurn({
+          ...turnInput,
+          providerTurnId,
+          message: {
+            ...turnInput.message,
+            messageId: MessageId.make("message-steer-skill"),
+            text: "then run $zebra-probe",
+          },
+        })
+        .pipe(Effect.result);
+      assert.equal(steered._tag, "Failure");
+      if (steered._tag === "Failure") {
+        assert.equal(steered.failure._tag, "ProviderAdapterSteerRunUnsupportedError");
+      }
+      const needsOwnTurn = (text: string) =>
+        harness.adapter.needsOwnTurn!({
+          text,
+          providerThreadId: harness.providerThread.id,
+        });
+      assert.isTrue(yield* needsOwnTurn("then run $zebra-probe"));
+      assert.isFalse(yield* needsOwnTurn("then check $HOME/cache"));
+      yield* harness.firstTerminal;
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #15389 archived native Codex sessions resume via thread/unarchive
   it.effect.each(
     (

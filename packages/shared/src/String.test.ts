@@ -82,4 +82,10 @@ describe("graphemeCutIndex", () => {
     expect(graphemeCutIndex(["a", "\u0600", "b"], 2)).toBe(1);
     expect(graphemeCutIndex(["a", "\u0600"], 2)).toBe(2);
   });
+
+  it("keeps Sinhala conjuncts and NFKC Thai/Lao am whole", () => {
+    expect(graphemeCutIndex(["ක", "\u0DCA", "\u200D", "ර"], 3)).toBe(0);
+    expect(graphemeCutIndex(["ก", "\u0E4D", "\u0E32"], 2)).toBe(0);
+    expect(graphemeCutIndex(["ກ", "\u0ECD", "\u0EB2"], 2)).toBe(0);
+  });
 });

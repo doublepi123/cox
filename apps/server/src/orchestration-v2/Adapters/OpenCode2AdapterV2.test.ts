@@ -92,12 +92,21 @@ const event = (
 });
 const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 
-const mcpRules = [
+const externalMcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "cox-*", resource: "*", effect: "deny" },
   { action: "cox-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
   { action: "coxu-*", resource: "*", effect: "deny" },
 ];
+const automationRules = [
+  { action: "automation_create", resource: "*", effect: "deny" },
+  { action: "automation_update", resource: "*", effect: "deny" },
+  { action: "automation_pause", resource: "*", effect: "deny" },
+  { action: "automation_resume", resource: "*", effect: "deny" },
+  { action: "automation_delete", resource: "*", effect: "deny" },
+];
+const mcpRules = [...externalMcpRules, ...automationRules];
+const externalT3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...externalMcpRules];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
 const TITLE = "Prime check";
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
@@ -373,7 +382,10 @@ const resumed = (
         out("session.get", { sessionID: SESSION }),
         replyData(
           "session.get",
-          sessionInfo(options?.nativeAgent === undefined ? {} : { agent: options.nativeAgent }),
+          sessionInfo({
+            ...(options?.nativeAgent === undefined ? {} : { agent: options.nativeAgent }),
+            ...(options?.external === true ? { permissions: externalT3Rules } : {}),
+          }),
         ),
         ...noOpenRequests,
         ...(options?.version !== undefined
@@ -2572,7 +2584,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         [
           ...opening,
           out("session.get", { sessionID: SESSION }),
-          replyData("session.get", sessionInfo()),
+          replyData("session.get", sessionInfo({ permissions: externalT3Rules })),
           out("permission.list", { sessionID: SESSION }),
           replyData("permission.list", [shellAsk.data]),
           out("session.form.list", { sessionID: SESSION }),
@@ -3385,6 +3397,93 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       assert.equal((yield* Fiber.join(terminal))?.status, "failed");
       assert.lengthOf(offers, 0);
       assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("publishes one running node per reasoning block and each text update", () =>
+    Effect.gen(function* () {
+      const reasoningEv = (
+        step: "delta" | "ended",
+        ordinal: number,
+        data: Record<string, unknown> = {},
+      ) =>
+        event(`session.reasoning.${step}`, {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_gap",
+          ordinal,
+          ...data,
+        });
+      const textEv = (
+        step: "delta" | "ended",
+        ordinal: number,
+        data: Record<string, unknown> = {},
+      ) =>
+        event(`session.text.${step}`, {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_text",
+          ordinal,
+          ...data,
+        });
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+        promptAccepted,
+        ...["Is ", "391 ", "prime?"].map((delta) => reasoningEv("delta", 0, { delta })),
+        reasoningEv("ended", 0, { text: "Is 391 prime?" }),
+        ...["No: ", "17 × 23."].map((delta) => reasoningEv("delta", 1, { delta })),
+        reasoningEv("ended", 1, { text: "No: 17 × 23." }),
+        textEv("delta", 0, { delta: "Hel" }),
+        textEv("delta", 0, { delta: "lo" }),
+        textEv("ended", 0, { text: "Hello" }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const collected = yield* Fiber.join(events);
+      assert.deepEqual(
+        collected
+          .filter((e) => e.type === "node.updated" && e.node.kind === "reasoning")
+          .map((e) => (e.type === "node.updated" ? e.node.status : undefined)),
+        ["running", "completed", "running", "completed"],
+      );
+      assert.deepEqual(
+        collected
+          .filter((e) => e.type === "turn_item.updated" && e.turnItem.type === "reasoning")
+          .map((e) =>
+            e.type === "turn_item.updated" && e.turnItem.type === "reasoning"
+              ? e.turnItem.text
+              : undefined,
+          ),
+        [
+          "Is ",
+          "Is 391 ",
+          "Is 391 prime?",
+          "Is 391 prime?",
+          "No: ",
+          "No: 17 × 23.",
+          "No: 17 × 23.",
+        ],
+      );
+      assert.deepEqual(
+        collected.flatMap((e) => {
+          if (e.type === "message.updated" && e.message.text !== "")
+            return [`message: ${e.message.text}`];
+          return e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"
+            ? [`item: ${e.turnItem.text}`]
+            : [];
+        }),
+        [
+          "message: Hel",
+          "item: Hel",
+          "message: Hello",
+          "item: Hello",
+          "message: Hello",
+          "item: Hello",
+        ],
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -4356,6 +4455,136 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("moves a command to the background when it starts with a steer still unread", () =>
+    Effect.gen(function* () {
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+      const steerId = "msg_recorded_steer_background";
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        event("session.tool.input.started", { ...tool, name: "shell" }),
+        event("session.tool.called", {
+          ...tool,
+          input: { command: "sleep 90" },
+          executed: false,
+        }),
+        event("session.tool.progress", { ...tool, metadata: { shellID: "sh_1" } }),
+        out("session.prompt", { sessionID: SESSION, id: steerId, delivery: "steer" }),
+        replyData("session.prompt", {
+          id: steerId,
+          sessionID: SESSION,
+          time: { created: 1790656601500 },
+          type: "user",
+          payload: { text: "follow up" },
+          delivery: "steer",
+        }),
+        out("session.background", { sessionID: SESSION }),
+        reply("session.background", null),
+        event("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const input = turnInput(thread);
+      yield* runtime.startTurn(input);
+      yield* runtime.steerTurn({
+        threadId,
+        runId: input.runId,
+        providerThread: thread,
+        providerTurnId: yield* providerTurnId,
+        message: {
+          ...input.message,
+          messageId: MessageId.make("message:opencode2-adapter:steer-background"),
+          text: "follow up",
+        },
+      });
+      const collected = yield* Fiber.join(events);
+      assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("recomputes a recovered command's background flag after a dropped tool start", () =>
+    Effect.gen(function* () {
+      const steerId = "msg_recorded_steer_background_recovery";
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+        promptAccepted,
+        out("session.prompt", { sessionID: SESSION, id: steerId, delivery: "steer" }),
+        replyData("session.prompt", {
+          id: steerId,
+          sessionID: SESSION,
+          time: { created: 1790656601500 },
+          type: "user",
+          payload: { text: "follow up" },
+          delivery: "steer",
+        }),
+        { type: "runtime_exit", status: "success" } as const,
+        out("event.subscribe"),
+        out("session.active"),
+        replyData("session.active", {}),
+        out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
+        reply("message.list", {
+          data: [
+            { id: "msg_idle_gap", time: { created: 3 }, type: "idle", outcome: "succeeded" },
+            {
+              id: "msg_assistant_gap",
+              time: { created: 2 },
+              type: "assistant",
+              agent: "build",
+              model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+              content: [
+                {
+                  type: "tool",
+                  id: "call-shell",
+                  name: "shell",
+                  executed: true,
+                  state: {
+                    status: "running",
+                    input: { command: "sleep 90" },
+                    content: [],
+                    metadata: { shellID: "sh_1" },
+                  },
+                  time: { created: 2, ran: 2 },
+                },
+              ],
+              finish: "stop",
+            },
+            { id: PROMPT_ID, time: { created: 1 }, text: "hi", type: "user" },
+          ],
+          cursor: {},
+        }),
+        out("session.background", { sessionID: SESSION }),
+        reply("session.background", null),
+        event("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const input = turnInput(thread);
+      yield* runtime.startTurn(input);
+      yield* runtime.steerTurn({
+        threadId,
+        runId: input.runId,
+        providerThread: thread,
+        providerTurnId: yield* providerTurnId,
+        message: {
+          ...input.message,
+          messageId: MessageId.make("message:opencode2-adapter:steer-background-recovery"),
+          text: "follow up",
+        },
+      });
+      const collected = yield* Fiber.join(events);
+      assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("sends a $skill named in a message that steers the running turn", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
@@ -4435,6 +4664,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               { action: "cox-*", resource: "*", effect: "deny" },
               { action: `${server}_*`, resource: "*", effect: "allow" },
               { action: "coxu-*", resource: "*", effect: "deny" },
+              ...automationRules,
             ],
           }),
         ),
@@ -5977,6 +6207,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "cox-*", resource: "*", effect: "deny" },
             { action: "cox-7c81f4ba96860743_*", resource: "*", effect: "allow" },
             { action: "coxu-*", resource: "*", effect: "deny" },
+            ...automationRules,
           ],
         }),
         reply("session.update", null),

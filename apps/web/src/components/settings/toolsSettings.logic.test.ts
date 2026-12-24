@@ -7,7 +7,6 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  hasToolsSettings,
   isAgentMcpServerInT3,
   mcpServerNote,
   projectMcpServerConfigs,
@@ -75,30 +74,5 @@ describe("projectMcpServerConfigs", () => {
       ),
     ).toEqual({ own: saved });
     expect(projectMcpServerConfigs(null, projectId)).toEqual({});
-  });
-});
-
-describe("hasToolsSettings", () => {
-  it("is true for any gateway, agent override or configured server", () => {
-    expect(
-      hasToolsSettings({ mcpGatewayEnabled: false, disabledAgentMcpServers: [], mcpServers: {} }),
-    ).toBe(false);
-    expect(
-      hasToolsSettings({ mcpGatewayEnabled: true, disabledAgentMcpServers: [], mcpServers: {} }),
-    ).toBe(true);
-    expect(
-      hasToolsSettings({
-        mcpGatewayEnabled: false,
-        disabledAgentMcpServers: ["x"],
-        mcpServers: {},
-      }),
-    ).toBe(true);
-    expect(
-      hasToolsSettings({
-        mcpGatewayEnabled: false,
-        disabledAgentMcpServers: [],
-        mcpServers: { x: saved },
-      }),
-    ).toBe(true);
   });
 });

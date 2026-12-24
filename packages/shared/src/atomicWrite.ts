@@ -25,9 +25,10 @@ const isUnsupportedSync = (error: PlatformError.PlatformError) => {
 };
 
 /** Resolves symlink targets before renaming so writes preserve the link. */
-export const writeFileStringAtomically = (input: {
+export const writeFileStringAtomically = <E = never, R = never>(input: {
   readonly filePath: string;
   readonly contents: string;
+  readonly beforeRename?: Effect.Effect<void, E, R>;
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -65,6 +66,7 @@ export const writeFileStringAtomically = (input: {
           yield* file.sync;
         }),
       );
+      if (input.beforeRename !== undefined) yield* input.beforeRename;
       if (platform !== "win32") {
         yield* fs.rename(tempPath, targetPath);
         return yield* fs.open(targetDirectory, { flag: "r" }).pipe(

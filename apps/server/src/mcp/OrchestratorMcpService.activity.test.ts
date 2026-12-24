@@ -1,3 +1,4 @@
+import * as ServerConfig from "../config.ts";
 import {
   EnvironmentId,
   MessageId,
@@ -9,6 +10,7 @@ import {
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
+  SecretRef,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -39,6 +41,11 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
+  Layer.provide(
+    Layer.succeed(ServerConfig.ServerConfig, {
+      attachmentsDir: "/tmp/cox-test-attachments",
+    } as unknown as ServerConfig.ServerConfig["Service"]),
+  ),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -1343,6 +1350,83 @@ it("requestSecret closes its card when the call is aborted while the card is bei
   expect(statuses).toEqual(["pending", "cancelled"]);
 });
 
+it("requestSecret reads only its own run's records while it waits", async () => {
+  const dispatched: Array<{
+    readonly type: string;
+    readonly turnItemId?: string;
+    readonly secretStatus?: string;
+  }> = [];
+  const filters: Array<unknown> = [];
+  const projection = () => {
+    const card = dispatched.find((command) => command.type === "secret_request.record");
+    return {
+      thread: baseThread({
+        threadId: parentThreadId,
+        title: "Parent",
+        instanceId: parentInstanceId,
+        model: "gpt-5.4",
+      }),
+      runs: [
+        {
+          ...makeRun({ id: RunId.make("run-old-finished"), ordinal: 0, status: "completed" }),
+          rootNodeId: taskId,
+        },
+        { ...makeRun({ id: activeRunId, ordinal: 1, status: "running" }), rootNodeId: taskId },
+      ],
+      visibleTurnItems: [],
+      turnItems:
+        card === undefined
+          ? []
+          : [{ type: "secret_request", id: card.turnItemId, secretStatus: "saved" }],
+      runtimeRequests: [],
+      messages: [],
+      contextTransfers: [],
+      subagents: [],
+      updatedAt: now,
+    } as unknown as OrchestrationV2ThreadProjection;
+  };
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (_threadId, _fields, filter) => {
+            filters.push(filter);
+            return Effect.sync(projection);
+          },
+          getThreadShell: () =>
+            Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
+          dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({
+          savedRef: () => Effect.succeedSome(SecretRef.make("/secrets/ref")),
+        }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const result = yield* service.requestSecret(makeScope(), {
+      label: "Staging password",
+      reason: "Signs in the QA account.",
+    });
+    expect(result).toEqual({ status: "saved", secretRef: SecretRef.make("/secrets/ref") });
+    expect(filters.at(-1)).toMatchObject({
+      runIds: [activeRunId],
+      turnItemTypes: ["secret_request"],
+      messageRoles: [],
+    });
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
 it("requestSecret delivers a fields card as one file per field", async () => {
   const dispatched: Array<{
     readonly type: string;
@@ -1493,6 +1577,11 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
           getThreadShell: (threadId) => Effect.succeed(shell(threadId)),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          listActiveThreadPage: () =>
+            Effect.succeed({
+              threads: [...threads.values()].map((entry) => ({ id: entry.id })),
+              total: threads.size,
+            }),
           listProjectThreads: () => Effect.succeed([...threads.keys()].map(shell)),
           getShellSnapshot: () =>
             Effect.succeed({ threads: [...threads.keys()].map(shell) } as never),

@@ -604,6 +604,129 @@ it.effect("checkpoint capture fails instead of dropping Git LFS objects it canno
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+const removalFailure = (target: string, tag: PlatformError.SystemErrorTag, code: string) =>
+  PlatformError.systemError({
+    _tag: tag,
+    module: "FileSystem",
+    method: "remove",
+    pathOrDescriptor: target,
+    cause: Object.assign(new Error(`${code}: simulated removal failure`), { code }),
+  });
+
+it.live.each([
+  { label: "ENOTEMPTY mapped to Unknown", tag: "Unknown" as const, code: "ENOTEMPTY" },
+  { label: "Busy", tag: "Busy" as const, code: "EBUSY" },
+  { label: "PermissionDenied", tag: "PermissionDenied" as const, code: "EPERM" },
+])("checkpoint scratch removal retries a transient $label failure", ({ tag, code }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "cox-checkpoint-removal-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const attempts = new Map<string, number>();
+    let failedTarget: string | undefined;
+    const wrapped = FileSystem.FileSystem.of({
+      ...fs,
+      remove: (target, options) => {
+        if (String(target).includes("tmp_objdir-t3-checkpoint-")) {
+          const count = (attempts.get(target) ?? 0) + 1;
+          attempts.set(target, count);
+          if (count === 1) {
+            failedTarget = target;
+            return Effect.fail(removalFailure(target, tag, code));
+          }
+        }
+        return fs.remove(target, options);
+      },
+    });
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(FileSystem.FileSystem, wrapped),
+      Effect.provide(layerGitContract),
+    );
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.isDefined(failedTarget);
+    assert.equal(attempts.get(failedTarget!), 2);
+    assert.isFalse(yield* fs.exists(failedTarget!));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live("a checkpoint scratch removal that stays ENOTEMPTY is reclaimed by the next capture", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "cox-checkpoint-reclaim-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const attempts = new Map<string, number>();
+    let failedTarget: string | undefined;
+    const wrapped = FileSystem.FileSystem.of({
+      ...fs,
+      remove: (target, options) => {
+        if (String(target).includes("tmp_objdir-t3-checkpoint-")) {
+          if (failedTarget === undefined) failedTarget = target;
+          if (target === failedTarget && (attempts.get(target) ?? 0) < 6) {
+            attempts.set(target, (attempts.get(target) ?? 0) + 1);
+            return Effect.fail(removalFailure(target, "Unknown", "ENOTEMPTY"));
+          }
+        }
+        return fs.remove(target, options);
+      },
+    });
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(FileSystem.FileSystem, wrapped),
+      Effect.provide(layerGitContract),
+    );
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.isDefined(failedTarget);
+    assert.equal(attempts.get(failedTarget!), 6);
+    assert.isTrue(yield* fs.exists(failedTarget!));
+
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.equal(attempts.get(failedTarget!), 6);
+    assert.isFalse(yield* fs.exists(failedTarget!));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live("checkpoint scratch removal does not retry an unrelated Unknown failure", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "cox-checkpoint-unknown-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const attempts = new Map<string, number>();
+    let failedTarget: string | undefined;
+    const wrapped = FileSystem.FileSystem.of({
+      ...fs,
+      remove: (target, options) => {
+        if (String(target).includes("tmp_objdir-t3-checkpoint-")) {
+          if (failedTarget === undefined) failedTarget = target;
+          if (target === failedTarget) {
+            attempts.set(target, (attempts.get(target) ?? 0) + 1);
+            return Effect.fail(removalFailure(target, "Unknown", "EIO"));
+          }
+        }
+        return fs.remove(target, options);
+      },
+    });
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(FileSystem.FileSystem, wrapped),
+      Effect.provide(layerGitContract),
+    );
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.isDefined(failedTarget);
+    assert.equal(attempts.get(failedTarget!), 1);
+    assert.isTrue(yield* fs.exists(failedTarget!));
+
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.equal(attempts.get(failedTarget!), 1);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint authorship reads only reflogs of refs holding the turn's commits", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -1995,11 +2118,12 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
       const file = path.join(cwd, "fixture.json");
       if (kind === "ignored beside a large import") {
         // Quoted as octal, each set of paths lists more than the 16 MiB output cap: one is
-        // committed and later ignored, the other a staged import.
-        const deep = path.join(...Array.from({ length: 12 }, () => "記事資料集目録".repeat(12)));
+        // committed and later ignored, the other a staged import. Paths stay under macOS's
+        // 1,024-byte limit.
+        const deep = path.join(...Array.from({ length: 3 }, () => "記事資料集目録".repeat(12)));
         for (const folder of ["committed", "imported"]) {
           yield* fs.makeDirectory(path.join(cwd, folder, deep), { recursive: true });
-          for (let index = 0; index < 1500; index++) {
+          for (let index = 0; index < 6000; index++) {
             yield* fs.writeFileString(path.join(cwd, folder, deep, `${index}.txt`), "x\n");
           }
           yield* git(["-C", cwd, "add", "--", folder]);

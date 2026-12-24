@@ -100,6 +100,9 @@ export function runtimePolicyEnvironment(
   );
 }
 
+const secretDigest = (value: Redacted.Redacted<string>) =>
+  NodeCrypto.createHash("sha256").update(Redacted.value(value)).digest("hex");
+
 /** Tells processes started with different workspace variables apart, without holding a secret. */
 export function runtimePolicyEnvironmentKey(
   policy: Pick<ProviderAdapterV2RuntimePolicy, "environment"> | null | undefined,
@@ -107,10 +110,21 @@ export function runtimePolicyEnvironmentKey(
   return JSON.stringify(
     Object.entries(policy?.environment ?? {})
       .toSorted(([left], [right]) => left.localeCompare(right))
-      .map(([name, value]) => [
-        name,
-        NodeCrypto.createHash("sha256").update(Redacted.value(value)).digest("hex"),
-      ]),
+      .map(([name, value]) => [name, secretDigest(value)]),
+  );
+}
+
+/**
+ * Whose variables these are, by `Redacted` label: unchanged when an account's token is renewed.
+ * Without a label the account is unknown, so any other value counts as another account.
+ */
+export function runtimePolicyEnvironmentAccountKey(
+  policy: Pick<ProviderAdapterV2RuntimePolicy, "environment"> | null | undefined,
+): string {
+  return JSON.stringify(
+    Object.entries(policy?.environment ?? {})
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([name, value]) => [name, value.label ?? secretDigest(value)]),
   );
 }
 
@@ -787,13 +801,27 @@ export interface ProviderAdapterV2SessionRuntime {
     accept?: (event: ProviderAdapterV2Event) => boolean,
   ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /** A command can still report its exit after its wait expires. Do not pin idle sessions for it. */
+  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
     options?: { readonly includeSubagents?: boolean },
   ) => Effect.Effect<boolean>;
+  /** Work ended but its wake turn has not started; the stored roster still lists it as running. */
+  readonly owesBackgroundWake?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<boolean>;
   /** Set only if all session background tasks end with its process; otherwise threads must keep Waiting. */
   readonly backgroundTasksEndWithProcess?: true;
+  /**
+   * Whether a network change may now end an idle session before its timeout, or unload the idle
+   * thread of a shared one. Set it only if that closes the connection to the model, the agent can
+   * resume the conversation, and Cox sees the background work and dev servers it started.
+   */
+  readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
+  /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
+  readonly closeSessionOnStop?: true;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,

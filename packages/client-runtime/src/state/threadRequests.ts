@@ -431,6 +431,7 @@ export interface ThreadRequestsResolved {
   readonly threadId: ThreadId;
   /** Every request the thread still waits on; drafts for any other request are stale. */
   readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
+  /** Requests that closed without an answer (stopped, expired or dismissed), so typed drafts were never sent. */
   readonly unansweredRequestIds?: ReadonlyArray<RuntimeRequestId>;
 }
 
@@ -471,20 +472,36 @@ export function makeThreadRequestsResolvedAnnouncer(
   threadId: ThreadId,
 ) {
   let announced: ReadonlySet<RuntimeRequestId> | null = null;
+  let lastRuntimeRequests: ReadonlyArray<
+    Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
+  > | null = null;
   return (
-    pendingRequestIds: ReadonlyArray<RuntimeRequestId>,
-    unansweredRequestIds: ReadonlyArray<RuntimeRequestId> = [],
+    runtimeRequests: ReadonlyArray<
+      Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
+    >,
   ) => {
-    const pending = new Set(pendingRequestIds);
+    if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
+    lastRuntimeRequests = runtimeRequests;
+    const pending = new Set(
+      runtimeRequests
+        .filter((request) => request.status === "pending")
+        .map((request) => request.id),
+    );
     const resolvedSome = announced === null || [...announced].some((id) => !pending.has(id));
     announced = pending;
-    if (resolvedSome)
-      notifyThreadRequestsResolved({
-        environmentId,
-        threadId,
-        pendingRequestIds,
-        ...(unansweredRequestIds.length > 0 ? { unansweredRequestIds } : {}),
-      });
+    if (!resolvedSome) return;
+    const pendingRequestIds = runtimeRequests.flatMap((request) =>
+      request.status === "pending" ? [request.id] : [],
+    );
+    const unansweredRequestIds = runtimeRequests.flatMap((request) =>
+      request.status !== "pending" && request.answers === undefined ? [request.id] : [],
+    );
+    notifyThreadRequestsResolved({
+      environmentId,
+      threadId,
+      pendingRequestIds,
+      ...(unansweredRequestIds.length > 0 ? { unansweredRequestIds } : {}),
+    });
   };
 }
 

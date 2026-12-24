@@ -15,9 +15,11 @@ import {
 } from "@t3tools/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
@@ -27,6 +29,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { extractedTextPath } from "../attachmentPaths.ts";
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
@@ -46,18 +51,19 @@ interface FindPayload extends FindRow {
   readonly entryId: string;
   readonly runId: OrchestrationV2TurnItem["runId"];
   readonly type: OrchestrationV2TurnItem["type"];
+  readonly segments?: readonly string[];
 }
 interface FindDocument extends FindRow {
   readonly entryId: string;
   readonly runId: OrchestrationV2TurnItem["runId"];
   readonly count: number;
+  readonly sourceLength: number;
 }
 type CompletedScans = Map<
   string,
   {
     sequence: number;
     documents: readonly FindDocument[];
-    sourceThreadIds: readonly ThreadId[];
   }
 >;
 class TextKey extends Data.Class<{
@@ -170,7 +176,11 @@ function questionAnswerEntries(
   });
 }
 
-function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): FindDocument {
+function documentFor(
+  row: OrchestrationV2ProjectedTurnItem,
+  count: number,
+  sourceLength = 0,
+): FindDocument {
   return {
     position: row.position,
     visibility: row.visibility,
@@ -182,6 +192,7 @@ function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): Find
         : row.item.id,
     runId: row.item.runId,
     count,
+    sourceLength,
   };
 }
 
@@ -190,6 +201,9 @@ function countSegments(segments: readonly string[], query: string) {
 }
 
 const LARGE_TEXT_CAPACITY = 32;
+
+/** Source characters counted in already rendered messages before other work gets a turn. */
+const RENDERED_SCAN_BATCH_LENGTH = 65_536;
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
@@ -323,6 +337,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig.ServerConfig));
   // Chat shows inline `C:\x` as code where this host cannot open drive paths; find matches that.
   // Without a spawner the capability is unknown, and chat links drive paths when it is unknown.
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
@@ -348,10 +364,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }),
     ),
   );
-  const encodeThreadIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(ThreadId)));
   const encodeSources = Schema.encodeEffect(
     Schema.fromJsonString(Schema.Array(Schema.Struct({ threadId: ThreadId, id: TurnItemId }))),
   );
+  const decodeOutput = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
   const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
   const isSnapshotError = Schema.is(
     Schema.Union([ProjectionStoreReadError, ProjectionStoreThreadNotFoundError]),
@@ -418,37 +434,33 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     }),
     idleTimeToLive: "1 minute",
   });
-  const readRevision = Effect.fn("ThreadFind.readRevision")(function* (
-    threadIds: readonly ThreadId[],
-  ) {
-    const sources = yield* encodeThreadIds(threadIds);
-    const revision = yield* sql<{ sequence: number }>`
-      WITH RECURSIVE source_threads(thread_id) AS (
-        SELECT value FROM json_each(${sources})
-        UNION
-        SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
-        FROM orchestration_v2_projection_threads t
-        JOIN source_threads s ON s.thread_id = t.thread_id
-        WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
-      )
-      SELECT COALESCE(MAX(sequence), 0) AS sequence FROM orchestration_events
-      -- The planner otherwise walks every V2 event backwards from the newest,
-      -- which takes seconds for a thread that has been idle a long time.
-      INDEXED BY idx_orch_events_stream_sequence
-      WHERE application_event_version = 2 AND aggregate_kind = 'thread'
-        AND stream_id IN (SELECT thread_id FROM source_threads)
-    `;
-    return revision[0]?.sequence ?? 0;
-  });
   const snapshot = Effect.fn("ThreadFind.snapshot")(
     function* (input: OrchestrationV2SearchThreadInput, scans: CompletedScans) {
       const { threadId } = input;
-      const active = yield* sql<{ cwd: string | null }>`
-      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
+      // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
+      // the thread answers a cached search in one round trip.
+      const active = yield* sql<{ cwd: string | null; sequence: number }>`
+      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd, (
+        WITH RECURSIVE source_threads(thread_id) AS (
+          SELECT ${threadId}
+          UNION
+          SELECT json_extract(source.payload_json, '$.forkedFrom.threadId')
+          FROM orchestration_v2_projection_threads source
+          JOIN source_threads s ON s.thread_id = source.thread_id
+          WHERE json_extract(source.payload_json, '$.forkedFrom.type') = 'run'
+        )
+        SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
+        -- The planner otherwise walks every V2 event backwards from the newest,
+        -- which takes seconds for a thread that has been idle a long time.
+        INDEXED BY idx_orch_events_stream_sequence
+        WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+          AND stream_id IN (SELECT thread_id FROM source_threads)
+      ) AS sequence
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
       WHERE t.thread_id = ${threadId} AND t.deleted_at IS NULL AND p.deleted_at IS NULL
     `;
       if (!active[0]) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+      const { sequence } = active[0];
       const cwd = active[0].cwd ?? undefined;
       const cacheKey = yield* encodeCacheKey({
         threadId,
@@ -461,15 +473,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
-      if (cached && cached.sequence === (yield* readRevision(cached.sourceThreadIds))) {
+      if (cached?.sequence === sequence) {
         const selected = selectMatch(cached.documents, input);
         scans.delete(cacheKey);
         scans.set(cacheKey, cached);
         return { result: resultForSelection(selected, cached.documents, cached.sequence) };
       }
       const index = yield* readIndex(threadId);
-      const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
-      const sequence = yield* readRevision(sourceThreadIds);
       const candidates = index
         .map((row, position) => ({ ...row, position }))
         .filter((row) =>
@@ -481,12 +491,45 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       for (let start = 0; start < candidates.length; start += 128) {
         payloads.push(...(yield* load(threadId, candidates.slice(start, start + 128))));
       }
+      const renders = yield* sql<{
+        thread_id: ThreadId;
+        turn_item_id: TurnItemId;
+        run_id: FindDocument["runId"];
+        toolName: string;
+        output: string | null;
+      }>`
+        WITH RECURSIVE source_threads(thread_id) AS (
+          SELECT ${threadId}
+          UNION
+          SELECT json_extract(source.payload_json, '$.forkedFrom.threadId')
+          FROM orchestration_v2_projection_threads source
+          JOIN source_threads s ON s.thread_id = source.thread_id
+          WHERE json_extract(source.payload_json, '$.forkedFrom.type') = 'run'
+        )
+        SELECT thread_id, turn_item_id, run_id,
+          json_extract(payload_json, '$.toolName') AS toolName,
+          payload_json -> '$.output' AS output
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id IN (SELECT thread_id FROM source_threads)
+          AND type = 'dynamic_tool' AND status = 'completed'
+          AND inline_work_output = 1
+          AND (instr(toolName, 'html_render') > 0 OR toolName = 'execute')
+      `;
+      const byId = new Map(renders.map((render) => [render.turn_item_id, render]));
+      const visuals = renders.length
+        ? index.flatMap((row, position) => {
+            const render = byId.get(row.sourceItemId);
+            return render?.thread_id === row.sourceThreadId
+              ? [{ ...render, position, visibility: row.visibility }]
+              : [];
+          })
+        : [];
       const compactedRunIds = new Set(
         index.flatMap((row) =>
           row.item.type === "compaction" && row.item.runId !== null ? [row.item.runId] : [],
         ),
       );
-      return { payloads, compactedRunIds, cwd, sequence, cacheKey, sourceThreadIds };
+      return { payloads, visuals, compactedRunIds, cwd, sequence, cacheKey };
     },
     (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
     (effect, input) =>
@@ -505,7 +548,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
         const data = yield* snapshot(input, scans);
         if (data.result) return Stream.succeed(data.result);
-        const { payloads, compactedRunIds, cwd, sequence, cacheKey, sourceThreadIds } = data;
+        const { payloads, visuals, compactedRunIds, cwd, sequence, cacheKey } = data;
         const decode = (row: FindPayload) =>
           decodeItem(row.payload).pipe(
             Effect.map((item) => ({ ...row, item })),
@@ -541,11 +584,42 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           );
           answeredCards.set(payload.position, segments);
         }
-        const rows = payloads.filter(
+        const uncached: FindPayload[] = payloads.filter(
           (row) =>
             (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
             !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
         );
+        if (fileSystem && config && visuals.length) {
+          for (const visual of visuals) {
+            const page = htmlRenderFromToolItem({
+              toolName: visual.toolName,
+              output: Option.getOrUndefined(decodeOutput(visual.output)),
+            });
+            if (!page) continue;
+            const path = resolveAttachmentPathById({
+              attachmentsDir: config.attachmentsDir,
+              attachmentId: page.attachmentId,
+            });
+            if (!path?.endsWith(".html")) continue;
+            const text = yield* fileSystem
+              .readFileString(extractedTextPath(path))
+              .pipe(Effect.orElseSucceed(() => ""));
+            if (!text) continue;
+            uncached.push({
+              position: visual.position,
+              visibility: visual.visibility,
+              sourceThreadId: visual.thread_id,
+              sourceItemId: visual.turn_item_id,
+              entryId: visual.turn_item_id,
+              runId: visual.run_id,
+              type: "assistant_message",
+              payload: "",
+              segments: [text],
+            });
+          }
+          uncached.sort((a, b) => a.position - b.position);
+        }
+        const rows = uncached;
         let anchorOccurrence: number | undefined;
         const documents = new Map<number, FindDocument>();
         // Large bodies this scan resolved; the first LARGE_TEXT_CAPACITY are the ones it holds in
@@ -564,14 +638,38 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           MutableHashMap.set(largeSeen, key, segments);
           return segments;
         });
+        let scannedLength = 0;
         const count = Effect.fnUntraced(function* (row: FindPayload) {
           const cached = documents.get(row.position);
           if (cached) return cached;
+          if (row.segments !== undefined) {
+            const hits = countSegments(row.segments, input.query);
+            const document: FindDocument = {
+              position: row.position,
+              visibility: row.visibility,
+              sourceThreadId: row.sourceThreadId,
+              sourceItemId: row.sourceItemId,
+              entryId: row.entryId,
+              runId: row.runId,
+              count: Math.min(1, hits),
+              sourceLength: row.segments.reduce((sum, text) => sum + text.length, 0),
+            };
+            if (input.start?.near && input.start.entryId === document.entryId) {
+              anchorOccurrence = startOccurrence(row.segments, input.query, input.start);
+            }
+            documents.set(row.position, document);
+            yield* Effect.yieldNow;
+            return document;
+          }
           const cardSegments =
             row.type === "user_input_request" ? answeredCards.get(row.position) : undefined;
           if (cardSegments !== undefined) {
             const decoded = yield* decode(row);
-            const document = documentFor(decoded, countSegments(cardSegments, input.query));
+            const document = documentFor(
+              decoded,
+              countSegments(cardSegments, input.query),
+              cardSegments.reduce((sum, text) => sum + text.length, 0),
+            );
             if (input.start?.near && input.start.entryId === document.entryId) {
               anchorOccurrence = startOccurrence(cardSegments, input.query, input.start);
             }
@@ -585,19 +683,28 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             key.text.length <= 32_768
               ? yield* Cache.get(textCache.text, key)
               : yield* largeSegments(key);
-          const document = documentFor(decoded, countSegments(segments, input.query));
+          const document = documentFor(
+            decoded,
+            countSegments(segments, input.query),
+            key.text.length,
+          );
           if (input.start?.near && input.start.entryId === document.entryId) {
             anchorOccurrence = startOccurrence(segments, input.query, input.start);
           }
           documents.set(row.position, document);
-          yield* Effect.yieldNow;
+          // Parsing a message can be slow; counting in rendered text is not, so it yields per batch.
+          scannedLength += document.sourceLength;
+          if (!("segments" in row) || scannedLength >= RENDERED_SCAN_BATCH_LENGTH) {
+            scannedLength = 0;
+            yield* Effect.yieldNow;
+          }
           return document;
         });
         const finish = Effect.gen(function* () {
           for (const row of rows) yield* count(row);
           const ordered = rows.map((row) => documents.get(row.position)!);
           scans.delete(cacheKey);
-          scans.set(cacheKey, { sequence, documents: ordered, sourceThreadIds });
+          scans.set(cacheKey, { sequence, documents: ordered });
           if (scans.size > 8) {
             const oldest = scans.keys().next().value;
             if (oldest !== undefined) scans.delete(oldest);

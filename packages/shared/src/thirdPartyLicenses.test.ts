@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   decodeThirdPartyLicenseManifest,
+  filterThirdPartyLicenseEntries,
   thirdPartyLicenseEntryKey,
   type ThirdPartyLicenseEntry,
 } from "./thirdPartyLicenses.js";
@@ -42,5 +43,14 @@ describe("third-party license manifests", () => {
     const second = thirdPartyLicenseEntryKey({ ...ENTRIES[0]!, name: "a", version: "1:custom" });
 
     expect(first).not.toBe(second);
+  });
+
+  it("finds translated bundle labels typed without accents", () => {
+    const entries = [{ ...ENTRIES[0]!, name: "plain", license: "MIT", bundles: ["mobile"] }];
+    expect(
+      filterThirdPartyLicenseEntries(entries, "resume", (label) =>
+        label === "Mobile" ? "Résumé" : label,
+      ),
+    ).toHaveLength(1);
   });
 });

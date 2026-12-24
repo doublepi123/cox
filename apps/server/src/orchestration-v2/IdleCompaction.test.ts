@@ -38,6 +38,7 @@ import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
@@ -52,6 +53,9 @@ const providerThreadId = ProviderThreadId.make("provider-thread");
 const modelSelection = { instanceId, model: "claude-opus-5-5" };
 const noScheduledTasks = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
   findSettled: () => Effect.succeed(null),
+});
+const noProviderSessions = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+  get: () => Effect.succeedNone,
 });
 
 function records(
@@ -273,6 +277,44 @@ describe("idleCompactionWindow", () => {
     ];
     expect(idleCompactionWindow(delegating, NOW_MS)?.runId).toBe(runId);
   });
+
+  it("compacts past plain command and monitor work, but not background tasks or session crons", () => {
+    const withPending = (task: {
+      readonly kind: "command" | "monitor" | "background_task" | "subagent";
+      readonly taskId: string;
+    }) => {
+      const data = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+      data.providerThreads = [
+        { ...data.providerThreads[0]!, pendingBackgroundTasks: [task as never] },
+      ];
+      return data;
+    };
+    const command = idleCompactionWindow(
+      withPending({ kind: "command", taskId: "shell-1" }),
+      NOW_MS,
+    );
+    expect(command?.runId).toBe(runId);
+    expect(command?.hasNativeBackgroundWork).toBe(true);
+    expect(
+      idleCompactionWindow(withPending({ kind: "monitor", taskId: "pr-watch-1" }), NOW_MS)?.runId,
+    ).toBe(runId);
+    expect(
+      idleCompactionWindow(
+        withPending({ kind: "background_task", taskId: "background-task-1" }),
+        NOW_MS,
+      ),
+    ).toBeNull();
+    expect(
+      idleCompactionWindow(
+        withPending({ kind: "command", taskId: "claude-session-cron:wake-1" }),
+        NOW_MS,
+      ),
+    ).toBeNull();
+    expect(
+      idleCompactionWindow(withPending({ kind: "subagent", taskId: "subagent-1" }), NOW_MS)
+        ?.hasNativeBackgroundWork,
+    ).toBe(true);
+  });
 });
 
 describe("IdleCompactionService", () => {
@@ -350,6 +392,7 @@ describe("IdleCompactionService", () => {
           });
           const dependencies = Layer.mergeAll(
             BackgroundCompactionService.layer,
+            noProviderSessions,
             Layer.mock(Orchestrator.OrchestratorV2)({
               streamReactorEvents: () =>
                 Stream.make({
@@ -433,6 +476,7 @@ describe("IdleCompactionService", () => {
       const dispatched: Array<string> = [];
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
+        noProviderSessions,
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamReactorEvents: () =>
             Stream.make({
@@ -529,6 +573,7 @@ describe("IdleCompactionService", () => {
       });
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
+        noProviderSessions,
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamReactorEvents: () =>
             Stream.make({
@@ -635,6 +680,7 @@ describe("IdleCompactionService", () => {
       });
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
+        noProviderSessions,
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamReactorEvents: () =>
             Stream.make({

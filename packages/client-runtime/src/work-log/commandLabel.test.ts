@@ -220,6 +220,12 @@ describe("commandProgramName", () => {
     ["nice -10 cargo test", "cargo"],
     ["nice -n 10 -- git status", "git"],
     ["time -p -- git status", "git"],
+    ["/usr/bin/time 2>time.txt -l cargo test", "cargo"],
+    ['/usr/bin/time -f "%M KB" -o time.txt cargo test', "cargo"],
+    ["stdbuf -oL -eL git status", "git"],
+    ["setsid -cfw git status", "git"],
+    ["caffeinate -dimsu -t 10 git status", "git"],
+    ["ionice -c 2 -n 3 git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

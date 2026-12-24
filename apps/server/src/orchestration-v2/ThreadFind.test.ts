@@ -19,7 +19,10 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as PlatformError from "effect/PlatformError";
@@ -29,6 +32,8 @@ import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import * as ServerConfig from "../config.ts";
+import { createAttachmentId } from "../attachmentStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -379,6 +384,55 @@ describe("V2 thread find", () => {
         3,
       );
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds text saved for an HTML visual", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const attachmentId = createAttachmentId(threadId, "html")!;
+      const filePath = path.join(config.attachmentsDir, `${attachmentId}.html`);
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(filePath, "<p>Revenue chart</p>");
+      yield* fs.writeFileString(`${filePath}.txt`, "Quarterly revenue chart");
+      const chart: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("chart"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt: at(98),
+        completedAt: at(98),
+        updatedAt: at(1),
+        type: "dynamic_tool",
+        toolName: "html_render",
+        input: {},
+        output: { htmlRender: { attachmentId, title: "Chart", height: 200 } },
+      };
+      yield* putItems([item("user", 1, "Show the chart", "user_message"), chart]);
+      const result = yield* projection.searchThread({ threadId, query: "Quarterly revenue" });
+      assert.equal(result.totalMatches, 1);
+      assert.deepEqual(result.match, {
+        entryId: TurnItemId.make("chart"),
+        runId,
+        occurrence: 0,
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-find-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
   );
 
   it.effect("searches displayed skill labels and invalidates parsed text when labels change", () =>

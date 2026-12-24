@@ -77,7 +77,6 @@ import { PullRequestReviewerPicker } from "./PullRequestReviewerPicker";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import {
   filterPullRequestConversationItems,
-  isPullRequestCommentFinished,
   latestPullRequestReviewOutcomes,
   orderPullRequestComments,
   pagePullRequestConversationItems,
@@ -108,6 +107,8 @@ import {
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 import { PullRequestReactionBar } from "./PullRequestReactions";
+import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
+import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 
@@ -592,7 +593,7 @@ export function PullRequestSummaryTab({
     CommentFilterSchema,
   );
   const items = pullRequestConversationItems(detail.comments, detail.reviewThreads);
-  const filteredItems = filterPullRequestConversationItems(items, commentFilter);
+  const filteredItems = filterPullRequestConversationItems(items, commentFilter, detail.provider);
   const commentCount = items.reduce(
     (count, item) => count + pullRequestConversationItemComments(item).length,
     0,
@@ -631,7 +632,7 @@ export function PullRequestSummaryTab({
       </Button>
     ) : null;
   // Verdicts outside the visible comment window still count.
-  const reviewOutcomes = latestPullRequestReviewOutcomes(detail.comments, detail.commits);
+  const reviewOutcomes = latestPullRequestReviewOutcomes(detail);
   // Host login casing varies; normalize to preserve verdicts and deduplicate reviewers.
   const outcomeByLogin = new Map(
     reviewOutcomes.flatMap((entry) =>
@@ -845,7 +846,7 @@ export function PullRequestSummaryTab({
     <PullRequestReactionBar
       className="ml-auto justify-end"
       reactions={comment.reactions ?? []}
-      canReact={detail.capabilities.reactions === true}
+      canReact={canReactPullRequestComment(detail, comment)}
       subjectId={comment.id}
       environmentId={environmentId}
       reference={reference}
@@ -880,7 +881,10 @@ export function PullRequestSummaryTab({
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
             <CommentIdentity comment={comment} detail={detail} threadRef={threadRef} />
             {outcome ? (
-              <PullRequestReviewOutcomeBadge outcome={outcome} />
+              <PullRequestReviewOutcomeBadge
+                outcome={outcome}
+                historical={comment.approvalConfirmed === false}
+              />
             ) : comment.reviewState ? (
               <span>{reviewStateLabel(comment.reviewState)}</span>
             ) : null}
@@ -934,7 +938,11 @@ export function PullRequestSummaryTab({
       item.kind === "thread" && item.hasMoreReplies ? (
         <PullRequestMoreReplies {...item} threadRef={threadRef} />
       ) : null;
-    if (isPullRequestCommentFinished(comment, thread)) {
+    if (
+      thread?.isResolved ||
+      (pullRequestReviewOutcome(comment.reviewState) === "dismissed" &&
+        !isGitLabApprovalWithdrawal(comment, detail.provider))
+    ) {
       const chat = chatSubject(comment, thread);
       return (
         <CollapsedComment

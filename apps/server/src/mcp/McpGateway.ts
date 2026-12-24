@@ -1,4 +1,4 @@
-// Labs: agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
+// Agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
 // /mcp/up/<name>. Provider config holds only that URL and the session's T3 bearer; T3 adds
 // the upstream's token on the last hop (McpGatewayHttp).
 import {

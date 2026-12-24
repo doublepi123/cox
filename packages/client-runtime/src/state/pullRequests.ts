@@ -48,6 +48,7 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
   queryPersistenceKey,
+  revalidateOnMount,
   type QueryAnswerHandler,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
@@ -1089,7 +1090,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     mode: "serial",
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   } as const;
-  const activity = writableQueryFamily(
+  const heldActivity = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:activity",
       persistence: persistQuery(PullRequestActivity),
@@ -1099,6 +1100,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       refreshTrigger: refRefreshTrigger,
     }),
   );
+  const activityReaders = Atom.family(
+    (held: ReturnType<typeof heldActivity>) =>
+      held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)) as typeof held,
+  );
+  const activity = (target: Parameters<typeof heldActivity>[0]) =>
+    activityReaders(heldActivity(target));
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),

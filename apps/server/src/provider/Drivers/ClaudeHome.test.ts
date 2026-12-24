@@ -33,6 +33,13 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         expect(base.CLAUDE_CODE_OAUTH_TOKEN).toBe("subscription");
       }),
     );
+    it.effect("launches Claude Code as an MCP Apps host", () =>
+      Effect.gen(function* () {
+        const environment = yield* makeClaudeEnvironment({ homePath: "" }, {});
+        expect(environment.CLAUDE_CODE_MCP_APPS_HOST).toBe("1");
+      }),
+    );
+
     it.effect("resolves configured Claude HOME and stamps continuation/cache keys with it", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -116,7 +123,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
             KEEP: "1",
           };
           const env = yield* makeClaudeEnvironment({ homePath: "" }, host);
-          expect(env).toEqual({ KEEP: "1" });
+          expect(env).toEqual({ CLAUDE_CODE_MCP_APPS_HOST: "1", KEEP: "1" });
         }),
     );
   });

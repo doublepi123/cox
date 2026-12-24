@@ -7,7 +7,7 @@
       "repo": "pingdotgg/t3code",
       "license": "MIT",
       "commitPrefix": "port(t3)",
-      "lastChecked": "2026-12-22",
+      "lastChecked": "2026-12-23",
       "record": "docs/upstream-sync.json"
     },
     {
@@ -17,7 +17,7 @@
       "repo": "code-yeongyu/oh-my-openagent",
       "license": "LicenseRef-SUL-1.0",
       "commitPrefix": "sync(omo)",
-      "lastChecked": "2026-12-22",
+      "lastChecked": "2026-12-23",
       "sources": [
         {
           "type": "npm",
@@ -26,7 +26,7 @@
         {
           "type": "git-tags",
           "repo": "code-yeongyu/oh-my-openagent",
-          "reviewedThrough": "5.1.180"
+          "reviewedThrough": "5.1.188"
         }
       ],
       "pins": [
@@ -70,7 +70,7 @@
       "reviewedThrough": "5.1.164",
       "latestSeen": {
         "npm omo-ai": "5.1.164",
-        "tags code-yeongyu/oh-my-openagent": "v5.1.180"
+        "tags code-yeongyu/oh-my-openagent": "v5.1.188"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omo test",
@@ -82,11 +82,11 @@
       "open": [
         {
           "id": "omo-computer-engine-pin",
-          "summary": "The desktop computer engine stays at v5.1.81. The 2026-12-22 review through v5.1.180 kept the senpi-desktop/1 ABI, protocol 1 and the asset names unchanged, but a bump needs a rebuilt patched macOS engine and pnpm desktop:test on macOS and Windows, which this Linux round could not run."
+          "summary": "The desktop computer engine stays at v5.1.81. The 2026-12-23 review through v5.1.188 kept the senpi-desktop/1 ABI, protocol 1 and the asset names unchanged, but a bump needs a rebuilt patched macOS engine and pnpm desktop:test on macOS and Windows, which this Linux round could not run."
         },
         {
           "id": "omo-role-catalog-native",
-          "summary": "npm omo-ai latest is 5.1.164 while tags reached v5.1.180. The v5.1.168 role and category catalog, legacy category mappings and librarian retirement are version-gated and covered by unit, browser and fixture tests, but no published 5.1.168 or newer npm package exists yet for the native-omo job. Recheck when npm publishes and run native-omo against it."
+          "summary": "npm omo-ai latest is 5.1.164 while tags reached v5.1.188. The v5.1.168 role/category retirement and legacy category mappings are version-gated and covered by unit, browser and fixture tests. The active Opus 5.6 role chains and profile lanes are used by every runtime version but covered by unit tests only, because no published 5.1.168 or newer npm package exists; native-omo runs cover 5.1.108 and 5.1.164 only. Recheck when npm publishes and run native-omo against it."
         }
       ]
     },
@@ -98,10 +98,10 @@
       "file": "packages/shared/src/omoRoles.ts",
       "from": "export const OMO_NATIVE_AGENT_ROLES",
       "to": "export function omoRoleInfo",
-      "sha256": "012e0b77efcee4078cfc6e509bddd2a491257333343e15971c38ab0e2593f7e7",
-      "upstreamRef": "v5.1.180 2e0e11e6601566df14fd3cb0c1a064624ceb01bb packages/senpi-task/src/agents/builtin/fallback-chains.ts, packages/senpi-task/src/category/fallback-chains.ts, packages/model-core/src/latest-models.ts, packages/omo-senpi/src/components/model-profile/builtin-profiles.ts (daily-normal); retired librarian, ultrabrain, artistry and writing chains kept for runtimes before 5.1.168 from v5.1.164 47bb0e9d769837029f81b6f54f094d7c3ff85bdd packages/senpi-task/src/agents/builtin/fallback-chains.ts, packages/senpi-task/src/category/fallback-chains.ts",
+      "sha256": "2d43c53720cdec409401e7a6036d1585b4569da180d38a189d376c8253b288e6",
+      "upstreamRef": "v5.1.188 c51872786ef640cf78891a02993d959c366bd72d packages/senpi-task/src/agents/builtin/fallback-chains.ts, packages/senpi-task/src/category/fallback-chains.ts, packages/model-core/src/latest-models.ts, packages/omo-senpi/src/components/model-profile/builtin-profiles.ts (daily-normal); retired librarian, ultrabrain, artistry and writing chains kept for runtimes before 5.1.168 from v5.1.164 47bb0e9d769837029f81b6f54f094d7c3ff85bdd packages/senpi-task/src/agents/builtin/fallback-chains.ts, packages/senpi-task/src/category/fallback-chains.ts",
       "claimedRef": null,
-      "syncedOn": "2026-12-22",
+      "syncedOn": "2026-12-23",
       "lastCoxChange": "12adb126930903e8e04b17f93b1a4b69c745522d",
       "test": "packages/shared/src/omoRoles.test.ts",
       "open": []
@@ -114,10 +114,10 @@
       "file": "packages/provider-omo/src/modelProfiles.ts",
       "from": "export const OMO_MODEL_PROFILE_CANDIDATES",
       "to": "export interface OmoProfileInventoryModel",
-      "sha256": "1d81432608850fdf1fdd7342c2343e25e93457b7b8a672dac3aad63098b5c4a0",
-      "upstreamRef": "v5.1.141 030e71316e7c84f9dee6dd5c6be772ef5d71129c packages/omo-senpi/src/components/model-profile/builtin-profiles.ts, packages/model-core/src/latest-models.ts",
+      "sha256": "e7a7ae23ffc5ad2ee2a65cede1e113ef0b9c3ee3af2a7033a608b117e09025de",
+      "upstreamRef": "v5.1.188 c51872786ef640cf78891a02993d959c366bd72d packages/omo-senpi/src/components/model-profile/builtin-profiles.ts, packages/model-core/src/latest-models.ts",
       "claimedRef": null,
-      "syncedOn": "2026-12-18",
+      "syncedOn": "2026-12-23",
       "lastCoxChange": "12adb126930903e8e04b17f93b1a4b69c745522d",
       "test": "packages/provider-omo/src/modelProfiles.test.ts",
       "open": []
@@ -143,7 +143,7 @@
       "repo": "can1357/oh-my-pi",
       "license": "MIT",
       "commitPrefix": "sync(omp)",
-      "lastChecked": "2026-12-22",
+      "lastChecked": "2026-12-23",
       "sources": [
         {
           "type": "npm",
@@ -183,7 +183,7 @@
           "name": "ci-tested",
           "file": ".github/workflows/ci.yml",
           "pattern": "omp-version: \\[\"[^\"]+\", \"([^\"]+)\"\\]",
-          "value": "19.8.9"
+          "value": "19.8.12"
         },
         {
           "name": "ci-bun",
@@ -192,10 +192,10 @@
           "value": "1.4.4"
         }
       ],
-      "reviewedThrough": "19.8.9",
+      "reviewedThrough": "19.8.12",
       "latestSeen": {
-        "npm @oh-my-pi/pi-coding-agent": "19.8.9",
-        "tags can1357/oh-my-pi": "v19.8.9"
+        "npm @oh-my-pi/pi-coding-agent": "19.8.12",
+        "tags can1357/oh-my-pi": "v19.8.12"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omp test",
@@ -226,6 +226,10 @@
         {
           "id": "omp-setting-task-cap-effort-at-parent",
           "summary": "19.8.7 adds task.capEffortAtParent (boolean, default true) to cap subagent thinking effort at the parent. Cox inherits the default; decide whether to expose a disable switch."
+        },
+        {
+          "id": "omp-setting-text-tool-call-models",
+          "summary": "19.8.12 adds tools.textToolCallModels, a per-model consent record written by omp's prompt, and changes tools.textToolCalls to default false. Cox does not expose a per-model text-tool-call consent or textToolCallModels UI and must not opt in or bypass that consent; add a version-gated control only if wanted."
         }
       ]
     },
@@ -237,10 +241,10 @@
       "file": "packages/shared/src/ompRoles.ts",
       "from": "export const OMP_OFFICIAL_ROLE_CHAINS",
       "to": "export const OMP_ROLE_CHAIN_ALIASES",
-      "sha256": "712cc0d7cb253135ae321b1a032ab09a73f074270676f966a76e415379901c62",
-      "upstreamRef": "19.8.9 (tag c6884ae630a67e6ab7d59ebdab70db0f51e171da) packages/catalog/src/compat/rules.json behavior.roleDefaults and packages/catalog/src/compat/rules/runtime/behavior.kdl role-defaults smol/slow/image/web/judge, packages/coding-agent/src/config/model-resolver.ts ROLE_PRIORITY_ALIAS (advisor→slow, memory/tiny/widget→smol) and matchExactModel/matchPartialModel, packages/catalog/src/identity/priority.ts DEFAULT_MODEL_PROVIDER_ORDER; 19.8.9 adds slow anthropic/claude-opus-5-6, claude-opus-5-6, claude-opus-5.6, opus-5-6, opus-5.6 and image stencil/xai/grok-imagine-image-2.0; 18.20.2 (release 2664ad00-9a42-476e-9b4b-3ce3c7cb2343) differs: smol starts claude-haiku-5-5 with google-antigravity/gemini-3.8-flash and no stencil deepseek or google-ai-ultra entry; slow lacks stencil gpt-6.3-astra and zai glm-5.4; image uses gemini-3-pro-image and factory-droid gpt-image-2.5 entries; speech/dictation differ (kokoro, parakeet); judge lacks stencil jev-1.16.0, opencode-go/jev-1.13-free, opencode-zen/jev-1.13-free, openrouter/typesafe/jev-1.16 and opencode-zen/jev-1.14; provider priority lacks kimi-code-global and coralbricks-subscription and includes google-gemini-cli and google-antigravity",
+      "sha256": "65633b222d26ed5596460bf012220b7671599a0ea0a278411599df3567edaad7",
+      "upstreamRef": "19.8.12 (tag a3ee8733b028615be70b7cad9983c6acb47d6570) packages/catalog/src/compat/rules.json behavior.roleDefaults and packages/catalog/src/compat/rules/runtime/behavior.kdl role-defaults smol/slow/advisor/image/web/judge, packages/coding-agent/src/config/model-resolver.ts ROLE_PRIORITY_ALIAS (advisor→slow, memory/tiny/widget→smol) and rolePriorityDefaults own-then-alias, packages/catalog/src/identity/priority.ts DEFAULT_MODEL_PROVIDER_ORDER; 19.8.12 reorders slow and adds advisor preferences before slow, adds smol openai-codex/gpt-6-luna, gpt-6-luna and gemini-3.5-flash-lite, drops gpt-5.4-mini entries; 18.20.2 (release 2664ad00-9a42-476e-9b4b-3ce3c7cb2343) differs: smol starts claude-haiku-5-5 with google-antigravity/gemini-3.8-flash and no stencil deepseek or google-ai-ultra entry; slow lacks stencil gpt-6.3-astra and zai glm-5.4; image uses gemini-3-pro-image and factory-droid gpt-image-2.5 entries; speech/dictation differ (kokoro, parakeet); judge lacks stencil jev-1.16.0, opencode-go/jev-1.13-free, opencode-zen/jev-1.13-free, openrouter/typesafe/jev-1.16 and opencode-zen/jev-1.14; provider priority lacks kimi-code-global and coralbricks-subscription and includes google-gemini-cli and google-antigravity",
       "claimedRef": null,
-      "syncedOn": "2026-12-22",
+      "syncedOn": "2026-12-23",
       "lastCoxChange": "e9c9aa643579862fbeb74f9fbe8e148bcdbc5a1f",
       "test": "packages/shared/src/ompRoles.test.ts",
       "open": []
@@ -300,7 +304,7 @@
       "repo": "anomalyco/opencode",
       "license": "MIT",
       "commitPrefix": "sync(opencode)",
-      "lastChecked": "2026-12-22",
+      "lastChecked": "2026-12-23",
       "sources": [
         {
           "type": "npm",
@@ -310,7 +314,7 @@
           "type": "npm",
           "package": "@opencode/cli",
           "basePin": "v2-client",
-          "reviewedThrough": "2.6.6"
+          "reviewedThrough": "2.6.7"
         },
         {
           "type": "npm",
@@ -320,12 +324,12 @@
           "type": "npm",
           "package": "@opencode/client",
           "basePin": "v2-client",
-          "reviewedThrough": "2.6.6"
+          "reviewedThrough": "2.6.7"
         },
         {
           "type": "git-tags",
           "repo": "anomalyco/opencode",
-          "reviewedThrough": "2.6.6"
+          "reviewedThrough": "2.6.7"
         }
       ],
       "pins": [
@@ -357,46 +361,46 @@
           "name": "v2-client",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/client\": \"([^\"]+)\"",
-          "value": "2.6.6"
+          "value": "2.6.7"
         },
         {
           "name": "v2-protocol",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/protocol\": \"([^\"]+)\"",
-          "value": "2.6.6"
+          "value": "2.6.7"
         },
         {
           "name": "v2-schema",
           "file": "packages/provider-opencode/package.json",
           "pattern": "\"@opencode/schema\": \"([^\"]+)\"",
-          "value": "2.6.6"
+          "value": "2.6.7"
         },
         {
           "name": "v2-client-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/client@([^\"]+)\"",
-          "value": "2.6.6"
+          "value": "2.6.7"
         },
         {
           "name": "v2-protocol-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/protocol@([^\"]+)\"",
-          "value": "2.6.6"
+          "value": "2.6.7"
         },
         {
           "name": "v2-schema-release-age",
           "file": "pnpm-workspace.yaml",
           "pattern": "- \"@opencode/schema@([^\"]+)\"",
-          "value": "2.6.6"
+          "value": "2.6.7"
         }
       ],
       "reviewedThrough": "1.19.6",
       "latestSeen": {
         "npm opencode-ai": "1.19.6",
-        "npm @opencode/cli": "2.6.6",
+        "npm @opencode/cli": "2.6.7",
         "npm @opencode-ai/sdk": "1.19.6",
-        "npm @opencode/client": "2.6.6",
-        "tags anomalyco/opencode": "v2.6.6"
+        "npm @opencode/client": "2.6.7",
+        "tags anomalyco/opencode": "v2.6.7"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-opencode test",
@@ -407,11 +411,11 @@
       "open": [
         {
           "id": "opencode-native-ci",
-          "summary": "No CI job installs OpenCode. The native check (src/server/opencode.native.test.ts) ran locally on Linux x64 against opencode-ai 1.14.19 and 1.19.6 (original single-session path) and @opencode/cli 2.0.28, 2.2.6, 2.4.6, 2.6.3, 2.6.4 and 2.6.6 (two consecutive session.created SSE events on one stream, not model streaming deltas); macOS, Windows and model turns (subagents, compaction, usage rows) were not run. The 2.6.4 held-child inbox recheck passed the upstream TestLLM test and a synthetic Cox event-order replay, not a live Cox model turn."
+          "summary": "No CI job installs OpenCode. The native check (src/server/opencode.native.test.ts) ran locally on Linux x64 against opencode-ai 1.14.19 and 1.19.6 (original single-session path) and @opencode/cli 2.0.28, 2.2.6, 2.4.6, 2.6.3, 2.6.4, 2.6.6 and 2.6.7 (two consecutive session.created SSE events on one stream, not model streaming deltas); macOS, Windows and model turns (subagents, compaction, usage rows) were not run. The 2.6.4 held-child inbox recheck passed the upstream TestLLM test and a synthetic Cox event-order replay, not a live Cox model turn. The 2026-12-23 round reran 1.14.19, 1.19.6, 2.0.28 and 2.6.7."
         },
         {
           "id": "opencode-v2-before-2.0.6",
-          "summary": "@opencode/cli 2.0.0 to 2.0.5 have no /api/info, so Cox cannot verify their server and shows an HTTP 404 error. This predates the current 2.6.6 client; no v2 minimum is enforced. Decide whether to add one."
+          "summary": "@opencode/cli 2.0.0 to 2.0.5 have no /api/info, so Cox cannot verify their server and shows an HTTP 404 error. This predates the current 2.6.7 client; no v2 minimum is enforced. Decide whether to add one."
         },
         {
           "id": "opencode-v2-nested-subagents",
@@ -434,7 +438,7 @@
       "repo": "router-for-me/CLIProxyAPI",
       "license": "MIT",
       "commitPrefix": "sync(cliproxyapi)",
-      "lastChecked": "2026-12-22",
+      "lastChecked": "2026-12-23",
       "sources": [
         {
           "type": "go",
@@ -450,26 +454,31 @@
           "name": "go-module",
           "file": "native/protocol-bridge/go.mod",
           "pattern": "github\\.com/router-for-me/CLIProxyAPI/v\\d+ (v\\S+)",
-          "value": "v8.1.35"
+          "value": "v8.1.36"
         },
         {
           "name": "license-notice",
           "file": "third-party-licenses.config.json",
           "pattern": "router-for-me/CLIProxyAPI/tree/(v[^\"]+)\"",
-          "value": "v8.1.35"
+          "value": "v8.1.36"
         }
       ],
-      "reviewedThrough": "v8.1.35",
+      "reviewedThrough": "v8.1.36",
       "latestSeen": {
-        "go github.com/router-for-me/CLIProxyAPI/v8": "v8.1.35",
-        "tags router-for-me/CLIProxyAPI": "v8.1.35"
+        "go github.com/router-for-me/CLIProxyAPI/v8": "v8.1.36",
+        "tags router-for-me/CLIProxyAPI": "v8.1.37"
       },
       "checks": [
         "pnpm test:protocol-bridge",
         "pnpm build",
         "pnpm --filter cox exec vp test run src/modelServices"
       ],
-      "open": []
+      "open": [
+        {
+          "id": "cliproxyapi-v8-1-37-ahead",
+          "summary": "CLIProxyAPI v8.1.37 (published 2026-12-23) is ahead of the fixed v8.1.36 review target in the git tag, while the original 2026-12-22 status evidence recorded the Go module proxy latest at v8.1.36. Its compiled diff includes translator signature handling, thinking effort and configuration updates, deterministic prompt ID scoping, and Devin model catalog data; the Copilot model catalog, credential metadata and auth classification changes are outside the 57 compiled bridge packages. Review and follow it in the next round."
+        }
+      ]
     },
     {
       "name": "dsh",

@@ -295,12 +295,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         if (Option.isSome(next.snapshot)) {
           // A replay the server filtered advances the cursor through the events it left out.
           const current = next.snapshot.value;
-          const snapshot =
+          const caughtUp =
             !receivedAuthoritativeSnapshot &&
             item.throughSequence !== undefined &&
             item.throughSequence > current.snapshotSequence
               ? { ...current, snapshotSequence: item.throughSequence }
               : current;
+          const snapshot =
+            item.eventLogId === undefined || item.eventLogId === caughtUp.eventLogId
+              ? caughtUp
+              : { ...caughtUp, eventLogId: item.eventLogId };
           next = {
             ...next,
             snapshot: snapshot === current ? next.snapshot : Option.some(snapshot),
@@ -554,6 +558,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }
         return {
           afterSequence: current.snapshot.value.snapshotSequence,
+          ...(current.snapshot.value.eventLogId === undefined
+            ? {}
+            : { eventLogId: current.snapshot.value.eventLogId }),
           ...omission,
           requestCompletionMarker: true as const,
         };

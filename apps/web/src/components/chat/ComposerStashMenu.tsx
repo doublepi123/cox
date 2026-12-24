@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
@@ -12,9 +15,11 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import { type PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
+import { modelMentionKey, modelMentionKeysAtom } from "./ModelMentionChip";
 
 const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
+const NO_MODEL_KEYS: ReadonlySet<string> = new Set();
 
 const drawerForms = new WeakMap<Element, RefObject<HTMLFormElement | null>>();
 
@@ -54,12 +59,22 @@ function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
 
-export function stashEntrySnippet(entry: PromptStashEntry): {
+export function stashEntrySnippet(
+  entry: PromptStashEntry,
+  modelKeys: ReadonlySet<string> = NO_MODEL_KEYS,
+): {
   readonly text: string;
   readonly direction: TextDirection | undefined;
 } {
+  // Only a model the composer draws as a chip reads as its slug, as in the thread's title.
   const prompt = replaceComposerContextReferences(entry.prompt, ({ label }) => label);
-  const lines = assistantCitationsToPlainText(composerFileLinksToPlainText(prompt))
+  const lines = assistantCitationsToPlainText(
+    composerFileLinksToPlainText(
+      composerModelMentionsToPlainText(prompt, (_source, { instanceId, model }) =>
+        modelKeys.has(modelMentionKey(instanceId, model)) ? model : undefined,
+      ),
+    ),
+  )
     .trim()
     .replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? "\n" : " "));
   if (lines.length > 0) {
@@ -102,6 +117,7 @@ function stashAttachmentSummary(entry: PromptStashEntry): string {
 
 /** Window capture gives the open menu priority over composer key handlers. */
 export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
+  environmentId?: EnvironmentId | null;
   entries: ReadonlyArray<PromptStashEntry>;
   stashShortcutLabel: string | null;
   composerFormRef: RefObject<HTMLFormElement | null>;
@@ -111,6 +127,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
 }) {
   const { t } = useTranslation();
   const { entries, stashShortcutLabel, composerFormRef, onRestore, onDelete, onClose } = props;
+  const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId ?? ""));
   const view = window;
   const [highlightedId, setHighlightedId] = useState<string | null>(entries[0]?.id ?? null);
 
@@ -283,7 +300,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
             </ComposerBanner.Row>
           ) : (
             entries.map((entry) => {
-              const { text: snippet, direction } = stashEntrySnippet(entry);
+              const { text: snippet, direction } = stashEntrySnippet(entry, modelKeys);
               const missingImages = missingImageCount(entry);
               return (
                 <ComposerBanner.Row

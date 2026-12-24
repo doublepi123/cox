@@ -285,7 +285,10 @@ export function WorkflowsPage() {
                   onValueChange={(value) => {
                     if (value === null) return;
                     if (value === "") select({ definitions: "all" });
-                    else select(editing ? { env: value, definitions: true } : { env: value });
+                    else
+                      select(
+                        editing ? { env: value, definitions: true } : { env: value, ...scopeView },
+                      );
                   }}
                 >
                   <SelectTrigger size="sm" fill aria-label={gt("Environment")}>

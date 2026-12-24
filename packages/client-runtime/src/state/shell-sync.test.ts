@@ -1429,6 +1429,7 @@ describe("environment shell synchronization", () => {
 describe("environment shell wire deltas", () => {
   const makeDeltaHarness = Effect.fn("test.makeShellDeltaHarness")(function* (input: {
     readonly cachedSequence: number;
+    readonly eventLogId?: string;
   }) {
     const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
     const subscribeInputs = yield* Queue.unbounded<Record<string, unknown>>();
@@ -1458,6 +1459,7 @@ describe("environment shell wire deltas", () => {
         Effect.succeedSome({
           ...LIVE_SHELL_SNAPSHOT,
           snapshotSequence: input.cachedSequence,
+          ...(input.eventLogId === undefined ? {} : { eventLogId: input.eventLogId }),
           threads: [v2ThreadShell],
         }),
       saveShell: () => Effect.void,
@@ -1508,6 +1510,23 @@ describe("environment shell wire deltas", () => {
     });
     return { shellState, events, subscribeInputs, loadOptions, loads, liveAfter, resubscribe };
   });
+
+  it.effect("keeps the shell cursor eventLogId across resume and synchronized markers", () =>
+    Effect.gen(function* () {
+      const h = yield* makeDeltaHarness({ cachedSequence: 10_000, eventLogId: "log-run-a" });
+      expect(yield* Queue.take(h.subscribeInputs)).toMatchObject({
+        afterSequence: 10_000,
+        eventLogId: "log-run-a",
+      });
+      yield* h.liveAfter(10_001, [
+        { kind: "synchronized", throughSequence: 10_001, eventLogId: "log-run-b" },
+      ]);
+      expect(yield* h.resubscribe).toMatchObject({
+        afterSequence: 10_001,
+        eventLogId: "log-run-b",
+      });
+    }),
+  );
 
   it.effect(
     "advances the cursor on synchronized throughSequence, applies bundled deltas first, and never regresses",

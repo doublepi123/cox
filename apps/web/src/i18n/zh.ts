@@ -1735,6 +1735,7 @@ export const zh = {
   "Use {model}": "使用 {model}",
   "Dismiss fallback model notice": "忽略备用模型提醒",
   "Failed to un-settle thread": "恢复对话失败",
+  "Failed to undo snooze": "无法撤销“稍后处理”",
   "Failed to wake thread": "唤醒对话失败",
   "Failed to switch checkout": "切换检出目录失败",
   "Checkout switched, but the thread could not be updated": "已切换检出目录，但无法更新对话",
@@ -2557,6 +2558,11 @@ export const zh = {
   "Suggest the next message after a turn on supported providers. Press Tab to accept. Each suggestion makes an extra model request.":
     "使用支持此功能的智能体时，在回合结束后建议下一条消息。按 Tab 接受。每条建议会额外发起一次模型请求。",
   "Search archived threads": "搜索已归档会话",
+  "Could not finish searching for “{query}”": "未能完成对“{query}”的搜索",
+  "{error} {count} more project could not be searched.":
+    "{error} 另有 {count} 个其他项目无法搜索。",
+  "{error} {count} more projects could not be searched.":
+    "{error} 另有 {count} 个其他项目无法搜索。",
   "Clear search": "清除搜索",
   "No matching archived threads": "没有匹配的已归档会话",
   Delivery: "投递方式",
@@ -4580,6 +4586,10 @@ export const zh = {
   "Text generation model not saved": "文本生成模型未保存",
   In: "之后",
   Today: "今天",
+  Calendar: "日历",
+  "Previous month": "上个月",
+  "Next month": "下个月",
+  Selected: "已选择",
   "Passed for today": "今天的时间已过",
   "Duplicate of an option above": "与上方选项重复",
   "Same time as an option above": "与上方选项的时间相同",
@@ -5168,7 +5178,11 @@ export const zh = {
   "Plain text": "纯文本",
   "Sensitive values are stored separately and never returned to the app.":
     "敏感值单独存储，绝不会返回给应用。",
+  "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.":
+    "敏感值单独存储，绝不会返回给应用。输入新值即可重命名已保存的变量或改为纯文本。",
   Device: "设备",
+  "On in some of this project's checkouts, off in others.":
+    "在此项目的部分工作副本中开启，其他副本中关闭。",
   "Overridden for this project. Show where this value comes from": "已为此项目覆盖。查看此值的来源",
   "Overridden for this project": "已为此项目覆盖",
   On: "开启",
@@ -8262,6 +8276,8 @@ export const zh = {
   "The MCP gateway is off, so agents don't use these sign-ins.":
     "MCP 网关已关闭，因此智能体不会使用这些登录信息。",
   "The MCP gateway is off, so you can't sign in here.": "MCP 网关已关闭，因此无法在此登录。",
+  "The MCP gateway is off, so you can't sign in here and agents don't use these sign-ins.":
+    "MCP 网关已关闭，因此无法在此登录，智能体也不会使用这些登录。",
   "The MCP gateway is off. Turn it on to use sign-ins here.":
     "MCP 网关已关闭。开启后再使用此处的登录凭据。",
   "Uses SSE, which Cox doesn't support. From {agents}.": "使用 Cox 不支持的 SSE。来源：{agents}。",
@@ -8883,4 +8899,14 @@ export const zh = {
     "只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
   "Allow and turn on": "允许并开启",
   "Allow and save changes": "允许并保存更改",
+  "Checking Antigravity.": "正在检查 Antigravity。",
+  "Checking {provider}.": "正在检查 {provider}。",
+  "Context merged back. Your next message will include it.":
+    "上下文已合并回来，你的下一条消息将包含它。",
+  "Not sent": "未发送",
+  "Output truncated": "输出已截断",
+  "Previously approved": "先前已批准",
+  "Copy log path": "复制日志路径",
+  "Stopped before the agent confirmed reading this. It may not have been delivered.":
+    "在智能体确认已读之前就已停止。消息可能未送达。",
 } as const;

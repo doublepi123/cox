@@ -674,6 +674,71 @@ it.effect("resolves full-thread and multi-turn diffs after initializing Git mid-
   );
 });
 
+it.effect("reads no repository patch once the diff budget is spent", () => {
+  const header = "diff --git a/file.ts b/file.ts\n";
+  const threadBytes = 10_000_005;
+  const threadPatch = header + "x".repeat(threadBytes - header.length);
+  const repositoryCalls: string[] = [];
+  const repositoryScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:first");
+  const repositoryCheckpoints = [null, firstRunId].map((runId, ordinalWithinScope) => ({
+    scopeId: repositoryScopeId,
+    runId,
+    ordinalWithinScope,
+    appRunOrdinal: null,
+    status: "ready" as const,
+    ref: CheckpointRef.make(`refs/t3/test/first/${ordinalWithinScope}`),
+  }));
+  const layer = layerFor({
+    authoredPaths: new Set(["file.ts", "own.ts"]),
+    diffCheckpoints: (input) =>
+      Effect.sync(() => {
+        const isRepository = input.cwd === "/work/first";
+        const format = input.format === "numstat" ? "numstat" : "patch";
+        if (isRepository) repositoryCalls.push(`first ${format}`);
+        if (format === "numstat") return "1\t0\town.ts\0";
+        const patch = isRepository ? "diff --git a/own.ts b/own.ts\n" : threadPatch;
+        return patch.slice(0, input.maxOutputBytes);
+      }),
+    projection: Effect.succeed({
+      runs: makeProjection().runs,
+      checkpointScopes: [
+        { id: firstScopeId, runId: firstRunId, kind: "root_run" as const, cwd: "/work/app" },
+        {
+          id: repositoryScopeId,
+          runId: firstRunId,
+          kind: "manual" as const,
+          cwd: "/work/first",
+          label: "first",
+          repositoryPath: "/work/first",
+        },
+      ],
+      checkpoints: [
+        {
+          scopeId: firstScopeId,
+          runId: firstRunId,
+          ordinalWithinScope: 1,
+          appRunOrdinal: 1,
+          status: "ready" as const,
+          ref: CheckpointRef.make("refs/t3/test/first"),
+        },
+        ...makeProjection().checkpoints.map((checkpoint) => ({
+          ...checkpoint,
+          scopeId: firstScopeId,
+        })),
+        ...repositoryCheckpoints,
+      ],
+    }),
+  });
+  return Effect.gen(function* () {
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
+    assert.strictEqual(result.diff.length, 10_000_000);
+    assert.isTrue(result.diff.endsWith("\n\n[truncated]"));
+    assert.deepEqual(result.repositories, []);
+    assert.deepEqual(repositoryCalls, []);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("answers a turn in a folder that is not a repository with an empty patch", () => {
   const projection = makeProjection();
   const layer = layerFor({

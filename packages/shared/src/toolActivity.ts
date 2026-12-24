@@ -438,8 +438,9 @@ export function formatSearchToolLabel(
   const query = firstInputString(input, SEARCH_QUERY_KEYS);
   const glob = firstInputString(input, SEARCH_GLOB_KEYS);
   const target = searchTargetName(firstInputString(input, SEARCH_TARGET_KEYS));
-  if (query && target) {
-    return `Searched ${query} in ${target}`;
+  const scope = target ?? glob;
+  if (query && scope) {
+    return `Searched ${query} in ${scope}`;
   }
   if (glob && target) {
     return `Searched files ${glob} in ${target}`;

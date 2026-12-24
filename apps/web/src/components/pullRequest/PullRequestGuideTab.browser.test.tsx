@@ -20,8 +20,11 @@ vi.mock(import("./guide/useGuideDiffFiles"), () => ({
   }),
 }));
 
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { getRenderablePatch } from "~/lib/diffRendering";
 import { render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { GuideTour } from "./guide/GuideTour";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
@@ -32,6 +35,17 @@ const reference: PullRequestRef = {
   repository: "owner/repo",
   number: 1,
 };
+
+const getShortcutContext = () => ({
+  terminalFocus: false,
+  terminalOpen: false,
+  previewFocus: false,
+  previewOpen: false,
+  rightPanelOpen: false,
+  isWeb: true,
+  isDesktop: false,
+  modelPickerOpen: false,
+});
 
 const verboseFailure = [
   "Codex CLI command failed: OpenAI Codex v0.164.0",
@@ -72,6 +86,7 @@ it("keeps Try again inside a short panel when a failed guide has long diagnostic
       title="Test pull request"
       workspaceRoot="/workspace"
       active
+      getShortcutContext={getShortcutContext}
       canComment={false}
       rangeComments={false}
       completionScope={null}
@@ -115,6 +130,7 @@ it("shows a failed guide read instead of the last running status", async () => {
       title="Test pull request"
       workspaceRoot="/workspace"
       active
+      getShortcutContext={getShortcutContext}
       canComment={false}
       rangeComments={false}
       completionScope={null}
@@ -152,6 +168,7 @@ it("leaves J and K to floating layers, side chats, and IME while stepping inside
         guide={threeStopGuide}
         banner={null}
         active
+        getShortcutContext={getShortcutContext}
         commenting={null}
         onAsk={null}
         onFinish={null}
@@ -232,6 +249,7 @@ it("counts a one-line excerpt as one diff line", async () => {
       }}
       banner={null}
       active
+      getShortcutContext={getShortcutContext}
       commenting={null}
       onAsk={null}
       onFinish={null}
@@ -247,4 +265,49 @@ it("counts a one-line excerpt as one diff line", async () => {
     await expect.element(header).toBeVisible();
     expect(header.element().textContent).toBe(expected);
   }
+});
+
+it("steps with a non-Latin K key unless a shortcut is configured on it", async () => {
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
+    running: false,
+    canWrite: false,
+    write: async () => {},
+  });
+  await using screen = await render(
+    <GuideTour
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ ...reference, number: 5 }}
+      guide={threeStopGuide}
+      banner={null}
+      active
+      getShortcutContext={() => ({ ...getShortcutContext(), rightPanelOpen: true })}
+      commenting={null}
+      onAsk={null}
+      onFinish={null}
+      onOpenFile={() => {}}
+    />,
+  );
+  await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
+  const press = (key: string, code: string) => {
+    const event = new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+    return event;
+  };
+  const russianJStep = press("о", "KeyJ");
+  expect(russianJStep.defaultPrevented).toBe(true);
+  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
+
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "j", command: "thread.jump.1", when: "rightPanelOpen" },
+  ]);
+  const get = appAtomRegistry.get.bind(appAtomRegistry);
+  using _keybindings = vi
+    .spyOn(appAtomRegistry, "get")
+    .mockImplementation(((atom: Parameters<typeof get>[0]) =>
+      atom === primaryServerKeybindingsAtom ? keybindings : get(atom)) as typeof get);
+  const russianJ = press("о", "KeyJ");
+  expect(russianJ.defaultPrevented).toBe(false);
+  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
 });

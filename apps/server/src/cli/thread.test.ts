@@ -78,16 +78,28 @@ it.effect("thread send answers one question and refuses to reuse its answer for 
         { questions: [{ id: "a" }, { id: "b" }] },
       ],
     });
-    assert.equal(yield* answerPendingQuestion(tools, thread, "blue"), "request");
+    assert.equal(yield* answerPendingQuestion(tools, thread, "blue", false), "request");
     assert.deepEqual(calls.at(-1)?.args, {
       action: "respond",
       threadId: thread,
       requestId: "request",
       answers: { choice: "blue" },
     });
-    const error = yield* Effect.flip(answerPendingQuestion(tools, thread, "red"));
+    const error = yield* Effect.flip(answerPendingQuestion(tools, thread, "red", false));
     assert.match(error.message, /waiting on 2 questions/);
     assert.deepEqual(calls.at(-1)?.args, { action: "read", threadId: thread, requestId: "more" });
+  }),
+);
+
+it.effect("thread send with --fresh refuses to answer a waiting question", () =>
+  Effect.gen(function* () {
+    const thread = ThreadId.make("thread");
+    const { tools, calls } = scriptedTools({
+      cox_pending_request: [{ requestIds: ["request"] }],
+    });
+    const error = yield* Effect.flip(answerPendingQuestion(tools, thread, "blue", true));
+    assert.match(error.message, /waiting on a question.*--fresh/);
+    assert.deepEqual(calls.at(-1)?.args, { action: "list", threadId: thread });
   }),
 );
 
@@ -222,8 +234,8 @@ it.effect("selects the registered symlink alias and the deepest nested project",
     yield* fs.symlink(linkedModels, path.join(cwd, "models"));
     yield* fs.symlink(outsideDir, path.join(cwd, "outside"));
     const projects = [
-      { id: ProjectId.make("root"), title: "Root", workspaceRoot: root },
       { id: ProjectId.make("alias"), title: "Alias", workspaceRoot: alias },
+      { id: ProjectId.make("root"), title: "Root", workspaceRoot: root },
       { id: ProjectId.make("nested"), title: "Nested", workspaceRoot: nested },
       {
         id: ProjectId.make("absent-project"),
@@ -251,6 +263,7 @@ it.effect("selects the registered symlink alias and the deepest nested project",
       [path.join(alias, "absent"), "absent-project"],
       [path.join(root, "absent", "plan.ts"), "physical-absent-project"],
       // A link inside an unregistered folder selects the project that holds its target.
+      [path.join(cwd, "models"), "root"],
       [path.join(cwd, "models", "new.ts"), "root"],
       [path.join(cwd, "outside", "absent", "new.ts"), "outside-absent-project"],
     ] as const) {
@@ -594,6 +607,44 @@ it.effect("show rejects a negative --messages before reaching the server", () =>
   ),
 );
 
+it.effect("list and start reject a blank project before reaching the server", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "cox-thread-project-blank-" });
+    const run = (args: ReadonlyArray<string>) =>
+      Command.runWith(threadCommand, { version: "0.0.0" })([...args, "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+    const invalidValue = (error: unknown) => {
+      if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
+        assert.fail(`Expected ShowHelp, got ${String(error)}`);
+      }
+      return error.errors[0];
+    };
+    const blankList = invalidValue(yield* run(["list", "--project", " "]));
+    if (blankList?._tag !== "InvalidValue") {
+      assert.fail(`Expected InvalidValue, got ${String(blankList?._tag)}`);
+    }
+    assert.strictEqual(blankList.option, "project");
+    assert.strictEqual(blankList.value, " ");
+    const blankStart = invalidValue(yield* run(["start", " ", "message"]));
+    if (blankStart?._tag !== "InvalidValue") {
+      assert.fail(`Expected InvalidValue, got ${String(blankStart?._tag)}`);
+    }
+    assert.strictEqual(blankStart.value, " ");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { COX_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("show gives the latest run's last error only when that run did not complete", () =>
   Effect.gen(function* () {
     const page = {
@@ -740,6 +791,16 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.include(aliased.message, "sample (project-sample)");
     assert.include(aliased.message, "sample-alias (project-alias)");
 
+    const otherRoot = path.join(root, "other-alias");
+    yield* fileSystem.symlink(repo, otherRoot);
+    const other = project("project-other", otherRoot);
+    for (const file of ["pkg/index.ts", "pkg/new.ts"]) {
+      const error = yield* Effect.flip(resolveFrom([alias, other], repo, file));
+      assert.strictEqual(error._tag, "ThreadUsageError");
+      assert.include(error.message, "sample-alias (project-alias)");
+      assert.include(error.message, "other-alias (project-other)");
+    }
+
     // A moved checkout stays listed as prunable, even once its old path exists again.
     yield* fileSystem.rename(feature, path.join(root, "moved-feature"));
     yield* fileSystem.makeDirectory(feature);
@@ -786,7 +847,7 @@ it.effect("thread send resolves labels to option values and respects selection l
         { questions: [question] },
       ],
     });
-    assert.equal(yield* answerPendingQuestion(tools, threadId, " Blue "), "one");
+    assert.equal(yield* answerPendingQuestion(tools, threadId, " Blue ", false), "one");
     assert.deepEqual(calls.at(-1)?.args, {
       action: "respond",
       threadId,
@@ -794,7 +855,7 @@ it.effect("thread send resolves labels to option values and respects selection l
       answers: { color: ["blue"] },
     });
     for (const message of ["blue", "purple"]) {
-      const error = yield* Effect.flip(answerPendingQuestion(tools, threadId, message));
+      const error = yield* Effect.flip(answerPendingQuestion(tools, threadId, message, false));
       assert.match(error.message, /does not answer/);
     }
     assert.lengthOf(calls, 7);
@@ -819,7 +880,7 @@ it.effect("thread send keeps an incomplete custom multiselect answer pending", (
         },
       ],
     });
-    const error = yield* Effect.flip(answerPendingQuestion(tools, threadId, "blue"));
+    const error = yield* Effect.flip(answerPendingQuestion(tools, threadId, "blue", false));
     assert.match(error.message, /does not answer/);
     assert.lengthOf(calls, 2);
   }),
@@ -843,14 +904,14 @@ it.effect("thread send selects a named checkbox even when custom answers are all
         { sequence: 2 },
       ],
     });
-    assert.equal(yield* answerPendingQuestion(tools, threadId, "Blue"), "one");
+    assert.equal(yield* answerPendingQuestion(tools, threadId, "Blue", false), "one");
     assert.deepEqual(calls.at(-1)?.args, {
       action: "respond",
       threadId,
       requestId: "one",
       answers: { color: ["blue"] },
     });
-    assert.equal(yield* answerPendingQuestion(tools, threadId, "teal"), "two");
+    assert.equal(yield* answerPendingQuestion(tools, threadId, "teal", false), "two");
     assert.deepEqual(calls.at(-1)?.args, {
       action: "respond",
       threadId,

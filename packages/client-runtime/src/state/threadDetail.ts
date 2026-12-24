@@ -769,6 +769,9 @@ export function createEnvironmentThreadDetailAtoms<E>(
   const latestForkTargetAtomFamily = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
+      const current = get(quietThreadAtomFamily(key))?.projection;
+      const activeRun = current ? resolveActiveThreadRun(current) : null;
+      if (activeRun && !canForkFromRun(activeRun)) return null;
       const projectedItem = get(quietVisibleTurnItemsAtomFamily(key)).findLast(
         ({ item }) => item.type === "assistant_message" && item.status === "completed",
       );
@@ -786,9 +789,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
       }
       if (projectedItem.item.runId === null) return null;
       const { sourceThreadId, item } = projectedItem;
-      const source = get(
-        quietThreadAtomFamily(threadKey({ environmentId, threadId: sourceThreadId })),
-      )?.projection;
+      const source =
+        sourceThreadId === threadId
+          ? current
+          : get(quietThreadAtomFamily(threadKey({ environmentId, threadId: sourceThreadId })))
+              ?.projection;
       const provider = source?.providerThreads.find(
         (thread) => thread.id === item.providerThreadId,
       );

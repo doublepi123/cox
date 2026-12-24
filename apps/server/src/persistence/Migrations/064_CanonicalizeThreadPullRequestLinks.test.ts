@@ -53,13 +53,17 @@ const thread = (id: string) => ({
   deletedAt: null,
 });
 
-const layer = it.layer(
-  ProjectionMaintenance.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        EventStore.layer,
-        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
-      ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
+const rebuild = ProjectionMaintenance.ProjectionMaintenanceV2.pipe(
+  Effect.flatMap((maintenance) => maintenance.rebuild),
+  Effect.provide(
+    ProjectionMaintenance.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+        ),
+      ),
     ),
   ),
 );
@@ -158,8 +162,7 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
       `;
       assert.equal(v1?.payload_json, v1Payload);
 
-      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.isTrue((yield* rebuild).valid);
       for (const [host, repository, id] of [
         ["github.com", "acme/web", "github"],
         ["forge.example:3000", "acme/web", "forgejo"],

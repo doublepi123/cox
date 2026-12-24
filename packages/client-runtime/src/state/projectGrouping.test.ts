@@ -144,7 +144,7 @@ describe("buildProjectGroups", () => {
       settings: settings("repository_path"),
       preferredEnvironmentId: environmentId,
     });
-    expect(pathGroups.map((group) => group.label)).toEqual(["t3code", "t3code"]);
+    expect(pathGroups.map((group) => group.label)).toEqual(["Design docs", "t3code"]);
   });
 
   it.each(["repository", "repository_path", "separate"] as const)(

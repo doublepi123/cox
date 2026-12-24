@@ -15,7 +15,29 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   configuredSecretSources,
+  supportsSecretReferences,
 } from "./secretRequest.ts";
+
+describe("supportsSecretReferences", () => {
+  it("needs both the secret providers flag and secret references", () => {
+    expect(supportsSecretReferences(null)).toBe(false);
+    expect(supportsSecretReferences({ featureFlags: {}, secretReferences: true } as never)).toBe(
+      false,
+    );
+    expect(
+      supportsSecretReferences({
+        featureFlags: { secretProviders: true },
+        secretReferences: false,
+      } as never),
+    ).toBe(false);
+    expect(
+      supportsSecretReferences({
+        featureFlags: { secretProviders: true },
+        secretReferences: true,
+      } as never),
+    ).toBe(true);
+  });
+});
 
 describe("secretRequestDisplay", () => {
   it("never offers the form for a request inherited from another thread", () => {

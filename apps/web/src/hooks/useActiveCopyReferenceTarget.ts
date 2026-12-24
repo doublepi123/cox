@@ -57,7 +57,7 @@ function referenceTarget(
     paletteTitle: copyLabel,
     paletteSearchTerms:
       reference.kind === "pull-request"
-        ? ["copy", "pull request", "pr", "link", "reference"]
+        ? ["copy", "pull request", "pr", "merge request", "mr", "link", "reference"]
         : ["copy", "thread", "thread id", "link", "reference"],
     clipboardTarget: reference.clipboardTarget,
     successTitle: reference.successTitle,

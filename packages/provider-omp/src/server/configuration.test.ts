@@ -148,6 +148,7 @@ describe("Oh My Pi environment", () => {
     ["subq", "SUBQ_API_KEY"],
     ["sarvam", "SARVAM_API_KEY"],
     ["neuralwatt", "NEURALWATT_API_KEY"],
+    ["fireworks-nexus", "FIREWORKS_NEXUS_API_KEY"],
   ])("scopes %s credentials and the agent directory", (provider, variable) => {
     const config = settings({ provider, apiKey: "test-omp-key", agentDir: "/isolated/omp" });
     expect(ompEnvironment(config, { PATH: "/bin", [variable]: "old" })).toEqual({

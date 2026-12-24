@@ -25,7 +25,7 @@ import {
   session,
   shell,
 } from "electron";
-import type { Event, IpcMainEvent, NativeImage } from "electron";
+import type { Details, Event, IpcMainEvent, NativeImage } from "electron";
 import { BackendProcess, validateBackendInstallation } from "./backend.ts";
 import { BackendUpdates } from "./backend-updates.ts";
 import { ClientUpdates } from "./client-updates.ts";
@@ -156,6 +156,16 @@ if (process.platform === "darwin") {
 app.setPath("userData", join(home, "browser"));
 app.setAppLogsPath(join(home, "logs"));
 app.setName("Cox");
+
+function keepAliveAfterLastGpuFallback(_event: Event, details: Details): void {
+  if (details.type !== "GPU") return;
+  void app.getGPUInfo("basic").catch(() => {
+    app.off("child-process-gone", keepAliveAfterLastGpuFallback);
+    app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
+  });
+}
+
+app.on("child-process-gone", keepAliveAfterLastGpuFallback);
 
 let window: BrowserWindow | undefined;
 const pageWindows = new Map<

@@ -85,6 +85,18 @@ export function presentConnectionDiagnosis(
         facts: [],
         moreInfoUrl: null,
       };
+    case "server_error":
+      return {
+        headline: `Cox on ${host} returned an error`,
+        hops,
+        steps: [
+          `Retry. If it keeps failing, restart Cox on ${host}.`,
+          `If that doesn't help, copy the diagnostics and check Cox's log on ${host} for the trace ID.`,
+        ],
+        facts:
+          failure?.httpStatus !== undefined ? [["HTTP status", String(failure.httpStatus)]] : [],
+        moreInfoUrl: null,
+      };
     default:
       break;
   }

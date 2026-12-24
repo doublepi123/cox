@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import {
   OrchestratorDispatchError,
   threadHasUnfinishedWork,
+  UNFINISHED_WORK_RECORD_FILTER,
 } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
@@ -85,7 +86,7 @@ export const layer = Layer.effect(
         return;
       }
       const records = yield* threads
-        .getThreadRecords(thread.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+        .getThreadRecords(thread.id, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
         .pipe(Effect.mapError(fail(`Could not read the activity of “${thread.title}”.`)));
       const blocker = yield* threads
         .getWorkspaceMoveBlocker(records)

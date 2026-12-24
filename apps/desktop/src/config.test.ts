@@ -176,4 +176,24 @@ describe("desktop local-only policy", () => {
     expect(environment.PATH).toBeUndefined();
     expect(environment.SystemRoot).toBe("C:\\Windows");
   });
+
+  it("keeps Windows health detector layers out of the backend environment", () => {
+    const environment = backendEnvironment({
+      inherited: { __COMPAT_LAYER: "DetectorsAppHealth RunAsInvoker", PATH: "C:\\Windows" },
+      runtimeDirectory: "C:\\Cox\\runtime",
+      homeDirectory: "C:\\User\\.cox\\desktop",
+      userHome: "C:\\User",
+      platform: "win32",
+    });
+    expect(environment.__COMPAT_LAYER).toBe("RunAsInvoker");
+    const onlyDetectors = backendEnvironment({
+      inherited: { __COMPAT_LAYER: "DetectorsAppHealth", PATH: "C:\\Windows" },
+      runtimeDirectory: "C:\\Cox\\runtime",
+      homeDirectory: "C:\\User\\.cox\\desktop",
+      userHome: "C:\\User",
+      platform: "win32",
+    });
+    expect(onlyDetectors.__COMPAT_LAYER).toBeUndefined();
+    expect("__COMPAT_LAYER" in onlyDetectors).toBe(false);
+  });
 });

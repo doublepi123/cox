@@ -31,7 +31,6 @@ const claude = ProviderInstanceId.make("claudeAgent");
 const input = { threadId, providerThreadId, server: McpServerName.make("logs") };
 
 const harness = (options: {
-  readonly enabled: boolean;
   /** T3's discovery finds no OAuth sign-in for the server. */
   readonly t3CantSignIn?: boolean;
   /** T3 refused where the server sends its sign-in. */
@@ -97,7 +96,6 @@ const harness = (options: {
     ),
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
-        mcpGatewayEnabled: options.enabled,
         mcpServers: options.removed
           ? {}
           : {
@@ -168,7 +166,7 @@ it.effect("signs a gateway server in through T3, then reopens the idle agent thr
   Effect.gen(function* () {
     // Routed when the session started, or added after it and so not routed yet.
     for (const unrouted of [false, true]) {
-      const { calls, signIn } = harness({ enabled: true, unrouted });
+      const { calls, signIn } = harness({ unrouted });
       const service = yield* signIn;
       const started = yield* service.start(input);
       assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
@@ -180,25 +178,23 @@ it.effect("signs a gateway server in through T3, then reopens the idle agent thr
   }),
 );
 
-it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the server in", () =>
+it.effect("keeps the agent's own sign-in when T3 can't sign the server in", () =>
   Effect.gen(function* () {
-    for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
-      const { calls, signIn } = harness(options);
-      const service = yield* signIn;
-      const started = yield* service.start(input);
-      assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
-      yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.native, ["start", "complete"]);
-      assert.deepStrictEqual(calls.t3Completed, []);
-      assert.strictEqual(calls.released, 0);
-    }
+    const { calls, signIn } = harness({ t3CantSignIn: true });
+    const service = yield* signIn;
+    const started = yield* service.start(input);
+    assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
+    yield* service.complete({ ...input, callbackUrl });
+    assert.deepStrictEqual(calls.native, ["start", "complete"]);
+    assert.deepStrictEqual(calls.t3Completed, []);
+    assert.strictEqual(calls.released, 0);
   }),
 );
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
   Effect.gen(function* () {
     // Without an active start, a pasted address goes to neither T3's OAuth nor the agent.
-    const unstarted = harness({ enabled: true });
+    const unstarted = harness({});
     const error = yield* Effect.flip((yield* unstarted.signIn).complete({ ...input, callbackUrl }));
     assert.strictEqual(error.detail, "Start the sign-in to logs again.");
     assert.deepStrictEqual(unstarted.calls.t3Completed, []);
@@ -208,7 +204,7 @@ it.effect("finishes a sign-in only with the owner that started it", () =>
 
 it.effect("keeps the active T3 sign-in owner when a second start fails", () =>
   Effect.gen(function* () {
-    const { calls, signIn } = harness({ enabled: true, untrustedAfterFirst: true });
+    const { calls, signIn } = harness({ untrustedAfterFirst: true });
     const service = yield* signIn;
     yield* service.start(input);
     const retryError = yield* Effect.flip(service.start(input));
@@ -221,7 +217,7 @@ it.effect("keeps the active T3 sign-in owner when a second start fails", () =>
 
 it.effect("never falls back to the agent when T3 refused to trust the sign-in server", () =>
   Effect.gen(function* () {
-    const { calls, signIn } = harness({ enabled: true, untrusted: true });
+    const { calls, signIn } = harness({ untrusted: true });
     const error = yield* Effect.flip((yield* signIn).start(input));
     assert.include(error.detail, "doesn't trust");
     assert.deepStrictEqual(calls.native, []);
@@ -231,12 +227,12 @@ it.effect("never falls back to the agent when T3 refused to trust the sign-in se
 it.effect("checks the server against current settings, and spares a session already routed", () =>
   Effect.gen(function* () {
     // Removed since the route was recorded: T3 no longer signs it in; the agent's own card does.
-    const removed = harness({ enabled: true, removed: true });
+    const removed = harness({ removed: true });
     const started = yield* (yield* removed.signIn).start(input);
     assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
 
     // A lost grant on a routed server: the same live session connects it again.
-    const routed = harness({ enabled: true, routed: true });
+    const routed = harness({ routed: true });
     const service = yield* routed.signIn;
     yield* service.start(input);
     yield* service.complete({ ...input, callbackUrl });
@@ -245,7 +241,7 @@ it.effect("checks the server against current settings, and spares a session alre
     assert.strictEqual(routed.calls.released, 0);
 
     // A provider that can't reconnect in place reopens the session instead.
-    const reopening = harness({ enabled: true, routed: true, noReconnect: true });
+    const reopening = harness({ routed: true, noReconnect: true });
     const other = yield* reopening.signIn;
     yield* other.start(input);
     yield* other.complete({ ...input, callbackUrl });
@@ -255,7 +251,7 @@ it.effect("checks the server against current settings, and spares a session alre
 
 it.effect("keeps a provider session another thread still works on", () =>
   Effect.gen(function* () {
-    const { calls, signIn } = harness({ enabled: true, othersWorking: true });
+    const { calls, signIn } = harness({ othersWorking: true });
     const service = yield* signIn;
     yield* service.start(input);
     yield* service.complete({ ...input, callbackUrl });
@@ -266,7 +262,6 @@ it.effect("keeps a provider session another thread still works on", () =>
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
 const toolsHarness = (
-  enabled: boolean,
   options: {
     readonly signOutFails?: boolean;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
@@ -329,7 +324,6 @@ const toolsHarness = (
     ),
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
-        mcpGatewayEnabled: enabled,
         ...(options.projectSettingsOverrides === undefined
           ? {}
           : { projectSettingsOverrides: options.projectSettingsOverrides }),
@@ -403,7 +397,7 @@ const toolsHarness = (
 
 it.effect("lists the environment's servers for the gateway without a secret", () =>
   Effect.gen(function* () {
-    const service = yield* toolsHarness(true).signIn;
+    const service = yield* toolsHarness().signIn;
     const listed = yield* service.gatewayServers({});
     assert.deepStrictEqual(listed, {
       enabled: true,
@@ -433,7 +427,7 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
 
 it.effect("signs a server in and out from Settings, and only while T3 can serve it", () =>
   Effect.gen(function* () {
-    const { calls, signIn } = toolsHarness(true);
+    const { calls, signIn } = toolsHarness();
     const service = yield* signIn;
     const logs = { server: McpServerName.make("logs") };
     yield* service.gatewaySignInStart(logs);
@@ -448,35 +442,26 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
     // Only that server's relays end.
     assert.deepStrictEqual(calls.serverChanged, ["logs"]);
 
-    // Nothing to sign in for a command server, plain HTTP off this machine, or with Labs off.
+    // Nothing to sign in for a command server or plain HTTP off this machine.
     for (const name of ["files", "plain"]) {
       const error = yield* Effect.flip(
         service.gatewaySignInStart({ server: McpServerName.make(name) }),
       );
       assert.include(error.detail, "can't sign");
     }
-    const off = yield* toolsHarness(false).signIn;
-    assert.include(
-      (yield* Effect.flip(off.gatewaySignInStart(logs))).detail,
-      "Settings → Tools → MCP gateway",
-    );
-    assert.strictEqual(
-      (yield* off.gatewayServers({})).servers.find((s) => s.name === "logs")?.unavailable,
-      "labs-off",
-    );
   }),
 );
 
 it.effect("signs a switched-off server out, and says when signing out fails", () =>
   Effect.gen(function* () {
-    const service = yield* toolsHarness(true).signIn;
+    const service = yield* toolsHarness().signIn;
     const old = { server: McpServerName.make("old") };
     assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
     yield* service.gatewaySignOut(old);
     const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "old");
     assert.notStrictEqual(listed?.signIn, "signed-in");
 
-    const failing = yield* toolsHarness(true, { signOutFails: true }).signIn;
+    const failing = yield* toolsHarness({ signOutFails: true }).signIn;
     const error = yield* Effect.flip(failing.gatewaySignOut(old));
     assert.include(error.detail, "Couldn't sign out");
   }),
@@ -484,7 +469,7 @@ it.effect("signs a switched-off server out, and says when signing out fails", ()
 
 it.effect("asks an agent's thread to sign in to a server it adds, and forgets one it removes", () =>
   Effect.gen(function* () {
-    const { calls, signIn } = toolsHarness(true);
+    const { calls, signIn } = toolsHarness();
     const service = yield* signIn;
     const name = McpServerName.make("added");
     const added = {
@@ -516,7 +501,7 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
 
 it.effect("lists a server's saved address, never one its variables expanded", () =>
   Effect.gen(function* () {
-    const service = yield* toolsHarness(true, {
+    const service = yield* toolsHarness({
       extraServers: {
         keyed: {
           enabled: true,
@@ -540,7 +525,7 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
 it.effect("lists a project's own servers and signs one in and out from Settings", () =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project-a");
-    const service = yield* toolsHarness(true, {
+    const service = yield* toolsHarness({
       projectSettingsOverrides: {
         [projectId]: {
           mcpServers: {
@@ -589,7 +574,7 @@ it.effect("removing a project server signs out only its unshared address", () =>
       enabled: true,
       transport: { type: "http" as const, url: "https://old.example/mcp", headers: [] },
     };
-    const { calls, signIn } = toolsHarness(true, {
+    const { calls, signIn } = toolsHarness({
       projectSettingsOverrides: {
         [project]: { mcpServers: { old: shared, private: shared } },
       },
@@ -610,7 +595,7 @@ it.effect("keeps a sign-in a project's own server at the same address still uses
   Effect.gen(function* () {
     const url = "https://shared.example/mcp";
     const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
-    const service = yield* toolsHarness(true, {
+    const service = yield* toolsHarness({
       extraServers: { shared },
       projectSettingsOverrides: {
         [ProjectId.make("project-a")]: { mcpServers: { shared } },
@@ -633,7 +618,7 @@ it.effect(
     Effect.gen(function* () {
       const url = "https://shared.example/mcp";
       const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
-      const service = yield* toolsHarness(true, {
+      const service = yield* toolsHarness({
         extraServers: { shared },
         projectSettingsOverrides: {
           [ProjectId.make("project-a")]: {
@@ -662,7 +647,7 @@ it.effect("keeps the sign-in when a server's address is saved as the variable na
   Effect.gen(function* () {
     const url = "https://named.example/mcp";
     const literal = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
-    const service = yield* toolsHarness(true, { extraServers: { named: literal } }).signIn;
+    const service = yield* toolsHarness({ extraServers: { named: literal } }).signIn;
     const name = McpServerName.make("named");
     yield* Effect.gen(function* () {
       yield* service.gatewaySignInStart({ server: name });
@@ -685,7 +670,7 @@ it.effect("signs out a grant a project's server at the same address can't use", 
   Effect.gen(function* () {
     const url = "https://shared.example/mcp";
     const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
-    const service = yield* toolsHarness(true, {
+    const service = yield* toolsHarness({
       extraServers: { shared },
       projectSettingsOverrides: {
         [ProjectId.make("project-a")]: {
@@ -728,7 +713,7 @@ const sessionFor = (
 
 it.effect("signing into an environment server from Settings clears its startup failure", () =>
   Effect.gen(function* () {
-    const [service, mcpSessions] = yield* toolsHarness(true).withSessions;
+    const [service, mcpSessions] = yield* toolsHarness().withSessions;
     const logsServer = {
       name: McpServerName.make("logs"),
       transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
@@ -758,7 +743,7 @@ it.effect(
         name: McpServerName.make("logs"),
         transport: { type: "http" as const, url: "https://project.example/mcp", headers: [] },
       };
-      const [service, mcpSessions] = yield* toolsHarness(true, {
+      const [service, mcpSessions] = yield* toolsHarness({
         projectSettingsOverrides: {
           [project]: { mcpServers: { logs: { enabled: true, transport: projectLogs.transport } } },
         },

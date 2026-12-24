@@ -107,7 +107,7 @@ export const layer = HttpApiBuilder.group(
           options,
         });
         const projects = yield* enrichProjectShells(snapshot.projects);
-        return { ...snapshot, projects };
+        return { ...snapshot, eventLogId: applicationEvents.eventLogId, projects };
       },
     );
 
@@ -204,6 +204,7 @@ export const layer = HttpApiBuilder.group(
           );
           const body = yield* encodeThreadSnapshotBody({
             snapshotSequence: snapshot.snapshotSequence,
+            eventLogId: applicationEvents.eventLogId,
             projection: snapshot.projection,
           }).pipe(
             Effect.catch((cause) => Effect.die(new HttpApiSchemaError({ kind: "Body", cause }))),
@@ -285,7 +286,8 @@ export const layer = HttpApiBuilder.group(
               },
             });
           }
-          return HttpServerResponse.text(json, {
+          const body = `{"eventLogId":"${applicationEvents.eventLogId}",${json.slice(1)}`;
+          return HttpServerResponse.text(body, {
             contentType: "application/json",
             headers: {
               etag,

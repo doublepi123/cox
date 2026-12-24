@@ -78,6 +78,11 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
+  Layer.provide(
+    ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-1" }).pipe(
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  ),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -156,6 +161,7 @@ describe("OrchestratorMcpService", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           findAppOwnedTaskThreadId: () => Effect.succeed(parentThreadId),
           getThreadRecords: (threadId) =>
             Effect.succeed(
@@ -298,6 +304,7 @@ describe("OrchestratorMcpService", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId
@@ -456,11 +463,22 @@ describe("OrchestratorMcpService", () => {
           nodes: [],
           turnItems: [],
         }) as unknown as OrchestrationV2ThreadProjection;
+      const childRuntimeFilters: Array<unknown> = [];
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: (threadId) =>
-            Effect.succeed(threadId === parentThreadId ? parentProjection() : childProjection()),
+          recoveredQuestionPending: () => Effect.succeed(false),
+          getThreadRecords: (threadId, fields, filter) => {
+            if (
+              threadId === childThreadId &&
+              (fields as ReadonlyArray<string>).includes("runtimeRequests")
+            ) {
+              childRuntimeFilters.push(filter);
+            }
+            return Effect.succeed(
+              threadId === parentThreadId ? parentProjection() : childProjection(),
+            );
+          },
           listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
           getProjectThreadRecords: () => Effect.succeed(childProjection()),
@@ -508,6 +526,9 @@ describe("OrchestratorMcpService", () => {
         const asking = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.isTrue(asking.timedOut);
         assert.notProperty(asking, "next");
+        assert.deepStrictEqual(childRuntimeFilters.at(-1), {
+          runtimeRequestStatuses: ["pending"],
+        });
 
         // A question answered by message does not stop the child.
         pendingRequest = "message";
@@ -572,6 +593,7 @@ describe("OrchestratorMcpService", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
           listAppOwnedChildThreadIds: () => Effect.succeed([]),
@@ -662,6 +684,7 @@ describe("OrchestratorMcpService", () => {
         const layerDependencies = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               threadId === parentThreadId
                 ? Effect.map(Ref.get(status), parentProjection)
@@ -763,6 +786,7 @@ describe("OrchestratorMcpService", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
           listAppOwnedChildThreadIds: () => Effect.succeed([]),
@@ -845,6 +869,7 @@ describe("OrchestratorMcpService", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
           listAppOwnedChildThreadIds: () => Effect.succeed([]),
@@ -933,6 +958,7 @@ describe("OrchestratorMcpService", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
           listAppOwnedChildThreadIds: () => Effect.succeed([]),
@@ -1048,6 +1074,7 @@ describe("OrchestratorMcpService", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: (threadId) => Effect.succeed(projections.get(threadId)!),
           listAppOwnedChildThreadIds: (threadId) =>
             Effect.succeed(threadId === childThreadId ? [grandchildThreadId] : []),
@@ -1337,6 +1364,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerDependencies = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadRecords: () => Effect.succeed(parentProjection([])),
           }),
           ServerSettings.layerTest({
@@ -1544,6 +1572,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               Layer.mergeAll(
                 Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
                 Layer.mock(ThreadManagementService.ThreadManagementService)({
+                  recoveredQuestionPending: () => Effect.succeed(false),
                   getThreadRecords: () =>
                     Effect.succeed(
                       parentProjection([], { instanceId: codexInstanceId, model: "gpt-3" }),
@@ -1718,6 +1747,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const dependencies = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
@@ -1797,6 +1827,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const dependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(
@@ -1863,6 +1894,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(
@@ -1909,6 +1941,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           detail: "fatal: not a git repository (or any of the parent directories): .git",
         });
       const layerService = OrchestratorMcpService.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-2" })),
         Layer.provide(
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             isNonGitProject: () => Effect.succeed(true),
@@ -1966,6 +1999,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: () => Effect.succeed(parentProjection([])),
         }),
         ServerSettings.layerTest({
@@ -2021,6 +2055,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
@@ -2071,6 +2106,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             detail: "fatal: not a git repository (or any of the parent directories): .git",
           });
         const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-3" })),
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               isNonGitProject: () => Effect.succeed(true),
@@ -2140,6 +2176,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         };
         const dependencies = Layer.mergeAll(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
@@ -2198,7 +2235,14 @@ describe("OrchestratorMcpService provider resolution", () => {
             "release",
             "the child's workspace names only the parent's commit, so other repositories fall back to their default branch",
           );
-        }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(dependencies))));
+        }).pipe(
+          Effect.provide(
+            OrchestratorMcpService.layer.pipe(
+              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-4" })),
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -2251,6 +2295,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         };
         const dependencies = Layer.mergeAll(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
@@ -2310,7 +2355,14 @@ describe("OrchestratorMcpService provider resolution", () => {
             { repositories: nested, discoveredOptional: true },
             `the child launched without the project's nested repositories: ${JSON.stringify(workspaceStrategy)}`,
           );
-        }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(dependencies))));
+        }).pipe(
+          Effect.provide(
+            OrchestratorMcpService.layer.pipe(
+              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-6" })),
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -2340,6 +2392,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           getThreadRecords: () => Effect.succeed(parentProjection([])),
         }),
@@ -2396,6 +2449,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           getThreadRecords: () => Effect.succeed(parentProjection([])),
         }),
@@ -2484,6 +2538,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const layerDependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(
@@ -2592,6 +2647,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerDependencies = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId, _sections, filter) =>
               threadId === parentThreadId
@@ -2726,6 +2782,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const dependencies = Layer.mergeAll(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
@@ -2820,6 +2877,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerDependencies = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
@@ -2868,6 +2926,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ServerSettings.layerTest(),
         );
         const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-8" })),
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               prepareRun: (input) =>
@@ -2928,6 +2987,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerDependencies = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Ref.get(accepted).pipe(
                 Effect.map((isAccepted) =>
@@ -3339,6 +3399,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           const layerDependencies = Layer.mergeAll(
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
+              recoveredQuestionPending: () => Effect.succeed(false),
               hasReceipt: () => Effect.succeed(false),
               assertProviderInstanceEnabled: () => Effect.void,
               isProviderInstanceEnabledForProject: () => Effect.succeed(true),
@@ -3544,6 +3605,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mergeAll(
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
+              recoveredQuestionPending: () => Effect.succeed(false),
               getThreadShell: (threadId) =>
                 Effect.succeed(threadId === boundThreadId ? boundThread : null),
             }),
@@ -3632,6 +3694,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 Layer.mergeAll(
                   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
                   Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    recoveredQuestionPending: () => Effect.succeed(false),
                     getThreadShell: () => Effect.succeed(null),
                     getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
                   }),
@@ -3710,6 +3773,11 @@ describe("OrchestratorMcpService provider resolution", () => {
           const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
             Effect.provide(
               OrchestratorMcpService.layer.pipe(
+                Layer.provide(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-9" }).pipe(
+                    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                  ),
+                ),
                 Layer.provideMerge(
                   Layer.mergeAll(
                     Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
@@ -3719,6 +3787,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                       resolveCommit: () => Effect.succeed({ commitSha: "abc" }),
                     }),
                     Layer.mock(ThreadManagementService.ThreadManagementService)({
+                      recoveredQuestionPending: () => Effect.succeed(false),
                       getThreadShell: () =>
                         Effect.succeed(
                           liveThreadShell(boundThreadId, { runtimeMode: "full-access" }),
@@ -3787,6 +3856,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 Layer.mergeAll(
                   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
                   Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    recoveredQuestionPending: () => Effect.succeed(false),
                     getThreadShell: (threadId) =>
                       Ref.getAndUpdate(lookups, (count) => count + 1).pipe(
                         Effect.flatMap((count) =>
@@ -3845,6 +3915,9 @@ describe("OrchestratorMcpService provider resolution", () => {
           const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
             Effect.provide(
               OrchestratorMcpService.layer.pipe(
+                Layer.provide(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-10" }),
+                ),
                 Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
                 Layer.provide(
                   Layer.mergeAll(
@@ -3855,6 +3928,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                       resolveCommit: () => Effect.succeed({ commitSha: "abc" }),
                     }),
                     Layer.mock(ThreadManagementService.ThreadManagementService)({
+                      recoveredQuestionPending: () => Effect.succeed(false),
                       getThreadShell: () => Effect.succeed(null),
                     }),
                     ServerSettings.layerTest(),
@@ -3911,6 +3985,9 @@ describe("OrchestratorMcpService provider resolution", () => {
         const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
           Effect.provide(
             OrchestratorMcpService.layer.pipe(
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), { prefix: "cox-mcp-service-11" }),
+              ),
               Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
               Layer.provide(
                 Layer.mergeAll(
@@ -3921,6 +3998,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                     resolveCommit: () => Effect.succeed({ commitSha: "abc" }),
                   }),
                   Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    recoveredQuestionPending: () => Effect.succeed(false),
                     getThreadShell: () => Effect.succeed(null),
                   }),
                   ServerSettings.layerTest(),
@@ -4008,6 +4086,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const dependencies = Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -4190,6 +4269,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           const dependencies = Layer.mergeAll(
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
+              recoveredQuestionPending: () => Effect.succeed(false),
               hasReceipt: () => Effect.succeed("retry" in testCase),
               assertProviderInstanceEnabled: () => Effect.void,
               getThreadRecords: (threadId) =>
@@ -4335,6 +4415,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
             assertProviderInstanceEnabled: () => Effect.void,
             getThreadRecords: (threadId) =>
@@ -4447,6 +4528,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           getThreadRecords: (threadId) =>
@@ -4628,6 +4710,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           getThreadRecords: (threadId) =>
@@ -4698,6 +4781,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           getThreadRecords: (threadId) =>
@@ -4801,6 +4885,7 @@ describe("OrchestratorMcpService thread lookup", () => {
         Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadShell: (threadId) =>
               Effect.succeed(shells.find((shell) => shell.id === threadId) ?? null),
             getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(launched)),
@@ -5043,12 +5128,40 @@ describe("OrchestratorMcpService thread list", () => {
         Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             listProjectThreads: (input) =>
               Effect.succeed(
                 listed.filter(
                   (thread) => input.projectId === undefined || thread.projectId === input.projectId,
                 ),
               ),
+            listActiveThreadPage: ({ projectId, cursor, limit }) => {
+              const active = listed.filter(
+                (thread) => projectId == null || thread.projectId === projectId,
+              );
+              return Effect.succeed({
+                threads: active.slice(cursor, cursor + limit).map((entry) => ({
+                  id: entry.id,
+                  title: entry.title,
+                  updatedAt: entry.updatedAt,
+                })),
+                total: active.length,
+              });
+            },
+            getShellSnapshot: (options) => {
+              const threadIds = options?.threadIds;
+              return Effect.succeed({
+                schemaVersion: 2,
+                snapshotSequence: 0,
+                threads:
+                  threadIds === undefined
+                    ? listed
+                    : listed.filter((entry) =>
+                        threadIds.some((id) => String(id) === String(entry.id)),
+                      ),
+                archivedThreads: [],
+              });
+            },
           }),
           ServerSettings.layerTest(),
           Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
@@ -5092,8 +5205,34 @@ describe("OrchestratorMcpService thread list", () => {
         Layer.mergeAll(
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             listProjectThreads: (input) =>
               Effect.succeed(input.archived === true ? [archivedShell] : shells),
+            listActiveThreadPage: ({ cursor, limit }) =>
+              Effect.succeed({
+                threads: shells
+                  .map((entry) => ({
+                    id: entry.id,
+                    title: entry.title,
+                    updatedAt: entry.updatedAt,
+                  }))
+                  .slice(cursor, cursor + limit),
+                total: shells.length,
+              }),
+            getShellSnapshot: (options) => {
+              const threadIds = options?.threadIds;
+              return Effect.succeed({
+                schemaVersion: 2,
+                snapshotSequence: 0,
+                threads:
+                  threadIds === undefined
+                    ? shells
+                    : shells.filter((entry) =>
+                        threadIds.some((id) => String(id) === String(entry.id)),
+                      ),
+                archivedThreads: [archivedShell],
+              });
+            },
           }),
           ServerSettings.layerTest(),
           Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
@@ -5127,6 +5266,7 @@ describe("OrchestratorMcpService thread list", () => {
           Layer.mergeAll(
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
+              recoveredQuestionPending: () => Effect.succeed(false),
               listProjectThreads: () => Effect.succeed(shells),
               getShellSnapshot: (options) =>
                 Effect.sync(() => {

@@ -1,5 +1,5 @@
 import { translateCurrent, useTranslation } from "../../i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { useTheme } from "~/hooks/useTheme";
 
@@ -47,8 +47,13 @@ async function readFont(src: string, signal: AbortSignal) {
 const fontColors = (style = getComputedStyle(document.documentElement)) =>
   [style.getPropertyValue("--background"), style.getPropertyValue("--foreground")] as const;
 
-export default function FontViewer(props: { readonly src: string; readonly name: string }) {
+export default function FontViewer(props: {
+  readonly src: string;
+  readonly name: string;
+  readonly onLoad?: () => void;
+}) {
   const { t } = useTranslation();
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const { resolvedTheme } = useTheme();
   const [colors, setColors] = useState(fontColors);
   useEffect(() => {
@@ -67,7 +72,9 @@ export default function FontViewer(props: { readonly src: string; readonly name:
     }, 30_000);
     void readFont(props.src, controller.signal)
       .then((value) => {
-        if (!controller.signal.aborted) setData(value);
+        if (controller.signal.aborted) return;
+        setData(value);
+        handleLoad();
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted)

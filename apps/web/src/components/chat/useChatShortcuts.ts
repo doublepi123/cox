@@ -258,18 +258,24 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle";
-    const hasBlockingLayer =
-      [...document.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)].some(
-        (layer) =>
-          layer.closest('[data-slot="sheet-popup"]') === null &&
-          layer.closest("[data-workspace-right-panel]") === null,
-      ) ||
-      [...document.querySelectorAll('[role="dialog"]')].some(
-        (layer) =>
-          layer.closest('[data-slot="sheet-popup"]') === null &&
-          layer.closest("[data-workspace-right-panel]") === null,
+      command === "terminal.toggle" ||
+      command === "diff.toggle" ||
+      command === "threadPanel.toggle";
+    const isBlockingLayer = (layer: Element) => {
+      if (
+        layer.closest('[data-slot="sheet-popup"]') !== null ||
+        layer.closest("[data-workspace-right-panel]") !== null
+      ) {
+        return false;
+      }
+      return !(
+        command === "threadPanel.toggle" &&
+        layer.matches('[data-slot="popover-popup"][data-workspace-area="details"]')
       );
+    };
+    const hasBlockingLayer =
+      [...document.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)].some(isBlockingLayer) ||
+      [...document.querySelectorAll('[role="dialog"]')].some(isBlockingLayer);
     if (
       command === "rightPanel.toggleMaximized" &&
       document.querySelector("[data-workspace-right-panel]") !== null

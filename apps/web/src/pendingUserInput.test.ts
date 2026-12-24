@@ -6,6 +6,7 @@ import {
   threadContextReference,
 } from "./lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { answerContextRecords } from "./pendingUserInput";
 
 import {
   carryDisplacedCustomAnswerIntoPrompt,
@@ -27,6 +28,57 @@ describe("projectPendingUserInputAnswer", () => {
     const answer = `Compare ${formatInlineContextReference(threadContextReference(record))}`;
     expect(projectPendingUserInputAnswer(answer, [record])).toBe(
       "Compare [Reference work](t3-thread://v2/env-answer/reference-thread)",
+    );
+  });
+
+  it("sends thread draft chips with their full content", () => {
+    const reviewComment = {
+      id: "file-comment-1",
+      sectionId: "review",
+      sectionTitle: "Review",
+      filePath: "src/app.ts",
+      startIndex: 1,
+      endIndex: 2,
+      rangeLabel: "src/app.ts:1-2",
+      diff: "+line two changed",
+      text: "Rename this to line two updated",
+    };
+    const annotation = {
+      id: "annotation-1",
+      pageUrl: "https://example.com/",
+      pageTitle: "Home",
+      comment: "Add three feature cards",
+      elements: [],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const terminalContext = {
+      id: "terminal-1",
+      threadId: ThreadId.make("reference-thread"),
+      createdAt: "2026-01-01T00:00:00.000Z",
+      terminalId: "term-1",
+      terminalLabel: "Terminal 1",
+      lineStart: 5,
+      lineEnd: 6,
+      text: "npm test failed\nAssertionError: expected false to be true",
+    };
+    const records = answerContextRecords({
+      reviewComments: [reviewComment],
+      previewAnnotations: [annotation],
+      terminalContexts: [terminalContext],
+    });
+    const answer = `See my notes: ${records
+      .map((record) => formatInlineContextReference(record))
+      .join(" ")}`;
+    const projected = projectPendingUserInputAnswer(answer, [], records) as string;
+    expect(projected).toContain("Rename this to line two updated");
+    expect(projected).toContain("+line two changed");
+    expect(projected).toContain("comment: Add three feature cards");
+    expect(projected).toContain(
+      "5 | npm test failed\n6 | AssertionError: expected false to be true",
     );
   });
 

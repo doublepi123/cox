@@ -51,6 +51,15 @@ describe("getProviderSummary", () => {
       headline: "已认证 · My Custom Account",
       detail: "Provider diagnostic: custom_value",
     });
+    expect(
+      getProviderSummary(
+        {
+          ...provider,
+          auth: { status: "authenticated", type: "customEndpoint" },
+        },
+        "zh",
+      ).headline,
+    ).toBe("已认证 · 自定义 API 端点");
   });
 
   it("says checking, not Not found, while a provider's first check runs", () => {
@@ -70,6 +79,9 @@ describe("getProviderSummary", () => {
       getProviderSummary({ ...firstCheck, driver: ProviderDriverKind.make("acpRegistry") })
         .headline,
     ).toBe("Not found");
+    expect(getProviderSummary({ ...firstCheck, availability: "unavailable" }).headline).toBe(
+      "Not found",
+    );
   });
 
   it("does not hide a provider error behind a previous authenticated state", () => {

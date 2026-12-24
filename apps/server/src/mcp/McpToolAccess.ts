@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -24,6 +25,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
@@ -114,15 +116,45 @@ const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
   ),
 );
 
-const writingCaller = refuseReadOnlyClient.pipe(
-  Effect.andThen(loadCaller()),
-  Effect.tap(assertLiveCaller),
-);
+/**
+ * An agent can start a turn on its own and call a tool before the run that shows the turn is
+ * active, so wait for that run. It needs the thread's lock to start: never wait under one.
+ */
+const liveCaller = <E, R>(
+  load: Effect.Effect<Caller, E, R>,
+): Effect.Effect<
+  Caller,
+  E | OrchestratorMcpFailure,
+  R | McpInvocationContext.McpInvocationContext
+> =>
+  Effect.gen(function* () {
+    const wakes = yield* Effect.serviceOption(
+      ProviderContinuationRequests.ProviderContinuationRequests,
+    );
+    const { thread } = yield* McpInvocationContext.McpInvocationContext;
+    const loadActive = Effect.gen(function* () {
+      while (true) {
+        // Taken before the read, so a run that starts during it is not missed.
+        const nextRun =
+          thread === undefined || Option.isNone(wakes)
+            ? undefined
+            : wakes.value.settled?.(thread.threadId);
+        const current = yield* load;
+        if (nextRun === undefined || current.caller?.activeRunId !== null) return current;
+        yield* nextRun;
+      }
+    });
+    const current = yield* loadActive.pipe(
+      Effect.timeoutOption("60 seconds"),
+      Effect.flatMap(Option.match({ onNone: () => load, onSome: Effect.succeed })),
+    );
+    yield* assertLiveCaller(current);
+    return current;
+  });
 
-const orchestratingCaller = refuseReadOnlyClient.pipe(
-  Effect.andThen(readCaller()),
-  Effect.tap(assertLiveCaller),
-);
+const writingCaller = refuseReadOnlyClient.pipe(Effect.andThen(liveCaller(loadCaller())));
+
+const orchestratingCaller = refuseReadOnlyClient.pipe(Effect.andThen(liveCaller(readCaller())));
 
 const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
@@ -344,16 +376,17 @@ export const writesEnvironment = <P, A, E, R>(
     check: Effect.Effect<Caller, OrchestratorMcpFailure, CheckServices>,
   ) => Effect.Effect<A, E, R>,
 ) => {
-  const check = orchestratingCaller.pipe(
-    Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
-  );
+  const allow = (caller: Caller) => assertFullAccess(caller, fullAccessRequired);
+  // Handlers check again under a thread lock, where nothing may wait for a wake's run.
+  const recheck = readCaller().pipe(Effect.tap(assertLiveCaller), Effect.tap(allow));
   return declare(
-    (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
-    // Linked work never reaches a link at all; that is checked as the call goes.
-    () =>
+    (params: P) =>
       orchestratingCaller.pipe(
-        Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
+        Effect.tap(allow),
+        Effect.flatMap(() => handle(params, recheck)),
       ),
+    // Linked work never reaches a link at all; that is checked as the call goes.
+    () => orchestratingCaller.pipe(Effect.tap(allow)),
   );
 };
 

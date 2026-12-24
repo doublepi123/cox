@@ -99,6 +99,7 @@ import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { ClaudeExecutableFileCheck } from "../../provider/Drivers/ClaudeExecutable.ts";
+import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkills.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -446,6 +447,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
         relationshipToParent,
         rootThreadId: ThreadId.make("thread-root"),
       },
+      delegatedFrom: undefined,
     });
     const env = { PATH: "/bin" };
     const ttl = (environment: NodeJS.ProcessEnv, ...args: Parameters<typeof lineage>) =>
@@ -455,10 +457,35 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(ttl(env, null));
     assert.isUndefined(ttl(env, "fork"));
     assert.equal(ttl({ ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }, "subagent"), "1h");
-    assert.strictEqual(
-      ClaudeAdapterV2.claudeQueryEnvironment(env, lineage("subagent"), undefined),
-      env,
-    );
+    assert.deepEqual(ClaudeAdapterV2.claudeQueryEnvironment(env, lineage("subagent"), undefined), {
+      ...env,
+      CLAUDE_CODE_ARTIFACT: "0",
+    });
+  });
+
+  it("starts only delegated Claude threads without Artifact tools, unless the environment sets them", () => {
+    const rootThreadId = ThreadId.make("parent");
+    const main = {
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
+      delegatedFrom: undefined,
+    };
+    const child = {
+      lineage: {
+        parentThreadId: rootThreadId,
+        relationshipToParent: "subagent" as const,
+        rootThreadId,
+      },
+      delegatedFrom: undefined,
+    };
+    const environmentFor = (
+      environment: NodeJS.ProcessEnv,
+      appThread: Parameters<typeof ClaudeAdapterV2.claudeQueryEnvironment>[1],
+    ) => ClaudeAdapterV2.claudeQueryEnvironment(environment, appThread, undefined);
+    assert.deepEqual(environmentFor({}, main), {});
+    assert.deepEqual(environmentFor({}, child), { CLAUDE_CODE_ARTIFACT: "0" });
+    assert.deepEqual(environmentFor({ CLAUDE_CODE_ARTIFACT: "1" }, child), {
+      CLAUDE_CODE_ARTIFACT: "1",
+    });
   });
 
   it("pins Claude's auto tool search on through flag settings", () => {
@@ -1528,15 +1555,15 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
     [
       "--settings missing.json",
       (cwd: string) =>
-        new ClaudeAdapterV2.ClaudeSettingsLaunchArgError({
+        new ClaudeSettingsLaunchArgError({
           path: NodePath.join(cwd, "missing.json"),
         }).message,
     ],
-    ["--settings '{not json}'", () => new ClaudeAdapterV2.ClaudeSettingsLaunchArgError({}).message],
+    ["--settings '{not json}'", () => new ClaudeSettingsLaunchArgError({}).message],
     // Without a closing brace this must not become a file path that echoes the secret.
     [
       `--settings '{"env":{"ANTHROPIC_API_KEY":"secret-settings-key"},'`,
-      () => new ClaudeAdapterV2.ClaudeSettingsLaunchArgError({}).message,
+      () => new ClaudeSettingsLaunchArgError({}).message,
     ],
   ] as const)("fails the turn before opening Claude for %s", ([launchArgs, expectedMessage]) =>
     Effect.scoped(
@@ -5104,6 +5131,364 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("ignores a late notification from an earlier run of a resumed subagent", () =>
+    Effect.gen(function* () {
+      const TASK_ID = "task-earlier-run-late";
+      const TOOL_USE_ID = "toolu-earlier-run-late";
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const subagentUpdates = () =>
+        harness.events.flatMap((event) =>
+          event.type === "subagent.updated" && event.subagent.nativeTaskRef?.nativeId === TASK_ID
+            ? [event.subagent]
+            : [],
+        );
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-late-run-1"),
+          text: "Launch a background agent.",
+          attachments: [],
+        }),
+      );
+      for (const frame of [
+        makeSubagentTaskStartedFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          runId: "run-1",
+          uuid: "00000000-0000-4000-8000-000000000f01",
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000f02",
+          result: "LAUNCHED",
+        }),
+      ]) {
+        yield* harness.offerAndWait(frame);
+      }
+      yield* harness.awaitTerminal(1);
+
+      yield* harness.offerAndWait(
+        makeSubagentNotificationFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          summary: "WAITING",
+          runId: "run-1",
+          uuid: "00000000-0000-4000-8000-000000000f03",
+        }),
+      );
+      yield* harness.awaitContinuation(1);
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-late-run-2"),
+          text: "Background task completed.",
+          attachments: [],
+          providerTurnOrdinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000f04",
+          result: "Noted.",
+        }),
+      );
+      yield* harness.awaitTerminal(2);
+
+      yield* harness.offerAndWait(
+        makeSubagentTaskStartedFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          runId: "run-2",
+          uuid: "00000000-0000-4000-8000-000000000f05",
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-late-run-3"),
+          text: "Background task completed.",
+          attachments: [],
+          providerTurnOrdinal: 3,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000f08",
+          result: "Noted.",
+        }),
+      );
+      yield* harness.awaitTerminal(3);
+      assert.equal(subagentUpdates().at(-1)?.status, "running");
+
+      yield* harness.offerAndWait(
+        makeSubagentNotificationFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          summary: "LATE",
+          runId: "run-1",
+          uuid: "00000000-0000-4000-8000-000000000f06",
+        }),
+      );
+      assert.equal(subagentUpdates().at(-1)?.status, "running");
+      assert.isNull(subagentUpdates().at(-1)?.result);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      assert.notInclude(
+        subagentRouting(harness.events, []).assistantTexts(
+          subagentUpdates()[0]?.childThreadId ?? undefined,
+        ),
+        "LATE",
+      );
+
+      yield* harness.offerAndWait(
+        makeSubagentNotificationFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          summary: "DONE",
+          runId: "run-2",
+          uuid: "00000000-0000-4000-8000-000000000f07",
+        }),
+      );
+      yield* harness.awaitContinuation(2);
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-late-run-4"),
+          text: "Background task completed.",
+          attachments: [],
+          providerTurnOrdinal: 4,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000f09",
+          result: "Noted.",
+        }),
+      );
+      yield* harness.awaitTerminal(4);
+      assert.equal(subagentUpdates().at(-1)?.status, "completed");
+      assert.equal(subagentUpdates().at(-1)?.result, "DONE");
+      const childThreadId = subagentUpdates()[0]?.childThreadId ?? undefined;
+      assert.deepEqual(
+        subagentRouting(harness.events, [])
+          .assistantTexts(childThreadId)
+          .filter((entry) => entry === "WAITING" || entry === "LATE" || entry === "DONE"),
+        ["WAITING", "DONE"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect.each([
+    { when: "while its launching turn still runs", background: true },
+    { when: "after its turn ended", background: true },
+    { when: "during a later turn", background: true },
+    { when: "in the foreground of its turn", background: false },
+  ] as const)("asks for a subagent's tool $when", ({ when, background }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: "/workspace",
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-subagent-tool-1"),
+          text: "Clean up in the background.",
+          attachments: [],
+          runtimePolicy,
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "task_started",
+          task_id: "cleaner",
+          tool_use_id: "toolu-cleaner",
+          description: "Clean the build",
+          subagent_type: "general-purpose",
+          is_backgrounded: background,
+          task_type: "local_agent",
+          prompt: "Clean the build.",
+          uuid: "00000000-0000-4000-8000-000000000f11",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      if (when === "after its turn ended" || when === "during a later turn") {
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000f12",
+            result: "Done.",
+          }),
+        );
+        yield* harness.awaitTerminal(1);
+      }
+      if (when === "during a later turn") {
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-subagent-tool-later"),
+            text: "Something else.",
+            attachments: [],
+            providerTurnOrdinal: 2,
+            runtimePolicy,
+          }),
+        );
+      }
+      const canUseTool = harness.getOpenedOptions()?.canUseTool;
+      if (canUseTool === undefined) throw new Error("The Claude query has no canUseTool.");
+      const startAsk = (toolUseID: string) =>
+        Effect.gen(function* () {
+          // @effect-diagnostics-next-line abortControllerInEffect:off - Claude asks through an SDK callback signal.
+          const controller = new AbortController();
+          const decision = yield* Effect.promise(() =>
+            canUseTool(
+              "Bash",
+              { command: "rm -rf build" },
+              {
+                signal: controller.signal,
+                toolUseID,
+                requestId: `request-${toolUseID}`,
+                agentID: "cleaner",
+              },
+            ),
+          ).pipe(Effect.forkScoped);
+          return { controller, decision };
+        });
+      const pendingRequest = (toolUseID: string) =>
+        harness.events.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "runtime_request.updated" }
+          > =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "pending" &&
+            event.runtimeRequest.nativeRequestRef?.nativeId === toolUseID,
+        )?.runtimeRequest;
+
+      const accepted = yield* startAsk("toolu-first");
+      yield* harness.until(() => pendingRequest("toolu-first") !== undefined);
+      const first = pendingRequest("toolu-first")!;
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "approval_request" &&
+            event.turnItem.requestId === first.id,
+        ),
+      );
+      const card = harness.events.findLast(
+        (
+          event,
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn_item.updated" }
+        > =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "approval_request" &&
+          event.turnItem.requestId === first.id,
+      );
+      const node = harness.events.findLast(
+        (event) => event.type === "node.updated" && event.node.id === first.nodeId,
+      );
+      const subagent = harness.events.findLast((event) => event.type === "subagent.updated");
+      const nodeValue = node?.type === "node.updated" ? node.node : undefined;
+      const subagentValue = subagent?.type === "subagent.updated" ? subagent.subagent : undefined;
+      if (background) {
+        assert.isNull(first.providerTurnId);
+        assert.isNull(card?.type === "turn_item.updated" ? card.turnItem.runId : undefined);
+        assert.isNull(nodeValue?.runId);
+        assert.equal(nodeValue?.parentNodeId, subagentValue?.id);
+        assert.equal(
+          card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
+            ? card.turnItem.appName
+            : undefined,
+          "Clean the build",
+        );
+      } else {
+        assert.equal(
+          first.providerTurnId,
+          harness.events.findLast((event) => event.type === "provider_turn.updated")?.type ===
+            "provider_turn.updated"
+            ? harness.events.findLast((event) => event.type === "provider_turn.updated")!
+                .providerTurn.id
+            : null,
+        );
+        assert.isNotNull(card?.type === "turn_item.updated" ? card.turnItem.runId : null);
+      }
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: first.id,
+        decision: "accept",
+      });
+      assert.equal((yield* Fiber.join(accepted.decision))?.behavior, "allow");
+
+      const withdrawn = yield* startAsk("toolu-second");
+      yield* harness.until(() => pendingRequest("toolu-second") !== undefined);
+      const second = pendingRequest("toolu-second")!;
+      withdrawn.controller.abort();
+      yield* Fiber.join(withdrawn.decision);
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.id === second.id &&
+            event.runtimeRequest.status === "cancelled",
+        ),
+      );
+      const closed = harness.events.findLast(
+        (
+          event,
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "runtime_request.updated" }
+        > =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.id === second.id &&
+          event.runtimeRequest.status === "cancelled",
+      );
+      assert.equal(closed?.threadId, background ? harness.threadId : undefined);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   describe("warm process after the session changed outside Cox", () => {
     const firstReply = "00000000-0000-4000-8000-000000000c01";
     const secondReply = "00000000-0000-4000-8000-000000000c02";
@@ -8627,7 +9012,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         items.map((item) => item.status),
         ["running", "running", isError ? "failed" : "completed"],
       );
-      assert.isNull(items[0]?.title);
+      assert.equal(items[0]?.title, "get weather");
       for (const item of items.slice(1)) {
         assert.equal(item.title, title ?? "get weather");
         assert.deepEqual(item.toolIcon, {
@@ -14251,7 +14636,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   type TaskToolCall =
     | { name: "TaskCreate"; input: TaskCreateInput; output: TaskCreateOutput }
     | { name: "TaskUpdate"; input: TaskUpdateInput; output: TaskUpdateOutput }
-    | { name: "TaskList"; input: Record<string, never>; output: TaskListOutput };
+    | { name: "TaskList"; input: Record<string, never>; output: TaskListOutput }
+    | {
+        name: "SendUserMessage";
+        input: { readonly message: string };
+        output: Record<string, unknown>;
+      };
 
   function taskToolFrames(
     tool: TaskToolCall,
@@ -14391,6 +14781,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       return {
         configDir,
         threadId: harness.threadId,
+        events: harness.events,
         startTurn,
         call,
         launchSubagent,
@@ -14531,6 +14922,36 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("keeps a report sent with SendUserMessage as assistant text", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeTaskToolHarness;
+      yield* harness.startTurn();
+      yield* harness.call({
+        name: "SendUserMessage",
+        input: { message: "The report is ready." },
+        output: {},
+      });
+      yield* harness.finishTurn();
+      assert.isTrue(
+        harness.events.some(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.role === "assistant" &&
+            event.message.text === "The report is ready.",
+        ),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+        ),
+      ),
+    ),
   );
 
   it.effect("removes deleted tasks without resurrecting them on later updates or turns", () =>
@@ -19300,6 +19721,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly taskId: string;
     readonly toolUseId: string;
     readonly uuid: string;
+    readonly runId?: string;
   }) =>
     claudeSdkFrame({
       type: "system",
@@ -19311,6 +19733,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       is_backgrounded: true,
       task_type: "local_agent",
       prompt: "Audit the last five commits.",
+      ...(input.runId === undefined ? {} : { run_id: input.runId }),
       uuid: input.uuid,
       session_id: WAKE_NATIVE_SESSION,
     });
@@ -19319,6 +19742,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly toolUseId: string;
     readonly summary: string;
     readonly uuid: string;
+    readonly runId?: string;
   }) =>
     claudeSdkFrame({
       type: "system",
@@ -19328,6 +19752,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       status: "completed",
       output_file: `/tmp/${input.taskId}.output`,
       summary: input.summary,
+      ...(input.runId === undefined ? {} : { run_id: input.runId }),
       uuid: input.uuid,
       session_id: WAKE_NATIVE_SESSION,
     });
@@ -26142,6 +26567,60 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const terminal = yield* Queue.take(harness.terminalReceipts);
         assert.equal(terminal.status, "completed");
         assert.equal(goalStatuses(harness.events).at(-1)?.status, "active");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+          ),
+        ),
+      ),
+    );
+
+    it.effect.each([
+      { taskType: "local_bash", status: "active" },
+      { taskType: "mcp_task", status: "complete" },
+    ] as const)("leaves /goal $status when a $taskType outlives the turn", ({ taskType, status }) =>
+      Effect.gen(function* () {
+        const condition = "The export has started";
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`goal-outlives-${taskType}`),
+            text: `/goal ${condition}`,
+            attachments: [],
+          }),
+        );
+        yield* Queue.offerAll(harness.sdkMessages, [
+          syntheticFrame("goal-outlives-set", `Goal set: ${condition}`),
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: "export-task",
+            tool_use_id: "toolu_export",
+            description: "files/export",
+            is_backgrounded: true,
+            task_type: taskType,
+            uuid: `00000000-0000-4000-8000-000000001${taskType === "local_bash" ? "001" : "002"}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          makeAssistantTextFrame({
+            uuid: `00000000-0000-4000-8000-000000002${taskType === "local_bash" ? "001" : "002"}`,
+            text: "The export has started.",
+          }),
+          makeResultFrame({
+            uuid: `00000000-0000-4000-8000-000000003${taskType === "local_bash" ? "001" : "002"}`,
+            result: "The export has started.",
+          }),
+        ]);
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "completed");
+        assert.equal(goalStatuses(harness.events).at(-1)?.status, status);
       }).pipe(
         Effect.scoped,
         Effect.provide(

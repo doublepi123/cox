@@ -810,3 +810,33 @@ it("offers /fork from the latest completed response only while its run can be fo
   expect(registry.get(targetAtom)).toBeNull();
   registry.dispose();
 });
+
+it("withholds /fork while a newer active run is still working", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const completedRunId = RunId.make("run-completed");
+  const activeRunId = RunId.make("run-active");
+  const completed = {
+    ...assistant,
+    runId: completedRunId,
+    status: "completed" as const,
+    streaming: false,
+  };
+  const stateAtom = Atom.make(
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some<OrchestrationV2ThreadProjection>({
+        ...withItem(completed),
+        runs: [
+          { id: completedRunId, status: "completed" } as never,
+          { id: activeRunId, status: "running" } as never,
+        ],
+      }),
+    }),
+  );
+  const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+  const targetAtom = details.latestForkTargetAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(targetAtom);
+  expect(registry.get(targetAtom)).toBeNull();
+  registry.dispose();
+});

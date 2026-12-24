@@ -69,12 +69,12 @@ catalog:
   unified: 11.0.5
 minimumReleaseAgeExclude:
   - "@tsc-rs/*"
-  - "@cursor/sdk@1.5.4"
-  - "@cursor/sdk-darwin-arm64@1.5.4"
-  - "@cursor/sdk-darwin-x64@1.5.4"
-  - "@cursor/sdk-linux-arm64@1.5.4"
-  - "@cursor/sdk-linux-x64@1.5.4"
-  - "@cursor/sdk-win32-x64@1.5.4"
+  - "@cursor/sdk@1.7.0"
+  - "@cursor/sdk-darwin-arm64@1.7.0"
+  - "@cursor/sdk-darwin-x64@1.7.0"
+  - "@cursor/sdk-linux-arm64@1.7.0"
+  - "@cursor/sdk-linux-x64@1.7.0"
+  - "@cursor/sdk-win32-x64@1.7.0"
   - "@effect/atom-react@4.1.6"
   - "@effect/graphql-generator@4.1.6"
   - "@effect/openapi-generator@4.1.6"
@@ -87,9 +87,9 @@ minimumReleaseAgeExclude:
   - cn@0.3.2
   - react@19.3.0
   - react-dom@19.3.0
-  - "@opencode/client@2.6.6"
-  - "@opencode/protocol@2.6.6"
-  - "@opencode/schema@2.6.6"
+  - "@opencode/client@2.6.7"
+  - "@opencode/protocol@2.6.7"
+  - "@opencode/schema@2.6.7"
   - "@muse-code/sdk@1.4.6"
   - pele@1.9.0
   - "@pierre/diffs@1.6.1"
@@ -178,7 +178,7 @@ patchedDependencies:
   "@pierre/diffs@1.6.1": patches/@pierre%2Fdiffs@1.6.1.patch
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
   "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
-  "@cursor/sdk@1.5.4": patches/@cursor__sdk@1.5.4.patch
+  "@cursor/sdk@1.7.0": patches/@cursor__sdk@1.7.0.patch
 peerDependencyRules:
   allowAny:
     - typescript

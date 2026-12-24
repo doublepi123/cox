@@ -1209,6 +1209,137 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "reports context usage after each finished message while the turn is still running",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        fake.queueState({
+          sessionFile: FAKE_SESSION_FILE,
+          model: { provider: "openai", id: "large", contextWindow: 400_000 },
+        });
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread, "default", [], "Hello pi");
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "response", command: "prompt", success: true });
+        yield* fake.emit({ type: "agent_start" });
+        yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+        yield* fake.emit({
+          type: "message_update",
+          usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, totalTokens: 0 },
+          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ok" },
+        });
+        yield* fake.emit({
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [],
+            stopReason: "toolUse",
+            usage: { input: 1_800, cacheRead: 0, cacheWrite: 0, output: 8, totalTokens: 1_808 },
+          },
+        });
+        const first = yield* takeEvent(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            (event.providerTurn.tokenUsage !== undefined ||
+              event.providerTurn.status === "completed"),
+        );
+        assert(first.type === "provider_turn.updated");
+        assert.equal(first.providerTurn.status, "running");
+        assert.deepInclude(first.providerTurn.tokenUsage, {
+          usedTokens: 1_808,
+          maxTokens: 400_000,
+        });
+        yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+        yield* fake.emit({ type: "agent_settled" });
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "publishes a streamed block's running node once and each message before its turn item",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent, observed } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread, "default", [], "Hello pi");
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "response", command: "prompt", success: true });
+        const update = (type: string, contentIndex: number, extra: Record<string, string>) => ({
+          type: "message_update",
+          assistantMessageEvent: { type, contentIndex, ...extra },
+        });
+        const flushAfter = Effect.fn("PiTest.flushAfter")(function* (
+          key: string,
+          record: Record<string, unknown>,
+        ) {
+          yield* fake.emit(record);
+          yield* fake.emit({
+            type: "extension_ui_request",
+            method: "setStatus",
+            statusKey: key,
+            statusText: key,
+          });
+          yield* takeEvent(
+            (event) =>
+              event.type === "provider_session.updated" &&
+              (event.providerSession.extensionStatuses ?? []).some((s) => s.key === key),
+          );
+          yield* TestClock.adjust(Duration.millis(60));
+        });
+        yield* fake.emit({ type: "agent_start" });
+        yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+        yield* flushAfter("a", update("thinking_delta", 0, { delta: "Let me " }));
+        yield* flushAfter("b", update("thinking_delta", 0, { delta: "think" }));
+        yield* fake.emit(update("thinking_end", 0, { thinking: "Let me think" }));
+        yield* flushAfter("c", update("text_delta", 1, { delta: "Hel" }));
+        yield* flushAfter("d", update("text_delta", 1, { delta: "lo" }));
+        yield* fake.emit(update("text_end", 1, { content: "Hello" }));
+        yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+        yield* fake.emit({ type: "agent_settled" });
+        yield* takeEvent((event) => event.type === "turn.terminal");
+
+        assert.deepEqual(
+          observed.flatMap((event) => {
+            if (event.type === "message.updated") return [`message: ${event.message.text}`];
+            if (event.type === "node.updated") {
+              return event.node.kind === "reasoning" || event.node.kind === "assistant_message"
+                ? [`${event.node.kind} node ${event.node.status}`]
+                : [];
+            }
+            return event.type === "turn_item.updated" &&
+              (event.turnItem.type === "reasoning" || event.turnItem.type === "assistant_message")
+              ? [`${event.turnItem.type} item: ${event.turnItem.text}`]
+              : [];
+          }),
+          [
+            "reasoning node running",
+            "reasoning item: Let me ",
+            "reasoning item: Let me think",
+            "reasoning node completed",
+            "reasoning item: Let me think",
+            "assistant_message node running",
+            "message: Hel",
+            "assistant_message item: Hel",
+            "message: Hello",
+            "assistant_message item: Hello",
+            "assistant_message node completed",
+            "message: Hello",
+            "assistant_message item: Hello",
+          ],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("fails a subagent whose launch the provider refuses", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

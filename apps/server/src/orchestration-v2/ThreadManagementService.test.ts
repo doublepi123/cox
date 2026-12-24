@@ -101,6 +101,7 @@ const layerDispatchChokepointTest =
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: () =>
             Effect.succeed({
               thread: {
@@ -240,6 +241,7 @@ it.effect("dispatch rejects a message when its managed worktree cannot be recrea
     Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
     Layer.provide(
       Layer.mock(Orchestrator.OrchestratorV2)({
+        recoveredQuestionPending: () => Effect.succeed(false),
         getThreadRecords: () =>
           Effect.succeed({
             thread: {
@@ -335,6 +337,7 @@ it.effect.each([
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: () =>
             Effect.succeed({
               thread: {
@@ -540,6 +543,7 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: (run) => Effect.succeed(pending && run.id === runId),
           awaitRestartContinuation: () => Effect.never,
@@ -667,6 +671,7 @@ it.effect(
         Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
         Layer.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadEventSequence: () => Effect.succeed(0),
             restartContinuationPending: () => Effect.succeed(false),
             awaitRestartContinuation: () => Effect.never,
@@ -772,6 +777,7 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
@@ -854,7 +860,14 @@ it.effect("a run's delegated work does not include a message queued behind it", 
       }) as unknown as OrchestrationV2Run;
     // The run ended; another message was sent to the thread and waits behind it.
     let runs = [run(runId, 1, "completed", 1), run(queuedRunId, 2, "queued", 0)];
-    let messages: Array<object> = [{ runId: queuedRunId, role: "user", createdBy: "agent" }];
+    let messages: Array<object> = [
+      {
+        id: MessageId.make("message:thread-management:wait-queued"),
+        runId: queuedRunId,
+        role: "user",
+        createdBy: "agent",
+      },
+    ];
     let subagents: Array<object> = [];
     const stored = (sequence: number, event: object) =>
       ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
@@ -862,6 +875,7 @@ it.effect("a run's delegated work does not include a message queued behind it", 
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
@@ -910,7 +924,15 @@ it.effect("a run's delegated work does not include a message queued behind it", 
     yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(fiber));
     subagents = [{ runId, status: "completed" }];
     runs = [...runs, run(wakeRunId, 3, "completed", 3)];
-    messages = [...messages, { runId: wakeRunId, role: "user", delegatedCompletion: {} }];
+    messages = [
+      ...messages,
+      {
+        id: MessageId.make("message:thread-management:wait-queued:wake"),
+        runId: wakeRunId,
+        role: "user",
+        delegatedCompletion: {},
+      },
+    ];
     yield* Queue.offer(events, stored(1, { type: "subagent.updated", payload: {} }));
     expect(yield* Fiber.join(fiber)).toMatchObject({
       timedOut: false,
@@ -936,6 +958,7 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
         completedAt: at(ordinal),
       }) as unknown as OrchestrationV2Run;
     const monitorNotice = {
+      id: MessageId.make("message:thread-management:wait-earlier:monitor"),
       runId: monitorRunId,
       role: "user",
       notification: { source: { kind: "monitor" }, outcome: "updated" },
@@ -946,6 +969,7 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: (pendingRun) =>
             Effect.sync(() => pendingRun.id === monitorRunId && monitorContinuationPending),
@@ -1006,8 +1030,14 @@ it.effect("a run's delegated work follows its task results into later runs, not 
         startedAt: at(end - 1),
         completedAt: status === "completed" ? at(end) : null,
       }) as unknown as OrchestrationV2Run;
-    const send = (id: RunId) => ({ runId: id, role: "user", createdBy: "agent" });
+    const send = (id: RunId) => ({
+      id: MessageId.make("message:thread-management:wait-attributed:send"),
+      runId: id,
+      role: "user",
+      createdBy: "agent",
+    });
     const wake = (id: RunId, parentRunId: RunId) => ({
+      id: MessageId.make("message:thread-management:wait-attributed:wake"),
       runId: id,
       role: "user",
       delegatedCompletion: { parentRunId, generation: 1, taskIds: [] },
@@ -1023,6 +1053,7 @@ it.effect("a run's delegated work follows its task results into later runs, not 
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
@@ -1106,6 +1137,7 @@ it.effect(
         Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
         Layer.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadEventSequence: () => Effect.succeed(0),
             restartContinuationPending: () => Effect.succeed(false),
             streamStoredEventsFrom: (input) =>
@@ -1207,6 +1239,7 @@ it.effect("waitForThread settles delegated work on a thread rolled back past its
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
@@ -1258,6 +1291,7 @@ it.effect("waitForThread waits for output only from a run that was asked for one
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           streamStoredEventsFrom: () => Stream.never,
@@ -1307,6 +1341,7 @@ it.effect("waitForThread returns the cut run once its continuation is declined",
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(pending),
           awaitRestartContinuation: () => Deferred.await(declined),
@@ -1413,6 +1448,7 @@ it.effect(
         Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
         Layer.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadEventSequence: () => Effect.succeed(0),
             restartContinuationPending: () => Effect.succeed(false),
             delegatedTaskResultPending: () => Effect.succeed(false),
@@ -1589,6 +1625,7 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
@@ -1763,6 +1800,7 @@ it.effect.each([
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(Orchestrator.OrchestratorV2)({
+              recoveredQuestionPending: () => Effect.succeed(false),
               getThreadRecords: () =>
                 Effect.succeed({
                   thread: {
@@ -1898,6 +1936,7 @@ it.effect("routes native side questions to the active provider runtime", () =>
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadRecords: () =>
               Effect.succeed({
                 thread: {
@@ -1982,6 +2021,7 @@ function ompControlFixture(input: {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: () =>
             Effect.succeed(records as unknown as OrchestrationV2ThreadProjection),
           hasPendingRollback: () => Effect.succeed(input.pendingRollback ?? false),
@@ -2344,12 +2384,13 @@ it.effect.each([
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadEventSequence: () =>
             Effect.sync(() => {
               if (followUp === "replayed-notification" && sequenceReads++ === 2) sequence = 1;
               return sequence;
             }),
-          settleThreadIfUnchanged: (input) =>
+          closeThreadIfUnchanged: (input) =>
             Effect.gen(function* () {
               if (followUp !== "none" && !raced) {
                 raced = true;
@@ -2369,7 +2410,7 @@ it.effect.each([
                 });
               }
               dispatched.push("thread.settle");
-              return "settled" as const;
+              return "applied" as const;
             }),
           restartContinuationPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
@@ -2491,6 +2532,7 @@ it.effect.each(["steer", "promoted_queued_to_steer"] as const)(
         Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
         Layer.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadEventSequence: () => Effect.succeed(0),
             restartContinuationPending: () => Effect.succeed(false),
             streamStoredEventsFrom: () => Stream.empty,
@@ -2605,6 +2647,7 @@ it.effect.each([
       ),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: () =>
             Effect.succeed({
               thread: { id: threadId, deletedAt: null },
@@ -2670,6 +2713,7 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: () =>
             Effect.succeed({
               thread: { id: threadId, deletedAt: null },
@@ -2717,6 +2761,8 @@ it.effect(
         Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
         Layer.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            recoveredQuestionPending: () => Effect.succeed(false),
+            getTranscriptByteFloor: () => Effect.succeed(0),
             getThreadSnapshot: (threadId) =>
               Queue.offer(started, threadId).pipe(
                 Effect.andThen(Deferred.await(gates.get(threadId)!)),
@@ -2816,6 +2862,7 @@ it.effect.each(["omo", "omp"] as const)(
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(Orchestrator.OrchestratorV2)({
+              recoveredQuestionPending: () => Effect.succeed(false),
               getThreadRecords: () =>
                 Effect.succeed({
                   thread: {
@@ -2895,6 +2942,7 @@ it.effect("names the provider when an OMP subagent console has no live runtime",
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            recoveredQuestionPending: () => Effect.succeed(false),
             getThreadRecords: () =>
               Effect.succeed({
                 thread: {
@@ -2981,6 +3029,7 @@ function nativeHandoffFixture(input: {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          recoveredQuestionPending: () => Effect.succeed(false),
           getThreadRecords: () =>
             Effect.succeed(records as unknown as OrchestrationV2ThreadProjection),
         }),

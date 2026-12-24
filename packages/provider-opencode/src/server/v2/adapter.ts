@@ -237,7 +237,10 @@ interface ActiveTurn {
   readonly texts: Map<string, OpenBlock>;
   /** The last assistant text this turn completed. */
   answer: string | undefined;
-  readonly tools: Map<string, { readonly name: string; input: Record<string, unknown> }>;
+  readonly tools: Map<
+    string,
+    { readonly name: string; input: Record<string, unknown>; canBackground?: boolean }
+  >;
   readonly startedAt: Map<string, DateTime.Utc>;
   readonly ordinals: Map<string, number>;
   nextOrdinal: number;
@@ -269,6 +272,8 @@ interface ActiveTurn {
     string,
     Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "steer.updated" }>
   >;
+  /** Steers whose prompt OpenCode answered; the others may still be rejected. */
+  readonly acceptedSteers: Set<string>;
   readonly settledInbox: Set<string>;
   heldEnd: TurnTerminal | undefined;
   awaitingStart: boolean;
@@ -323,6 +328,8 @@ interface OpenBlock {
   readonly kind: "text" | "reasoning";
   readonly startedAt: DateTime.Utc;
   text: string;
+  /** Who the block's node was last published for. A new call to a running child can move it. */
+  publishedFor?: ThreadState["subagent"];
 }
 
 interface ThreadState {
@@ -482,12 +489,18 @@ const mcpRules = (
 ];
 
 interface UserToolRules {
+  readonly denyNativeScheduler: boolean;
   /** Registered names of the thread's MCP servers. */
   readonly mcpServers: ReadonlyArray<string>;
   /** Registered names OpenCode may still hold that settings no longer give the thread. */
   readonly staleMcpServers: ReadonlyArray<string>;
   readonly disabledSkills: ReadonlyArray<string>;
 }
+
+// Stored OpenCode code jobs also use the session permissions. Keep automation.list available.
+const nativeSchedulerDenials = ["create", "update", "pause", "resume", "delete"].map((tool) =>
+  rule(`automation_${tool}`, "deny"),
+);
 
 const sessionRules = (
   policy: RulesPolicy,
@@ -517,6 +530,7 @@ const sessionRules = (
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+  ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
   // Skills the user switched off follow every allow, including saved grants.
   ...userTools.disabledSkills.map((name): Rule => ({
     action: "skill",
@@ -1028,6 +1042,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       turn.settledInbox.add(id);
       return steer;
     };
+    // Only an accepted steer can be read by the step that backgrounding releases.
+    const backgroundForSteers = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
+      if (
+        state.active !== turn ||
+        turn.interrupted ||
+        ![...turn.steers.keys()].some((id) => turn.acceptedSteers.has(id)) ||
+        ![...turn.tools.values()].some((tool) => tool.canBackground)
+      )
+        return;
+      yield* client.session.background({ sessionID: Session.ID.make(state.sessionId) }).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            for (const tool of turn.tools.values()) tool.canBackground = false;
+          }),
+        ),
+        Effect.ignore({ log: true }),
+        Effect.forkIn(sessionScope, { startImmediately: true }),
+      );
+    });
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
     const markUnsettled = (state: ThreadState) => {
       state.unsettled = true;
@@ -1331,12 +1364,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     ) {
       const nativeId = `${data.assistantMessageID}:${kind}:${data.ordinal}`;
       const updatedAt = yield* DateTime.now;
-      const entry = turn.texts.get(nativeId) ?? {
+      const entry: OpenBlock = turn.texts.get(nativeId) ?? {
         block: data,
         kind,
         startedAt: updatedAt,
         text: "",
       };
+      // A reasoning node carries no text, so later deltas of an open block leave it unchanged.
+      const nodeUnchanged =
+        kind === "reasoning" &&
+        !completed &&
+        entry.text.length > 0 &&
+        entry.publishedFor === state.subagent;
       entry.text = update(entry.text);
       if (completed) turn.texts.delete(nativeId);
       else turn.texts.set(nativeId, entry);
@@ -1344,8 +1383,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       if (completed && kind === "text") turn.answer = entry.text;
       const status = completed ? "completed" : "running";
       const completedAt = completed ? updatedAt : null;
-      const nodeKind = kind === "text" ? "assistant_message" : "reasoning";
-      yield* emitNode(state, turn, nativeId, nodeKind, status, entry.startedAt, completedAt);
+      if (!nodeUnchanged) {
+        entry.publishedFor = state.subagent;
+        const nodeKind = kind === "text" ? "assistant_message" : "reasoning";
+        yield* emitNode(state, turn, nativeId, nodeKind, status, entry.startedAt, completedAt);
+      }
       const base = itemBase(state, turn, nativeId, status, entry.startedAt, completedAt, updatedAt);
       if (kind === "reasoning") {
         yield* emit({
@@ -1662,6 +1704,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       interruptConfirmed: false,
       unsent: false,
       steers: new Map(),
+      acceptedSteers: new Set(),
       settledInbox: new Set(),
       heldEnd: undefined,
       awaitingStart: options.awaitingStart,
@@ -2917,6 +2960,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           const call = state.calls.get(event.data.id);
           const childId = stringField(event.data.metadata, "sessionID");
           if (call !== undefined && childId !== undefined) yield* attachChild(call, childId);
+          const tool = turn.tools.get(event.data.id);
+          // OpenCode ignores a move requested before the job exists, which this event announces.
+          if (tool?.name === "shell" || tool?.name === "execute") {
+            const { metadata } = event.data;
+            const started =
+              tool.name === "shell"
+                ? tool.input["background"] !== true &&
+                  stringField(metadata, "shellID") !== undefined
+                : metadata["background"] === true && tool.canBackground !== true;
+            if (tool.name === "execute") tool.canBackground = metadata["background"] === true;
+            else if (started) tool.canBackground = true;
+            if (started) yield* backgroundForSteers(state, turn);
+          }
           return;
         }
         case "session.tool.success": {
@@ -2934,6 +2990,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           }
           const shellId = stringField(event.data.metadata, "shellID");
           const tool = turn.tools.get(event.data.id);
+          if (tool !== undefined) tool.canBackground = false;
           if (
             shellId !== undefined &&
             tool?.name === "shell" &&
@@ -3610,6 +3667,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           if (typeof part.state.input === "object" && part.state.input !== null) {
             tool.input = part.state.input as Record<string, unknown>;
           }
+          tool.canBackground =
+            part.state.status === "running" &&
+            ((tool.name === "shell" && tool.input["background"] !== true) ||
+              (tool.name === "execute" && part.state.metadata["background"] === true));
           if (part.state.status === "completed") {
             yield* emitTool(state, turn, part.id, "completed", {
               output: textOf(part.state.content),
@@ -3635,6 +3696,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           }
         }
       }
+      // The dropped events may have included the start of a command a steer is waiting on.
+      yield* backgroundForSteers(state, turn);
       return idle === undefined ? undefined : { outcome: idle.outcome };
     });
 
@@ -3989,6 +4052,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
+          // External servers never receive T3's scheduler. A temporary MCP failure on a managed
+          // server must not silently send a follow-up outside the thread.
+          denyNativeScheduler: appThreadId !== null && !connection.external,
           mcpServers,
           staleMcpServers: registered
             .map((mcp) => mcp.name)
@@ -5322,6 +5388,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 ),
               ),
             );
+          yield* lock.withPermit(
+            Effect.gen(function* () {
+              turn.acceptedSteers.add(inboxID);
+              yield* backgroundForSteers(state, turn);
+            }),
+          );
         },
         (effect, steerInput) =>
           effect.pipe(

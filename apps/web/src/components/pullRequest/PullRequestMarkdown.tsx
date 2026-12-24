@@ -7,6 +7,7 @@ import {
   SOURCE_CONTROL_MEDIA_ASSET,
   type AssetResource,
   type EnvironmentId,
+  type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { createContext, useContext, useState, type ReactNode } from "react";
@@ -32,6 +33,7 @@ export const PullRequestMarkdownContext = createContext<{
   threadRef: ScopedThreadRef | null;
 
   repository: string | null;
+  projectId?: ProjectId | undefined;
 } | null>(null);
 
 const pullRequestMediaKind = makePullRequestMediaKindAtom((url, options) => fetch(url, options));
@@ -150,6 +152,7 @@ function PullRequestBodySegmentView({
       cwd={cwd}
       threadRef={threadRef}
       pullRequestPanelRef={threadRef ?? PULL_REQUESTS_PANEL_REF}
+      projectId={context?.projectId}
       environmentId={environmentId}
       {...(segment.kind === "markdown" && segment.footnotes
         ? { extensions: pullRequestFootnoteExtensions(context?.extensions, segment.footnotes) }
@@ -157,7 +160,7 @@ function PullRequestBodySegmentView({
           ? { extensions: context.extensions }
           : {})}
       lineBreaks={lineBreaks}
-      sourceControlMedia
+      sourceControlContent
       sourceControlMediaRepository={repository}
       onTaskListChange={
         onTaskListChange && segment.kind === "markdown"

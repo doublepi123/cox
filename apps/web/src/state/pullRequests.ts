@@ -8,6 +8,7 @@ import {
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
 } from "@t3tools/client-runtime/state/pull-requests";
+import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
 import {
   PullRequestListResult,
   type EnvironmentId,
@@ -832,6 +833,8 @@ interface MergedEnvironmentQueryView<Input, A> {
   readonly error: EnvironmentQueryError | null;
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
   readonly isPending: boolean;
+  /** A target is reading and has not failed; a retry after a failure is pending but not this. */
+  readonly awaitingFirstAnswer: boolean;
 }
 
 // Use one derived atom for variable fan-out; unreachable environments must not hide other rows.
@@ -848,9 +851,11 @@ function createMergedEnvironmentQuery<Input, A>(
       const values: Array<readonly [EnvironmentId, A]> = [];
       let error: EnvironmentQueryError | null = null;
       let isPending = false;
+      let awaitingFirstAnswer = false;
       for (const target of targets) {
         const result = get(atomFor(target));
         isPending ||= result.waiting;
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure") failed.push(target);
         if (result._tag === "Failure" && error === null) {
           error = {
@@ -861,7 +866,7 @@ function createMergedEnvironmentQuery<Input, A>(
         const value = AsyncResult.getOrElse(result, () => null);
         if (value !== null) values.push([target.environmentId, value]);
       }
-      return { values, error, failed, isPending };
+      return { values, error, failed, isPending, awaitingFirstAnswer };
     }).pipe(Atom.withLabel(`${label}:${key}`)),
   );
   const empty = Atom.make<MergedEnvironmentQueryView<Input, A>>({
@@ -869,6 +874,7 @@ function createMergedEnvironmentQuery<Input, A>(
     error: null,
     failed: [],
     isPending: false,
+    awaitingFirstAnswer: false,
   }).pipe(Atom.withLabel(`${label}:empty`));
   return function useMergedQuery(targets: ReadonlyArray<EnvironmentQueryTarget<Input>>) {
     const key = JSON.stringify(targets);
@@ -938,6 +944,7 @@ export interface MergedPullRequestListView {
   readonly error: EnvironmentQueryError | null;
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
   readonly isPending: boolean;
+  readonly awaitingFirstAnswer: boolean;
   readonly refresh: (targets?: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>) => void;
   readonly retry: () => void;
 }
@@ -952,6 +959,7 @@ export function usePullRequestList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
+    awaitingFirstAnswer: query.awaitingFirstAnswer,
     refresh: query.refresh,
     retry: query.retry,
   };

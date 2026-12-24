@@ -126,8 +126,44 @@ describe("add project shared logic", () => {
         "https://git.cafe/pingdotgg/t3code",
       ],
       ["https://git.cafe/pingdotgg/t3code/issues/3", "https://git.cafe/pingdotgg/t3code"],
+      ["https://codeberg.org/owner/repo/releases", "https://codeberg.org/owner/repo"],
+      [
+        "https://codeberg.org/owner/repo/issues/?state=closed#top",
+        "https://codeberg.org/owner/repo",
+      ],
+      ["https://codeberg.org/owner/repo/src/branch/main/a.md", "https://codeberg.org/owner/repo"],
+      ["https://codeberg.org/owner/wiki/issues/3", "https://codeberg.org/owner/wiki"],
+      ["https://codeberg.org/owner/releases", "https://codeberg.org/owner/releases"],
+      ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
+      [
+        "https://forgejo.example.test/git/owner/wiki",
+        "https://forgejo.example.test/git/owner/wiki",
+      ],
     ] as const) {
       expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
+    }
+  });
+
+  it("clones the repository from any page of a Bitbucket repository", () => {
+    for (const page of [
+      "src",
+      "branches/",
+      "branch/feature/login",
+      "pull-requests/?state=MERGED",
+      "pipelines#latest",
+    ]) {
+      const cloneUrl = normalizePastedCloneUrl(`https://bitbucket.org/workspace/repo/${page}`);
+      expect.soft(cloneUrl, page).toBe("https://bitbucket.org/workspace/repo");
+      expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
+    }
+    for (const repositoryUrl of [
+      "https://bitbucket.org/workspace/downloads",
+      "https://bitbucket.org/workspace/repo/wiki",
+      "https://bitbucket.org/workspace/workspace/pull-requests/",
+      "https://bitbucket.example.test/scm/ops/pipelines",
+      "https://bitbucket.example.test/git/scm/pipelines/repo",
+    ]) {
+      expect.soft(normalizePastedCloneUrl(repositoryUrl)).toBe(repositoryUrl);
     }
   });
 

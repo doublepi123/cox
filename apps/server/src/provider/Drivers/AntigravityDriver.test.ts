@@ -15,12 +15,14 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -164,9 +166,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const controls: {
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
+    spawnErrorCode: string | undefined;
     beforeAcquire: Effect.Effect<void>;
     latestVersion: string | null;
-  } = { selected: first, failResolution: false, beforeAcquire: Effect.void, latestVersion: null };
+  } = {
+    selected: first,
+    failResolution: false,
+    spawnErrorCode: undefined,
+    beforeAcquire: Effect.void,
+    latestVersion: null,
+  };
   if (options.usageVersion !== undefined) {
     controls.selected = { ...controls.selected, version: options.usageVersion };
   }
@@ -221,6 +230,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand")
         return yield* Effect.die("Unexpected process pipeline.");
+      if (controls.spawnErrorCode !== undefined) {
+        return yield* PlatformError.systemError({
+          _tag: "Unknown",
+          module: "ChildProcess",
+          method: "spawn",
+          cause: Object.assign(new Error(`spawn node ${controls.spawnErrorCode}`), {
+            code: controls.spawnErrorCode,
+          }),
+        });
+      }
       const handle = yield* spawner.spawn(command);
       const environment = command.options.env ?? {};
       const env = (name: string) => {
@@ -696,6 +715,36 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               .filter((value) => value !== "default"),
           ).toEqual([]);
         }
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "says system resources are unavailable when the OS refuses to launch the browser helper",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.controls.spawnErrorCode = "EAGAIN";
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const workspace = yield* h.fs.makeTempDirectoryScoped({
+          prefix: "t3-ag-no-resources-",
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const error = yield* h.instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("thread-antigravity-no-resources"),
+            providerSessionId: ProviderSessionId.make("provider-session-antigravity-no-resources"),
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.scoped, Effect.flip);
+        expect(knownProviderFailureMessage(error)).toBe(
+          "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.",
+        );
+        expect(Cause.pretty(Cause.fail(error))).toContain("spawn node EAGAIN");
       }),
   );
 

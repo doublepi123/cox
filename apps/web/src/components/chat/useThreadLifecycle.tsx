@@ -1,3 +1,4 @@
+import { gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 
@@ -87,6 +88,10 @@ import { environmentThreadDetails } from "../../state/threads";
 import { openRelatedSideThread } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
+
+function actionErrorMessage(error: unknown): string {
+  return gitCommandErrorDetail(error) ?? chatActionErrorMessage(error);
+}
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("web-thread-run-stop:empty"),
 );
@@ -379,7 +384,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           stackedThreadToast({
             type: "error",
             title: translateUi("Failed to switch checkout"),
-            description: chatActionErrorMessage(squashAtomCommandFailure(checkoutResult)),
+            description: actionErrorMessage(squashAtomCommandFailure(checkoutResult)),
           }),
         );
       }
@@ -403,7 +408,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             stackedThreadToast({
               type: "error",
               title: translateUi("Checkout switched, but the thread could not be updated"),
-              description: chatActionErrorMessage(squashAtomCommandFailure(updateResult)),
+              description: actionErrorMessage(squashAtomCommandFailure(updateResult)),
             }),
           );
         }

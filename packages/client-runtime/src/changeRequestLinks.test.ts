@@ -220,6 +220,41 @@ describe("resolvePullRequestPreviewTarget", () => {
     });
     expect(target(undefined)).toBeNull();
   });
+
+  it("lends a project on the link's host for references, preferring the link's project and keeping its own repository", () => {
+    const folder = { id: ProjectId.make("folder"), environmentId, repositoryIdentity: null };
+    const borrowed = {
+      id: ProjectId.make("backend"),
+      environmentId,
+      repositoryIdentity: {
+        canonicalKey: "github.com/acme/backend",
+        provider: SourceControlProviderKind.make("github"),
+        displayName: "acme/backend",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "git@github.com:acme/backend",
+        },
+      } satisfies RepositoryIdentity,
+    };
+    const target = (options: { lendHostProject: boolean; projectId?: ProjectId }) =>
+      resolvePullRequestPreviewTarget({
+        environmentId,
+        projects: [project, borrowed, folder],
+        pullRequestsEnabled: true,
+        url: "https://github.com/acme/other/pull/9",
+        ...options,
+      });
+    expect(target({ lendHostProject: false })).toBeNull();
+    expect(target({ lendHostProject: true, projectId: borrowed.id })).toEqual({
+      environmentId,
+      input: { projectId: borrowed.id, host: "github.com", repository: "acme/other", number: 9 },
+    });
+    expect(target({ lendHostProject: true, projectId: project.id })).toEqual({
+      environmentId,
+      input: { projectId: project.id, host: "github.com", repository: "acme/other", number: 9 },
+    });
+  });
 });
 
 describe("projectChangeRequestUrl", () => {

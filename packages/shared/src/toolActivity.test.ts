@@ -5,6 +5,7 @@ import {
   commandNotificationLabel,
   dynamicToolSurface,
   fileChangeOperation,
+  formatSearchToolLabel,
   mergeToolActivityData,
   truncatedCommandNotificationPrefix,
 } from "./toolActivity.ts";
@@ -109,6 +110,15 @@ describe("fileChangeOperation", () => {
 });
 
 describe("toolActivity shared upstream fixes", () => {
+  it("shows the search term and glob when no target directory is present", () => {
+    expect(formatSearchToolLabel({ input: { query: "needle", glob: "*.ts" } })).toBe(
+      "Searched needle in *.ts",
+    );
+    expect(formatSearchToolLabel({ input: { pattern: "needle", glob: "src/**/*.ts" } })).toBe(
+      "Searched needle in src/**/*.ts",
+    );
+  });
+
   it("parses only single-command notifications and rejects multi-command summaries", () => {
     const command = (summary: string) => ({ source: { kind: "command" as const }, summary });
 

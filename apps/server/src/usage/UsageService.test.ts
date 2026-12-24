@@ -684,10 +684,10 @@ describe("UsageService", () => {
         );
         yield* restarted.awaitPersisted;
         yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-            files: Record<string, unknown>;
-          };
-          assert.strictEqual(document.files[originalPath], undefined);
+          const changes = decodeUnknownJsonString(
+            await NodeFSP.readFile(`${cachePath}.changes`, "utf8"),
+          ) as { files: Record<string, unknown> };
+          assert.strictEqual(changes.files[originalPath], undefined);
           await NodeFSP.rm(compressedPath);
         });
         const removed = yield* UsageService.make;
@@ -974,6 +974,9 @@ describe("UsageService", () => {
           },
         };
         const auxiliary = [
+          // Skipped, while the unattributed entries after them still count.
+          { ...parent, id: "faux", message: { ...parent.message, provider: "faux" } },
+          { type: "usage", id: "faux-usage", provider: "faux", model: "faux-1", usage },
           {
             type: "message",
             id: "tool",
@@ -4667,7 +4670,7 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v16.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v17.json");
           assert.strictEqual(
             yield* Effect.promise(() => NodeFSP.readFile(legacyPath, "utf8")),
             legacy,

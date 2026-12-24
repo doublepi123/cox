@@ -2,7 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 
 const locale = vi.hoisted(() => ({ current: "fr" }));
-vi.mock("~/i18n", () => ({ useFormattingLocale: () => locale.current }));
+vi.mock("~/i18n", () => ({
+  useFormattingLocale: () => locale.current,
+  useTranslation: () => ({ t: (key: string) => key, language: "en" }),
+}));
 
 import { Calendar } from "./calendar";
 

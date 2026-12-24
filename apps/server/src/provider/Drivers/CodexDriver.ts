@@ -24,6 +24,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import type { CodexAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
   codexViewedIdlePolicy,
+  enabledSkillNames,
   makeLazyCodexAdapterV2,
 } from "../../orchestration-v2/Adapters/CodexAdapterV2Support.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -347,6 +348,7 @@ export const CodexDriver: ProviderDriver<
         ),
       );
 
+    const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyCodexAdapterV2(
       {
         instanceId,
@@ -364,6 +366,7 @@ export const CodexDriver: ProviderDriver<
         ),
         resolveBinaryPath,
         compatibility: installation.compatibility,
+        skillNamesByCwd,
       },
     ).pipe(
       Effect.mapError(
@@ -465,6 +468,9 @@ export const CodexDriver: ProviderDriver<
               ),
               Effect.scoped,
               Effect.timeout("20 seconds"),
+              Effect.tap((skills) =>
+                Effect.sync(() => skillNamesByCwd.set(cwd, enabledSkillNames(skills))),
+              ),
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             ),
           ]).pipe(

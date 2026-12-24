@@ -5,7 +5,7 @@
     "branch": "main"
   },
   "forkPoint": "79f1fadfc6020b820d541ca4691d2feebb15dd1b",
-  "syncedThrough": "31c4531333dbb4b1e9c682cace5c9a42e19900cb",
+  "syncedThrough": "703d394c398f16bf503427c23e89f0340ea501f6",
   "rounds": [
     {
       "date": "2026-11-20",
@@ -222,67 +222,141 @@
       "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
       "shaColumn": "upstream_sha",
       "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-23",
+      "base": "31c4531333dbb4b1e9c682cace5c9a42e19900cb",
+      "head": "703d394c398f16bf503427c23e89f0340ea501f6",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
     }
   ],
   "open": [
     {
+      "sha": "bb67dbd237b238a9c9fcf2920d253836d7618c3b",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "feat(settings): tiered telemetry system (#56412)"
+    },
+    {
+      "sha": "2f1300481edc7faab019787dbac700ac4869f6bd",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "feat(web): open the thread a message, launch or notice came from in one click (#62957)"
+    },
+    {
+      "sha": "3b39762ce9210145ab871902826160e1eb2d0c2b",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "perf(web): moving through sidebar search results only re-renders the rows that change (#63123)"
+    },
+    {
+      "sha": "62c9ccb57dd7a60115ba8124416dd288d12a00e2",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "fix(telemetry): make Full-tier health data usable (#63468)"
+    },
+    {
+      "sha": "bc1bc1f2d6d5573ed4c408504970f0f3407d05d3",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "perf(server): run the login shell probe while the server's modules load (#63185)"
+    },
+    {
+      "sha": "82b9c81219cacde1a1eb41b7e43e71776b93f697",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "feat(server): a Labs setting deletes old tool calls to shrink the database (#63120)"
+    },
+    {
+      "sha": "aeaa359ab8f4c7476fad2ab69e403507b80c88b6",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "feat(web): open chat file links in a dialog (#63563)"
+    },
+    {
+      "sha": "71b997f7c1fa2be6caf7926bf6e8dd5507e83615",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "feat(desktop): right-click Copy file puts the file itself on the clipboard (#63576)"
+    },
+    {
+      "sha": "180868a55da0ba26be61f3688b9b3df7e4ca6bc6",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "perf(web): PR Code tab redraws only the changed file's header controls (#63308)"
+    },
+    {
+      "sha": "bd9dbca2362eb3734fe0de804072b6267e49be24",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "perf: tool calls no longer re-render the thread screen and composer (#63851)"
+    },
+    {
+      "sha": "22d0e1d6e1b00234b0fc7480de07ba864f838dc5",
+      "disposition": "deferred",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
+      "subject": "refactor(contracts): import contract modules directly and remove the barrel (#64051)"
+    },
+    {
       "sha": "3385430eb317496a7e78fa2d9b12764952ab58bf",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "perf(client-runtime): queries no longer refetch when a resume probe confirms the socket (#59475)"
     },
     {
       "sha": "431cfeb14f0807dc6ea6392567ad73be9719e97b",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "feat: add a secret to a message from the composer on web and mobile (#60929)"
     },
     {
       "sha": "b379b6944339033ab5f25b36ca15378527862868",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "perf(server): start Claude MCP commands on first use (#59040)"
     },
     {
       "sha": "327c0df39db87dc1d60e551ee2fde4779201516b",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "fix(web): keep right-to-left names in reading order in the file tree (#59329)"
     },
     {
       "sha": "df6bd40c36c50e2fa323c9f585e4873d86a506e3",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "perf(client-runtime): threads that finish while you are elsewhere open from a saved copy (#59955)"
     },
     {
       "sha": "e314f7304287997873c4bc094c92b11a8b8924c4",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "feat: restore agent feedback in Maintenance with When I ask as the default (#59839)"
     },
     {
       "sha": "bb93db04cc068cfab74f0c7ffc07af9bcbddec32",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "fix(server): slow delegate launches when a provider reports a limit (#56301)"
     },
     {
       "sha": "b8c023b5be73c1ea83c67f89c782772697407a9b",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "feat(web): review pasted API keys inline and secure them together (#57906)"
     },
     {
       "sha": "fca4aa1763cf0508b229961c1745059229b48696",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "fix(web): switching projects keeps a draft holding only pasted API keys (#58912)"
     },
     {
       "sha": "802ac612a001da4cacf8736ed52fa6a6e4caf2e8",
       "disposition": "deferred",
-      "ledger": "docs/upstream-audit-2026-12-22/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-23/commits.tsv",
       "subject": "perf(web): skip chat composer renders on unrelated server config updates (#59065)"
     }
   ]

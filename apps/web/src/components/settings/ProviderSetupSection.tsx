@@ -1,3 +1,4 @@
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { textDirection } from "~/textDirection";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import {
@@ -143,6 +144,7 @@ function ProviderSetupActions({
   const usesCustomBinary = Boolean(binaryPath?.trim());
   const installed =
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
+  const checking = !installed && isProviderCheckPending(provider);
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || queryError !== null;
   const installationStatusMessage =
@@ -160,17 +162,21 @@ function ProviderSetupActions({
           ? t("Extracting Antigravity.")
           : installation?.phase === "verifying"
             ? t("Checking the downloaded runtime.")
-            : installed
-              ? t("Installed.")
-              : usesCustomBinary
-                ? enabled
-                  ? t("The configured Antigravity runtime is unavailable.")
-                  : t("The configured Antigravity runtime has not been checked.")
-                : installation?.totalBytes
-                  ? t("{size} MB download.", {
-                      size: Math.ceil(installation.totalBytes / 1_000_000),
-                    })
-                  : t("Not installed.");
+            : checking
+              ? t("Checking {provider}.", {
+                  provider: provider.displayName?.trim() || provider.driver,
+                })
+              : installed
+                ? t("Installed.")
+                : usesCustomBinary
+                  ? enabled
+                    ? t("The configured Antigravity runtime is unavailable.")
+                    : t("The configured Antigravity runtime has not been checked.")
+                  : installation?.totalBytes
+                    ? t("{size} MB download.", {
+                        size: Math.ceil(installation.totalBytes / 1_000_000),
+                      })
+                    : t("Not installed.");
 
   async function runCommand<A, E>(
     label: string,
@@ -282,7 +288,10 @@ function ProviderSetupActions({
                   >
                     {t("Cancel installation")}
                   </Button>
-                ) : !installActive && provider.setup?.canInstall && !usesCustomBinary ? (
+                ) : !installActive &&
+                  !checking &&
+                  provider.setup?.canInstall &&
+                  !usesCustomBinary ? (
                   <Button
                     size="sm"
                     variant="outline"

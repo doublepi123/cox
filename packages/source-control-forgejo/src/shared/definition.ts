@@ -25,6 +25,9 @@ const CHANGE_REQUEST_PATH = /^\/([^/]+(?:\/[^/]+)+)\/pulls\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH =
   /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
+// Codeberg has no mount path, so a repository is exactly two segments here.
+const CODEBERG_PAGE_PATH =
+  /^\/(?!(?:org|user|-)\/)([^/]+\/[^/]+)\/(?:src|raw|blame|commits?|issues|pulls|compare|releases|tags|branches|labels|milestones|activity|actions|wiki)(?:\/|$)/u;
 
 const KIND = SourceControlProviderKind.make("forgejo");
 
@@ -92,7 +95,8 @@ export const definition = defineSourceControl({
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
   repositoryUrlFromPage: (url, known) => {
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
-    const repositoryUrl = repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH);
+    const route = url.hostname === "codeberg.org" ? CODEBERG_PAGE_PATH : REPOSITORY_PAGE_PATH;
+    const repositoryUrl = repositoryUrlFromPagePath(url, route);
     return repositoryUrl === null || known ? repositoryUrl : url.href;
   },
   changeRequestActions: new Set([

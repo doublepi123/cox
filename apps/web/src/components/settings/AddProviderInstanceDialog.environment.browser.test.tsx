@@ -133,8 +133,8 @@ function button(label: string) {
 }
 const click = (label: string) => act(async () => button(label).click());
 const radio = (label: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((element) =>
-    element.innerText.trim() === label,
+  [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (element) => element.innerText.trim() === label,
   );
 async function chooseDriver(label: string) {
   const option = radio(label);

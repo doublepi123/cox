@@ -157,6 +157,20 @@ describe("filesystem read access", () => {
       getFilesystemBrowseTabCompletion([entry("e\u0301\u0323a"), entry("e\u0323\u0301b")], "e"),
     ).toBeNull();
     expect(getFilesystemBrowseTabCompletion([], "x")).toBeNull();
+    expect(getFilesystemBrowseTabCompletion([entry("Café")], "cafe")).toEqual({
+      name: "Café",
+      isComplete: true,
+    });
+    expect(
+      getFilesystemBrowseTabCompletion([entry("Café-a"), entry("Cafe\u0301-b")], "cafe"),
+    ).toEqual({
+      name: "Café-",
+      isComplete: false,
+    });
+    expect(getFilesystemBrowseTabCompletion([entry("cafe-old"), entry("Café")], "cafe")).toEqual({
+      name: "cafe-old",
+      isComplete: true,
+    });
   });
 });
 

@@ -93,6 +93,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
@@ -446,6 +447,32 @@ it("stays quiet for finished turns but still alerts approvals when only notifyin
   expect(state.sound).toHaveBeenCalledWith("input", expect.any(Function));
 });
 
+it("clears the macOS badge on focus without withdrawing the clickable banner", async () => {
+  await using app = setup();
+  using _bridge = stubGlobal("coxDesktop", { platform: "darwin" });
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  const first = TestNotification.sent[0]!;
+  window.dispatchEvent(new Event("focus"));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(first.close).not.toHaveBeenCalled();
+
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-2" }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  const second = TestNotification.sent[1]!;
+  expect(second.tag).not.toBe(first.tag);
+  window.dispatchEvent(new Event("focus"));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(second.close).not.toHaveBeenCalled();
+  second.dispatchEvent(new Event("click"));
+  expect(second.close).toHaveBeenCalledOnce();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
+  });
+});
+
 it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {
   await using app = setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -509,4 +536,62 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.advanceTimersByTimeAsync(WORKING_EXIT_GRACE_MS);
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("notifies when a side chat finishes", async () => {
+  await using app = setup();
+  const openSideChat = vi.fn();
+  const previousOpenSideChat = useRightPanelStore.getState().openSideChat;
+  useRightPanelStore.setState({ openSideChat });
+  using _panel = {
+    [Symbol.dispose]: () => useRightPanelStore.setState({ openSideChat: previousOpenSideChat }),
+  };
+  const sideChat = (
+    latestTurn: { turnId: string; state: string; completedAt: string | null },
+    hasPendingApprovals = false,
+  ) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        toV2ThreadShell({ ...thread, id: "parent" }),
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            id: "side-chat",
+            title: "Side question",
+            latestTurn,
+            hasPendingApprovals,
+          }),
+          lineage: {
+            rootThreadId: "parent",
+            parentThreadId: "parent",
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        },
+      ],
+    }),
+  });
+  state.shells.set("one", sideChat(thread.latestTurn));
+  app.start();
+  using _timers = fakeTimers();
+  // Its requests notify through the parent, so only the result is its own.
+  state.shells.set("one", sideChat(thread.latestTurn, true));
+  state.shells.set(
+    "one",
+    sideChat({ turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" }),
+  );
+  await vi.advanceTimersByTimeAsync(WORKING_EXIT_GRACE_MS);
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(TestNotification.sent[0]?.title).toBe("Thread completed");
+  expect(TestNotification.sent[0]?.options.body).toBe("Side question");
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(openSideChat).toHaveBeenCalledWith(
+    { environmentId: EnvironmentId.make("one"), threadId: "parent" },
+    "side-chat",
+  );
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "parent" },
+  });
 });

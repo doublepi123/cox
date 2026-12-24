@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { ModelSelection } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
@@ -118,5 +119,19 @@ it("advertises null for cox_queue beforeRunId, which moves a queued message to t
   };
   expect(schema.properties.beforeRunId).toEqual({
     anyOf: [{ type: "string" }, { type: "null" }],
+  });
+});
+
+it("advertises null for nested model selection ids ModelSelection accepts as null", () => {
+  const tool = Tool.make("nested-model-selection", {
+    parameters: Schema.Struct({ modelSelection: ModelSelection }),
+  });
+  expect(advertisedOptions(tool, ["modelSelection"])).toMatchObject({
+    properties: {
+      provider: { anyOf: [{ type: "string" }, { type: "null" }] },
+      instanceId: { anyOf: [{ type: "string" }, { type: "null" }] },
+      model: { type: "string" },
+    },
+    required: ["model"],
   });
 });

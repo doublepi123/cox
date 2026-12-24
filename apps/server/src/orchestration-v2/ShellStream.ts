@@ -58,11 +58,15 @@ export type ShellResumePlan =
 export const planShellResume = Effect.fnUntraced(function* (
   events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "getReplayStats" | "shellChangesAfter"
+    "getReplayStats" | "shellChangesAfter" | "holdsCursor"
   >,
   afterSequence: number,
   headSequence: number,
+  eventLogId?: string,
 ) {
+  if (!events.holdsCursor({ sequence: afterSequence, eventLogId })) {
+    return { kind: "snapshot" } satisfies ShellResumePlan;
+  }
   // A cursor at the head missed nothing.
   if (afterSequence === headSequence) {
     return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;

@@ -15,7 +15,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "../../i18n";
 import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -44,15 +44,12 @@ import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { ComputerControlSettingsSection } from "./ComputerControlSettingsSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import {
   classifyMcpServerGroup,
   configOf,
@@ -299,7 +296,6 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             </Button>
           ) : null
         }
-        gatewayRow={<McpGatewayRow />}
       />
       {canManage ? (
         <AgentMcpServerRows
@@ -387,7 +383,6 @@ function McpServerRows({
   title,
   description,
   headerAction,
-  gatewayRow,
 }: {
   readonly environmentId: EnvironmentId;
   /** Set for one project's own servers; the environment's otherwise. */
@@ -406,7 +401,6 @@ function McpServerRows({
   readonly title: string;
   readonly description?: ReactNode;
   readonly headerAction?: ReactNode;
-  readonly gatewayRow?: ReactNode;
 }) {
   const { t } = useTranslation();
   const projectId = project?.id;
@@ -427,7 +421,6 @@ function McpServerRows({
       description={description}
       headerAction={headerAction}
     >
-      {gatewayRow}
       {rows}
     </SettingsSection>
   );
@@ -472,7 +465,15 @@ function McpServerRows({
   return section(
     <>
       {offImpact !== null ? (
-        <McpGatewayOffRow environmentId={environmentId} impact={offImpact} />
+        <p className="px-4 py-2 text-xs text-muted-foreground sm:px-0">
+          {offImpact === "sign-in"
+            ? t("The MCP gateway is off, so you can't sign in here.")
+            : offImpact === "use"
+              ? t("The MCP gateway is off, so agents don't use these sign-ins.")
+              : t(
+                  "The MCP gateway is off, so you can't sign in here and agents don't use these sign-ins.",
+                )}
+        </p>
       ) : null}
       {notice}
       {groups.flatMap(({ group, servers }) => [
@@ -505,59 +506,6 @@ function McpServerRows({
         )),
       ])}
     </>,
-  );
-}
-
-function McpGatewayOffRow({
-  environmentId,
-  impact,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly impact: "sign-in-and-use" | "sign-in" | "use";
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-0">
-      <p className="min-w-0 flex-1 basis-52 text-xs text-muted-foreground">
-        {impact === "sign-in"
-          ? t("The MCP gateway is off, so you can't sign in here.")
-          : impact === "use"
-            ? t("The MCP gateway is off, so agents don't use these sign-ins.")
-            : t("The MCP gateway is off. Turn it on to use sign-ins here.")}
-      </p>
-      <Button
-        variant="outline"
-        size="sm-touch"
-        render={
-          <Link to="/settings/tools" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
-        }
-      >
-        {t("MCP gateway")}
-      </Button>
-    </div>
-  );
-}
-
-function McpGatewayRow() {
-  const { t } = useTranslation();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("mcp-gateway-beta")}
-      settingKeys={["mcpGatewayEnabled"]}
-      description={t(
-        "Agents reach HTTP MCP servers through Cox, which handles sign-in separately from the agent configuration. Existing server sign-ins must be repeated here. Open threads switch when their agent restarts.",
-      )}
-      control={
-        <Switch
-          checked={settings.mcpGatewayEnabled}
-          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
-          aria-label={t("MCP gateway")}
-        />
-      }
-    />
   );
 }
 

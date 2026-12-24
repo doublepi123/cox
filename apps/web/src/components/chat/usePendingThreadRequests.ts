@@ -27,7 +27,6 @@ import { translateCurrent } from "../../i18n";
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { switchComposerToDefaultAfterPlanApproval } from "../../planApprovalComposerMode";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { previewAnnotationContextRecord } from "../../lib/composerContextRecords";
 import { getUploadedAttachments, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import {
   buildPendingUserInputAnswers,
@@ -36,6 +35,7 @@ import {
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  answerContextRecords,
   carryDisplacedCustomAnswerIntoPrompt,
   derivePendingUserInputProgress,
   projectPendingUserInputAnswer,
@@ -345,8 +345,8 @@ export function usePendingThreadRequests(input: {
       threadDraft.activeProvider
         ? threadDraft.modelSelectionByProvider[threadDraft.activeProvider]
         : undefined;
-    const previewAnnotations = (threadDraft?.previewAnnotations ?? []).map((annotation) =>
-      previewAnnotationContextRecord(annotation),
+    const draftContextRecords = new Map(
+      [...answerContextRecords(threadDraft)].map((record) => [record.contextId, record]),
     );
     for (const question of pendingInput.questions) {
       const target = questionAttachmentDraftId(
@@ -358,10 +358,12 @@ export function usePendingThreadRequests(input: {
       if ((useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0) return;
       const draft = useComposerDraftStore.getState().getComposerDraft(target);
       if (Object.hasOwn(answers, question.id)) {
+        const records = new Map(draftContextRecords);
+        for (const record of answerContextRecords(draft)) records.set(record.contextId, record);
         providerAnswers[question.id] = projectPendingUserInputAnswer(
           answers[question.id],
           draft?.threadContexts ?? [],
-          previewAnnotations,
+          [...records.values()],
         );
       }
       const attachments = draft ? [...draft.images, ...draft.files] : [];

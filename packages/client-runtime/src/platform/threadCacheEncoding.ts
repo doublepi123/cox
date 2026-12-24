@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { yieldToHostTimer } from "./hostYield.ts";
+import { makeJsonRowReader } from "./jsonRowReader.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
@@ -43,37 +44,105 @@ const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields(
 
 class InvalidThreadCache extends Data.TaggedError("InvalidThreadCache") {}
 
-// The forward-compatible item arrays validate every decoded row a second time after dropping
-// unknown tags. Rows that are all known decode in one pass; otherwise the original codec runs.
-const KnownItemsFirstProjection = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
-  ...fields,
-  turnItems: Schema.Union([Schema.Array(OrchestrationV2TurnItemJson), fields.turnItems]),
-  visibleTurnItems: Schema.Union([
-    Schema.Array(OrchestrationV2ProjectedTurnItemJson),
-    fields.visibleTurnItems,
-  ]),
-}));
-
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeCompatible = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Union([
-      StoredCompactThreadSnapshot.mapFields((fields) => ({
-        ...fields,
-        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-          ...snapshotFields,
-          projection: KnownItemsFirstProjection,
-        })),
-      })),
-      StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
-        ...fields,
-        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-          ...snapshotFields,
-          projection: KnownItemsFirstProjection,
-        })),
-      })),
-    ]),
-  ),
+  Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
 );
+
+const hasReadableRows = Schema.is(
+  Schema.Struct({
+    schemaVersion: Schema.Literals([
+      ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+      COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+    ]),
+    snapshot: Schema.Struct({
+      projection: Schema.Struct({
+        turnItems: Schema.Array(Schema.Unknown),
+        visibleTurnItems: Schema.Array(Schema.Unknown),
+        attempts: Schema.Unknown,
+        nodes: Schema.Unknown,
+        providerTurns: Schema.Unknown,
+        messages: Schema.Unknown,
+        checkpoints: Schema.Unknown,
+      }),
+    }),
+  }),
+);
+const readTurnItem = makeJsonRowReader(OrchestrationV2TurnItemJson);
+const readVisibleRow = makeJsonRowReader(OrchestrationV2ProjectedTurnItemJson);
+const decodeTurnItems = Schema.decodeUnknownOption(
+  OrchestrationV2ThreadProjectionJson.fields.turnItems,
+);
+const decodeVisibleRows = Schema.decodeUnknownOption(
+  OrchestrationV2ThreadProjectionJson.fields.visibleTurnItems,
+);
+const { attempts, nodes, providerTurns, messages, checkpoints } =
+  OrchestrationV2ThreadProjectionJson.fields;
+const readTurnTables = makeJsonRowReader(
+  Schema.Struct({ attempts, nodes, providerTurns, messages, checkpoints }),
+);
+const NO_TURN_TABLES = {
+  attempts: [],
+  nodes: [],
+  providerTurns: [],
+  messages: [],
+  checkpoints: [],
+};
+
+function decodeRows<Row>(
+  rows: ReadonlyArray<unknown>,
+  read: (row: unknown) => Row | undefined,
+  decode: (rows: ReadonlyArray<unknown>) => Option.Option<ReadonlyArray<Row>>,
+) {
+  const decoded: Array<Row> = [];
+  for (const row of rows) {
+    const known = read(row);
+    if (known !== undefined) {
+      decoded.push(known);
+      continue;
+    }
+    const compatible = decode([row]);
+    if (Option.isNone(compatible)) return undefined;
+    decoded.push(...compatible.value);
+  }
+  return decoded;
+}
+
+const decodeRecord = Effect.fnUntraced(function* (record: unknown) {
+  if (!hasReadableRows(record)) return yield* decodeCompatible(record);
+  const { snapshot } = record;
+  const { projection } = snapshot;
+  const turnItems = decodeRows(projection.turnItems, readTurnItem, decodeTurnItems);
+  const visibleTurnItems = decodeRows(
+    projection.visibleTurnItems,
+    readVisibleRow,
+    decodeVisibleRows,
+  );
+  if (turnItems === undefined || visibleTurnItems === undefined) {
+    return yield* decodeCompatible(record);
+  }
+  const { attempts, nodes, providerTurns, messages, checkpoints } = projection;
+  const tables = readTurnTables({ attempts, nodes, providerTurns, messages, checkpoints });
+  const stored = yield* decodeCompatible({
+    ...record,
+    snapshot: {
+      ...snapshot,
+      projection: {
+        ...projection,
+        ...(tables && NO_TURN_TABLES),
+        turnItems: [],
+        visibleTurnItems: [],
+      },
+    },
+  });
+  return {
+    ...stored,
+    snapshot: {
+      ...stored.snapshot,
+      projection: { ...stored.snapshot.projection, ...tables, turnItems, visibleTurnItems },
+    },
+  };
+});
 
 const EncodedRows = Schema.Array(Schema.Unknown);
 const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
@@ -310,7 +379,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeCompatible(raw);
+  const stored = yield* decodeRecord(yield* decodeJson(raw));
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

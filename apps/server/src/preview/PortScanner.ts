@@ -31,6 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
@@ -462,11 +463,11 @@ const AGENT_MCP_SERVER_ASSIGNMENT = new RegExp(`(?:^|\\s)${AGENT_MCP_SERVER_ENV}
 /** A browser an agent's tool drives listens only for DevTools, which is not a page to preview. */
 const DEVTOOLS_PORT_ARGUMENT = /(?:^|[\s\0])--remote-debugging-port=/;
 
-const hasProcEnvironMcpServer = (raw: string): boolean =>
+const hasEnvironMcpServer = (raw: string): boolean =>
   raw.split("\0").some((entry) => entry.startsWith(`${AGENT_MCP_SERVER_ENV}=`));
 
-/** Reads `/proc/<pid>/environ`, whose entries are NUL-separated. */
-const parseProcEnvironThread = (raw: string): ThreadId | null => {
+/** Reads NUL-separated entries, as in `/proc/<pid>/environ`. */
+const parseEnvironThread = (raw: string): ThreadId | null => {
   const prefix = `${AGENT_THREAD_ENV}=`;
   const value = raw
     .split("\0")
@@ -474,6 +475,28 @@ const parseProcEnvironThread = (raw: string): ThreadId | null => {
     ?.slice(prefix.length)
     .trim();
   return value ? ThreadId.make(value) : null;
+};
+
+const agentJobAncestors = (
+  table: ReadonlyMap<number, ProcessTableRow>,
+  pid: number,
+  serverPid: number,
+  launcherPid?: number,
+): ReadonlyArray<number> => {
+  const ancestors = new Set<number>();
+  const isServerChild = (parent: number) => parent === serverPid || parent === launcherPid;
+  for (
+    let row = table.get(pid);
+    row !== undefined &&
+    row.pid > 1 &&
+    row.pid !== serverPid &&
+    !ancestors.has(row.pid) &&
+    !isServerChild(row.ppid);
+    row = table.get(row.ppid)
+  ) {
+    ancestors.add(row.pid);
+  }
+  return [...ancestors];
 };
 
 const parseProcStat = (raw: string): { readonly parent: number; readonly group: number } | null => {
@@ -485,15 +508,6 @@ const parseProcStat = (raw: string): { readonly parent: number; readonly group: 
   return Number.isInteger(parent) && Number.isInteger(group)
     ? { parent: parent!, group: group! }
     : null;
-};
-
-const parsePsCommandLines = (raw: string): ReadonlyMap<number, string> => {
-  const lines = new Map<number, string>();
-  for (const line of raw.split("\n")) {
-    const match = /^\s*(\d+)\s(.*)$/.exec(line);
-    if (match) lines.set(Number(match[1]), match[2]!);
-  }
-  return lines;
 };
 
 const parseProcessTable = (raw: string): ReadonlyMap<number, ProcessTableRow> => {
@@ -599,6 +613,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // environment, so a pid is read once while it listens. Cleared while no client retains the
   // scanner, since unscanned pids can be reused.
   const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, ThreadId | null>>(new Map());
+  const directAgentThreadsRef = yield* Ref.make<ReadonlySet<number>>(new Set());
   let runningAgents = 0;
   // Servers can outlive their agent or a restart. Scans are serialized, and each covers
   // only requests made before its socket snapshot. An exit during a scan needs another.
@@ -610,7 +625,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     pids: ReadonlyArray<number>,
   ) {
     const cached = yield* Ref.get(agentThreadsRef);
+    const cachedDirect = yield* Ref.get(directAgentThreadsRef);
     const unread = pids.filter((pid) => !cached.has(pid));
+    const direct = new Set<number>();
     const launcherPid =
       hostPlatform === "linux" && unread.length > 0 ? yield* launcher.currentPid : undefined;
     const read: ReadonlyMap<number, ThreadId | null> =
@@ -624,7 +641,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                   const environ = yield* fileSystem
                     .readFileString(`/proc/${pid}/environ`)
                     .pipe(Effect.orElseSucceed(() => null));
-                  const threadId = environ === null ? null : parseProcEnvironThread(environ);
+                  const threadId = environ === null ? null : parseEnvironThread(environ);
                   if (environ === null || threadId === null) return [pid, null] as const;
                   const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
                     Effect.map((cmdline) => DEVTOOLS_PORT_ARGUMENT.test(cmdline)),
@@ -652,7 +669,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                   const { stat, isAgentCli } = yield* readAgentCli(pid);
                   // A stdio MCP server the CLI starts leads a group of its own; its ports are the CLI's.
                   const startedByAgentCli =
-                    !isAgentCli && stat?.group === pid && hasProcEnvironMcpServer(environ)
+                    !isAgentCli && stat?.group === pid && hasEnvironMcpServer(environ)
                       ? (yield* readAgentCli(stat.parent)).isAgentCli
                       : false;
                   return [pid, isAgentCli || startedByAgentCli ? null : threadId] as const;
@@ -686,7 +703,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 }),
               )
             : yield* Effect.gen(function* () {
-                const readCommandLines = (withEnvironment: boolean) =>
+                const readCommands = (pids: ReadonlyArray<number>, withEnvironment: boolean) =>
                   processRunner.run({
                     command: "ps",
                     args: [
@@ -695,45 +712,119 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                       "-o",
                       "pid=,command=",
                       "-p",
-                      unread.join(","),
+                      pids.join(","),
                     ],
                     timeout: Duration.millis(PS_TIMEOUT_MS),
                     maxOutputBytes: PS_MAX_OUTPUT_BYTES,
                   });
-                const [withEnvironment, argumentsOnly] = yield* Effect.all(
-                  [readCommandLines(true), readCommandLines(false)],
-                  { concurrency: 2 },
-                );
-                if (exitedWithError(withEnvironment) || exitedWithError(argumentsOnly)) {
-                  requestedAgentScan += 1;
-                  return new Map();
-                }
-                const combined = parsePsCommandLines(withEnvironment.stdout);
+                const parseCommands = (raw: string) => {
+                  const lines = new Map<number, string>();
+                  for (const line of raw.split("\n")) {
+                    const match = /^\s*(\d+)\s(.*)$/.exec(line);
+                    if (match) lines.set(Number(match[1]), match[2]!);
+                  }
+                  return lines;
+                };
+                const readEnvironmentRows = Effect.fn("PortScanner.readEnvironmentRows")(function* (
+                  pids: ReadonlyArray<number>,
+                ) {
+                  const [withEnvironment, argumentsOnly] = yield* Effect.all(
+                    [readCommands(pids, true), readCommands(pids, false)],
+                    { concurrency: 2 },
+                  );
+                  if (exitedWithError(withEnvironment) || exitedWithError(argumentsOnly)) {
+                    return yield* Effect.fail("ps failed" as const);
+                  }
+                  const combined = parseCommands(withEnvironment.stdout);
+                  const commands = parseCommands(argumentsOnly.stdout);
+                  const result = new Map<
+                    number,
+                    {
+                      readonly threadId: ThreadId | null;
+                      readonly mcpServer: boolean;
+                      readonly isDevTools: boolean;
+                    }
+                  >();
+                  for (const [pid, command] of commands) {
+                    const line = combined.get(pid);
+                    const environment =
+                      line === undefined
+                        ? ""
+                        : line === command
+                          ? ""
+                          : line.startsWith(command + " ")
+                            ? line.slice(command.length)
+                            : "";
+                    const value = AGENT_THREAD_ASSIGNMENT.exec(environment)?.[1];
+                    const isDevTools = DEVTOOLS_PORT_ARGUMENT.test(command);
+                    result.set(pid, {
+                      threadId: value && !isDevTools ? ThreadId.make(value) : null,
+                      mcpServer: AGENT_MCP_SERVER_ASSIGNMENT.test(environment),
+                      isDevTools,
+                    });
+                  }
+                  return result;
+                });
+                const initial = yield* readEnvironmentRows(unread);
                 const threads = new Map<number, ThreadId | null>();
                 const mcpServers = new Set<number>();
-                // macOS prints the launch environment after the arguments. Only the suffix counts.
-                for (const [pid, command] of parsePsCommandLines(argumentsOnly.stdout)) {
-                  const line = combined.get(pid);
-                  if (line === undefined || (line !== command && !line.startsWith(command + " ")))
-                    continue;
-                  const environment = line.slice(command.length);
-                  const value = AGENT_THREAD_ASSIGNMENT.exec(environment)?.[1];
-                  if (AGENT_MCP_SERVER_ASSIGNMENT.test(environment)) mcpServers.add(pid);
-                  threads.set(
-                    pid,
-                    value && !DEVTOOLS_PORT_ARGUMENT.test(command) ? ThreadId.make(value) : null,
+                for (const [pid, row] of initial) {
+                  threads.set(pid, row.threadId);
+                  if (row.mcpServer) mcpServers.add(pid);
+                }
+                const unmarked = [...initial].filter(
+                  ([, row]) => row.threadId === null && !row.isDevTools,
+                );
+                const processEnvironments = yield* MacProcessEnvironment.readMacProcessEnvironments(
+                  unmarked.map(([pid]) => pid),
+                ).pipe(Effect.orElseSucceed(() => new Map<number, string>()));
+                for (const [pid] of unmarked) {
+                  const raw = processEnvironments.get(pid);
+                  if (raw === undefined) continue;
+                  if (hasEnvironMcpServer(raw)) mcpServers.add(pid);
+                  const threadId = parseEnvironThread(raw);
+                  threads.set(pid, threadId);
+                  if (threadId !== null) direct.add(pid);
+                }
+                const table = yield* processRunner
+                  .run({
+                    command: "ps",
+                    args: ["-A", "-o", "pid=,ppid=,pgid="],
+                    timeout: Duration.millis(PS_TIMEOUT_MS),
+                    maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+                  })
+                  .pipe(
+                    Effect.map((result) => parseProcessTable(result.stdout)),
+                    Effect.orElseSucceed(() => new Map<number, ProcessTableRow>()),
                   );
+                const unreadable = unmarked.filter(
+                  ([pid]) => !processEnvironments.has(pid) && (table.get(pid)?.ppid ?? 0) > 1,
+                );
+                if (unreadable.length > 0) {
+                  const ancestors = new Map(
+                    unreadable.map(([pid]) => [
+                      pid,
+                      agentJobAncestors(table, table.get(pid)!.ppid, process.pid, launcherPid),
+                    ]),
+                  );
+                  const ancestorPids = [...new Set([...ancestors.values()].flat())];
+                  const ancestorRows =
+                    ancestorPids.length === 0
+                      ? new Map()
+                      : yield* readEnvironmentRows(ancestorPids).pipe(
+                          Effect.orElseSucceed(() => new Map()),
+                        );
+                  for (const [pid] of unreadable) {
+                    const owner = ancestors
+                      .get(pid)
+                      ?.find((ancestor) => (ancestorRows.get(ancestor)?.threadId ?? null) !== null);
+                    if (owner !== undefined) {
+                      threads.set(pid, ancestorRows.get(owner)!.threadId);
+                    }
+                  }
                 }
                 const marked = [...threads].filter(([, thread]) => thread !== null);
                 if (marked.length > 0) {
-                  const table = yield* processRunner
-                    .run({
-                      command: "ps",
-                      args: ["-A", "-o", "pid=,ppid=,pgid="],
-                      timeout: Duration.millis(PS_TIMEOUT_MS),
-                      maxOutputBytes: PS_MAX_OUTPUT_BYTES,
-                    })
-                    .pipe(Effect.map((result) => parseProcessTable(result.stdout)));
                   const isAgentCli = (pid: number) => {
                     const row = table.get(pid);
                     return (
@@ -746,8 +837,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                     if (
                       isAgentCli(pid) ||
                       (row?.pgid === pid && mcpServers.has(pid) && isAgentCli(row.ppid))
-                    )
+                    ) {
                       threads.set(pid, null);
+                      direct.delete(pid);
+                    }
                   }
                 }
                 return threads;
@@ -757,12 +850,24 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                   return new Map();
                 }),
               );
+    if (hostPlatform === "linux" || hostPlatform === "win32") {
+      for (const [pid, threadId] of read) {
+        if (threadId !== null) direct.add(pid);
+      }
+    }
     const next = new Map<number, ThreadId | null>();
+    const nextDirect = new Set<number>();
     for (const pid of pids) {
-      const threadId = cached.has(pid) ? cached.get(pid) : read.get(pid);
-      if (threadId !== undefined) next.set(pid, threadId);
+      const fromCache = cached.has(pid);
+      const threadId = fromCache ? cached.get(pid) : read.get(pid);
+      if (threadId === undefined) continue;
+      next.set(pid, threadId);
+      if (threadId !== null && (fromCache ? cachedDirect.has(pid) : direct.has(pid))) {
+        nextDirect.add(pid);
+      }
     }
     yield* Ref.set(agentThreadsRef, next);
+    yield* Ref.set(directAgentThreadsRef, nextDirect);
     return next;
   });
 
@@ -1210,6 +1315,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const clearOwnerCaches = Effect.gen(function* () {
     yield* Ref.set(socketOwnersRef, new Map());
     yield* Ref.set(socketOwnerMissesRef, new Map());
+    yield* Ref.set(directAgentThreadsRef, new Set());
     const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
     if ([...threads.values()].some((listener) => listener !== null)) requestedAgentScan += 1;
   });
@@ -1432,11 +1538,35 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       next.delete(input.pid);
       return next;
     });
+    yield* Ref.update(directAgentThreadsRef, (pids) => {
+      if (!pids.has(input.pid)) return pids;
+      const next = new Set(pids);
+      next.delete(input.pid);
+      return next;
+    });
     requestedAgentScan += 1;
-    const listed = (yield* scanOnce()).some(
+    const scanned = yield* scanOnce();
+    const candidate = scanned.find(
       (server) => server.pid === input.pid && server.port === input.port && isOwned(server),
     );
-    if (!listed) return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+    if (candidate === undefined) {
+      return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+    }
+    let stoppable = candidate.terminal !== null;
+    if (!stoppable) {
+      if (hostPlatform === "darwin") {
+        const environments = yield* MacProcessEnvironment.readMacProcessEnvironments([
+          input.pid,
+        ]).pipe(Effect.orElseSucceed(() => new Map<number, string>()));
+        const raw = environments.get(input.pid);
+        const confirmed = raw === undefined ? null : parseEnvironThread(raw);
+        stoppable = confirmed !== null && candidate.agent?.threadId === confirmed;
+      } else {
+        const directThreads = yield* Ref.get(directAgentThreadsRef);
+        stoppable = directThreads.has(input.pid);
+      }
+    }
+    if (!stoppable) return yield* new PreviewStopLocalServerError({ reason: "not-found" });
     const table = yield* readProcessTable;
     // It exited after the scan, so there is nothing left to stop.
     if (!table.has(input.pid)) return;

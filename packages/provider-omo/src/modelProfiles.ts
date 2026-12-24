@@ -37,11 +37,12 @@ export const OMO_MODEL_PROFILE_CANDIDATES: Record<
   readonly Candidate[]
 > = {
   "daily-normal": [
-    ["claude-opus-5-5", "medium", claude],
+    ["claude-opus-5-6", "medium", claude],
     ["claude-fable-5-2", "medium", claude],
     ["kimi-k3.1-pro", "max", kimi],
   ],
   "daily-heavy": [
+    ["claude-opus-5-6", "xhigh", claude],
     ["claude-fable-5-2", "high", claude],
     ["claude-fable-5-1", "xhigh", claude],
   ],

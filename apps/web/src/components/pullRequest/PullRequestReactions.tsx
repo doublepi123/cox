@@ -88,7 +88,6 @@ export function PullRequestReactionBar({
     const saved = await togglePullRequestReaction(
       content,
       reacted,
-      reactions,
       async (reaction, nextReacted) => {
         const result = await setReaction({
           environmentId,

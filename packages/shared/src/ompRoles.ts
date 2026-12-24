@@ -1,4 +1,4 @@
-export type OmpOfficialRole = "smol" | "slow" | "image" | "web" | "judge";
+export type OmpOfficialRole = "smol" | "slow" | "advisor" | "image" | "web" | "judge";
 
 export type OmpRoleChainAlias = "advisor" | "tiny" | "memory" | "widget";
 
@@ -18,13 +18,15 @@ export const OMP_OFFICIAL_ROLE_CHAINS: Readonly<Record<OmpOfficialRole, Readonly
     "gemini-3.5-flash",
     "gemini-3-5-flash",
     "openai-codex/gpt-5.3-codex-spark",
+    "openai-codex/gpt-6-luna",
+    "gpt-6-luna",
     "gpt-5.3-codex-spark",
     "5.3-spark",
     "spark",
     "zai/glm-5.3-flash",
     "glm-5.3-flash",
-    "gemini-3.1-flash-lite",
-    "gemini-3-1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3-5-flash-lite",
     "flash-lite",
     "cerebras/gpt-oss-120b",
     "gpt-oss-120b",
@@ -38,15 +40,19 @@ export const OMP_OFFICIAL_ROLE_CHAINS: Readonly<Record<OmpOfficialRole, Readonly
     "haiku",
     "openai-codex/gpt-5.6-luna",
     "gpt-5.6-luna",
-    "openai-codex/gpt-5.4-mini",
-    "gpt-5.4-mini",
     "-mini",
     "google-ai-ultra/gemini-3.5-flash-lite",
   ],
   slow: [
     "stencil/openai/gpt-6.3-astra",
-    "openai-codex/gpt-5.6-sol",
-    "gpt-5.6-sol",
+    "openai-codex/gpt-6.3-astra",
+    "openai-codex/gpt-6.2-sol",
+    "gpt-6.2-sol",
+    "anthropic/claude-opus-5-6",
+    "claude-opus-5-6",
+    "claude-opus-5.6",
+    "opus-5-6",
+    "opus-5.6",
     "anthropic/claude-fable-5-2",
     "claude-fable-5-2",
     "claude-fable-5.2",
@@ -60,6 +66,9 @@ export const OMP_OFFICIAL_ROLE_CHAINS: Readonly<Record<OmpOfficialRole, Readonly
     "anthropic/claude-fable-5",
     "claude-fable-5",
     "fable-5",
+    "kimi-code/k3.1-pro",
+    "kimi-k3.1-pro",
+    "moonshotai/kimi-k3.1-pro",
     "kimi-code/k3",
     "kimi-k3",
     "moonshotai/kimi-k3",
@@ -68,22 +77,29 @@ export const OMP_OFFICIAL_ROLE_CHAINS: Readonly<Record<OmpOfficialRole, Readonly
     "glm-5.4",
     "zai/glm-5.3",
     "glm-5.3",
-    "anthropic/claude-opus-5-6",
-    "claude-opus-5-6",
-    "claude-opus-5.6",
-    "opus-5-6",
-    "opus-5.6",
     "anthropic/claude-opus-5-5",
     "claude-opus-5-5",
     "opus-5-5",
     "anthropic/claude-opus-5",
     "claude-opus-5",
     "opus-5",
+    "gpt-5.6-sol",
     "gpt-5.5",
     "claude-opus-4-8",
     "claude-opus-4.8",
     "opus-4-8",
     "opus-4.8",
+  ],
+  advisor: [
+    "stencil/openai/gpt-6.3-astra",
+    "openai-codex/gpt-6.3-astra",
+    "openai-codex/gpt-6.2-sol",
+    "gpt-6.2-sol",
+    "anthropic/claude-fable-5-2",
+    "claude-fable-5-2",
+    "claude-fable-5.2",
+    "fable-5.2",
+    "fable-5-2",
   ],
   image: [
     "openai/gpt-image-2",
@@ -219,7 +235,13 @@ function ompChainInfo(role: string): OmpChainInfo | undefined {
   const name = role.trim();
   if (isChainAlias(name)) {
     const target = OMP_ROLE_CHAIN_ALIASES[name];
-    return { canonical: target, chain: OMP_OFFICIAL_ROLE_CHAINS[target], aliasVia: target };
+    const own = isOfficialRole(name) ? OMP_OFFICIAL_ROLE_CHAINS[name] : undefined;
+    const followed = OMP_OFFICIAL_ROLE_CHAINS[target];
+    return {
+      canonical: isOfficialRole(name) ? name : target,
+      chain: own === undefined ? followed : [...new Set([...own, ...followed])],
+      aliasVia: target,
+    };
   }
   if (isOfficialRole(name)) {
     return { canonical: name, chain: OMP_OFFICIAL_ROLE_CHAINS[name] };
@@ -360,6 +382,7 @@ function withVia(result: OmpMatchResult, via: string | undefined): OmpMatchResul
 
 function resolveRoleChain(
   canonical: OmpOfficialRole,
+  chain: ReadonlyArray<string>,
   models: ReadonlyArray<OmpNormalizedModel>,
   visited: ReadonlySet<OmpOfficialRole>,
   aliasVia?: string,
@@ -367,7 +390,7 @@ function resolveRoleChain(
   if (visited.has(canonical)) return undefined;
   const nextVisited = new Set(visited);
   nextVisited.add(canonical);
-  for (const pattern of OMP_OFFICIAL_ROLE_CHAINS[canonical]) {
+  for (const pattern of chain) {
     if (pattern.startsWith("@") && pattern.length > 1) {
       const reference = pattern.slice(1);
       if (reference === "default") {
@@ -375,7 +398,7 @@ function resolveRoleChain(
       }
       const info = ompChainInfo(reference);
       if (!info) continue;
-      const inner = resolveRoleChain(info.canonical, models, nextVisited);
+      const inner = resolveRoleChain(info.canonical, info.chain, models, nextVisited);
       if (inner) return { selector: pattern, matchedPattern: pattern, via: info.canonical };
       continue;
     }
@@ -400,7 +423,7 @@ export function recommendOmpRoleModel(
   const models = normalizeCatalog(catalog).filter((model) =>
     roleAcceptsKind(info.canonical, model.kind),
   );
-  const result = resolveRoleChain(info.canonical, models, new Set(), info.aliasVia);
+  const result = resolveRoleChain(info.canonical, info.chain, models, new Set(), info.aliasVia);
   if (!result) return undefined;
   return { role: role.trim(), ...result };
 }

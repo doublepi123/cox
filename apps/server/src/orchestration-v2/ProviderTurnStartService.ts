@@ -13,6 +13,7 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   isModelServiceSelection,
   normalizeModelServiceSelection,
@@ -40,6 +41,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type ProviderTurnId,
   isDeliveredProviderTurn,
   RunId,
   ThreadId,
@@ -515,6 +517,45 @@ export const layer: Layer.Layer<
                   Effect.succeed({ subagents: [], nodes: [], turnItems: [] }),
               }),
             ),
+        loadWorktreeHandoffTool: Effect.fn("ProviderTurnStartService.loadWorktreeHandoffTool")(
+          function* (providerTurnId: ProviderTurnId) {
+            const { thread, turnItems } = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["turnItems"],
+              {
+                turnItemRunId: input.runId,
+                turnItemTypes: ["dynamic_tool"],
+                turnItemStatuses: ["pending", "running", "waiting", "interrupted", "cancelled"],
+              },
+            );
+            if (thread.worktreePath === null) return;
+            const item = turnItems.findLast(
+              (candidate) =>
+                candidate.type === "dynamic_tool" &&
+                candidate.providerThreadId === input.providerThreadId &&
+                (candidate.providerTurnId === null ||
+                  candidate.providerTurnId === providerTurnId) &&
+                candidate.toolNonExecutionKind !== "declined" &&
+                resolveT3McpToolId(candidate.toolName) === "cox_worktree_handoff" &&
+                (!Predicate.hasProperty(candidate.input, "branch") ||
+                  candidate.input.branch === thread.branch),
+            );
+            if (item === undefined) return;
+            const node =
+              item.nodeId === null
+                ? undefined
+                : (yield* projectionStore.getThreadRecords(input.threadId, ["nodes"], {
+                    nodeIds: [item.nodeId],
+                  })).nodes.find((candidate) => candidate.kind === "tool_call");
+            return { item, node };
+          },
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to load the worktree handoff tool.", {
+              runId: input.runId,
+              cause,
+            }).pipe(Effect.as(undefined)),
+          ),
+        ),
         loadRunInterruptReason: () =>
           projectionStore
             .getThreadRecords(input.threadId, ["turnItems"], {
@@ -1737,11 +1778,13 @@ export const layer: Layer.Layer<
         );
       const promptMessage = withMessageReferences(message, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
-      const historyWithPromptReference = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      const historyWithPromptReference = (
+        items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
+      ) =>
         promptMessage.text === message.text
           ? items
           : items.map((item) =>
-              item.type === "user_message" && item.messageId === message.id
+              "type" in item && item.type === "user_message" && item.messageId === message.id
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
@@ -1893,6 +1936,12 @@ export const layer: Layer.Layer<
             ...(handoff.delivery?.omittedItemIds ?? []),
           ]),
         ]);
+        const coveredRuns = settledHandoffs.flatMap(
+          (handoff) => handoff.history?.omittedRuns ?? [],
+        );
+        const isCovered = (item: Pick<OrchestrationV2TurnItem, "id" | "runId" | "ordinal">) =>
+          coveredItemIds.has(item.id) ||
+          coveredRuns.some((run) => run.runId === item.runId && item.ordinal <= run.throughOrdinal);
         const droppedAttemptIds = new Set(
           projection.providerTurns
             .filter((turn) => !isDeliveredProviderTurn(turn))
@@ -1952,7 +2001,7 @@ export const layer: Layer.Layer<
               item.runId !== null &&
               (nativeInputRunIds.has(item.runId) ||
                 (legacyInputRunIds.has(item.runId) &&
-                  !coveredItemIds.has(item.id) &&
+                  !isCovered(item) &&
                   !legacyRecoveredRunIds.has(item.runId) &&
                   !rolledBackRunIds.has(item.runId)));
             if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
@@ -1991,7 +2040,7 @@ export const layer: Layer.Layer<
           sameNativeThread,
           handoffUsage,
           deliveredItemIds,
-          coveredItemIds,
+          isCovered,
           acceptedAttempts,
           missedRuns,
           missedRunIds,
@@ -2012,15 +2061,15 @@ export const layer: Layer.Layer<
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
-          const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
+          const { missedRunIds, isCovered, missedRuns, acceptedAttempts } = context;
           const missedHistory =
             missedRunIds.size === 0
               ? []
-              : (yield* projectionStore.getTurnStartHistory(input.threadId, [
+              : (yield* projectionStore.getProviderSwitchHistory(input.threadId, [
                   ...missedRunIds,
-                ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
+                ])).flatMap((item) => ("skipped" in item ? [] : [item]));
           const missedItems = missedHistory.filter(
-            (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
+            (item) => !isCovered(item) && ("unread" in item || historicalMessage(item) !== null),
           );
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
@@ -2062,6 +2111,7 @@ export const layer: Layer.Layer<
             }),
           );
           const attachments = missedHistory.flatMap((item) =>
+            "type" in item &&
             item.type === "user_message" &&
             missedRuns.some(
               (source) => source.id === item.runId && source.ordinal > lastPromptOrdinal,
@@ -2081,10 +2131,18 @@ export const layer: Layer.Layer<
       );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
-          const history = yield* projectionStore.getTurnStartHistory(input.threadId);
           const runs = yield* handoffRuns;
+          const { turnItems: prompts } = yield* projectionStore.getThreadRecords(
+            input.threadId,
+            ["turnItems"],
+            { turnItemTypes: ["user_message"] },
+          );
+          const boundary = contextBoundaryOrdinal({ runs, turnItems: prompts });
+          const from = Math.max(1, boundary);
           const isIncludedRun = (source: OrchestrationV2Run) =>
-            source.ordinal < run.ordinal && source.status !== "rolled_back";
+            source.ordinal < run.ordinal &&
+            source.status !== "rolled_back" &&
+            source.ordinal >= from;
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
           let to = 1;
           for (const source of runs) {
@@ -2093,7 +2151,10 @@ export const layer: Layer.Layer<
             to = Math.max(to, source.ordinal);
           }
           const items = historyWithPromptReference(
-            history.filter((item) => item.runId === null || includedRunIds.has(item.runId)),
+            (yield* projectionStore.getProviderSwitchHistory(input.threadId, [
+              ...includedRunIds,
+              ...(boundary === 0 ? [null] : []),
+            ])).flatMap((item) => ("skipped" in item ? [] : [item])),
           );
           if (items.length === 0) return undefined;
           const transferId = yield* idAllocator.allocate.contextTransfer({
@@ -2110,7 +2171,7 @@ export const layer: Layer.Layer<
             toProviderThreadId: providerThread.id,
             fromProviderInstanceId: providerThread.providerInstanceId,
             toProviderInstanceId: run.providerInstanceId,
-            coveredRunOrdinals: { from: 1, to },
+            coveredRunOrdinals: { from, to },
             strategy: "full_thread_summary",
             runs,
             items,
@@ -2726,14 +2787,18 @@ export const layer: Layer.Layer<
       const handedOffAttachments =
         unansweredRunIds.size === 0
           ? []
-          : (yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]))
+          : (yield* projectionStore.getProviderSwitchHistory(input.threadId, [...unansweredRunIds]))
+              .flatMap((item) => ("skipped" in item ? [] : [item]))
               .filter(
                 (item) =>
+                  "type" in item &&
                   item.type === "user_message" &&
                   item.runId !== null &&
                   unansweredRunIds.has(item.runId),
               )
-              .flatMap((item) => (item.type === "user_message" ? item.attachments : []));
+              .flatMap((item) =>
+                "type" in item && item.type === "user_message" ? item.attachments : [],
+              );
       const pendingAttachments = (retry: typeof retryHandoff) =>
         [...retry.attachments, ...handedOffAttachments].filter(
           (attachment, index, all) =>
@@ -3318,6 +3383,7 @@ export const layer: Layer.Layer<
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         loadRunInterruptReason: runControls.loadRunInterruptReason,
+        loadWorktreeHandoffTool: runControls.loadWorktreeHandoffTool,
         loadDroppedInlineHandoffs: () =>
           inlineDeliveryLock.withPermits(1)(
             Effect.sync(() => {

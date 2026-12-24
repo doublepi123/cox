@@ -6,7 +6,6 @@ import {
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import type { SelectedLineRange } from "@pierre/diffs";
-import { useMemo } from "react";
 import { translateCurrent, useFormattingLocale, useTranslation } from "../../i18n";
 import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
@@ -24,6 +23,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type ProjectId,
   type PullRequestAction,
   type PullRequestDetail,
   type PullRequestMergeMethod,
@@ -290,6 +290,7 @@ function pullRequestMarkdownContext(
   url: string | null,
   repository: string | null,
   threadRef: ScopedThreadRef | null,
+  projectId: ProjectId,
 ) {
   return {
     extensions: pullRequestMarkdownExtensions(
@@ -298,6 +299,7 @@ function pullRequestMarkdownContext(
     lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
     threadRef,
     repository,
+    projectId,
   };
 }
 
@@ -658,15 +660,12 @@ export function PullRequestDetailPanel({
       ? null
       : (sourceControlClients.parseChangeRequestUrl(detail.url)?.link.repositoryUrl ?? null);
   const openOnHostText = openOnHostLabel(hostClient);
-  const markdownContext = useMemo(
-    () =>
-      pullRequestMarkdownContext(
-        detail?.provider ?? null,
-        detail?.url ?? null,
-        detail?.repository ?? null,
-        threadRef,
-      ),
-    [detail?.provider, detail?.url, detail?.repository, threadRef],
+  const markdownContext = pullRequestMarkdownContext(
+    detail?.provider ?? null,
+    detail?.url ?? null,
+    detail?.repository ?? null,
+    threadRef,
+    reference.projectId,
   );
   const authorProfileUrl =
     detail?.author && repositoryUrl !== null
@@ -1512,8 +1511,10 @@ export function PullRequestDetailPanel({
       ? summarizePullRequestChecks(detail.checks)
       : null;
   const reviewOutcomes =
-    detail && activity !== null && !detail.commentsTruncated
-      ? latestPullRequestReviewOutcomes(detail.comments, detail.commits)
+    detail &&
+    activity !== null &&
+    (!detail.commentsTruncated || detail.currentApprovers !== undefined)
+      ? latestPullRequestReviewOutcomes(detail)
       : null;
   const viewerReview =
     detail && reviewOutcomes !== null && !hostClient?.omitsReviewVerdicts
@@ -2195,6 +2196,7 @@ export function PullRequestDetailPanel({
                     environmentId={environmentId}
                     reference={reference}
                     active={tab === "guide"}
+                    getShortcutContext={getShortcutContext}
                     title={detail.title}
                     workspaceRoot={detail.workspaceRoot}
                     canComment={

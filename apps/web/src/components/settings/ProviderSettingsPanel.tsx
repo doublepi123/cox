@@ -28,7 +28,6 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   resolveEnvironmentMachineKind,
-  resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -137,12 +136,15 @@ import {
 import {
   buildProviderEnvironmentOptions,
   buildProviderInstanceOverridePatch,
+  canWriteProviderOverride,
   classifyProviderEnvironmentAccess,
   isProviderSettingsEnvironmentAvailable,
   providerInstanceFieldsDropped,
   type ProviderEnvironmentAccess,
+  resolveProviderInstanceEnablement,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
+  withProviderEnabled,
 } from "./ProviderSettingsPanel.logic";
 
 function modelListChanges(current: ReadonlyArray<string>, next: ReadonlyArray<string>) {
@@ -541,6 +543,7 @@ export function EnvironmentProviderSettings({
   const { t } = useTranslation();
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
+  const sessionState = useEnvironmentSessionState(environmentId);
   const canWriteSettings =
     useEnvironmentScope(environmentId, AuthSettingsWriteScope) && !reconnecting;
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -958,11 +961,26 @@ export function EnvironmentProviderSettings({
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
 
-  const representativeProjectId = projectIds[0];
   const renderProviderInstance = (row: InstanceRow, mode: "list" | "editor") => {
     const rowIndex = rows.findIndex((candidate) => candidate.instanceId === row.instanceId);
-    const showProjectOverride =
-      representativeProjectId !== undefined && supportsProjectProviderOverrides;
+    const enablement = resolveProviderInstanceEnablement(
+      settings,
+      {
+        instanceId: row.instanceId,
+        driver: row.driverKind,
+        explicitInstance: row.explicitInstance,
+      },
+      projectIds.length > 0 ? projectIds : null,
+      supportsProjectProviderOverrides,
+    );
+    const projectOverrideDisabled =
+      enablement.projectDenial !== undefined ||
+      !canWriteProviderOverride(
+        sessionState.hasError ? null : sessionState.data,
+        settings,
+        projectIds,
+        row.instanceId,
+      );
     return (
       <ProviderInstanceRow
         key={row.instanceId}
@@ -979,23 +997,11 @@ export function EnvironmentProviderSettings({
         canWriteSettings={canWriteSettings}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
-        showProjectOverride={showProjectOverride}
-        projectOverrideValue={
-          showProjectOverride
-            ? settings.projectSettingsOverrides[representativeProjectId]?.providerInstances?.[
-                row.instanceId
-              ]?.enabled
-            : undefined
-        }
-        projectOverrideEffectiveEnabled={
-          showProjectOverride
-            ? resolveProjectProviderInstanceEnabled(
-                settings,
-                representativeProjectId,
-                row.instanceId,
-              )
-            : false
-        }
+        showProjectOverride={enablement.projectScoped}
+        projectOverridden={enablement.overridden}
+        projectOverrideMixed={enablement.mixed}
+        projectOverrideEffectiveEnabled={enablement.enabled}
+        projectOverrideDisabled={projectOverrideDisabled}
         modelPreferences={settings.providerModelPreferences?.[row.instanceId]}
         favorites={favorites}
         actions={actions}
@@ -1321,8 +1327,10 @@ function ProviderInstanceRow({
   liveProvider,
   isUpdateDispatching,
   showProjectOverride,
-  projectOverrideValue,
+  projectOverridden,
+  projectOverrideMixed,
   projectOverrideEffectiveEnabled,
+  projectOverrideDisabled,
   modelPreferences,
   favorites,
   actions,
@@ -1344,8 +1352,10 @@ function ProviderInstanceRow({
   readonly liveProvider: ServerProvider | undefined;
   readonly isUpdateDispatching: boolean;
   readonly showProjectOverride: boolean;
-  readonly projectOverrideValue: boolean | undefined;
+  readonly projectOverridden: boolean;
+  readonly projectOverrideMixed: boolean;
   readonly projectOverrideEffectiveEnabled: boolean;
+  readonly projectOverrideDisabled: boolean;
   readonly modelPreferences:
     | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
     | undefined;
@@ -1408,8 +1418,11 @@ function ProviderInstanceRow({
   const projectOverride =
     showProjectOverride && !retired
       ? {
-          value: projectOverrideValue,
+          overridden: projectOverridden,
+          mixed: projectOverrideMixed,
           effectiveEnabled: projectOverrideEffectiveEnabled,
+          disabled: projectOverrideDisabled || !canWriteSettings,
+          denial: undefined,
           onChange: (next: boolean) => actions.writeProjectOverride(instanceId, next),
           onReset: () => actions.writeProjectOverride(instanceId, undefined),
         }
@@ -1484,7 +1497,9 @@ function ProviderInstanceRow({
               authMethod={readAntigravityAuthMethod(instance.config)}
               enabled={resolveProviderInstanceEnabled(instance)}
               readOnly={readOnly}
-              onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+              onEnable={() =>
+                actions.enableInstance(instanceId, withProviderEnabled(instance, true))
+              }
             />
           ) : mode === "editor" && driver === "cursorCli" ? (
             <CursorCliSetupSection
@@ -1494,7 +1509,9 @@ function ProviderInstanceRow({
               provider={liveProvider}
               enabled={resolveProviderInstanceEnabled(instance)}
               readOnly={readOnly}
-              onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+              onEnable={() =>
+                actions.enableInstance(instanceId, withProviderEnabled(instance, true))
+              }
             />
           ) : mode === "editor" && driver === "claudeAgent" ? (
             <ClaudeSetupSection
@@ -1503,7 +1520,9 @@ function ProviderInstanceRow({
               provider={liveProvider}
               enabled={resolveProviderInstanceEnabled(instance)}
               readOnly={readOnly}
-              onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+              onEnable={() =>
+                actions.enableInstance(instanceId, withProviderEnabled(instance, true))
+              }
             />
           ) : mode === "editor" && driver === "omo" ? (
             <OmoSetupSection
@@ -1512,7 +1531,9 @@ function ProviderInstanceRow({
               provider={liveProvider}
               enabled={resolveProviderInstanceEnabled(instance)}
               readOnly={readOnly}
-              onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+              onEnable={() =>
+                actions.enableInstance(instanceId, withProviderEnabled(instance, true))
+              }
             />
           ) : mode === "editor" && (driver === "pi" || driver === "omp" || driver === "dsh") ? (
             <PiSetupSection
@@ -1522,7 +1543,9 @@ function ProviderInstanceRow({
               provider={liveProvider}
               enabled={resolveProviderInstanceEnabled(instance)}
               readOnly={readOnly}
-              onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+              onEnable={() =>
+                actions.enableInstance(instanceId, withProviderEnabled(instance, true))
+              }
             />
           ) : mode === "editor" && driver === "opencode" ? (
             <OpenCodeSetupSection
@@ -1532,7 +1555,9 @@ function ProviderInstanceRow({
               serverUrl={configuredString(instance.config, "serverUrl")}
               enabled={resolveProviderInstanceEnabled(instance)}
               readOnly={readOnly}
-              onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+              onEnable={() =>
+                actions.enableInstance(instanceId, withProviderEnabled(instance, true))
+              }
             />
           ) : mode === "editor" && codexSetupMode !== null ? (
             <CodexSetupSection

@@ -258,7 +258,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "language",
     title: "Interface language",
     to: "/settings/general",
-    searchTerms: ["language locale english chinese 中文 英文 语言"],
+    searchTerms: [
+      "language locale english chinese 中文 英文 语言 简体中文 English Chinese (Simplified) 中文（简体）",
+    ],
   },
   {
     id: "storage-worktree-keep-when",
@@ -358,7 +360,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "theme",
     title: "Themes",
     to: "/settings/appearance",
-    searchTerms: ["appearance colors palette custom import"],
+    searchTerms: ["Colors & themes", "颜色与主题", "appearance colors palette custom import"],
     targetId: "appearance",
   },
   {
@@ -567,13 +569,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
     scope: "environment",
     searchTerms: ["beta workflow durable runs automation steps schedule webhook folder"],
-  },
-  {
-    id: "mcp-gateway-beta",
-    title: "MCP gateway",
-    to: "/settings/tools",
-    scope: "environment",
-    searchTerms: ["beta mcp server gateway sign in oauth token claude codex connector proxy"],
   },
   {
     id: "computer-control",

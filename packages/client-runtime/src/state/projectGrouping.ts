@@ -346,6 +346,15 @@ export function deriveProjectGroupLabel(input: {
   if (renamedTitle !== null) {
     return renamedTitle;
   }
+  if (
+    input.members.some(
+      ({ repositoryIdentity }) =>
+        repositoryIdentity != null &&
+        input.groupKey.startsWith(`${repositoryGroupingKeyOf(repositoryIdentity)}::`),
+    )
+  ) {
+    return input.representative.title;
+  }
   const representativeIdentity = input.representative.repositoryIdentity;
   if (
     representativeIdentity &&

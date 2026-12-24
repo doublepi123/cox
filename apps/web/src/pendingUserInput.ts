@@ -1,5 +1,8 @@
 import type {
+  ComposerContextRecord,
   PreviewAnnotationContextRecord,
+  ReviewCommentContextRecord,
+  TerminalContextRecord,
   ThreadContextRecord,
   UserInputQuestion,
 } from "@t3tools/contracts";
@@ -17,11 +20,44 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 
 import { collectInlineContextIds } from "./lib/composerContextReferences";
+import {
+  previewAnnotationContextRecord,
+  reviewCommentContextRecord,
+  terminalContextRecord,
+} from "./lib/composerContextRecords";
+import type { TerminalContextDraft } from "./lib/terminalContext";
+import type { ReviewCommentContext } from "./reviewCommentContext";
+
+type AnswerContextRecord =
+  | ReviewCommentContextRecord
+  | PreviewAnnotationContextRecord
+  | TerminalContextRecord;
+
+// Diff comments, preview annotations and terminal excerpts land in the thread draft even when
+// their chip is in an answer.
+export function answerContextRecords(
+  threadDraft:
+    | {
+        reviewComments: ReadonlyArray<ReviewCommentContext>;
+        previewAnnotations: ReadonlyArray<Parameters<typeof previewAnnotationContextRecord>[0]>;
+        terminalContexts: ReadonlyArray<TerminalContextDraft>;
+      }
+    | null
+    | undefined,
+): ReadonlyArray<AnswerContextRecord> {
+  return [
+    ...(threadDraft?.reviewComments ?? []).map(reviewCommentContextRecord),
+    ...(threadDraft?.previewAnnotations ?? []).map((annotation) =>
+      previewAnnotationContextRecord(annotation),
+    ),
+    ...(threadDraft?.terminalContexts ?? []).map(terminalContextRecord),
+  ];
+}
 
 export function projectPendingUserInputAnswer(
   answer: unknown,
   threadContexts: ReadonlyArray<ThreadContextRecord>,
-  previewAnnotations: ReadonlyArray<PreviewAnnotationContextRecord> = [],
+  contextRecords: ReadonlyArray<ComposerContextRecord> = [],
 ) {
   if (typeof answer !== "string") return answer;
   const recordsById = new Map(threadContexts.map((record) => [record.contextId, record]));
@@ -30,8 +66,8 @@ export function projectPendingUserInputAnswer(
     return record ? formatThreadLink(record, reference.label) : reference.source;
   });
   const referencedIds = new Set(collectInlineContextIds(text));
-  return previewAnnotations.some(({ contextId }) => referencedIds.has(contextId))
-    ? projectComposerContextForProvider({ text, records: previewAnnotations })
+  return contextRecords.some(({ contextId }) => referencedIds.has(contextId))
+    ? projectComposerContextForProvider({ text, records: contextRecords })
     : text;
 }
 

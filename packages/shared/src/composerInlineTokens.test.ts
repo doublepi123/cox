@@ -1,5 +1,9 @@
 import { markdownMathRanges } from "./markdownMath.ts";
-import { composerFileLinksToPlainText, restoreTrailingTokenSpace } from "./composerInlineTokens.ts";
+import {
+  composerFileLinksToPlainText,
+  excludeOverlappingRanges,
+  restoreTrailingTokenSpace,
+} from "./composerInlineTokens.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { collectComposerInlineTokens, composerMathRanges } from "./composerInlineTokens.ts";
@@ -561,6 +565,20 @@ describe("collectComposerInlineTokens", () => {
 });
 
 describe("composerFileLinksToPlainText", () => {
+  it("excludes items overlapping any excluded range", () => {
+    const items = [
+      { start: 0, end: 2 },
+      { start: 3, end: 6 },
+      { start: 7, end: 9 },
+    ];
+    expect(
+      excludeOverlappingRanges(items, [
+        { start: 4, end: 8 },
+        { start: 2, end: 4 },
+      ]),
+    ).toEqual([{ start: 0, end: 2 }]);
+  });
+
   it("shows file mentions by name and leaves other links as written", () => {
     const mentions = [
       "src/foo.ts",

@@ -36,6 +36,7 @@ it("distinguishes unsupported tools from input items without exposing the raw re
   for (const [detail, expected] of [
     ["tool 'namespace' is not supported", "tool namespace"],
     ["input item 'additional_tools' is not supported", "input item"],
+    ["subscription sharing supports text, image, and file input.", "text, images, and files"],
   ]) {
     const response = { error: { code, message: `${detail}; dummy-sensitive` } };
     for (const value of [response, JSON.stringify(response)]) {
@@ -203,6 +204,19 @@ it("recognizes Codex rejecting an audio data URL as too long", () => {
           type: "invalid_request_error",
           param: "input[11].content[2].audio_url",
           code: "string_above_max_length",
+        },
+      }),
+    }),
+  );
+  assert.isTrue(
+    isCodexRejectedAudioInput({
+      code: "other",
+      message: JSON.stringify({
+        error: {
+          code: "invalid_value",
+          message: "Audio input is not supported by this model.",
+          param: "input",
+          type: "invalid_request_error",
         },
       }),
     }),

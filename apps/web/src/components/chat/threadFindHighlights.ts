@@ -68,7 +68,11 @@ function shownText(value: string, collapse: boolean, afterSpace: boolean) {
  * One element's shown text as runs. A phrase can cross inline elements but not blocks.
  * `collapseSpaces` reads whitespace runs as the one space the browser shows.
  */
-export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun[] {
+export function collectFindRuns(
+  scope: Element,
+  collapseSpaces = false,
+  includeMath = false,
+): FindRun[] {
   const runs: FindRun[] = [];
   let text = "";
   let afterSpace = false;
@@ -80,24 +84,43 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
     nodes = [];
   };
   const visit = (node: Node, inPre = false) => {
-    if (node.nodeType === 3) {
-      const value = node.nodeValue ?? "";
-      const start = text.length;
-      const canCollapse = collapseSpaces && !inPre;
-      const collapse =
-        canCollapse &&
-        (/[\t\r\f]|[ \n]{2}/.test(value) ||
-          (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
-        collapsesSpaces(node.parentElement);
-      const shown = inPre
-        ? { text: value, domOffsets: null }
-        : shownText(value, collapse, afterSpace);
-      if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
-      text += shown.text;
-      nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
+    const element = node.nodeType === 1 ? (node as Element) : null;
+    const math = includeMath && element?.hasAttribute("data-markdown-math") === true;
+    if (node.nodeType === 3 || math) {
+      const standaloneDisplay =
+        math &&
+        element.getAttribute("data-markdown-math") === "display" &&
+        element.parentElement?.tagName.toLowerCase() !== "p";
+      if (standaloneDisplay) flush();
+      const value = math
+        ? (element.getAttribute("data-thread-find-math") ??
+          element.querySelector("svg")?.getAttribute("aria-label") ??
+          "")
+        : (node.nodeValue ?? "");
+      const parts = math && value.includes("\u001e") ? value.split("\u001e") : [value];
+      for (let index = 0; index < parts.length; index++) {
+        if (index > 0) flush();
+        const part = parts[index]!;
+        if (part.length > 0 || !math) {
+          const start = text.length;
+          const canCollapse = collapseSpaces && !inPre;
+          const collapse =
+            canCollapse &&
+            (/[\t\r\f]|[ \n]{2}/.test(part) ||
+              (afterSpace && COLLAPSIBLE_SPACE.test(part[0] ?? ""))) &&
+            collapsesSpaces(node.parentElement);
+          const shown = inPre
+            ? { text: part, domOffsets: null }
+            : shownText(part, collapse, afterSpace);
+          // Checking the accumulated text would make V8 flatten the whole run for each token.
+          if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
+          text += shown.text;
+          nodes.push({ node, start, end: text.length, domOffsets: math ? null : shown.domOffsets });
+        }
+      }
+      if (standaloneDisplay) flush();
       return;
     }
-    const element = node.nodeType === 1 ? (node as Element) : null;
     if (element?.matches("svg")) return;
     if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
@@ -118,6 +141,27 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
   return runs;
 }
 
+const mathByRange = new WeakMap<Range, readonly HTMLElement[]>();
+
+// Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs.
+function splitMathRange(range: Range) {
+  const math = mathByRange.get(range);
+  if (!math) return { text: [range], math: [] as readonly HTMLElement[] };
+  if (range.startContainer === range.endContainer && range.endOffset - range.startOffset === 1) {
+    return { text: [] as Range[], math };
+  }
+  const text: Range[] = [];
+  let rest = range.cloneRange();
+  for (const element of math) {
+    rest.setEndBefore(element);
+    if (!rest.collapsed) text.push(rest);
+    rest = range.cloneRange();
+    rest.setStartAfter(element);
+  }
+  if (!rest.collapsed) text.push(rest);
+  return { text, math };
+}
+
 /** The DOM range of `length` characters at `offset` of a run's text. */
 export function findRunRange(run: FindRun, offset: number, length: number): Range | null {
   const { nodes } = run;
@@ -134,14 +178,23 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
     return low;
   };
   const startIndex = nodeAt(offset, 0, false);
+  const endIndex = nodeAt(offset + length, startIndex, true);
   const start = nodes[startIndex];
-  const end = nodes[nodeAt(offset + length, startIndex, true)];
+  const end = nodes[endIndex];
   if (!start || !end) return null;
   const domOffset = (entry: FindRunNode, position: number) =>
     entry.domOffsets?.[position - entry.start] ?? position - entry.start;
   const range = new Range();
-  range.setStart(start.node, domOffset(start, offset));
-  range.setEnd(end.node, domOffset(end, offset + length));
+  if (start.node.nodeType === 1) range.setStartBefore(start.node);
+  else range.setStart(start.node, domOffset(start, offset));
+  if (end.node.nodeType === 1) range.setEndAfter(end.node);
+  else range.setEnd(end.node, domOffset(end, offset + length));
+  let math: HTMLElement[] | null = null;
+  for (let index = startIndex; index <= endIndex; index++) {
+    const node = nodes[index]!.node;
+    if (node.nodeType === 1) (math ??= []).push(node as HTMLElement);
+  }
+  if (math) mathByRange.set(range, math);
   return range;
 }
 
@@ -155,7 +208,7 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     if (scope.parentElement?.closest(THREAD_FIND_TEXT_SELECTOR)) continue;
     const rowId = scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
-    for (const run of collectFindRuns(scope)) {
+    for (const run of collectFindRuns(scope, false, true)) {
       const lengths: number[] = [];
       const offsets = findThreadSearchOccurrences(run.text, query, lengths);
       for (const [index, offset] of offsets.entries()) {
@@ -172,10 +225,13 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
 
 const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
 
+const rangeElement = (node: Node): Element | null =>
+  node.nodeType === 1 ? (node as Element) : node.parentElement;
+
 function foldsHiding(range: Range, container: HTMLElement): Element[] {
   const folds: Element[] = [];
   for (
-    let fold = range.startContainer.parentElement?.closest(FOLD_SELECTOR);
+    let fold = rangeElement(range.startContainer)?.closest(FOLD_SELECTOR);
     fold && container.contains(fold);
     fold = fold.parentElement?.closest(FOLD_SELECTOR)
   ) {
@@ -298,6 +354,7 @@ export function useThreadFindHighlights(input: {
         "data-timeline-row-id",
         "data-thread-find-text",
         "data-thread-find-ignore",
+        "data-thread-find-math",
       ],
     });
     // Revealing the first match can synchronously mount or recycle list rows.
@@ -306,6 +363,7 @@ export function useThreadFindHighlights(input: {
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
       cache.clear();
+      paintRef.current?.clear?.();
       paintRef.current = null;
       rangesRef.current = [];
       clearHighlights();
@@ -333,9 +391,46 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
   const opened = new WeakSet<Element>();
   let shownKey: string | null = null;
   let previousActive: Range | null = null;
+  const mathCounts = new Map<HTMLElement, number>();
+  const activeMath = new Set<HTMLElement>();
+  const syncMath = (element: HTMLElement) => {
+    if (activeMath.has(element)) element.dataset.threadFindMatch = "active";
+    else if (mathCounts.get(element)) element.dataset.threadFindMatch = "match";
+    else delete element.dataset.threadFindMatch;
+  };
+  const changeInactive = (range: Range, on: boolean) => {
+    const parts = splitMathRange(range);
+    for (const part of parts.text) {
+      if (on) inactive.add(part);
+      else inactive.delete(part);
+    }
+    for (const element of parts.math) {
+      const next = (mathCounts.get(element) ?? 0) + (on ? 1 : -1);
+      if (next > 0) mathCounts.set(element, next);
+      else mathCounts.delete(element);
+      syncMath(element);
+    }
+  };
+  const clearActiveMath = () => {
+    for (const element of activeMath) {
+      activeMath.delete(element);
+      syncMath(element);
+    }
+  };
+  const setActive = (range: Range | null) => {
+    active.clear();
+    clearActiveMath();
+    if (!range) return;
+    const parts = splitMathRange(range);
+    for (const part of parts.text) active.add(part);
+    for (const element of parts.math) {
+      activeMath.add(element);
+      syncMath(element);
+    }
+  };
   CSS.highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
   CSS.highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
-  return (
+  const paint = (
     ranges: readonly ThreadFindRange[],
     selection: Pick<
       Parameters<typeof useThreadFindHighlights>[0],
@@ -347,21 +442,34 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
       previousActive = null;
       rangesByRow.clear();
       inactive.clear();
+      setActive(null);
+      for (const element of mathCounts.keys()) delete element.dataset.threadFindMatch;
+      mathCounts.clear();
       for (const match of ranges) {
         const row = rangesByRow.get(match.rowId) ?? [];
         row[match.occurrence] = match.range;
         rangesByRow.set(match.rowId, row);
-        if (foldsHiding(match.range, container).length === 0) inactive.add(match.range);
+        if (foldsHiding(match.range, container).length === 0) changeInactive(match.range, true);
       }
     }
     if (previousActive && foldsHiding(previousActive, container).length === 0)
-      inactive.add(previousActive);
-    const selected =
+      changeInactive(previousActive, true);
+    let selected =
       selection.activeRowId === null
         ? null
         : (rangesByRow.get(selection.activeRowId)?.[selection.activeOccurrence] ?? null);
+    if (!selected && selection.activeRowId !== null) {
+      const visual = container.querySelector(
+        `[data-timeline-row-id="${CSS.escape(selection.activeRowId)}"] [data-thread-find-visual]`,
+      );
+      if (visual) {
+        selected = container.ownerDocument.createRange();
+        selected.selectNode(visual);
+      }
+    }
     active.clear();
-    if (selected) inactive.delete(selected);
+    clearActiveMath();
+    if (selected) changeInactive(selected, false);
     previousActive = selected;
     const key = `${selection.navigationId}:${selection.activeRowId}:${selection.activeOccurrence}`;
     const folds = selected ? foldsHiding(selected, container) : [];
@@ -374,10 +482,21 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
       selection.onActiveRange(null);
     } else {
       if (selected) {
-        active.add(selected);
+        setActive(selected);
         shownKey = key;
       }
       selection.onActiveRange(selected);
     }
   };
+  const clear = () => {
+    inactive.clear();
+    active.clear();
+    clearActiveMath();
+    for (const element of mathCounts.keys()) delete element.dataset.threadFindMatch;
+    mathCounts.clear();
+    previousRanges = null;
+    previousActive = null;
+    rangesByRow.clear();
+  };
+  return Object.assign(paint, { clear });
 }

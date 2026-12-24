@@ -20,6 +20,14 @@ const LEGACY_CONTROL_CODES: Readonly<Record<string, number>> = {
   "?": 127,
 };
 
+const LEGACY_CTRL_ONLY_CODES: Readonly<Record<string, number>> = {
+  i: 9,
+  I: 9,
+  m: 13,
+  M: 13,
+  "[": 27,
+};
+
 export class TerminalTouchModifiers {
   private state: Readonly<Record<TerminalModifier, TerminalModifierState>> = {
     ctrl: "off",
@@ -76,7 +84,10 @@ export class TerminalTouchModifiers {
         const controlCode = /^[a-hj-ln-z]$/i.test(character)
           ? code & 0x1f
           : LEGACY_CONTROL_CODES[character];
-        if (ctrl && character === "`" && !alt) {
+        const ctrlOnlyCode = ctrl && !alt ? LEGACY_CTRL_ONLY_CODES[character] : undefined;
+        if (ctrlOnlyCode !== undefined) {
+          encoded += String.fromCharCode(ctrlOnlyCode);
+        } else if (ctrl && character === "`" && !alt) {
           encoded += "\x00";
         } else if (
           ctrl &&

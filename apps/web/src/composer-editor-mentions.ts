@@ -6,6 +6,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
+  excludeOverlappingRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 
@@ -93,12 +94,9 @@ export function collectComposerPromptInlineTokens(
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
   ];
-  return [
-    ...tokens.filter(
-      (token) => !links.some((link) => token.start < link.end && token.end > link.start),
-    ),
-    ...links,
-  ].sort((left, right) => left.start - right.start);
+  return [...excludeOverlappingRanges(tokens, links), ...links].sort(
+    (left, right) => left.start - right.start,
+  );
 }
 
 function splitPromptTextIntoComposerSegments(

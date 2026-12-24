@@ -1,4 +1,11 @@
-import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -78,6 +85,8 @@ export default function LargeTextViewer(props: {
   readonly sizeBytes?: number;
   readonly isLocalFile?: boolean;
   readonly onRetry?: () => void;
+  readonly onLoad?: () => void;
+  readonly onDownloadError?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
   readonly delimiter: "," | "\t" | null;
   readonly revealLine?: number | null;
@@ -86,6 +95,8 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const { t } = useTranslation();
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
+  const handleDownloadError = useEffectEvent(() => props.onDownloadError?.());
   const view = useOwnerWindow();
   const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const [initial] = useState(() => {
@@ -145,10 +156,18 @@ export default function LargeTextViewer(props: {
           copyPending.current?.reject(new Error(result.message));
           copyPending.current = null;
           if (result.operation !== "copy") setError(result);
+          if (
+            result.operation === "open" &&
+            (result.code === undefined ||
+              result.code === "document-unavailable" ||
+              result.code === "text-download-incomplete")
+          )
+            handleDownloadError();
         } else if (result.type === "meta") {
           indexed = true;
           if (result.complete && !workerReady.current) {
             workerReady.current = true;
+            handleLoad();
             if (copyPending.current?.waitingForIndex) engine.postMessage({ type: "copy" }, []);
           }
           if (prefetched) {

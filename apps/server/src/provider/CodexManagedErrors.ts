@@ -105,7 +105,9 @@ export function isCodexRejectedAudioInput(failure: { code: string | null; messag
   return (
     (failure.code === "badRequest" && failure.message.includes("The audio input is too long")) ||
     // Codex reports an oversized audio data URL with code "other".
-    failure.message.includes(".audio_url': string too long")
+    failure.message.includes(".audio_url': string too long") ||
+    // Codex can list audio support for a model whose backend rejects it.
+    failure.message.includes("Audio input is not supported by this model")
   );
 }
 
@@ -142,6 +144,12 @@ export function classifyCodexManagedError(value: unknown) {
         ...failure,
         message:
           "Codex sent a tool namespace that ChatGPT sharing does not support. Use another provider for this request.",
+      };
+    if (text.includes("subscription sharing supports text, image, and file input."))
+      return {
+        ...failure,
+        message:
+          "ChatGPT sharing supports text, images, and files. Remove unsupported content or use another provider.",
       };
     if (text.includes("unsupported input items") || text.includes("input item 'additional_tools'"))
       return {

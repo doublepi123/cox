@@ -9,8 +9,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
+  canWriteProviderOverride,
   providerInstanceFieldsDropped,
+  resolveProviderInstanceEnablement,
   resolveRemoteOperateAccess,
+  withProviderEnabled,
 } from "./ProviderSettingsPanel.logic";
 
 describe("buildProviderInstanceOverridePatch", () => {
@@ -112,6 +115,62 @@ describe("remote operate access", () => {
         hasError: false,
       }),
     ).toBe("denied");
+  });
+});
+
+describe("project scoped enablement", () => {
+  const driver = ProviderDriverKind.make("codex");
+  const instanceId = ProviderInstanceId.make("codex");
+  const row = { instanceId, driver, explicitInstance: undefined };
+  const first = ProjectId.make("project-a");
+  const second = ProjectId.make("project-a-worktree");
+  const settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides"> = {
+    providerInstances: { [instanceId]: { driver } },
+    projectSettingsOverrides: {
+      [second]: { providerInstances: { [instanceId]: { enabled: false } } },
+    },
+  };
+
+  it("describes every checkout the switch writes and never falls back to the device", () => {
+    expect(resolveProviderInstanceEnablement(settings, row, [first, second], true)).toMatchObject({
+      enabled: false,
+      mixed: true,
+      overridden: true,
+      projectScoped: true,
+    });
+    expect(resolveProviderInstanceEnablement(settings, row, [], true)).toMatchObject({
+      projectScoped: true,
+      projectDenial: "no-checkout",
+    });
+    expect(resolveProviderInstanceEnablement(settings, row, [first], false)).toMatchObject({
+      projectScoped: true,
+      projectDenial: "unsupported",
+    });
+  });
+
+  it("needs settings:write, and more only when the project's entry carries more", () => {
+    const session = { authenticated: true, permissions: ["settings:write" as const] };
+    expect(canWriteProviderOverride(session, settings, [first, second], instanceId)).toBe(true);
+    const withScripts: typeof settings = {
+      ...settings,
+      projectSettingsOverrides: { [first]: { defaultProjectScripts: [] } },
+    };
+    expect(canWriteProviderOverride(session, withScripts, [first], instanceId)).toBe(false);
+  });
+});
+
+describe("withProviderEnabled", () => {
+  it("clears a legacy enabled: false inside config when turning an instance on", () => {
+    const instance = {
+      driver: ProviderDriverKind.make("codex"),
+      config: { enabled: false, binaryPath: "codex" },
+    };
+    expect(withProviderEnabled(instance, true)).toEqual({
+      driver: instance.driver,
+      enabled: true,
+      config: { enabled: true, binaryPath: "codex" },
+    });
+    expect(withProviderEnabled(instance, false)).toEqual({ ...instance, enabled: false });
   });
 });
 

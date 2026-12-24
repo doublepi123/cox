@@ -112,3 +112,41 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
     );
   }).pipe(Effect.scoped, Effect.provide(McpServerIcons.layer)),
 );
+
+it.effect("uses an embedded PNG from a large ICO favicon", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const png = Buffer.from(PIXEL.split(",")[1]!, "base64");
+      const ico = Buffer.alloc(32_000);
+      ico.writeUInt16LE(0, 0);
+      ico.writeUInt16LE(1, 2);
+      ico.writeUInt16LE(1, 4);
+      ico.writeUInt8(1, 6);
+      ico.writeUInt8(1, 7);
+      ico.writeUInt32LE(png.length, 14);
+      ico.writeUInt32LE(22, 18);
+      png.copy(ico, 22);
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
+              const listener = NodeHttp.createServer((_request, response) => {
+                response.writeHead(200, { "content-type": "image/x-icon" });
+                response.end(ico);
+              });
+              listener.listen(0, "127.0.0.1", () => {
+                const { port } = listener.address() as { port: number };
+                resolve({
+                  url: `http://127.0.0.1:${port}/mcp`,
+                  close: () => listener.close(),
+                });
+              });
+            }),
+        ),
+        (server) => Effect.sync(server.close),
+      );
+      const icons = yield* McpServerIcons.McpServerIcons;
+      assert.strictEqual(yield* icons.iconFor(server.url), PIXEL);
+    }),
+  ).pipe(Effect.provide(McpServerIcons.layer)),
+);

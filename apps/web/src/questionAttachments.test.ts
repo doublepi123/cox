@@ -166,7 +166,13 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
 
   // The thread's projection synchronizes with only `pending` left, e.g. after
   // `resolved` was answered on another device while no composer showed it.
-  makeThreadRequestsResolvedAnnouncer(environmentId, threadId)([pending]);
+  makeThreadRequestsResolvedAnnouncer(
+    environmentId,
+    threadId,
+  )([
+    { id: pending, status: "pending" },
+    { id: resolved, status: "resolved", answers: { first: "Sent" } },
+  ]);
 
   expect(store.getComposerDraft(keep)?.prompt).toBe("Answer context");
   expect(store.getComposerDraft(drop)).toBeNull();
@@ -204,8 +210,14 @@ it("returns unanswered question attachments to the thread without releasing them
   store.addImages(expiredKey, [image]);
   store.addFiles(answeredKey, [submittedFile]);
   const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
-  announce([expired, answered]);
-  announce([], [expired]);
+  announce([
+    { id: expired, status: "pending" },
+    { id: answered, status: "pending" },
+  ]);
+  announce([
+    { id: expired, status: "expired" },
+    { id: answered, status: "resolved", answers: { first: "Sent" } },
+  ]);
   expect(store.getComposerDraft(thread)).toMatchObject({
     prompt: "Unsent prompt",
     files: [file],
@@ -241,8 +253,14 @@ it("moves preparing images from an unanswered question and drops answered ones",
   };
 
   const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
-  announce([unanswered, answered]);
-  announce([], [unanswered]);
+  announce([
+    { id: unanswered, status: "pending" },
+    { id: answered, status: "pending" },
+  ]);
+  announce([
+    { id: unanswered, status: "cancelled" },
+    { id: answered, status: "resolved", answers: { first: "Sent" } },
+  ]);
 
   expect(getPreparingComposerImages(target).map(({ id }) => id)).toEqual([
     "move-first",

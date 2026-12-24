@@ -179,12 +179,230 @@ it.effect.each(["merge", "disable-auto-merge"] as const)(
       yield* provider.searchRepositoryAuthors(reference);
       yield* provider.runAction({ ...reference, action });
 
-      expect(readHosts).toEqual(Array(action === "merge" ? 14 : 13).fill(selectedHost));
+      expect(readHosts).toEqual(Array(action === "merge" ? 15 : 13).fill(selectedHost));
       expect({ url: detail.url, mutatedHosts: mergedHosts }).toEqual({
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
       });
     }),
+);
+
+it.effect(
+  "enqueues merges on merge-train projects and merges directly when merge trains are off",
+  () =>
+    Effect.gen(function* () {
+      const host = "gitlab.example.test:8443";
+      let mergeTrainsEnabled = true;
+      let mergeTrainReads = 0;
+      const calls: Array<ReadonlyArray<string>> = [];
+      const mergeRequest = {
+        iid: 7,
+        title: "Merge request 7",
+        web_url: `https://${host}/acme/web/-/merge_requests/7`,
+        source_branch: "feature",
+        target_branch: "main",
+        state: "opened",
+        merge_status: "can_be_merged",
+        merge_when_pipeline_succeeds: true,
+        user: { can_merge: true },
+        created_at: "2026-07-01T00:00:00Z",
+        updated_at: "2026-07-02T00:00:00Z",
+        diff_refs: {
+          head_sha: "a".repeat(40),
+          base_sha: "b".repeat(40),
+          start_sha: "b".repeat(40),
+        },
+      };
+      const native = yield* GitLabCli.make.pipe(
+        Effect.provide(
+          TestSourceControlHost.layer({
+            process: {
+              run: (input) => {
+                calls.push(input.args);
+                const path = input.args[0] === "api" ? input.args[1] : undefined;
+                if (input.args[0] === "mr") {
+                  return Effect.succeed(TestSourceControlHost.processOutput("{}"));
+                }
+                const response = path?.startsWith("projects/acme%2Fweb/merge_trains/")
+                  ? (mergeTrainReads++,
+                    [
+                      {
+                        merge_request: { iid: 7 },
+                        status: "idle",
+                        pipeline: { status: "success" },
+                      },
+                    ])
+                  : path?.startsWith("projects/acme%2Fweb/merge_requests/7")
+                    ? mergeRequest
+                    : path?.startsWith("projects/acme%2Fweb?")
+                      ? {
+                          merge_method: "merge",
+                          squash_option: "default_off",
+                          ...(mergeTrainsEnabled ? { merge_trains_enabled: true } : {}),
+                        }
+                      : path === "graphql"
+                        ? {
+                            data: {
+                              project: {
+                                mergeRequest: {
+                                  userPermissions: { adminMergeRequest: false },
+                                  labels: { nodes: [] },
+                                },
+                              },
+                            },
+                          }
+                        : {};
+                return Effect.succeed(
+                  TestSourceControlHost.processOutput(JSON.stringify(response)),
+                );
+              },
+            },
+          }),
+        ),
+      );
+      const cli = yield* GitLabPullRequestCli.make.pipe(
+        Effect.provideService(GitLabCli.GitLabCli, native),
+      );
+      const provider = yield* make.pipe(
+        Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
+      );
+      const reference = {
+        cwd: "/repo",
+        repository: "acme/web",
+        host,
+        number: 7,
+      };
+      const summary = yield* provider.runAction({ ...reference, action: "merge" });
+      expect(summary).toMatchObject({
+        autoMergeEnabled: true,
+        mergeQueue: { state: "queued", position: 1 },
+      });
+      expect(calls.filter((args) => args[0] === "mr").at(-1)).toEqual([
+        "mr",
+        "merge",
+        "7",
+        "--repo",
+        "acme/web",
+        "--auto-merge=true",
+        "--yes",
+        "--sha",
+        "a".repeat(40),
+      ]);
+      expect(mergeTrainReads).toBe(1);
+
+      mergeTrainsEnabled = false;
+      const direct = yield* provider.runAction({ ...reference, action: "merge" });
+      expect(direct).toBeUndefined();
+      expect(calls.filter((args) => args[0] === "mr").at(-1)).toEqual([
+        "mr",
+        "merge",
+        "7",
+        "--repo",
+        "acme/web",
+        "--auto-merge=false",
+        "--yes",
+        "--sha",
+        "a".repeat(40),
+      ]);
+      expect(mergeTrainReads).toBe(1);
+    }),
+);
+
+it.live("rechecks a pending mergeability until GitLab reports the new conflict", () =>
+  Effect.gen(function* () {
+    const host = "gitlab.example.test:8443";
+    let detailReads = 0;
+    const mergeRequest = (mergeStatus: string) =>
+      JSON.stringify({
+        iid: 7,
+        title: "Merge request 7",
+        web_url: `https://${host}/acme/web/-/merge_requests/7`,
+        source_branch: "feature",
+        target_branch: "main",
+        state: "opened",
+        merge_status: mergeStatus,
+        has_conflicts: false,
+        user: { can_merge: true },
+        created_at: "2026-07-01T00:00:00Z",
+        updated_at: "2026-07-02T00:00:00Z",
+        diff_refs: {
+          head_sha: "a".repeat(40),
+          base_sha: "b".repeat(40),
+          start_sha: "b".repeat(40),
+        },
+      });
+    const native = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) => {
+              const path = input.args[0] === "api" ? input.args[1] : undefined;
+              if (path?.startsWith("projects/acme%2Fweb/merge_requests/7")) {
+                detailReads += 1;
+                return Effect.succeed(
+                  TestSourceControlHost.processOutput(
+                    mergeRequest(detailReads === 1 ? "checking" : "cannot_be_merged"),
+                  ),
+                );
+              }
+              if (path === "projects/acme%2Fweb?license=false") {
+                return Effect.succeed(
+                  TestSourceControlHost.processOutput(
+                    JSON.stringify({ merge_method: "merge", squash_option: "default_off" }),
+                  ),
+                );
+              }
+              if (path === "graphql") {
+                const stdin = input.stdin ?? "";
+                const response = stdin.includes("labels(first:")
+                  ? {
+                      data: {
+                        project: {
+                          mergeRequest: {
+                            userPermissions: { adminMergeRequest: false },
+                            labels: { nodes: [] },
+                          },
+                        },
+                      },
+                    }
+                  : stdin.includes("diffStatsSummary")
+                    ? {
+                        data: {
+                          project: {
+                            mergeRequests: {
+                              nodes: [
+                                { iid: "7", diffStatsSummary: { additions: 2, deletions: 1 } },
+                              ],
+                            },
+                          },
+                        },
+                      }
+                    : {};
+                return Effect.succeed(
+                  TestSourceControlHost.processOutput(JSON.stringify(response)),
+                );
+              }
+              return Effect.succeed(TestSourceControlHost.processOutput("{}"));
+            },
+          },
+        }),
+      ),
+    );
+    const cli = yield* GitLabPullRequestCli.make.pipe(
+      Effect.provideService(GitLabCli.GitLabCli, native),
+    );
+    const provider = yield* make.pipe(
+      Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
+    );
+    const detail = yield* provider.getChangeRequest({
+      cwd: "/repo",
+      repository: "acme/web",
+      host,
+      number: 7,
+    });
+    expect(detail.mergeability).toBe("conflicting");
+    expect(detailReads).toBe(2);
+  }),
 );
 
 describe("gitLabViewerPermissions", () => {
@@ -701,6 +919,8 @@ describe("optional activity reads", () => {
         reactionsByNoteId: new Map(),
         editedAtByNoteId: new Map(),
         botLogins: new Set<string>(),
+        approvers: new Map(),
+        approvalHeadSha: null,
       }),
   };
   const context = {
@@ -809,6 +1029,8 @@ describe("optional activity reads", () => {
                 reactionsByNoteId: new Map(),
                 editedAtByNoteId: new Map([[comment.id, editedAt]]),
                 botLogins: new Set<string>(),
+                approvers: new Map(),
+                approvalHeadSha: null,
               }),
           }),
         ),
@@ -975,6 +1197,8 @@ describe("optional activity reads", () => {
                 reactionsByNoteId: new Map(),
                 editedAtByNoteId: new Map(),
                 botLogins: new Set([bot.login.toUpperCase()]),
+                approvers: new Map(),
+                approvalHeadSha: null,
               }),
           }),
         ),

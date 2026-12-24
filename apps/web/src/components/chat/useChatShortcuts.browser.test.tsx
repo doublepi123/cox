@@ -737,6 +737,7 @@ it("uses the timeline selection for Find on Cmd+E without opening it", async () 
 });
 
 it("steps an open find before the branch picker even after focus leaves the input", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const branchOpens: string[] = [];
   const steps: number[] = [];
   await using screen = await render(

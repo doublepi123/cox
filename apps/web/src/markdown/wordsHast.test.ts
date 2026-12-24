@@ -30,11 +30,18 @@ const ASSISTANT: WordsHastOptions = {
   breaks: false,
   escapeHtml: false,
   insights: false,
+  questions: true,
   extensions: {},
 };
 
 const wordsHtml = (markdown: string, options: Partial<WordsHastOptions> = {}) =>
   toHtml(wordsHast(markdown, { ...ASSISTANT, ...options }));
+
+it("carries search text on formulas when find is open", () => {
+  const html = wordsHtml("$x^2$", { math: true, mathSearch: true });
+  expect(html).toContain("data-thread-find-math");
+  expect(html).toContain('data-markdown-math="inline"');
+});
 
 it.each([
   [String.raw`/tmp/a\&amp;b/index.ts`, "/tmp/a&amp;b/index.ts"],
@@ -914,6 +921,22 @@ describe("wordsHast", () => {
     ).not.toContain("/etc/passwd");
   });
 
+  it("renders a Codex question block without its delimiters", () => {
+    const html = wordsHtml(
+      ":::question_for_user{recommend=1}\n\n### How often?\n\n1. **Weekly**\n   _Every Friday._\n\n2. **Monthly**\n   _At the end of each month._\n\n:::",
+    );
+    expect(html).toContain("How often?</h3>");
+    expect(html).toContain("<strong>Weekly</strong>");
+    expect(html).not.toContain(":::");
+  });
+
+  it("keeps a Codex question block as written outside an agent's reply", () => {
+    const comment = ":::question_for_user{recommend=1}\n\nHow often?\n\n:::";
+    const { questions: _, ...options } = ASSISTANT;
+    expect(toHtml(wordsHast(comment, options))).toContain(":::question_for_user{recommend=1}");
+    expect(wordsHtml(comment, { questions: false })).toContain(":::question_for_user");
+  });
+
   it("loosens a list for the wide items after a directive becomes a paragraph", () => {
     expect(wordsHtml("-      one\n-      two\n- ::artifact-template{}\n-      three")).toBe(
       '<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n<li>\n<p>::artifact-template{}</p>\n</li>\n<li>\n<p>three</p>\n</li>\n</ul>',
@@ -1109,4 +1132,11 @@ describe("chunked footnote references", () => {
     );
     expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
   });
+});
+
+it("leaves workspace paths literal when local file links are off", () => {
+  expect(wordsHtml("Check /tmp/example.ts")).toContain("<a ");
+  const plain = wordsHtml("Check /tmp/example.ts", { localFileLinks: false });
+  expect(plain).not.toContain("<a ");
+  expect(plain).toContain("/tmp/example.ts");
 });

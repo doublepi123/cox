@@ -24,20 +24,19 @@ import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import {
-  configOf,
-  draftOf,
   draftProblem,
+  draftProblemCopy,
+  initialDraft,
   keepsSavedValue,
   newVariableDraft,
+  saveServerDraft,
+  takenServerNames,
   type McpServerDraft,
   type McpServerDraftProblem,
+  type McpServerFormMode,
   type McpVariableDraft,
-} from "./mcpServerForm.logic";
-
-type Mode =
-  | { readonly kind: "add" }
-  | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
-  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer };
+} from "@t3tools/client-runtime/mcp-server-form";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 
 const TOUCH_INPUT_CLASS =
   "max-sm:[&_[data-slot=input-control]]:h-11 max-sm:[&_[data-slot=input]]:h-11";
@@ -52,10 +51,13 @@ export function useMcpServerDialog(options: {
   /** After a server is added, by hand or from an agent's config. */
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
 }) {
-  const [session, setSession] = useState<{ readonly mode: Mode; readonly id: number } | null>(null);
+  const [session, setSession] = useState<{
+    readonly mode: McpServerFormMode;
+    readonly id: number;
+  } | null>(null);
   // Never reset, so a save that finishes late can't match a dialog opened after it.
   const sessions = useRef(0);
-  const open = (mode: Mode) => setSession({ mode, id: ++sessions.current });
+  const open = (mode: McpServerFormMode) => setSession({ mode, id: ++sessions.current });
   const dialog = (
     <Dialog
       open={session !== null}
@@ -86,17 +88,6 @@ export function useMcpServerDialog(options: {
   };
 }
 
-function initialDraft(mode: Mode): McpServerDraft {
-  switch (mode.kind) {
-    case "add":
-      return draftOf("");
-    case "edit":
-      return draftOf(mode.name, mode.config.transport);
-    case "import":
-      return draftOf(mode.name, mode.server.transport);
-  }
-}
-
 function McpServerForm({
   mode,
   environmentId,
@@ -104,7 +95,7 @@ function McpServerForm({
   onAdded,
   onClose,
 }: {
-  readonly mode: Mode;
+  readonly mode: McpServerFormMode;
   readonly environmentId: EnvironmentId;
   readonly names: ReadonlySet<string>;
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
@@ -118,7 +109,7 @@ function McpServerForm({
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
+  const taken = takenServerNames(mode, names);
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
   const [removed, setRemoved] = useState(false);
@@ -137,33 +128,22 @@ function McpServerForm({
   const submit = async () => {
     setAttempted(true);
     if (removed || draftProblem(draft, taken) !== undefined) return;
-    const name = draft.name.trim();
-    // An import is off only when every agent that names it has it switched off.
-    const config = configOf(
-      draft,
-      mode.kind === "edit"
-        ? mode.config
-        : mode.kind === "import"
-          ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
-          : undefined,
-    );
     setSaving(true);
     setFailure(null);
-    // T3's sign-in belongs to the server's address: a new one would strand the old grant, out of
-    // reach of Sign out and Remove, and moving back would revive it. So it goes first.
-    const previous = mode.kind === "edit" ? mode.config.transport : undefined;
-    const moved =
-      previous?.type === "http" &&
-      (config.transport.type !== "http" || config.transport.url !== previous.url);
-    const signedOut = moved ? await signOut({ environmentId, input: { server: name } }) : undefined;
-    const result =
-      signedOut?._tag === "Failure"
-        ? signedOut
-        : await save({
-            environmentId,
-            input: { patch: { mcpServers: { [name]: config } } },
-          });
+    const { name, config, result } = await saveServerDraft(mode, draft, {
+      signOut: (input) => signOut({ environmentId, input }),
+      save: (patch) => save({ environmentId, input: { patch } }),
+      hasServer: (server) =>
+        Object.hasOwn(
+          appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
+          server,
+        ),
+    });
     setSaving(false);
+    if (result === null) {
+      setRemoved(true);
+      return;
+    }
     if (result._tag === "Failure") {
       setFailure(formatEnvironmentQueryError(result.cause));
       return;
@@ -482,40 +462,9 @@ function Field({
 
 function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
   const { t } = useTranslation();
-  const message = (() => {
-    switch (problem.field) {
-      case "name":
-        return problem.reason === "taken" ? (
-          <>{t("Cox already has a server with this name.")}</>
-        ) : (
-          <>{t("Use lowercase letters, digits, - and _, starting with a letter.")}</>
-        );
-      case "command":
-        return <>{t("Enter the command that starts the server.")}</>;
-      case "url":
-        return problem.reason === "missing" ? (
-          <>{t("Enter the server's URL.")}</>
-        ) : (
-          <>{t("Enter an http:// or https:// URL.")}</>
-        );
-      case "clientId":
-        return <>{t("Enter the client ID you registered.")}</>;
-      case "issuer":
-      case "tokenEndpoint":
-        return <>{t("Enter an http:// or https:// URL.")}</>;
-      case "variable":
-        return problem.reason === "name" ? (
-          <>{t("Give it a name without spaces.")}</>
-        ) : problem.reason === "duplicate" ? (
-          <>{t("This name is already used above.")}</>
-        ) : (
-          <>{t("Enter a value, or remove it.")}</>
-        );
-    }
-  })();
   return (
     <span role="alert" className="text-xs text-destructive-foreground">
-      {message}
+      {t(draftProblemCopy(problem))}
     </span>
   );
 }

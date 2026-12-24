@@ -87,6 +87,27 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
+  it("announces only a side chat's result, not its waits or work", () => {
+    const sideChat = (status: "running" | "waiting" | "completed" | "failed") =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status,
+          lineage: {
+            rootThreadId: "parent" as ThreadId,
+            parentThreadId: "parent" as ThreadId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        }),
+      });
+    expect(sideChat("running")).toBeNull();
+    expect(sideChat("waiting")).toBeNull();
+    expect(sideChat("completed")?.phase).toBe("completed");
+    expect(sideChat("failed")?.phase).toBe("failed");
+  });
+
   it("leaves a linked environment's task outcome to its parent", () => {
     const delegatedFrom = {
       environmentId: "env-parent" as EnvironmentId,

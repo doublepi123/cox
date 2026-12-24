@@ -235,6 +235,8 @@ const fixture = {
     (_file: string, _args: string[], _options: { timeout: number }) => "v26.15.1",
   ),
   backendPath: undefined as string | undefined,
+  gpuInfo: vi.fn(async () => ({}) as Record<string, never>),
+  appendSwitch: vi.fn(),
 };
 
 vi.mock("node:os", () => ({ homedir: () => userHome }));
@@ -268,8 +270,14 @@ vi.mock("electron", () => ({
     getVersion: () => "0.2.24",
     getPreferredSystemLanguages: () => [fixture.locale],
     requestSingleInstanceLock: () => true,
-    commandLine: { getSwitchValue: () => fixture.transactionId, hasSwitch: () => true },
+    commandLine: {
+      getSwitchValue: () => fixture.transactionId,
+      hasSwitch: () => true,
+      appendSwitch: fixture.appendSwitch,
+    },
     on: fixture.events.on.bind(fixture.events),
+    off: fixture.events.off.bind(fixture.events),
+    getGPUInfo: fixture.gpuInfo,
     quit: fixture.quit,
     whenReady: () => {
       const ready = Promise.resolve();
@@ -490,9 +498,29 @@ beforeEach(() => {
   fixture.transactionId = "";
   fixture.backendState = {};
   fixture.clientState = {};
+  fixture.gpuInfo.mockReset().mockResolvedValue({});
+  fixture.appendSwitch.mockReset();
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps running when the GPU process crashes in the last fallback mode", async () => {
+  await start();
+  fixture.gpuInfo.mockRejectedValueOnce(new Error("GPU access is blocked"));
+  fixture.events.emit("child-process-gone", {}, { type: "GPU" });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(fixture.gpuInfo).toHaveBeenCalledWith("basic");
+  expect(fixture.appendSwitch).toHaveBeenCalledWith("disable-gpu-process-crash-limit");
+  expect(fixture.events.listenerCount("child-process-gone")).toBe(0);
+
+  fixture.gpuInfo.mockClear();
+  fixture.appendSwitch.mockClear();
+  fixture.events.emit("child-process-gone", {}, { type: "Utility" });
+  await Promise.resolve();
+  expect(fixture.gpuInfo).not.toHaveBeenCalled();
+  expect(fixture.appendSwitch).not.toHaveBeenCalled();
+});
 
 describe("desktop connection manager windows", () => {
   it("sets the Windows Chromium spellchecker to the OS languages", async () => {

@@ -1,3 +1,7 @@
+import {
+  newestPullRequestCommitTime,
+  pullRequestReviewFreshness,
+} from "@t3tools/client-runtime/pull-request-reviewers";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import {
@@ -47,14 +51,12 @@ import {
   pullRequestConversationItemComments,
   pullRequestConversationItems,
   appendHandoff,
-  isPullRequestVerdictStale,
   isStackedPullRequestBase,
   loadingPullRequestCheckoutCommand,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
   latestPullRequestReviewOutcomes,
   resolvePullRequestViewerReview,
-  newestPullRequestCommitAt,
   mergePullRequestThreadComments,
   orderPullRequestComments,
   pullRequestCheckoutCommand,
@@ -262,12 +264,19 @@ describe("review verdicts", () => {
     });
 
     expect(
-      latestPullRequestReviewOutcomes([
-        review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
-        review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
-        review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
-        review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
-      ]).map((entry) => [entry.actor?.login, entry.outcome]),
+      latestPullRequestReviewOutcomes({
+        commits: [],
+        comments: [
+          {
+            ...review("reset", "sasha", "APPROVED", "2026-07-04T00:00:00Z"),
+            approvalConfirmed: false,
+          },
+          review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
+          review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
+          review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
+          review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
+        ],
+      }).map((entry) => [entry.actor?.login, entry.outcome]),
     ).toEqual([
       ["bilal", "approved"],
       ["octocat", "changes-requested"],
@@ -283,7 +292,7 @@ describe("review verdicts", () => {
       reviewState: "APPROVED",
       createdAt: "2026-07-04T00:00:00Z",
     };
-    const outcomes = latestPullRequestReviewOutcomes([reviewer]);
+    const outcomes = latestPullRequestReviewOutcomes({ commits: [], comments: [reviewer] });
     const input = {
       viewer: "OCTOCAT",
       author: { login: "maintainer", name: null, avatarUrl: null },
@@ -301,10 +310,12 @@ describe("review verdicts", () => {
     expect(
       resolvePullRequestViewerReview({
         ...input,
-        outcomes: latestPullRequestReviewOutcomes(
-          [reviewer],
-          [{ oid: "new", messageHeadline: "new changes", committedDate: "2026-07-05T00:00:00Z" }],
-        ),
+        outcomes: latestPullRequestReviewOutcomes({
+          comments: [reviewer],
+          commits: [
+            { oid: "new", messageHeadline: "new changes", committedDate: "2026-07-05T00:00:00Z" },
+          ],
+        }),
       }),
     ).toBe("approve");
   });
@@ -321,49 +332,75 @@ describe("review verdicts", () => {
     });
 
     expect(
-      latestPullRequestReviewOutcomes([review("2026-07-01T00:00:00Z")], commits)[0]?.stale,
+      latestPullRequestReviewOutcomes({ comments: [review("2026-07-01T00:00:00Z")], commits })[0]
+        ?.stale,
     ).toBe(true);
     expect(
-      latestPullRequestReviewOutcomes([review("2026-07-06T00:00:00Z")], commits)[0]?.stale,
+      latestPullRequestReviewOutcomes({ comments: [review("2026-07-06T00:00:00Z")], commits })[0]
+        ?.stale,
     ).toBe(false);
-    expect(latestPullRequestReviewOutcomes([review("2026-07-01T00:00:00Z")], [])[0]?.stale).toBe(
-      false,
-    );
+    expect(
+      latestPullRequestReviewOutcomes({
+        comments: [review("2026-07-01T00:00:00Z")],
+        commits: [],
+      })[0]?.stale,
+    ).toBe(false);
   });
 
   it("orders instants rather than their text, so a UTC offset cannot invert them", () => {
+    const review = (createdAt: string): PullRequestComment => ({
+      ...TIMELINE_SOURCE.comments[0]!,
+      kind: "review",
+      author: { login: "bilal", name: null, avatarUrl: null },
+      reviewState: "APPROVED",
+      createdAt,
+    });
     expect(
-      newestPullRequestCommitAt([
-        { oid: "a", messageHeadline: "", committedDate: "2026-07-05T00:30:00Z" },
-        { oid: "b", messageHeadline: "", committedDate: "2026-07-05T01:00:00+02:00" },
-      ]),
-    ).toBe("2026-07-05T00:30:00Z");
-    expect(isPullRequestVerdictStale("2026-07-05T00:30:00Z", "2026-07-05T01:00:00+02:00")).toBe(
-      false,
-    );
-    expect(isPullRequestVerdictStale("2026-07-01T00:00:00Z", "not a date")).toBe(false);
+      pullRequestReviewFreshness(
+        review("2026-07-05T00:30:00Z"),
+        newestPullRequestCommitTime([
+          { oid: "b", messageHeadline: "", committedDate: "2026-07-05T03:00:00+02:00" },
+        ]),
+      ),
+    ).toBe("outdated");
     expect(
-      newestPullRequestCommitAt([{ oid: "a", messageHeadline: "", committedDate: "not a date" }]),
-    ).toBeNull();
+      pullRequestReviewFreshness(
+        review("2026-07-05T00:30:00Z"),
+        newestPullRequestCommitTime([
+          { oid: "b", messageHeadline: "", committedDate: "2026-07-05T01:00:00+02:00" },
+        ]),
+      ),
+    ).toBe("current");
+    expect(
+      pullRequestReviewFreshness(
+        review("2026-07-01T00:00:00Z"),
+        newestPullRequestCommitTime([
+          { oid: "a", messageHeadline: "", committedDate: "not a date" },
+        ]),
+      ),
+    ).toBe("current");
   });
 
   it("shows nothing for a reviewer whose verdict was dismissed", () => {
     expect(
-      latestPullRequestReviewOutcomes([
-        {
-          ...TIMELINE_SOURCE.comments[0]!,
-          kind: "review",
-          reviewState: "APPROVED",
-          createdAt: "2026-07-01T00:00:00Z",
-        },
-        {
-          ...TIMELINE_SOURCE.comments[0]!,
-          id: "c2",
-          kind: "review",
-          reviewState: "DISMISSED",
-          createdAt: "2026-07-02T00:00:00Z",
-        },
-      ]),
+      latestPullRequestReviewOutcomes({
+        commits: [],
+        comments: [
+          {
+            ...TIMELINE_SOURCE.comments[0]!,
+            kind: "review",
+            reviewState: "APPROVED",
+            createdAt: "2026-07-01T00:00:00Z",
+          },
+          {
+            ...TIMELINE_SOURCE.comments[0]!,
+            id: "c2",
+            kind: "review",
+            reviewState: "DISMISSED",
+            createdAt: "2026-07-02T00:00:00Z",
+          },
+        ],
+      }),
     ).toEqual([]);
   });
 });

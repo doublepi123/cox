@@ -2,6 +2,7 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isProviderCheckPending,
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,
   normalizeProviderAccentColor,
@@ -115,5 +116,24 @@ describe("provider snapshot readiness", () => {
       false,
     );
     expect(isProviderSnapshotPickerReady({ ...snapshot, status: "warning" })).toBe(false);
+  });
+});
+
+describe("provider checks", () => {
+  it("recognizes the placeholder before a first check finishes", () => {
+    expect(
+      isProviderCheckPending({
+        installed: false,
+        status: "warning",
+        auth: { status: "unknown" },
+      }),
+    ).toBe(true);
+    expect(
+      isProviderCheckPending({
+        installed: false,
+        status: "warning",
+        auth: { status: "unauthenticated" },
+      }),
+    ).toBe(false);
   });
 });

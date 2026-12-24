@@ -6,6 +6,11 @@ const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 
+const SSH_ONLY_HOSTS = new Map([
+  ["ssh.github.com", "github.com"],
+  ["altssh.gitlab.com", "gitlab.com"],
+]);
+
 function parseCloneUrl(url: string): {
   protocol: CloneProtocol;
   host: string;
@@ -99,17 +104,21 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
       ? `${org}@vs-ssh.visualstudio.com:v3/${org}/${azure[1] ?? azure[2]}/${azure[2]}`
       : null;
   }
+  const host =
+    protocol === "https"
+      ? (SSH_ONLY_HOSTS.get(parsed.host.toLowerCase()) ?? parsed.host)
+      : parsed.host;
   try {
     if (protocol === "ssh") {
       if (/[?#]/u.test(url)) return null;
       const path = decodeURIComponent(parsed.path);
       if (/\p{Cc}/u.test(path)) return null;
-      return `git@${parsed.host}:${path}`;
+      return `git@${host}:${path}`;
     }
     const path = isScpLikeCloneUrl(url.trim())
       ? parsed.path.split("/").map(encodeURIComponent).join("/")
       : parsed.path.replace(/%(?![\da-f]{2})|[#? ]/gi, encodeURIComponent);
-    return `https://${parsed.host}/${path}`;
+    return `https://${host}/${path}`;
   } catch {
     return null;
   }

@@ -1296,7 +1296,6 @@ describe("MCP gateway and icon query inputs", () => {
             ...CONFIG,
             settings: {
               defaultAutoPull: false,
-              mcpGatewayEnabled: true,
               mcpServers: {
                 linear: {
                   enabled: true,
@@ -1991,7 +1990,6 @@ describe("derived server query triggers", () => {
             disabledSkills: [],
             mcpServers: {},
             projectSettingsOverrides: {},
-            mcpGatewayEnabled: false,
             secretProviders: [],
           },
         } as unknown as ServerConfig;
@@ -2067,13 +2065,13 @@ describe("derived server query triggers", () => {
         expect(toolsCalls).toBe(2);
         expect(gatewayCalls).toBe(1);
 
-        // Toggling the MCP gateway refetches only mcpGatewayServers.
+        // Changing a secret provider refetches only mcpGatewayServers.
         registry.set(configAtom, {
           ...baseConfig,
           settings: {
             ...baseConfig.settings,
             disabledSkills: ["skill-a"],
-            mcpGatewayEnabled: true,
+            secretProviders: [{ id: "provider-a" }],
           },
         } as unknown as ServerConfig);
         yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
@@ -2095,7 +2093,7 @@ describe("derived server query triggers", () => {
           settings: {
             ...baseConfig.settings,
             disabledSkills: ["skill-a"],
-            mcpGatewayEnabled: false,
+            secretProviders: [],
           },
         } as unknown as ServerConfig);
         yield* Effect.yieldNow;

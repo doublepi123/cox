@@ -52,8 +52,6 @@ import {
   buildPullRequestTimeline,
   groupPullRequestTimelineConversations,
   type PullRequestTimelineRow,
-  isPullRequestVerdictStale,
-  newestPullRequestCommitAt,
   pullRequestReviewOutcome,
   type PullRequestChatSubject,
   type PullRequestReviewOutcome,
@@ -65,6 +63,11 @@ import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
+import {
+  newestPullRequestCommitTime,
+  pullRequestReviewFreshness,
+} from "@t3tools/client-runtime/pull-request-reviewers";
+import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import {
   PullRequestActorAvatar,
   PullRequestDiffStat,
@@ -677,19 +680,22 @@ function LifecycleEvent({ event, term }: { event: PullRequestTimelineEvent; term
 function ReviewVerdictEvent({
   event,
   outcome,
-  stale,
+  freshness,
+  canReact,
   cwd,
   onOpen,
   reactions,
 }: {
   event: PullRequestTimelineEvent;
   outcome: PullRequestReviewOutcome;
-  stale: boolean;
+  freshness: ReturnType<typeof pullRequestReviewFreshness>;
+  canReact: boolean;
   cwd: string;
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
   const { t } = useTranslation();
+  const stale = freshness === "outdated";
   const outcomeLabel = t(
     outcome === "approved"
       ? "Approved"
@@ -712,28 +718,42 @@ function ReviewVerdictEvent({
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
         className="top-6"
-        fallback={<PullRequestReviewOutcomeIcon outcome={outcome} />}
+        fallback={
+          freshness === "historical" ? (
+            <CircleCheckIcon aria-hidden className="size-3.5" />
+          ) : (
+            <PullRequestReviewOutcomeIcon outcome={outcome} />
+          )
+        }
       />
       <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
         <div className="min-w-0 flex-1">
           <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
             <ActorName actor={event.actor} />
             <SharedTooltipTrigger
-              disabled={!stale}
+              disabled={freshness === "current"}
               render={
                 <span
                   className={cn(
                     "font-medium lowercase",
-                    stale
+                    freshness !== "current"
                       ? "text-muted-foreground opacity-70"
                       : pullRequestReviewOutcomeToneClassName(outcome),
                   )}
                 />
               }
-              label={staleLabel}
+              label={freshness === "historical" ? t("Previously approved") : staleLabel}
             >
-              {outcomeLabel}
-              {stale ? <span className="sr-only">{t(", before the latest commits")}</span> : null}
+              {freshness === "historical" ? (
+                t("Previously approved")
+              ) : (
+                <>
+                  {outcomeLabel}
+                  {stale ? (
+                    <span className="sr-only">{t(", before the latest commits")}</span>
+                  ) : null}
+                </>
+              )}
             </SharedTooltipTrigger>
           </h2>
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -755,11 +775,11 @@ function ReviewVerdictEvent({
         {event.body && event.comment ? (
           <AddToChatButton comment={event.comment} reactions={reactions} />
         ) : null}
-        {reactions.canReact || event.reactions.length > 0 ? (
+        {canReact || event.reactions.length > 0 ? (
           <PullRequestReactionBar
             className="ml-auto justify-end"
             reactions={event.reactions}
-            canReact={reactions.canReact}
+            canReact={canReact}
             subjectId={event.id}
             environmentId={reactions.environmentId}
             reference={reactions.reference}
@@ -832,7 +852,7 @@ export function PullRequestTimelineTab({
         false));
   const listRef = useRef<LegendListRef | null>(null);
   const term = sourceControlClients.get(detail.provider).changeRequest.singular;
-  const newestCommitAt = newestPullRequestCommitAt(detail.commits);
+  const newestCommitTime = newestPullRequestCommitTime(detail.commits);
   const reactions: ReactionSurface = {
     revealAnchor: anchor,
     canReact: detail.capabilities.reactions === true,
@@ -949,12 +969,13 @@ export function PullRequestTimelineTab({
     }
     if (event.kind === "commit") return <CommitEvent event={event} onOpen={onOpenCommit} />;
     const outcome = pullRequestReviewOutcome(event.reviewState);
-    if (outcome !== null) {
+    if (outcome !== null && event.comment) {
       return (
         <ReviewVerdictEvent
           event={event}
           outcome={outcome}
-          stale={isPullRequestVerdictStale(event.at, newestCommitAt)}
+          freshness={pullRequestReviewFreshness(event.comment, newestCommitTime)}
+          canReact={canReactPullRequestComment(detail, event.comment)}
           cwd={detail.workspaceRoot}
           onOpen={openOnHost}
           reactions={reactions}
@@ -989,7 +1010,7 @@ export function PullRequestTimelineTab({
         scrollerRef(list?.getScrollableNode() ?? null);
       }}
       data={rows}
-      extraData={{ editable, reactions, newestCommitAt }}
+      extraData={{ editable, reactions, newestCommitTime }}
       keyExtractor={rowKey}
       renderItem={renderRow}
       estimatedItemSize={140}

@@ -33,6 +33,7 @@ import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as PortScanner from "./PortScanner.ts";
 
 vi.mock("@t3tools/provider-core/server/processGroup", { spy: true });
@@ -1139,12 +1140,44 @@ effectIt.effect(
   },
 );
 
+const macKernelProcArgs = (
+  args: ReadonlyArray<string>,
+  env: ReadonlyArray<string>,
+  executable = "/usr/local/bin/node",
+) => {
+  const argc = Buffer.alloc(4);
+  argc.writeInt32LE(args.length);
+  return Buffer.concat([
+    argc,
+    Buffer.from(
+      `${executable}\0\0${args.map((value) => `${value}\0`).join("")}${env
+        .map((value) => `${value}\0`)
+        .join("")}`,
+    ),
+  ]);
+};
+
+const macNativeBinding = (buffers: ReadonlyMap<number, Buffer>) => ({
+  DataType: {} as typeof import("ffi-rs").DataType,
+  load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
+    const [mib, , output, size] = call.paramsValue;
+    const buffer = buffers.get(mib.readInt32LE(8));
+    if (buffer === undefined) return -1;
+    size.writeBigUInt64LE(BigInt(buffer.copy(output)));
+    return 0;
+  }) as unknown as typeof import("ffi-rs").load,
+});
+
 effectIt.effect.each(["arguments", "environment"] as const)(
-  "on macOS, a stop recognizes a thread marker in the environment only ($0)",
+  "on macOS, a stop requires the target's NUL-separated environment marker ($0)",
   (source) => {
     const port = 43_128;
     const marker = `${PortScanner.AGENT_THREAD_ENV}=thread-a`;
     const command = source === "arguments" ? `node server.js ${marker}` : "node server.js";
+    const kernelArguments =
+      source === "environment"
+        ? macKernelProcArgs(["node", "server.js"], ["PATH=/usr/bin", marker])
+        : macKernelProcArgs(["node", "server.js", marker], ["PATH=/usr/bin"]);
     const layer = testPortScannerLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1183,9 +1216,484 @@ effectIt.effect.each(["arguments", "environment"] as const)(
         expect(refused.reason).toBe("not-found");
         expect(signal).not.toHaveBeenCalled();
       }
-    }).pipe(Effect.scoped, Effect.provide(layer));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(
+        MacProcessEnvironment.NativeBinding,
+        macNativeBinding(new Map([[4242, kernelArguments]])),
+      ),
+    );
   },
 );
+
+effectIt.effect(
+  "on macOS, an environment value that embeds a thread marker cannot authorize stopping",
+  () => {
+    const port = 43_133;
+    const thread = ThreadId.make("thread-embedded");
+    const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+    const embedded = `NOTE=example ${marker}`;
+    const kernelArguments = macKernelProcArgs(["node", "server.js"], ["PATH=/usr/bin", embedded]);
+    const layer = testPortScannerLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  isLsofProbe(input)
+                    ? `p4242\ncnode\nn127.0.0.1:${port}\n`
+                    : input.args[0] === "-A"
+                      ? "4242 1 4242\n"
+                      : input.args.includes("-E")
+                        ? `4242 node server.js PATH=/usr/bin ${embedded}`
+                        : "4242 node server.js",
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
+        throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+      const refused = yield* Effect.flip(scanner.stopServer({ pid: 4242, port }));
+      expect(refused.reason).toBe("not-found");
+      expect(signal).not.toHaveBeenCalled();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(
+        MacProcessEnvironment.NativeBinding,
+        macNativeBinding(new Map([[4242, kernelArguments]])),
+      ),
+    );
+  },
+);
+
+effectIt.effect.each([
+  { name: "no marker", env: ["PATH=/usr/bin"] },
+  {
+    name: "a different thread",
+    env: ["PATH=/usr/bin", `${PortScanner.AGENT_THREAD_ENV}=thread-other`],
+  },
+])(
+  "on macOS, ps and native environment disagreement ($name) cannot authorize stopping",
+  ({ env }) => {
+    const port = 43_134;
+    const thread = ThreadId.make("thread-ps");
+    const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+    const kernelArguments = macKernelProcArgs(["node", "server.js"], env);
+    const layer = testPortScannerLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  isLsofProbe(input)
+                    ? `p4242\ncnode\nn127.0.0.1:${port}\n`
+                    : input.args[0] === "-A"
+                      ? "4242 1 4242\n"
+                      : input.args.includes("-E")
+                        ? `4242 node server.js PATH=/usr/bin ${marker}`
+                        : "4242 node server.js",
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
+        throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+      const refused = yield* Effect.flip(scanner.stopServer({ pid: 4242, port }));
+      expect(refused.reason).toBe("not-found");
+      expect(signal).not.toHaveBeenCalled();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(
+        MacProcessEnvironment.NativeBinding,
+        macNativeBinding(new Map([[4242, kernelArguments]])),
+      ),
+    );
+  },
+);
+
+effectIt.effect("on macOS, an unreadable native environment cannot authorize stopping", () => {
+  const port = 43_135;
+  const thread = ThreadId.make("thread-unreadable");
+  const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+  const layer = testPortScannerLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.succeed(
+              processOutput(
+                isLsofProbe(input)
+                  ? `p4242\ncnode\nn127.0.0.1:${port}\n`
+                  : input.args[0] === "-A"
+                    ? "4242 1 4242\n"
+                    : input.args.includes("-E")
+                      ? `4242 node server.js PATH=/usr/bin ${marker}`
+                      : "4242 node server.js",
+              ),
+            ),
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
+      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
+    const scanner = yield* PortScanner.PortDiscovery;
+    scanner.trackAgent();
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+    const refused = yield* Effect.flip(scanner.stopServer({ pid: 4242, port }));
+    expect(refused.reason).toBe("not-found");
+    expect(signal).not.toHaveBeenCalled();
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layer),
+    Effect.provideService(MacProcessEnvironment.NativeBinding, null),
+  );
+});
+
+effectIt.effect("finds an agent's macOS server whose process.title hides its environment", () => {
+  const thread = ThreadId.make("thread-agent");
+  const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+  const processes = [
+    { pid: 4300, parent: process.pid, group: 4300, command: "claude", environment: marker },
+    { pid: 4500, parent: 1, group: 4400, command: "node next dev", environment: marker },
+    { pid: 4600, parent: 4500, group: 4400, command: "next-server (v16.4.6)", environment: "" },
+  ];
+  const layer = testPortScannerLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) => {
+            if (isLsofProbe(input)) {
+              return Effect.succeed(processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
+            }
+            if (input.args[0] === "-A") {
+              return Effect.succeed(
+                processOutput(
+                  processes.map((row) => `${row.pid} ${row.parent} ${row.group}`).join("\n"),
+                ),
+              );
+            }
+            const pidsAt = input.args.indexOf("-p");
+            const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
+            return Effect.succeed(
+              processOutput(
+                processes
+                  .filter(({ pid }) => pids === null || pids.includes(pid))
+                  .map((row) =>
+                    input.args.includes("-E")
+                      ? `${row.pid} ${row.command} ${row.environment}`
+                      : `${row.pid} ${row.command}`,
+                  )
+                  .join("\n"),
+              ),
+            );
+          },
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+  }).pipe(Effect.provide(layer), Effect.provideService(MacProcessEnvironment.NativeBinding, null));
+});
+
+effectIt.effect("finds a renamed macOS server that was reparented to launchd", () => {
+  const thread = ThreadId.make("thread-agent");
+  const kernelArguments = Buffer.from(
+    `\x03\0\0\0/usr/local/bin/node\0\0next-server\0\0\0\0\0PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=${thread}\0`,
+  );
+  const layer = testPortScannerLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.succeed(
+              processOutput(
+                isLsofProbe(input)
+                  ? "p4600\ncnode\nn127.0.0.1:47101\n"
+                  : input.args[0] === "-A"
+                    ? "4600 1 4400\n"
+                    : input.args.includes("-E")
+                      ? "4600 next-server"
+                      : "4600 next-server",
+              ),
+            ),
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(MacProcessEnvironment.NativeBinding, {
+      DataType: {} as typeof import("ffi-rs").DataType,
+      load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
+        const [mib, , output, size] = call.paramsValue;
+        if (mib.readInt32LE(8) !== 4600) return -1;
+        size.writeBigUInt64LE(BigInt(kernelArguments.copy(output)));
+        return 0;
+      }) as unknown as typeof import("ffi-rs").load,
+    }),
+  );
+});
+
+effectIt.effect(
+  "on macOS, an argv thread marker is not an environment marker and cannot authorize stopping",
+  () => {
+    const port = 43_129;
+    const thread = ThreadId.make("thread-argv-only");
+    const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+    const command = `node server.js --label=${marker}`;
+    const kernelArguments = macKernelProcArgs(
+      ["node", "server.js", `--label=${marker}`],
+      ["PATH=/usr/bin"],
+    );
+    const layer = testPortScannerLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  isLsofProbe(input)
+                    ? `p4242\ncnode\nn127.0.0.1:${port}\n`
+                    : input.args[0] === "-A"
+                      ? "4242 1 4242\n"
+                      : input.args.includes("-E")
+                        ? `4242 ${command} PATH=/usr/bin`
+                        : `4242 ${command}`,
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
+        throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      const refused = yield* Effect.flip(scanner.stopServer({ pid: 4242, port }));
+      expect(refused.reason).toBe("not-found");
+      expect(signal).not.toHaveBeenCalled();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(
+        MacProcessEnvironment.NativeBinding,
+        macNativeBinding(new Map([[4242, kernelArguments]])),
+      ),
+    );
+  },
+);
+
+effectIt.effect(
+  "on macOS, an ancestor thread marker discovers a server but cannot authorize stopping it",
+  () => {
+    const port = 43_130;
+    const thread = ThreadId.make("thread-ancestor-only");
+    const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+    const rows = [
+      { pid: 4242, ppid: 4300, pgid: 4242, command: "node server.js", env: "PATH=/usr/bin" },
+      { pid: 4300, ppid: 1, pgid: 4300, command: "codex", env: `PATH=/usr/bin ${marker}` },
+    ];
+    const layer = testPortScannerLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (isLsofProbe(input)) {
+                return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
+              }
+              if (input.args[0] === "-A") {
+                return Effect.succeed(
+                  processOutput(rows.map((row) => `${row.pid} ${row.ppid} ${row.pgid}`).join("\n")),
+                );
+              }
+              const pidsAt = input.args.indexOf("-p");
+              const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
+              return Effect.succeed(
+                processOutput(
+                  rows
+                    .filter((row) => pids === null || pids.includes(row.pid))
+                    .map((row) =>
+                      input.args.includes("-E")
+                        ? `${row.pid} ${row.command} ${row.env}`
+                        : `${row.pid} ${row.command}`,
+                    )
+                    .join("\n"),
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
+        throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+      const refused = yield* Effect.flip(scanner.stopServer({ pid: 4242, port }));
+      expect(refused.reason).toBe("not-found");
+      expect(signal).not.toHaveBeenCalled();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(MacProcessEnvironment.NativeBinding, null),
+    );
+  },
+);
+
+effectIt.effect(
+  "on macOS, a renamed server's native environment marker authorizes stopping it",
+  () => {
+    const port = 43_131;
+    const thread = ThreadId.make("thread-native-env");
+    const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+    const kernelArguments = macKernelProcArgs(["next-server"], ["PATH=/usr/bin", marker]);
+    const layer = testPortScannerLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  isLsofProbe(input)
+                    ? `p4600\ncnode\nn127.0.0.1:${port}\n`
+                    : input.args[0] === "-A"
+                      ? "4600 1 4400\n"
+                      : "4600 next-server",
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
+        throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+      yield* scanner.stopServer({ pid: 4600, port });
+      expect(signal).toHaveBeenCalledExactlyOnceWith(4400, "SIGTERM");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(
+        MacProcessEnvironment.NativeBinding,
+        macNativeBinding(new Map([[4600, kernelArguments]])),
+      ),
+    );
+  },
+);
+
+effectIt.effect("on macOS, a truncated native read cannot authorize stopping", () => {
+  const port = 43_132;
+  const thread = ThreadId.make("thread-truncated");
+  const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+  const full = macKernelProcArgs(["next-server"], ["PATH=/usr/bin", marker]);
+  const kernelArguments = full.subarray(0, full.byteLength - 1);
+  const layer = testPortScannerLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.succeed(
+              processOutput(
+                isLsofProbe(input)
+                  ? `p4600\ncnode\nn127.0.0.1:${port}\n`
+                  : input.args[0] === "-A"
+                    ? "4600 1 4400\n"
+                    : "4600 next-server",
+              ),
+            ),
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
+      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
+    const scanner = yield* PortScanner.PortDiscovery;
+    scanner.trackAgent();
+    const refused = yield* Effect.flip(scanner.stopServer({ pid: 4600, port }));
+    expect(refused.reason).toBe("not-found");
+    expect(signal).not.toHaveBeenCalled();
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layer),
+    Effect.provideService(
+      MacProcessEnvironment.NativeBinding,
+      macNativeBinding(new Map([[4600, kernelArguments]])),
+    ),
+  );
+});
 
 effectIt.effect.each(["linux", "darwin"] as const)(
   "attributes listeners to the agent thread in their environment on %s, after the agent exits",
@@ -1325,7 +1833,23 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       expect(yield* scanner.scan()).toMatchObject([
         { port: agentPort, agent: { threadId: "thread-agent" } },
       ]);
-    }).pipe(Effect.provide(layer));
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(
+        MacProcessEnvironment.NativeBinding,
+        macNativeBinding(
+          new Map([
+            [
+              4242,
+              macKernelProcArgs(
+                ["node", "server.js"],
+                ["PATH=/usr/bin", `${PortScanner.AGENT_THREAD_ENV}=thread-agent`],
+              ),
+            ],
+          ]),
+        ),
+      ),
+    );
   },
 );
 

@@ -807,4 +807,22 @@ describe("pull request list answers across a reload", () => {
     );
     expect(cleared.summaries.size).toBe(0);
   });
+
+  it("does not treat a retry after a failure as a first load", () => {
+    const answer = Atom.make<AsyncResult.AsyncResult<unknown, unknown>>(
+      AsyncResult.failure(Cause.fail("offline"), { waiting: true }),
+    );
+    listAnswers.set(local, answer);
+    const unmount = registry.mount(answer);
+    try {
+      const retrying = usePullRequestList([{ environmentId: local, input }]);
+      expect(retrying).toMatchObject({ isPending: true, awaitingFirstAnswer: false });
+
+      registry.set(answer, AsyncResult.initial(true));
+      const first = usePullRequestList([{ environmentId: local, input }]);
+      expect(first).toMatchObject({ isPending: true, awaitingFirstAnswer: true });
+    } finally {
+      unmount();
+    }
+  });
 });

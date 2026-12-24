@@ -188,7 +188,7 @@ function chainTable(roles: ReadonlyArray<OmoRoleInfo>) {
   return roles.map((role) => [role.name, role.officialChain] as const);
 }
 
-describe("OMO Native v5.1.180 role chains", () => {
+describe("OMO Native v5.1.188 role chains", () => {
   it("pins the agent chains", () => {
     expect(chainTable(OMO_NATIVE_AGENT_ROLES)).toEqual([
       [
@@ -207,6 +207,7 @@ describe("OMO Native v5.1.180 role chains", () => {
         [
           { model: "claude-fable-5-2", reasoning: "max" },
           { model: "claude-fable-5-1", reasoning: "max" },
+          { model: "claude-opus-5-6", reasoning: "max" },
           { model: "claude-opus-5-5", reasoning: "max" },
           { model: "kimi-k3.1-pro", reasoning: "max" },
           { model: "kimi-k3", reasoning: "max" },
@@ -217,6 +218,7 @@ describe("OMO Native v5.1.180 role chains", () => {
         [
           { model: "gpt-6.3-astra", reasoning: "xhigh" },
           { model: "gpt-6.3-astra", reasoning: "high" },
+          { model: "claude-opus-5-6", reasoning: "max" },
           { model: "claude-opus-5-5", reasoning: "max" },
           { model: "gemini-4-argon", reasoning: "high" },
           { model: "gemini-3.1-pro", reasoning: "high" },
@@ -233,6 +235,7 @@ describe("OMO Native v5.1.180 role chains", () => {
         [
           { model: "claude-fable-5-2", reasoning: "max" },
           { model: "claude-fable-5-1", reasoning: "max" },
+          { model: "claude-opus-5-6", reasoning: "max" },
           { model: "claude-opus-5-5", reasoning: "max" },
           { model: "kimi-k3.1-pro", reasoning: "max" },
         ],
@@ -285,6 +288,7 @@ describe("OMO Native v5.1.180 role chains", () => {
       [
         "unspecified-high",
         [
+          { model: "claude-opus-5-6", reasoning: "medium" },
           { model: "claude-opus-5-5", reasoning: "medium" },
           { model: "glm-5.3", reasoning: "max" },
           { model: "kimi-k3.1-pro", reasoning: "max" },
@@ -295,10 +299,19 @@ describe("OMO Native v5.1.180 role chains", () => {
 
   it("pins the main-agent chain to the daily-normal profile", () => {
     expect(OMO_MAIN_AGENT_CHAIN).toEqual([
-      { model: "claude-opus-5-5", reasoning: "medium" },
+      { model: "claude-opus-5-6", reasoning: "medium" },
       { model: "claude-fable-5-2", reasoning: "medium" },
       { model: "kimi-k3.1-pro", reasoning: "max" },
     ]);
+  });
+
+  it("keeps Opus 5.5 behind Opus 5.6 for catalogues without the new model", () => {
+    const consultant = roleNamed("agent", "plan-consultant");
+    expect(
+      officialOmoAssignment(consultant, [
+        { slug: "cox/claude-opus-5-5", reasoningLevels: ["max"] },
+      ]),
+    ).toEqual({ model: "cox/claude-opus-5-5", reasoning: "max" });
   });
 
   it("pins the retired chains that runtimes before 5.1.168 still use", () => {

@@ -580,7 +580,7 @@ it("isolates drafts by environment, thread and request and discards only resolve
     makeThreadRequestsResolvedAnnouncer(
       environmentId,
       threadRef.threadId,
-    )([RuntimeRequestId.make("second")]),
+    )([{ id: RuntimeRequestId.make("second"), status: "pending" }]),
   );
   for (const [index, scope] of scopes.entries()) {
     await show(scope);

@@ -817,6 +817,29 @@ describe("searchSlashCommandItems", () => {
     expect(searchSlashCommandItems(items, "/De\u0301marrer").map((item) => item.id)).toEqual([
       "slash:clear",
     ]);
+    expect(searchSlashCommandItems(items, "/demarrer").map((item) => item.id)).toEqual([
+      "slash:clear",
+    ]);
+  });
+
+  it("ranks an exact accented command name above its lowercased match", () => {
+    const item = (name: string) => ({
+      id: `provider-slash-command:omp:${name}`,
+      type: "provider-slash-command" as const,
+      provider: ProviderDriverKind.make("omp"),
+      command: { name, description: "Run" },
+      label: `/${name}`,
+      description: "Run",
+    });
+    const items = [item("resume"), item("résumé")];
+    expect(searchSlashCommandItems(items, "/résumé").map((item) => item.id)).toEqual([
+      "provider-slash-command:omp:résumé",
+      "provider-slash-command:omp:resume",
+    ]);
+    expect(searchSlashCommandItems(items, "/resume").map((item) => item.id)).toEqual([
+      "provider-slash-command:omp:resume",
+      "provider-slash-command:omp:résumé",
+    ]);
   });
 
   it("keeps matching skills whose metadata uses decomposed accents", () => {

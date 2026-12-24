@@ -71,6 +71,7 @@ export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
     officialChain: [
       { model: "claude-fable-5-2", reasoning: "max" },
       { model: "claude-fable-5-1", reasoning: "max" },
+      { model: "claude-opus-5-6", reasoning: "max" },
       { model: "claude-opus-5-5", reasoning: "max" },
       { model: "kimi-k3.1-pro", reasoning: "max" },
       { model: "kimi-k3", reasoning: "max" },
@@ -85,6 +86,7 @@ export const OMO_NATIVE_AGENT_ROLES: ReadonlyArray<OmoRoleInfo> = [
     officialChain: [
       { model: "gpt-6.3-astra", reasoning: "xhigh" },
       { model: "gpt-6.3-astra", reasoning: "high" },
+      { model: "claude-opus-5-6", reasoning: "max" },
       { model: "claude-opus-5-5", reasoning: "max" },
       { model: "gemini-4-argon", reasoning: "high" },
       { model: "gemini-3.1-pro", reasoning: "high" },
@@ -103,6 +105,7 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     officialChain: [
       { model: "claude-fable-5-2", reasoning: "max" },
       { model: "claude-fable-5-1", reasoning: "max" },
+      { model: "claude-opus-5-6", reasoning: "max" },
       { model: "claude-opus-5-5", reasoning: "max" },
       { model: "kimi-k3.1-pro", reasoning: "max" },
     ],
@@ -172,6 +175,7 @@ export const OMO_NATIVE_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
     title: "General high effort",
     summary: "Handles general high-complexity work that fits no other category.",
     officialChain: [
+      { model: "claude-opus-5-6", reasoning: "medium" },
       { model: "claude-opus-5-5", reasoning: "medium" },
       { model: "glm-5.3", reasoning: "max" },
       { model: "kimi-k3.1-pro", reasoning: "max" },
@@ -234,7 +238,7 @@ export const OMO_RETIRED_CATEGORY_ROLES: ReadonlyArray<OmoRoleInfo> = [
 ];
 
 export const OMO_MAIN_AGENT_CHAIN: ReadonlyArray<OmoRoleRung> = [
-  { model: "claude-opus-5-5", reasoning: "medium" },
+  { model: "claude-opus-5-6", reasoning: "medium" },
   { model: "claude-fable-5-2", reasoning: "medium" },
   { model: "kimi-k3.1-pro", reasoning: "max" },
 ];

@@ -9,12 +9,15 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   StoredOrchestrationShellSnapshot,
 } from "./orchestrationCache.ts";
+import { decodeStoredShellRows } from "./shellCacheDecoding.ts";
 import { makeStoredShellSnapshotEncoder } from "./shellCacheEncoding.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
@@ -22,6 +25,9 @@ const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
 const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
+const encodeStoredShellSnapshotJson = Schema.encodeEffect(
+  Schema.fromJsonString(StoredOrchestrationShellSnapshot),
+);
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -231,6 +237,29 @@ describe("cooperative shell cache encoding", () => {
       expect(parsed.snapshot.threads[0].title).toBe("Renamed");
       expect(parsed.snapshot.threads.at(-1).branch).toBe("feature");
       expect(parsed.snapshot.archivedThreads).toHaveLength(2);
+    }),
+  );
+
+  it.effect("decodes common cached rows like the full stored shell schema", () =>
+    Effect.gen(function* () {
+      const decodeOriginal = Schema.decodeUnknownExit(StoredOrchestrationShellSnapshot);
+      const snapshot = {
+        schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
+        environmentId: ENVIRONMENT_ID,
+        snapshot: { ...SHELL_SNAPSHOT, snapshotSequence: 3 },
+      };
+      const encoded = yield* encodeStoredShellSnapshotJson(snapshot);
+      const parsed = JSON.parse(encoded);
+      const expected = decodeOriginal(parsed);
+      expect(Exit.isSuccess(expected)).toBe(true);
+      const actual = yield* decodeStoredShellRows(parsed).pipe(Effect.option);
+      expect(Option.isSome(actual)).toBe(true);
+      if (Option.isSome(actual) && Exit.isSuccess(expected)) {
+        expect(actual.value).toEqual(expected.value);
+      }
+      const invalid = JSON.parse(encoded);
+      invalid.snapshot.threads[0].itemCount = -1;
+      expect(Option.isNone(yield* decodeStoredShellRows(invalid).pipe(Effect.option))).toBe(true);
     }),
   );
 

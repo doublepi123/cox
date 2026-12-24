@@ -210,7 +210,14 @@ export const makeLazyCodexAdapterV2 = Effect.fn("CodexAdapterV2.makeLazy")(funct
           ? { type: "restart_session" as const }
           : turnScopedSelectionTransition(),
       ),
+    hasNeedsOwnTurn: true,
     loadModule: () => import("./CodexAdapterV2.ts"),
     create: (module) => module.createCodexAdapterV2(input, hooks),
   });
 });
+
+export function enabledSkillNames(
+  skills: ReadonlyArray<{ readonly name: string; readonly enabled: boolean }>,
+): ReadonlySet<string> {
+  return new Set(skills.flatMap((skill) => (skill.enabled ? [skill.name] : [])));
+}

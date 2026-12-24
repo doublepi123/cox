@@ -10,7 +10,7 @@ import {
 } from "./ompRoles.ts";
 
 describe("OMP official role chains", () => {
-  it("pins the 19.8.9 role chains", () => {
+  it("pins the 19.8.12 role chains", () => {
     expect(OMP_OFFICIAL_ROLE_CHAINS).toEqual({
       smol: [
         "stencil/deepseek/deepseek-v4.1-flash",
@@ -27,13 +27,15 @@ describe("OMP official role chains", () => {
         "gemini-3.5-flash",
         "gemini-3-5-flash",
         "openai-codex/gpt-5.3-codex-spark",
+        "openai-codex/gpt-6-luna",
+        "gpt-6-luna",
         "gpt-5.3-codex-spark",
         "5.3-spark",
         "spark",
         "zai/glm-5.3-flash",
         "glm-5.3-flash",
-        "gemini-3.1-flash-lite",
-        "gemini-3-1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3-5-flash-lite",
         "flash-lite",
         "cerebras/gpt-oss-120b",
         "gpt-oss-120b",
@@ -47,15 +49,19 @@ describe("OMP official role chains", () => {
         "haiku",
         "openai-codex/gpt-5.6-luna",
         "gpt-5.6-luna",
-        "openai-codex/gpt-5.4-mini",
-        "gpt-5.4-mini",
         "-mini",
         "google-ai-ultra/gemini-3.5-flash-lite",
       ],
       slow: [
         "stencil/openai/gpt-6.3-astra",
-        "openai-codex/gpt-5.6-sol",
-        "gpt-5.6-sol",
+        "openai-codex/gpt-6.3-astra",
+        "openai-codex/gpt-6.2-sol",
+        "gpt-6.2-sol",
+        "anthropic/claude-opus-5-6",
+        "claude-opus-5-6",
+        "claude-opus-5.6",
+        "opus-5-6",
+        "opus-5.6",
         "anthropic/claude-fable-5-2",
         "claude-fable-5-2",
         "claude-fable-5.2",
@@ -69,6 +75,9 @@ describe("OMP official role chains", () => {
         "anthropic/claude-fable-5",
         "claude-fable-5",
         "fable-5",
+        "kimi-code/k3.1-pro",
+        "kimi-k3.1-pro",
+        "moonshotai/kimi-k3.1-pro",
         "kimi-code/k3",
         "kimi-k3",
         "moonshotai/kimi-k3",
@@ -77,22 +86,29 @@ describe("OMP official role chains", () => {
         "glm-5.4",
         "zai/glm-5.3",
         "glm-5.3",
-        "anthropic/claude-opus-5-6",
-        "claude-opus-5-6",
-        "claude-opus-5.6",
-        "opus-5-6",
-        "opus-5.6",
         "anthropic/claude-opus-5-5",
         "claude-opus-5-5",
         "opus-5-5",
         "anthropic/claude-opus-5",
         "claude-opus-5",
         "opus-5",
+        "gpt-5.6-sol",
         "gpt-5.5",
         "claude-opus-4-8",
         "claude-opus-4.8",
         "opus-4-8",
         "opus-4.8",
+      ],
+      advisor: [
+        "stencil/openai/gpt-6.3-astra",
+        "openai-codex/gpt-6.3-astra",
+        "openai-codex/gpt-6.2-sol",
+        "gpt-6.2-sol",
+        "anthropic/claude-fable-5-2",
+        "claude-fable-5-2",
+        "claude-fable-5.2",
+        "fable-5.2",
+        "fable-5-2",
       ],
       image: [
         "openai/gpt-image-2",
@@ -142,7 +158,9 @@ describe("OMP official role chains", () => {
   });
 
   it("follows aliases and returns undefined for roles without a chain", () => {
-    expect(ompOfficialRoleChain("advisor")).toBe(OMP_OFFICIAL_ROLE_CHAINS.slow);
+    expect(ompOfficialRoleChain("advisor")).toEqual([
+      ...new Set([...OMP_OFFICIAL_ROLE_CHAINS.advisor, ...OMP_OFFICIAL_ROLE_CHAINS.slow]),
+    ]);
     expect(ompOfficialRoleChain("tiny")).toBe(OMP_OFFICIAL_ROLE_CHAINS.smol);
     expect(ompOfficialRoleChain("memory")).toBe(OMP_OFFICIAL_ROLE_CHAINS.smol);
     expect(ompOfficialRoleChain("widget")).toBe(OMP_OFFICIAL_ROLE_CHAINS.smol);
@@ -219,7 +237,11 @@ describe("recommendOmpRoleModel", () => {
       selector: "cox/gpt-6.3-astra",
       matchedPattern: "stencil/openai/gpt-6.3-astra",
     });
-    expect(recommendOmpRoleModel("smol", catalog)).toBeUndefined();
+    expect(recommendOmpRoleModel("smol", catalog)).toEqual({
+      role: "smol",
+      selector: "cox/gpt-6-luna",
+      matchedPattern: "openai-codex/gpt-6-luna",
+    });
   });
 
   it("prefers a full-remainder match over a final-segment match on bound models", () => {
@@ -403,6 +425,47 @@ describe("recommendOmpRoleModel", () => {
       selector: "cox/cox-ms-haiku",
       matchedPattern: "claude-haiku-5-5",
       via: "smol",
+    });
+  });
+
+  it("tries the advisor chain before the slow chain", () => {
+    const catalog: ReadonlyArray<OmpCatalogModel> = [
+      { slug: "cox/cox-ms-opus", provider: "cox", modelId: "claude-opus-5-6" },
+      { slug: "cox/cox-ms-fable", provider: "cox", modelId: "claude-fable-5-2" },
+    ];
+    expect(recommendOmpRoleModel("slow", catalog)).toEqual({
+      role: "slow",
+      selector: "cox/cox-ms-opus",
+      matchedPattern: "anthropic/claude-opus-5-6",
+    });
+    expect(recommendOmpRoleModel("advisor", catalog)).toEqual({
+      role: "advisor",
+      selector: "cox/cox-ms-fable",
+      matchedPattern: "anthropic/claude-fable-5-2",
+      via: "slow",
+    });
+  });
+
+  it("prefers the 19.8.12 smol GPT-6 Luna and Gemini 3.5 Flash-Lite entries", () => {
+    expect(
+      recommendOmpRoleModel("smol", [
+        { slug: "cox/cox-ms-mini", provider: "cox", modelId: "gpt-5.4-mini" },
+        { slug: "cox/cox-ms-luna", provider: "cox", modelId: "gpt-6-luna" },
+      ]),
+    ).toEqual({
+      role: "smol",
+      selector: "cox/cox-ms-luna",
+      matchedPattern: "openai-codex/gpt-6-luna",
+    });
+    expect(
+      recommendOmpRoleModel("smol", [
+        { slug: "cox/cox-ms-old-lite", provider: "cox", modelId: "gemini-3.1-flash-lite" },
+        { slug: "cox/cox-ms-new-lite", provider: "cox", modelId: "gemini-3.5-flash-lite" },
+      ]),
+    ).toEqual({
+      role: "smol",
+      selector: "cox/cox-ms-new-lite",
+      matchedPattern: "gemini-3.5-flash",
     });
   });
 

@@ -2179,6 +2179,38 @@ it.live("a select that page handlers leave empty or unopenable offers no menu", 
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a snapshot's console entries include what the page threw and never caught", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      yield* Effect.promise(() =>
+        page.setContent(`<button onclick="cart.total()">Total</button>
+          <script>console.error("Cart failed to load")</script>`),
+      );
+      yield* Effect.promise(() =>
+        Promise.all([page.waitForEvent("pageerror"), page.click("button")]),
+      );
+      const { consoleEntries } = yield* broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: { fullScreenshot: false },
+      });
+      expect(consoleEntries.map(({ level, text }) => ({ level, text }))).toEqual([
+        { level: "error", text: "Cart failed to load" },
+        { level: "error", text: "Uncaught ReferenceError: cart is not defined" },
+      ]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("omits options inside hidden wrappers", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2846,6 +2878,64 @@ it.live("agents read a human's tab with no arguments and act on it only while no
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a paused viewer does not count as visible and keeps its tab listed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      expect(
+        (yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "status",
+          input: {},
+        })).visible,
+      ).toBe(true);
+      yield* viewer.setPaused(true);
+      const paused = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(paused.visible).toBe(false);
+      expect(paused.notVisibleReason).toBeDefined();
+      expect(paused.tabs).toEqual([expect.objectContaining({ tabId, visible: false })]);
+      yield* viewer.setPaused(false);
+      expect(
+        (yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "status",
+          input: {},
+        })).visible,
+      ).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("preview_open waits for the revealed tab's viewer to attach", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const subscription = yield* manager.subscribeEvents;
+      const opening = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "open",
+          input: { show: true },
+        })
+        .pipe(Effect.forkScoped);
+      while (true) {
+        const event = yield* PubSub.take(subscription);
+        if (event.type === "navigated" && event.tabId === tabId) break;
+      }
+      yield* browser.attachViewer(viewerInput(tabId, false));
+      const status = yield* Fiber.join(opening);
+      expect(status.visible).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("browser automation stays available without an open tab", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3285,6 +3375,32 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         expect(goto.mock.calls[0]?.[1]?.timeout).not.toBe(1);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live("saves a recording whose screencast stop times out", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const fs = yield* FileSystem.FileSystem;
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const session = contexts[0]!.sessions.at(-1)!;
+      const send = session.send.getMockImplementation()!;
+      const stalled = Promise.withResolvers<Record<string, unknown>>();
+      yield* Effect.addFinalizer(() => Effect.sync(() => stalled.resolve({})));
+      session.send.mockImplementation((method, input) => {
+        if (method === "Page.stopScreencast") return stalled.promise;
+        return send(method, input);
+      });
+      const artifact = yield* broker.invoke<{ path: string; mimeType: string }>({
+        scope,
+        tabId,
+        operation: "recordingStop",
+        input: {},
+      });
+      expect(artifact.mimeType).toBe("video/webm");
+      expect(yield* fs.readFileString(artifact.path)).toContain("frame");
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.live("a recording reports an encoder crash instead of a raw Playwright error", () =>

@@ -1,3 +1,4 @@
+import * as ServerConfig from "../config.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -37,6 +38,9 @@ const dependencies = Layer.mergeAll(
   Layer.mock(Git.GitVcsDriver)({}),
   Layer.mock(Secrets.SecretRequests)({}),
   Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
+  Layer.succeed(ServerConfig.ServerConfig, {
+    attachmentsDir: "/tmp/cox-test-attachments",
+  } as unknown as ServerConfig.ServerConfig["Service"]),
 );
 
 const client: McpInvocationScope = {

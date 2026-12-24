@@ -201,15 +201,37 @@ describe("announcing resolved thread requests", () => {
     using recorder = record();
     const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
 
-    announce([first]);
-    announce([first, second]);
-    announce([first, second]);
-    announce([second]);
+    const pending = (...ids: ReadonlyArray<typeof first>) =>
+      ids.map((id) => ({ id, status: "pending" as const }));
+
+    announce(pending(first));
+    announce(pending(first, second));
+    announce(pending(first, second));
+    announce(pending(second));
 
     expect(recorder.events).toEqual([
       { environmentId, threadId, pendingRequestIds: [first] },
       { environmentId, threadId, pendingRequestIds: [second] },
     ]);
+  });
+
+  it("counts a question that settles without answers as unanswered", () => {
+    using recorder = record();
+    const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+    const answered = { id: second, status: "resolved" as const, answers: { color: "Red" } };
+
+    announce([
+      { id: first, status: "pending" },
+      { id: second, status: "pending" },
+    ]);
+    announce([{ id: first, status: "resolved" }, answered]);
+
+    expect(recorder.events.at(-1)).toEqual({
+      environmentId,
+      threadId,
+      pendingRequestIds: [],
+      unansweredRequestIds: [first],
+    });
   });
 });
 

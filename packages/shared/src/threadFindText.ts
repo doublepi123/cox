@@ -7,6 +7,7 @@ import {
   artifactTemplateFromHastProperties,
   renderCodexInlineDirectivesAsMarkdown,
 } from "./codexMarkdownDirectives.ts";
+import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
 import { codexArtifactTemplatePresentationLabel } from "./codexArtifactTemplates.ts";
 import {
   buildFileLinkParentSuffixByPath,
@@ -412,7 +413,7 @@ export function searchableMessageSegments(
   const text =
     !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
   return markdownThreadFindText(
-    text,
+    blankCodexQuestionFences(text),
     false,
     cwd,
     skills,

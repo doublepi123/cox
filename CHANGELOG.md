@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- T3 follow-through: port behavior, fixes and tests across 457 T3 commits through `703d394c398f`, including the Cursor SDK 1.7.0 patch, SQLite migration history checks, Claude notification and background-approval regressions, side-chat handoff ownership and equal-width Office document previews. The [T3 review](docs/upstream-audit-2026-12-23/README.md) records every disposition; 21 items remain open.
+- OMO Native: update official role chains and model profiles for Claude Opus 5.6 with Opus 5.5 fallbacks through tags v5.1.188 while npm stays 5.1.164 and older runtimes keep working. The [OMO review](docs/upstream-audit-2026-12-23-omo/README.md) lists what changed.
+- Oh My Pi 19.8.12: refresh official role chains with advisor matching, map the Fireworks Nexus API-key provider, and keep text tool call consent off by default with its per-model UI deferred. The [Oh My Pi review](docs/upstream-audit-2026-12-23-omp/README.md) lists what changed.
+- OpenCode: move the v2 client, protocol and schema packages to 2.6.7 alongside the unchanged v1 1.19.6 SDK. The [OpenCode review](docs/upstream-audit-2026-12-23-opencode/README.md) lists what changed.
+- CLIProxyAPI 8.1.36: add Claude Opus 5.6 and Sonnet 5.6 translator defaults; v8.1.37 stays open for the next round. The [CLIProxyAPI review](docs/upstream-audit-2026-12-23-cliproxyapi/README.md) lists what changed.
+
 ## 0.2.110 — 2026-12-23
 
 - Desktop 0.2.57: open the computer panel to see the target window, control owner, actions and progress. Pause, take over, resume or revoke access. Choose observation only, a single action, a task or a session when granting app access. Expired prompts no longer count as refusals.

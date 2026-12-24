@@ -468,6 +468,10 @@
       "types": "./src/work-log/scrollAnchor.ts",
       "default": "./src/work-log/scrollAnchor.ts"
     },
+    "./work-log/run-folds": {
+      "types": "./src/work-log/runFolds.ts",
+      "default": "./src/work-log/runFolds.ts"
+    },
     "./pull-request-link-input": {
       "types": "./src/pullRequestLinkInput.ts",
       "default": "./src/pullRequestLinkInput.ts"
@@ -559,6 +563,18 @@
     "./pull-request-reviewers": {
       "types": "./src/pullRequestReviewers.ts",
       "default": "./src/pullRequestReviewers.ts"
+    },
+    "./pull-request-activity-filter": {
+      "types": "./src/pullRequestActivityFilter.ts",
+      "default": "./src/pullRequestActivityFilter.ts"
+    },
+    "./mcp-server-form": {
+      "types": "./src/mcpServerForm.ts",
+      "default": "./src/mcpServerForm.ts"
+    },
+    "./typed-text": {
+      "types": "./src/typedText.ts",
+      "default": "./src/typedText.ts"
     },
     "./provider-clients": {
       "types": "./src/providerClients.ts",
@@ -763,6 +779,18 @@
     "./state/thread-selection": {
       "types": "./src/state/threadSelection.ts",
       "default": "./src/state/threadSelection.ts"
+    },
+    "./review-diff-reuse": {
+      "types": "./src/reviewDiffReuse.ts",
+      "default": "./src/reviewDiffReuse.ts"
+    },
+    "./thread-jump-hints": {
+      "types": "./src/threadJumpHints.ts",
+      "default": "./src/threadJumpHints.ts"
+    },
+    "./state/saved-drafts": {
+      "types": "./src/state/savedDrafts.ts",
+      "default": "./src/state/savedDrafts.ts"
     }
   },
   "scripts": {

@@ -109,6 +109,34 @@ export const isOtherServerOnBaseDir = (baseDir: string, stateDir: string): boole
     );
   });
 
+/** Hold only the ownership lock until the scope closes, without claiming runtime state. */
+export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
+  statePath: string,
+) {
+  const stateDir = NodePath.dirname(statePath);
+  const lockPath = NodePath.join(stateDir, "server-owner.sqlite");
+  yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        NodeFS.mkdirSync(stateDir, { recursive: true });
+        const db = new NodeSqlite.DatabaseSync(lockPath);
+        try {
+          db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;");
+          return db;
+        } catch (cause) {
+          db.close();
+          throw cause;
+        }
+      },
+      catch: (cause) =>
+        isSqliteBusy(cause)
+          ? new ServerAlreadyRunningError({ stateDir })
+          : new ServerOwnershipError({ stateDir, cause }),
+    }),
+    (db) => Effect.sync(() => db.close()),
+  );
+});
+
 /**
  * Hold an exclusive lock on the state directory until the scope closes. The
  * lock is an exclusive transaction on `server-owner.sqlite`, which never holds

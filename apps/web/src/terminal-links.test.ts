@@ -45,6 +45,12 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
   });
 
+  it("keeps a route folder at the start of a terminal path", () => {
+    expect(extractTerminalLinks("[id]/page.tsx").map((link) => link.text)).toContain(
+      "[id]/page.tsx",
+    );
+  });
+
   it.each([
     ["src/a.ts:3:7 - error", "src/a.ts:3:7"],
     ["src/a.ts:12:const x = 1", "src/a.ts:12"],

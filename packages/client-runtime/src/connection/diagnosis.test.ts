@@ -1,4 +1,4 @@
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError, EnvironmentInternalError } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { mapRemoteEnvironmentError } from "./errors.ts";
 import {
@@ -84,4 +84,20 @@ it("diagnoses expired, revoked, missing-credential, and permission auth failures
     },
   });
   expect(forbidden?.headline).toBe("This device does not have permission to access Studio");
+});
+
+it("says the host returned an error when it answered with an internal error", () => {
+  const failure = mapRemoteEnvironmentError(
+    new EnvironmentInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId: "trace-500",
+    }),
+  );
+  const diagnosis = presentConnectionDiagnosis({
+    hostLabel: "Mac mini",
+    state: { ...AVAILABLE_CONNECTION_STATE, phase: "backoff", lastFailure: failure },
+  });
+  expect(diagnosis?.headline).toBe("Cox on Mac mini returned an error");
+  expect(diagnosis?.facts).toContainEqual(["HTTP status", "500"]);
 });

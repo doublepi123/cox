@@ -678,6 +678,21 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
+it.effect.each([
+  { name: "object", encode: (target: unknown) => target },
+  { name: "JSON text", encode: (target: unknown) => JSON.stringify(target) },
+])("rejects unknown delegate target keys: $name", ({ encode }) => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const target = encode({ providerInstanceId: "antigravity", modelName: "claude-opus-5-5" });
+    const error = yield* Effect.flip(callTool("delegate_task", { task: "Inspect", target }));
+    expect(error).toBeInstanceOf(McpSchema.InvalidParams);
+    expect(error.message).toContain('Unknown argument "target.modelName"');
+    expect(error.message).toContain("target.model,");
+    expect(calls).toEqual([]);
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
 it.effect(
   "clamps cox_thread_read page sizes above their maximum instead of rejecting the call",
   () => {
@@ -1378,6 +1393,19 @@ it.effect(
             arguments: { name: "probe", arguments: { toolSummary: "Probe" } },
           }),
         ).toMatchObject({ result: { structuredContent: { ok: true } } });
+        expect(
+          yield* parent("tools/call", {
+            name: "cox_tool_call",
+            arguments: { name: "probe", arguments: {}, toolSummary: "Probe" },
+          }),
+        ).toMatchObject({ result: { structuredContent: { ok: true } } });
+        const unknownArg = yield* parent("tools/call", {
+          name: "cox_tool_call",
+          arguments: { name: "probe", args: {} },
+        });
+        const unknownError = (unknownArg as { error?: { message?: string } } | null)?.error;
+        expect(unknownError?.message).toContain('Unknown argument "args"');
+        expect(unknownError?.message).toContain("Accepted arguments: name, arguments.");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

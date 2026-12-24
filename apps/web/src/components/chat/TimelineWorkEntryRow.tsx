@@ -136,7 +136,7 @@ export function ThreadReadLabel({
           {label.title}
         </Link>
       ) : (
-        <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
+        <span className="min-w-0 truncate" dir={dir}>
           {label.title}
         </span>
       )}

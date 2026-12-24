@@ -4,6 +4,7 @@ import { ComposerContextId, GuestMessageId, ScheduledTaskId } from "@t3tools/con
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import {
+  resolveUserMessageDelivery,
   resolveUserMessageFileCards,
   resolveUserMessageGrouping,
   resolveUserMessagePresentation,
@@ -65,6 +66,37 @@ describe("resolveUserMessageGrouping", () => {
       expect(resolveUserMessageGrouping(steer, own, undefined).continuesSteer).toBe(false);
       expect(resolveUserMessageGrouping(own, steer, undefined).continuesSteer).toBe(false);
     }
+  });
+});
+
+describe("resolveUserMessageDelivery", () => {
+  it("reports cancelled and failed messages, and steers waiting to be read", () => {
+    expect(
+      resolveUserMessageDelivery({ intent: "steer", status: "cancelled", continuesSteer: false }),
+    ).toEqual({ isSteer: true, state: "cancelled" });
+    expect(
+      resolveUserMessageDelivery({
+        intent: "queued_turn",
+        status: "failed",
+        continuesSteer: false,
+      }),
+    ).toEqual({ isSteer: false, state: "failed" });
+    expect(
+      resolveUserMessageDelivery({ intent: "steer", status: "pending", continuesSteer: false }),
+    ).toEqual({ isSteer: true, state: "unread" });
+    expect(
+      resolveUserMessageDelivery({ intent: "steer", status: "completed", continuesSteer: false }),
+    ).toEqual({ isSteer: true, state: "delivered" });
+    expect(
+      resolveUserMessageDelivery({ intent: "steer", status: "pending", continuesSteer: true }),
+    ).toBeNull();
+    expect(
+      resolveUserMessageDelivery({
+        intent: "queued_turn",
+        status: "completed",
+        continuesSteer: false,
+      }),
+    ).toBeNull();
   });
 });
 

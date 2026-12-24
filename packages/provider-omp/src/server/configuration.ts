@@ -36,6 +36,7 @@ const API_KEY_VARIABLES: Readonly<Record<string, string>> = {
   subq: "SUBQ_API_KEY",
   sarvam: "SARVAM_API_KEY",
   neuralwatt: "NEURALWATT_API_KEY",
+  "fireworks-nexus": "FIREWORKS_NEXUS_API_KEY",
 };
 
 function modelProvider(settings: OmpSettings): string | undefined {

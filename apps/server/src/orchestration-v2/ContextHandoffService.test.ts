@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
@@ -16,11 +17,16 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
-const layerTest = ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer));
+const layerTest = ContextHandoffService.layer.pipe(
+  Layer.provide(IdAllocator.layer),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "cox-handoff-" })),
+  Layer.provide(NodeServices.layer),
+);
 
 function importedItem(
   input:
@@ -465,7 +471,7 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     };
     const items = yield* ContextHandoffService.readInheritedHandoffItems(
       {
-        getHandoffItems: () => Effect.succeed([]),
+        getBoundedHandoffItems: () => Effect.succeed([]),
         getForkSourceRunIds: () => Effect.succeed([]),
         getThreadRecords: (missing) =>
           Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId: missing })),
@@ -570,7 +576,7 @@ const readClearFork = Effect.fn(function* (
       Effect.succeed(
         threadId === clearSourceId ? [clearAncestorRunId] : sourceRuns.map((run) => run.id),
       ),
-    getHandoffItems: (threadId: ThreadId) =>
+    getBoundedHandoffItems: (threadId: ThreadId) =>
       Effect.succeed(
         threadId === clearAncestorId
           ? [clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1)]
@@ -597,7 +603,7 @@ const readClearFork = Effect.fn(function* (
     sourceRuns.at(-1)!,
     fork,
   );
-  return items.map((item) => (item.type === "user_message" ? item.text : ""));
+  return items.map((item) => ("type" in item && item.type === "user_message" ? item.text : ""));
 });
 
 it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>
@@ -665,7 +671,7 @@ it.effect("a side chat inherits its parent's history, also after the parent rewi
       ContextHandoffService.readInheritedHandoffItems(
         {
           getForkSourceRunIds: () => Effect.succeed([parentRun]),
-          getHandoffItems: () =>
+          getBoundedHandoffItems: () =>
             Effect.succeed([
               clearUserItem("parent", clearAncestorId, parentRun, "PARENT_DECISION_ALPHA", 1),
             ]),
@@ -678,9 +684,73 @@ it.effect("a side chat inherits its parent's history, also after the parent rewi
         },
         sideChat,
       ).pipe(
-        Effect.map((items) => items.map((item) => (item.type === "user_message" ? item.text : ""))),
+        Effect.map((items) =>
+          items.map((item) => ("type" in item && item.type === "user_message" ? item.text : "")),
+        ),
       );
     assert.deepEqual(yield* read("completed"), ["PARENT_DECISION_ALPHA"]);
     assert.deepEqual(yield* read("rolled_back"), ["PARENT_DECISION_ALPHA"]);
   }),
 );
+
+it.layer(layerTest)("ContextHandoffService pasted text sources", (it) => {
+  it.effect("appends pasted text attachment paths to provider handoff and fork delta", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const item = importedItem({
+        role: "user",
+        id: "pasted",
+        text: "Read the paste",
+        ordinal: 1,
+      });
+      if (item.type !== "user_message") return assert.fail("Expected a user message");
+      const pasted = {
+        ...item,
+        attachments: [
+          {
+            type: "file" as const,
+            id: "attachment-paste",
+            name: "notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 12,
+            source: { _tag: "pasted-text" as const },
+          },
+        ],
+      };
+      assert.include(
+        ContextHandoffService.pastedTextSources(pasted, "/tmp/attachments"),
+        "attachment-paste.txt",
+      );
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:handoff"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claude"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        strategy: "full_thread_summary",
+        items: [pasted],
+      });
+      const messageText = handoff.history?.messages[0]?.text ?? "";
+      assert.include(messageText, 'Read the paste\n[Pasted text: {"path":"');
+      assert.isTrue(messageText.endsWith('attachment-paste.txt"}]'));
+      const mergeBack = yield* service.prepareForkDelta({
+        sourceThreadId: ThreadId.make("thread:legacy-context"),
+        targetThreadId: ThreadId.make("thread:parent"),
+        targetRunId: RunId.make("run:merge-back"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        deltaItems: [pasted],
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+      assert.include(mergeBack.history?.messages.at(-1)?.text ?? "", "[Pasted text:");
+    }),
+  );
+});

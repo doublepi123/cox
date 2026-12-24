@@ -21,4 +21,15 @@ describe("applyCommandOutputFrame", () => {
     expect(view.output.text).toBe("install\n\u001b[0;32m100%\u001b[0m\n");
     expect(view.running).toBe(true);
   });
+
+  it("carries the saved output path from the frame", () => {
+    const view = applyCommandOutputFrame(EMPTY_COMMAND_OUTPUT, {
+      kind: "replace",
+      text: "truncated",
+      savedOutputPath: "/logs/output.txt",
+      truncated: true,
+      running: false,
+    });
+    expect(view.savedOutputPath).toBe("/logs/output.txt");
+  });
 });

@@ -580,6 +580,15 @@ describe("pull request body segmentation", () => {
       const media = splitPullRequestBody(body).filter((segment) => segment.kind === "attachment");
       expect(media, JSON.stringify(eol)).toEqual([]);
     }
+    const item = `- a\n  <div>x</div>\n- Example <!--\n${old}\n-->\n`;
+    expect(splitPullRequestBody(`${item.repeat(33)}\n${"x".repeat(15_000)}`)).toHaveLength(1);
+    for (const html of ["<div>x</div>", "<div>"]) {
+      const fence = `~~~text\n\n${"x".repeat(17_000)}\n~~~`;
+      expect(
+        splitPullRequestBody(`- a\n  ${html}\n- Example <!--\n${old}\n-->\n${fence}`),
+        html,
+      ).toHaveLength(1);
+    }
   });
 
   it("settles a comment without spending the parse budget of a later code span", () => {
@@ -812,6 +821,14 @@ describe("change request media urls", () => {
       url: "https://git.cafe/pingdotgg/t3code/pulls/31251",
     };
     expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  // regression: images written relative to a GitHub pull request page rendered as missing local files
+  it("resolves GitHub's page-relative links against the pull request", () => {
+    const changeRequest = { provider: "github", url: "https://github.com/acme/web/pull/7" };
+    expect(resolveChangeRequestMediaUrl("../blob/abc123/shot.png?raw=true", changeRequest)).toBe(
+      "https://github.com/acme/web/blob/abc123/shot.png?raw=true",
+    );
   });
 
   // regression: GitLab's project-relative `/uploads/<secret>/<name>` resolved against the origin

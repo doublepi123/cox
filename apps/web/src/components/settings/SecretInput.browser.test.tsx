@@ -27,6 +27,14 @@ describe("SecretInput", () => {
     expect(input(screen).value).toBe("");
   });
 
+  it("keeps a configured secret when only spaces are entered", async () => {
+    const onCommit = vi.fn();
+    await using screen = await render(<SecretInput configured value="" onCommit={onCommit} />);
+
+    await edit(screen, "   ");
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
   it("keeps an in-progress replacement when settings refresh", async () => {
     const onCommit = vi.fn();
     const ui = () => <SecretInput configured value="" onCommit={onCommit} />;

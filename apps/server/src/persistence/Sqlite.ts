@@ -5,13 +5,27 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
-import { runMigrations } from "./Migrations.ts";
+import { assertV2MigrationsCanRun, migrationManifest, runMigrations } from "./Migrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
 
-const layerSetup = Layer.effectDiscard(
+const latestMigrationId = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (tables.length === 0) return 0;
+  const rows = yield* sql<{
+    readonly latest: number;
+  }>`SELECT COALESCE(MAX(migration_id), 0) AS latest FROM effect_sql_migrations`;
+  return rows[0]?.latest ?? 0;
+});
+
+const makeLayerSetup = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
@@ -46,6 +60,40 @@ const layerSetup = Layer.effectDiscard(
   }),
 );
 
+const layerSetup = makeLayerSetup;
+
+const makeCliLayerSetup = (serverRuntimeStatePath: string) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
+      yield* sql`PRAGMA busy_timeout = 5000;`;
+      yield* sql`PRAGMA foreign_keys = ON;`;
+      // FULL fsyncs every event commit on the main thread; NORMAL syncs only at WAL checkpoints.
+      // App crashes lose nothing; OS crashes or power loss can roll back post-checkpoint commits without corruption.
+      yield* sql`PRAGMA synchronous = NORMAL;`;
+      if ((yield* latestMigrationId) < BUILD_MIGRATION_HEAD) {
+        yield* sql`PRAGMA temp_store = FILE;`;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* ServerOwnership.holdServerOwnershipLock(serverRuntimeStatePath);
+            // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
+            const tables = yield* sql<{
+              readonly count: number;
+            }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+            if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+            yield* sql`PRAGMA journal_mode = WAL;`;
+            yield* runMigrations();
+          }),
+        );
+        yield* sql`PRAGMA temp_store = MEMORY;`;
+      } else {
+        yield* assertV2MigrationsCanRun();
+      }
+      yield* sql`PRAGMA wal_autocheckpoint = 0;`;
+    }),
+  );
+
 export const layerFromPath = Effect.fn("makeSqlitePersistenceLive")(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -76,5 +124,26 @@ export const layerConfig = Layer.unwrap(
     const { dbPath } = yield* ServerConfig.ServerConfig;
     yield* initializeV2Database(dbPath);
     return layerFromPath(dbPath);
+  }),
+);
+
+/** For CLI commands: no server workers and no stat1 wipes of the running server's plan. */
+export const layerCliConfig = Layer.unwrap(
+  Effect.gen(function* () {
+    const { dbPath, serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* initializeV2Database(dbPath);
+    yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+    return Layer.provideMerge(
+      makeCliLayerSetup(serverRuntimeStatePath),
+      NodeSqliteClient.layer({
+        filename: dbPath,
+        spanAttributes: {
+          "db.name": path.basename(dbPath),
+          "service.name": "t3code-server",
+        },
+      }),
+    );
   }),
 );

@@ -46,6 +46,21 @@ describe("withoutRemoteUrlCredentials", () => {
 });
 
 describe("cloneUrlForProtocol", () => {
+  it("maps SSH-only hosts to their public HTTPS host", () => {
+    expect(cloneUrlForProtocol("git@ssh.github.com:org/repo.git", "https")).toBe(
+      "https://github.com/org/repo.git",
+    );
+    expect(cloneUrlForProtocol("ssh://git@ssh.github.com/org/repo.git", "https")).toBe(
+      "https://github.com/org/repo.git",
+    );
+    expect(cloneUrlForProtocol("git@altssh.gitlab.com:group/project.git", "https")).toBe(
+      "https://gitlab.com/group/project.git",
+    );
+    expect(cloneUrlForProtocol("https://github.com/org/repo.git", "ssh")).toBe(
+      "git@github.com:org/repo.git",
+    );
+  });
+
   it.each([
     ["ordinary", "user:password"],
     ["an embedded at sign", "user:pa@rt"],

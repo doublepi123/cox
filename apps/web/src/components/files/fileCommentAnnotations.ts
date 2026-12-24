@@ -1,4 +1,5 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
+import { fileReviewCommentMatches, type ReviewCommentContext } from "~/reviewCommentContext";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -6,6 +7,8 @@ export interface FileCommentAnnotationEntry {
   startLine: number;
   endLine: number;
   text: string;
+  /** Read back from the composer draft rather than written in this view. */
+  restored?: true;
 }
 
 export interface FileCommentAnnotationGroup {
@@ -40,6 +43,39 @@ export function promptFileCommentEntries(
   promptCommentIds: ReadonlySet<string>,
 ): FileCommentAnnotationEntry[] {
   return entries.filter((entry) => entry.kind === "draft" || promptCommentIds.has(entry.id));
+}
+
+/**
+ * The composer draft's comments on this file. Quotes have no text and are never shown inline.
+ * A comment whose code moved or changed is left out: once annotated, the next edit would replace
+ * the code it quotes with whatever is on its lines now.
+ */
+export function restoreFileCommentAnnotations(
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+  relativePath: string,
+  contents: string,
+): FileCommentLineAnnotation[] {
+  const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
+  for (const comment of reviewComments) {
+    if (comment.sectionId !== `file:${relativePath}` || comment.text.length === 0) continue;
+    if (!fileReviewCommentMatches(comment, contents)) continue;
+    const endLine = comment.endIndex + 1;
+    const entry: FileCommentAnnotationEntry = {
+      id: comment.id,
+      kind: "comment",
+      startLine: comment.startIndex + 1,
+      endLine,
+      text: comment.text,
+      restored: true,
+    };
+    const entries = entriesByLine.get(endLine);
+    if (entries) entries.push(entry);
+    else entriesByLine.set(endLine, [entry]);
+  }
+  return Array.from(entriesByLine, ([lineNumber, entries]) => ({
+    lineNumber,
+    metadata: { entries },
+  }));
 }
 
 export function remapFileCommentAnnotations(

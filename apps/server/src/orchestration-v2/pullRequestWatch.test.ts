@@ -173,7 +173,7 @@ Review triggered.
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
-  it("waits for workflow approval once, through reads that miss it, until the run finishes", () => {
+  it("reports each workflow awaiting approval once, even across incomplete reads", () => {
     const bot = check("bot", "success");
     const approval = { ...check("CI", "action-required"), url: run(1) };
     const gated = detail({ checks: [bot, approval] });
@@ -186,11 +186,16 @@ Review triggered.
     assert.isFalse(missing.next.passed);
     assert.deepEqual(evaluatePullRequestWatch(missing.next, gated, noRemarks).changes, []);
     const later = { ...check("Preview", "action-required"), url: run(2) };
-    assert.deepEqual(
-      evaluatePullRequestWatch(missing.next, detail({ checks: [bot, approval, later] }), noRemarks)
-        .changes,
-      [],
-    );
+    const another = { ...approval, url: run(3) };
+    const batch = detail({
+      checks: [approval, later, another, { ...later, url: `${run(2)}/job/7` }],
+    });
+    const more = evaluatePullRequestWatch(missing.next, batch, noRemarks);
+    assert.deepEqual(more.changes, [
+      { kind: "checks-awaiting-approval", checks: [later, another] },
+    ]);
+    assert.deepEqual(evaluatePullRequestWatch(more.next, batch, noRemarks).changes, []);
+
     const unnamed = { ...check("Docs", "action-required"), url: null };
     const named = detail({ checks: [bot, unnamed] });
     const alone = evaluatePullRequestWatch(watch(), named, noRemarks);
@@ -937,6 +942,33 @@ describe("pullRequestWatchMessage", () => {
     assert.equal(
       offerablePromptSuggestion(turn, "Update the PR description too"),
       "Update the PR description too",
+    );
+  });
+
+  it("records a bounded approval batch for a notice that only reports approval holds", () => {
+    const checks = Array.from({ length: 12 }, (_, index) => ({
+      ...check(`Job ${index}`, "action-required"),
+      url: run(index + 1),
+    }));
+    const { text, notification } = pullRequestWatchMessage({
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      baseBranch: "main",
+      headSha: "0123456789abcdef",
+      report: {
+        changes: [{ kind: "checks-awaiting-approval", checks }],
+        next: watch(),
+        exhausted: false,
+      },
+    });
+    assert.include(text, "and 2 more");
+    assert.equal(notification.source.kind, "monitor");
+    assert.deepEqual(
+      notification.source.kind === "monitor" ? notification.source.approvalBatch : undefined,
+      {
+        total: 12,
+        lines: checks.slice(0, 10).map((item) => `  - ${item.name} ${item.url}`),
+      },
     );
   });
 });

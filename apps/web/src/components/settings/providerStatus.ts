@@ -1,5 +1,6 @@
 import { translate, type Language } from "../../i18n/language";
 import {
+  isProviderAvailable,
   ProviderDriverKind,
   type ServerProvider,
   type ServerProviderVersionAdvisory,
@@ -8,6 +9,15 @@ import {
 import { getOnboardingProviderState } from "../../onboarding/providerReadiness.logic";
 
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
+
+/** The server names a custom endpoint in English; other auth labels are product or plan names. */
+export function providerAuthLabel(
+  auth: Pick<ServerProvider["auth"], "label" | "type">,
+  language: Language = "en",
+): string | undefined {
+  if (auth.type === "customEndpoint") return translate(language, "Custom API endpoint");
+  return auth.label ?? auth.type;
+}
 
 export const PROVIDER_STATUS_STYLES = {
   disabled: {
@@ -68,6 +78,7 @@ export function getProviderSummary(
     };
   }
   if (
+    isProviderAvailable(provider) &&
     getOnboardingProviderState(provider) === "checking" &&
     provider.driver !== ACP_REGISTRY_DRIVER
   ) {
@@ -83,7 +94,7 @@ export function getProviderSummary(
     };
   }
   if (provider.auth.status === "unauthenticated") {
-    const authLabel = provider.auth.label ?? provider.auth.type;
+    const authLabel = providerAuthLabel(provider.auth, language);
     return {
       headline: authLabel ? `${t("Not authenticated")} · ${t(authLabel)}` : t("Not authenticated"),
       detail: provider.message ?? null,
@@ -110,7 +121,7 @@ export function getProviderSummary(
     };
   }
   if (provider.auth.status === "authenticated") {
-    const authLabel = provider.auth.label ?? provider.auth.type;
+    const authLabel = providerAuthLabel(provider.auth, language);
     return {
       headline: authLabel ? `${t("Authenticated")} · ${t(authLabel)}` : t("Authenticated"),
       detail: provider.message ?? null,

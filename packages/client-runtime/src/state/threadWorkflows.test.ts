@@ -5,6 +5,7 @@ import {
   canForkFromRun,
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  hasPendingMergeBack,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -35,6 +36,22 @@ const capabilities = (input?: {
   }) as never;
 
 describe("thread workflows", () => {
+  it("reports a pending merge back into the thread", () => {
+    const transfer = (overrides: Record<string, unknown> = {}) =>
+      ({
+        type: "merge_back",
+        status: "pending",
+        targetThreadId: "thread",
+        error: null,
+        ...overrides,
+      }) as never;
+    expect(hasPendingMergeBack("thread" as never, [transfer()])).toBe(true);
+    expect(hasPendingMergeBack("other" as never, [transfer()])).toBe(false);
+    expect(hasPendingMergeBack("thread" as never, [transfer({ status: "consumed" })])).toBe(false);
+    expect(hasPendingMergeBack("thread" as never, [transfer({ error: "no target" })])).toBe(false);
+    expect(hasPendingMergeBack("thread" as never, undefined)).toBe(false);
+  });
+
   it.each([
     ["queue only", { queued: true }, false, false],
     ["session still attaching", undefined, false, true],

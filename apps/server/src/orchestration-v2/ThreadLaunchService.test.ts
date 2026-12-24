@@ -3484,7 +3484,7 @@ it.effect("replays an accepted send after the project disables the instance", ()
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
 });
 
-it.effect("lists workflow agent threads only when child threads are requested", () => {
+it.effect("keeps workflow agent threads out of project thread lists", () => {
   const harness = makeHarness();
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -3511,9 +3511,9 @@ it.effect("lists workflow agent threads only when child threads are requested", 
       [regular.threadId],
     );
     const all = yield* threads.listProjectThreads({ projectId, includeSubagents: true });
-    assert.include(
+    assert.deepEqual(
       all.map((thread) => thread.id),
-      launched.threadId,
+      [regular.threadId],
     );
   }).pipe(Effect.provide(harness.layer));
 });

@@ -8,11 +8,35 @@ import {
 import { getClientSettings } from "../hooks/useSettings";
 
 import type { ToolCallDiffTarget } from "../diffPanelStore";
-import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import { requestWorkspaceFocus } from "./workspaceFocus";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-side-chat-pane]") !== null;
+}
+
+export function focusActiveSideChatComposer(
+  threadRef: ScopedThreadRef,
+  doc: Document = document,
+): boolean {
+  const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+  if (!panel.isOpen) return false;
+  const surface = panel.surfaces.find((candidate) => candidate.id === panel.activeSurfaceId);
+  if (surface?.kind !== "side-chat") return false;
+  if (doc.defaultView?.matchMedia?.("(pointer: coarse)").matches) return false;
+  const selector = `[data-side-chat-pane="${CSS.escape(surface.threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`;
+  const editor = doc.querySelector<HTMLElement>(selector);
+  if (editor) {
+    editor.focus({ preventScroll: true });
+    if (doc.activeElement === editor) return true;
+  }
+  requestWorkspaceFocus({ area: "panel", selector });
+  return true;
 }
 
 /**

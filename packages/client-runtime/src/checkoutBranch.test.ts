@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveCheckoutBranch } from "./checkoutBranch.ts";
+import { compactBranchLabel, resolveCheckoutBranch } from "./checkoutBranch.ts";
+
+describe("compactBranchLabel", () => {
+  it("keeps a long branch's start and end between letters", () => {
+    expect(compactBranchLabel("feature/short")).toBe("feature/short");
+    expect(compactBranchLabel("feature/very-long-branch-name")).toBe("feature/v…nch-name");
+    expect(compactBranchLabel("fix/👨‍👩‍👧‍👦-family")).toBe("fix/…-family");
+  });
+});
 
 describe("resolveCheckoutBranch", () => {
   it.each([

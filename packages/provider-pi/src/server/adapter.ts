@@ -2282,11 +2282,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           streaming: boolean,
           omoEntryId?: string,
         ) {
+          const firstPublication = !item.published;
           item.published = true;
           if (omoEntryId !== undefined) item.sessionEntryId = omoEntryId;
           const emittedAt = yield* DateTime.now;
           const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);
-          if (omoEntryId === undefined)
+          // A running node never changes between flushes, and each re-emit costs a stored-node check.
+          if (omoEntryId === undefined && (firstPublication || !streaming))
             yield* emitItemNode(
               turn,
               item.nativeItemId,
@@ -2300,6 +2302,27 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               driver: PI_PROVIDER,
               nativeItemId: item.nativeItemId,
             });
+            // Message before its turn item lets the wire fuse both into one text delta.
+            if (omoEntryId === undefined) {
+              yield* emit({
+                type: "message.updated",
+                driver: PI_PROVIDER,
+                message: {
+                  id: messageId,
+                  threadId: turn.turnInput.threadId,
+                  runId: turn.turnInput.runId,
+                  nodeId: base.nodeId,
+                  role: "assistant",
+                  text: item.text,
+                  attachments: [],
+                  streaming,
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: item.startedAt,
+                  updatedAt: emittedAt,
+                },
+              });
+            }
             yield* emit({
               type: "turn_item.updated",
               driver: PI_PROVIDER,
@@ -2320,28 +2343,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 messageId,
                 text: item.text,
                 streaming,
-              },
-            });
-            if (omoEntryId !== undefined) return;
-            yield* emit({
-              type: "message.updated",
-              driver: PI_PROVIDER,
-              message: {
-                id: messageId,
-                threadId: turn.turnInput.threadId,
-                runId: turn.turnInput.runId,
-                nodeId: idAllocator.derive.nodeFromProviderItem({
-                  driver: PI_PROVIDER,
-                  nativeItemId: item.nativeItemId,
-                }),
-                role: "assistant",
-                text: item.text,
-                attachments: [],
-                streaming,
-                createdBy: "agent",
-                creationSource: "provider",
-                createdAt: item.startedAt,
-                updatedAt: emittedAt,
               },
             });
             return;
@@ -4222,8 +4223,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             addMessageUsage(turn, message, recordField(message, "usage"));
             turn.streamingUsage = undefined;
             turn.currentMessageModel = undefined;
-            if (yield* backgroundCompactionEnabled)
-              yield* reportLiveUsage(turn, recordField(message, "usage"));
+            yield* reportLiveUsage(turn, recordField(message, "usage"));
             if (historyEnabled) turn.awaitingAssistantEntry = true;
             const stopReason = recordString(message, "stopReason");
             if (stopReason !== undefined && stopReason !== "toolUse") {

@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - cleanup uses Node's retrying rm, which the FileSystem service does not expose.
+import * as NodeFs from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ClaudeSettings, type ServerProvider } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
@@ -6,6 +7,7 @@ import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -93,7 +95,7 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
         }),
         usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () =>
           new Promise((_, reject) => reject(new Error("usage unavailable"))),
-      } as ReturnType<typeof ClaudeSdk.query>;
+      } as unknown as ReturnType<typeof ClaudeSdk.query>;
     });
     yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
     const fileSystem = yield* FileSystem.FileSystem;
@@ -120,4 +122,73 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
     yield* TestClock.adjust("3 seconds");
     assert.equal(abortSignal?.aborted, true);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("passes plugins enabled by launch --settings to the probe with hooks still off", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    const workspace = yield* fileSystem.makeTempDirectoryScoped();
+    const settingsPath = pathService.join(workspace, "work-settings.json");
+    const enabledPlugins = { "work@shop": true };
+    yield* fileSystem.writeFileString(settingsPath, JSON.stringify({ enabledPlugins }));
+    let settingsFile: string | undefined;
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+      settingsFile =
+        typeof options?.settings === "string"
+          ? NodeFs.readFileSync(options.settings, "utf8")
+          : undefined;
+      return {
+        initializationResult: async () => ({ account: {}, commands: [], models: [] }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () =>
+          new Promise((_, reject) => reject(new Error("usage unavailable"))),
+      } as unknown as ReturnType<typeof ClaudeSdk.query>;
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    yield* probeClaudeCapabilities(
+      yield* decodeClaudeSettings({
+        binaryPath: "claude",
+        launchArgs: `--settings ${settingsPath}`,
+      }),
+      { PATH: process.env.PATH, HOME: workspace },
+      workspace,
+      false,
+    );
+    assert.isDefined(settingsFile);
+    assert.deepEqual(JSON.parse(settingsFile!), { disableAllHooks: true, enabledPlugins });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "drops launch --settings plugins that would make Claude Code ignore the hook switch",
+  () =>
+    Effect.gen(function* () {
+      const workspace = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      let settingsFile: string | undefined;
+      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+        settingsFile =
+          typeof options?.settings === "string"
+            ? NodeFs.readFileSync(options.settings, "utf8")
+            : undefined;
+        return {
+          initializationResult: async () => ({ account: {}, commands: [], models: [] }),
+          usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () =>
+            new Promise((_, reject) => reject(new Error("usage unavailable"))),
+        } as unknown as ReturnType<typeof ClaudeSdk.query>;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      const env = { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" };
+      const enabledPlugins = { "work@shop": true, "other@shop": { version: "1.0.0" } };
+      yield* probeClaudeCapabilities(
+        yield* decodeClaudeSettings({
+          binaryPath: "claude",
+          launchArgs: `--settings '${JSON.stringify({ env, enabledPlugins })}'`,
+        }),
+        { PATH: process.env.PATH, HOME: workspace },
+        workspace,
+        false,
+      );
+      assert.isDefined(settingsFile);
+      assert.deepEqual(JSON.parse(settingsFile!), { disableAllHooks: true, env });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

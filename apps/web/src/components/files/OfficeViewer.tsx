@@ -5,7 +5,7 @@ import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import VirtualTablePreview from "./VirtualTablePreview";
 import { PreviewPositionKey } from "./previewPosition";
@@ -76,6 +76,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
     OfficeWorkerResult,
     { type: "notebook" }
   > | null>(null);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
     OfficeWorkerResult,
@@ -122,6 +123,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
+      if (result.type !== "error") handleLoad();
       if (result.type === "password") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setIncorrectPassword(result.incorrect);

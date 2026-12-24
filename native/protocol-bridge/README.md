@@ -1,6 +1,6 @@
 # Cox protocol bridge
 
-This private JSONL subprocess embeds the MIT-licensed CLIProxyAPI v8.1.35 translator SDK.
+This private JSONL subprocess embeds the MIT-licensed CLIProxyAPI v8.1.36 translator SDK.
 The Cox Node server owns HTTP networking and upstream credentials. The subprocess receives
 request and response bodies for one HTTP request, converts them, then exits when that
 request's scope closes. It does not run CLIProxyAPI's HTTP server, account management or OAuth.

@@ -1231,4 +1231,26 @@ describe("Antigravity forwarded child tool updates", () => {
       }),
     ).toBe("finalize_prior_reply");
   });
+
+  it("keeps a background subagent's permission from reopening the finished root reply", () => {
+    const root = "11111111-2222-4333-8444-555555555555";
+    const child = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const request = (sessionId: string, toolCallId: string) => ({
+      sessionId,
+      toolCall: { toolCallId, title: "Read", kind: "read" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    const resumed = (answered?: ReturnType<typeof request>) => {
+      const boundary = createAntigravityPromptSteerBoundary();
+      boundary.onReplyResumed?.(answered);
+      return boundary.onSteerQueued({
+        previousPromptSettled: true,
+        hasPendingSteers: false,
+        hasAssistantReply: true,
+      });
+    };
+    expect(resumed(request(root, "call_read"))).toBe("defer");
+    expect(resumed(request(root, `${child}:call_read`))).toBe("finalize_prior_reply");
+    expect(resumed()).toBe("defer");
+  });
 });

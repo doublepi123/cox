@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import { KeyRoundIcon, TypeIcon } from "lucide-react";
 import { useId, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { supportsSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { OnePasswordIcon } from "../Icons";
 import { serverEnvironment } from "../../state/server";
@@ -37,7 +37,7 @@ export function useSecretSources(environmentId: EnvironmentId): ReadonlyArray<Se
   const providers = useEnvironmentSettings(environmentId, (settings) => settings.secretProviders);
   const supported = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.secretReferences === true && hasFeatureFlag(config, "secretProviders"),
+    supportsSecretReferences,
   );
   if (!supported) return NO_SECRET_SOURCES;
   return (Object.entries(providers) as Array<[SecretProviderId, SecretProviderConfig]>)

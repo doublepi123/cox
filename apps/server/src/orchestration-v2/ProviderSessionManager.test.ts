@@ -2807,19 +2807,7 @@ it.effect.each(["session metadata", "session status changes", "provider work"] a
         });
         yield* Queue.take(observed);
 
-        for (const text of ["Watching 1 file", "Watching 2 files"]) {
-          yield* TestClock.adjust("300 millis");
-          yield* Queue.offer(queue!, {
-            type: "provider_session.updated",
-            driver: CODEX_DRIVER,
-            providerSession: {
-              ...waitingSession,
-              extensionStatuses: [{ key: "watch", text }],
-            },
-          });
-          yield* Queue.take(observed);
-        }
-        yield* TestClock.adjust("300 millis");
+        yield* TestClock.adjust("900 millis");
         const statuses = [{ key: "watch", text: "Watching 3 files" }];
         yield* Queue.offer(
           queue!,
@@ -4556,6 +4544,7 @@ it.effect.each(["stream failure", "detach"] as const)(
             kind: "task",
             label: "mcp__cox__cox_worktree_handoff",
             id: toolId,
+            runId,
           },
         ];
         const continuation = outbox.get(`effect:restart-continuation:${runId}`);
@@ -5448,6 +5437,7 @@ const makeOmoNativeViewFixture = Effect.fnUntraced(function* (
     completedAt: null,
     updatedAt: now,
   } satisfies OrchestrationV2Subagent;
+  let fence = 0;
   const send = Effect.fnUntraced(function* (
     events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
   ) {
@@ -5455,12 +5445,13 @@ const makeOmoNativeViewFixture = Effect.fnUntraced(function* (
     const persisted = yield* sink
       .stream({ threadId, afterSequence, eventType: "provider-session.updated" })
       .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
+    const startupPhase = `fence-${fence++}`;
     yield* Queue.offerAll(queue, [
       ...events,
       {
         type: "provider_session.updated",
         driver: CODEX_DRIVER,
-        providerSession: { ...runtime.providerSession, updatedAt: now },
+        providerSession: { ...runtime.providerSession, updatedAt: now, startupPhase },
       },
     ]);
     yield* Fiber.join(persisted);

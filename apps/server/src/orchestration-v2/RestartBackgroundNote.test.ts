@@ -20,6 +20,7 @@ import {
   cancelledTurnItemWork,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
+  delegatedTaskResultRun,
   isAwaitedWork,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -655,4 +656,12 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
     }),
     { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
   );
+});
+
+it("delegatedTaskResultRun keeps a held answer as the task's next work", () => {
+  const cancelled = run(1, codexThread, { status: "cancelled", startedAt: DateTime.makeUnsafe(0) });
+  const held = run(2, codexThread, { status: "queued", queueHeld: true, startedAt: null });
+  const answer = { id: MessageId.make("async-answer:req-1"), runId: held.id };
+  assert.equal(delegatedTaskResultRun([cancelled, held], [answer])?.id, held.id);
+  assert.equal(delegatedTaskResultRun([cancelled, held], [])?.id, cancelled.id);
 });

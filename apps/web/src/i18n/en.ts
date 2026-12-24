@@ -1810,6 +1810,7 @@ export const en = {
   "Use {model}": "Use {model}",
   "Dismiss fallback model notice": "Dismiss fallback model notice",
   "Failed to un-settle thread": "Failed to un-settle thread",
+  "Failed to undo snooze": "Failed to undo snooze",
   "Failed to wake thread": "Failed to wake thread",
   "Failed to switch checkout": "Failed to switch checkout",
   "Checkout switched, but the thread could not be updated":
@@ -2667,6 +2668,11 @@ export const en = {
   "Suggest the next message after a turn on supported providers. Press Tab to accept. Each suggestion makes an extra model request.":
     "Suggest the next message after a turn on supported providers. Press Tab to accept. Each suggestion makes an extra model request.",
   "Search archived threads": "Search archived threads",
+  "Could not finish searching for “{query}”": "Could not finish searching for “{query}”",
+  "{error} {count} more project could not be searched.":
+    "{error} {count} more project could not be searched.",
+  "{error} {count} more projects could not be searched.":
+    "{error} {count} more projects could not be searched.",
   "Clear search": "Clear search",
   "No matching archived threads": "No matching archived threads",
   Delivery: "Delivery",
@@ -4910,6 +4916,10 @@ export const en = {
   "Text generation model not saved": "Text generation model not saved",
   In: "In",
   Today: "Today",
+  Calendar: "Calendar",
+  "Previous month": "Previous month",
+  "Next month": "Next month",
+  Selected: "Selected",
   "Passed for today": "Passed for today",
   "Duplicate of an option above": "Duplicate of an option above",
   "Same time as an option above": "Same time as an option above",
@@ -5509,7 +5519,11 @@ export const en = {
   "Plain text": "Plain text",
   "Sensitive values are stored separately and never returned to the app.":
     "Sensitive values are stored separately and never returned to the app.",
+  "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.":
+    "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
   Device: "Device",
+  "On in some of this project's checkouts, off in others.":
+    "On in some of this project's checkouts, off in others.",
   "Overridden for this project. Show where this value comes from":
     "Overridden for this project. Show where this value comes from",
   "Overridden for this project": "Overridden for this project",
@@ -8587,6 +8601,8 @@ export const en = {
     "The MCP gateway is off, so agents don't use these sign-ins.",
   "The MCP gateway is off, so you can't sign in here.":
     "The MCP gateway is off, so you can't sign in here.",
+  "The MCP gateway is off, so you can't sign in here and agents don't use these sign-ins.":
+    "The MCP gateway is off, so you can't sign in here and agents don't use these sign-ins.",
   "The MCP gateway is off. Turn it on to use sign-ins here.":
     "The MCP gateway is off. Turn it on to use sign-ins here.",
   "Uses SSE, which Cox doesn't support. From {agents}.":
@@ -9228,4 +9244,14 @@ export const en = {
     "Only new project memories are saved automatically. Personal memories are not included, and no personal entries are created.",
   "Allow and turn on": "Allow and turn on",
   "Allow and save changes": "Allow and save changes",
+  "Checking Antigravity.": "Checking Antigravity.",
+  "Checking {provider}.": "Checking {provider}.",
+  "Context merged back. Your next message will include it.":
+    "Context merged back. Your next message will include it.",
+  "Not sent": "Not sent",
+  "Output truncated": "Output truncated",
+  "Previously approved": "Previously approved",
+  "Copy log path": "Copy log path",
+  "Stopped before the agent confirmed reading this. It may not have been delivered.":
+    "Stopped before the agent confirmed reading this. It may not have been delivered.",
 } as const;

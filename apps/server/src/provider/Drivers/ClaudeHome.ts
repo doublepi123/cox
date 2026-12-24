@@ -51,6 +51,9 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
   const resolvedBaseEnv = { ...(baseEnv ?? process.env) };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete resolvedBaseEnv[name];
   delete resolvedBaseEnv.ELECTRON_RUN_AS_NODE;
+  // Undocumented. Without it Claude Code does not declare MCP Apps support to MCP servers, and
+  // servers that check for it leave out their app-only tools.
+  resolvedBaseEnv.CLAUDE_CODE_MCP_APPS_HOST = "1";
   if (config.baseUrl?.trim() || config.apiKey?.trim())
     resolvedBaseEnv.ANTHROPIC_BASE_URL = (config.baseUrl?.trim() || "https://api.anthropic.com")
       .replace(/\/+$/, "")

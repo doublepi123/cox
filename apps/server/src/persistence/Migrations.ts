@@ -468,12 +468,20 @@ const migrationEntries = [
     () => import("./Migrations/155_PullRequestWatchCandidateIndex.ts"),
   ],
   [156, "WorkflowStepThreadIndexes", () => import("./Migrations/156_WorkflowStepThreadIndexes.ts")],
+  [157, "ContextHandoffWindowIndex", () => import("./Migrations/157_ContextHandoffWindowIndex.ts")],
+  [
+    158,
+    "ScopedMessageSearchThreadTriggers",
+    () => import("./Migrations/158_ScopedMessageSearchThreadTriggers.ts"),
+  ],
+  [159, "RefreshEscapeSearchText", () => import("./Migrations/159_RefreshEscapeSearchText.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 74, 88, 99, 111, 117, 118, 121, 124, 132, 140, 142, 144, 147, 148,
+  159,
 ]);
 
 const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(
@@ -530,7 +538,7 @@ const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(
 const FIRST_V2_MIGRATION_ID = 55;
 
 // Migrators skip ids up to the highest recorded; reject collisions that would skip V2 schema.
-const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function* (
+export const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function* (
   throughId?: number,
 ) {
   const sql = yield* SqlClient.SqlClient;

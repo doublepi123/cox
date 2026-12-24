@@ -560,7 +560,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       >
         {props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle, modelName, layout: "popover" }}>
-            <div className="flex max-h-[calc(var(--available-height)-2px)] flex-col">
+            <div className="flex max-h-[calc(var(--available-height)-2px)] max-w-(--available-width) flex-col">
               {/* Phones stack the list over the levels. A short popup keeps every level and
                   shrinks the list down to its search row; while searching the results win. */}
               <div className="group/docked flex max-h-86.5 max-sm:max-h-none max-sm:min-h-0 max-sm:flex-col">
