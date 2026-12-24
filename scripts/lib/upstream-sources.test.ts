@@ -710,6 +710,7 @@ describe("upstream sources", () => {
       "data:omo-icon",
       "version:omp",
       "data:omp-role-chains",
+      "data:omp-discovery-providers",
       "version:pi",
       "version:opencode",
       "version:cliproxyapi",

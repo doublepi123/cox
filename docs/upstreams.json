@@ -230,6 +230,22 @@
       "open": []
     },
     {
+      "name": "omp-discovery-providers",
+      "title": "OMP model discovery providers and credential environment names",
+      "kind": "data",
+      "upstream": "omp",
+      "file": "packages/provider-omp/src/server/discoveryProviders.ts",
+      "from": "const OMP_DISCOVERY_PROVIDERS",
+      "to": "export const ompDiscoveryProviders",
+      "sha256": "aed8edd529136b80b9cc2d54e285713424030f35d3fd66142e79e3419d82196a",
+      "upstreamRef": "19.8.12 (a3ee8733b028615be70b7cad9983c6acb47d6570) and 18.20.2 (7c49c11aa5bbaf3f418406583096168ad5b8c6dc) packages/catalog/src/compat/rules.json providers and envVars, packages/catalog/src/models.json providers and packages/coding-agent/src/config/model-registry.ts implicit and special providers. Excludes the web search tool; includes local endpoints and native cloud credentials.",
+      "claimedRef": null,
+      "syncedOn": "2026-12-24",
+      "lastCoxChange": "04cbf708c8b3035ff341d6c39ff4bd6f5da25cb5",
+      "test": "packages/provider-omp/src/server/discovery.test.ts",
+      "open": []
+    },
+    {
       "name": "pi",
       "title": "Pi",
       "kind": "version",
