@@ -308,7 +308,7 @@ export function OmoDagTaskActions({
     setSending(true);
     setErrorState(null);
     setFeedbackState(null);
-    try {
+    await (async () => {
       const started = await turn.start(draft);
       if (!started) {
         setErrorState({ identity, text: t("Could not start a new turn.") });
@@ -316,12 +316,14 @@ export function OmoDagTaskActions({
       }
       setConfirmState({ identity, confirmed: false });
       setFeedbackState({ identity, text: t("Started a separate new turn."), error: false });
-    } catch {
-      setErrorState({ identity, text: t("Could not start a new turn.") });
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
+    })()
+      .catch(() => {
+        setErrorState({ identity, text: t("Could not start a new turn.") });
+      })
+      .finally(() => {
+        sendingRef.current = false;
+        setSending(false);
+      });
   };
 
   if (!terminal) {

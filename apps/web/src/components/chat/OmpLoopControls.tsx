@@ -109,16 +109,18 @@ export function OmpLoopControls(props: {
       pendingRef.current = key;
       setPendingKey(key);
       setError(null);
-      try {
+      await (async () => {
         await mutate(key, action, onSuccess);
-      } catch {
-        if (mountedRef.current) setError(t("Could not update Oh My Pi loop controls."));
-      } finally {
-        if (mountedRef.current) {
-          pendingRef.current = null;
-          setPendingKey(null);
-        }
-      }
+      })()
+        .catch(() => {
+          if (mountedRef.current) setError(t("Could not update Oh My Pi loop controls."));
+        })
+        .finally(() => {
+          if (mountedRef.current) {
+            pendingRef.current = null;
+            setPendingKey(null);
+          }
+        });
     },
   );
 

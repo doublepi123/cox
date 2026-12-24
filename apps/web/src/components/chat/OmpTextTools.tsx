@@ -69,16 +69,12 @@ function OmpTextToolsSession({
   const run = async (key: string, op: TextToolsOp, onSuccess?: () => void) => {
     if (pending !== null) return;
     setPending(key);
-    try {
-      const action: TextToolsAction = { type: "textTools", op, expectedModel: model };
-      if (onSuccess === undefined) {
-        await mutate(key, action);
-      } else {
-        await mutate(key, action, onSuccess);
-      }
-    } finally {
-      setPending(null);
-    }
+    const action: TextToolsAction = { type: "textTools", op, expectedModel: model };
+    await (onSuccess === undefined ? mutate(key, action) : mutate(key, action, onSuccess)).finally(
+      () => {
+        setPending(null);
+      },
+    );
   };
 
   return (

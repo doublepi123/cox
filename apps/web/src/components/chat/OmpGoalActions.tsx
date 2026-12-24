@@ -77,17 +77,20 @@ function GuidedGoalControls({
     setStarting(true);
     setFeedback(null);
     setStartError(null);
-    try {
-      const started = await turn.start(text);
-      if (!started) return;
-      setObjective("");
-      setFeedback(t("Guided Goal started."));
-      await refresh();
-    } catch {
-      setStartError(t("Could not start Guided Goal."));
-    } finally {
-      setStarting(false);
-    }
+    await turn
+      .start(text)
+      .then(async (started) => {
+        if (!started) return;
+        setObjective("");
+        setFeedback(t("Guided Goal started."));
+        await refresh();
+      })
+      .catch(() => {
+        setStartError(t("Could not start Guided Goal."));
+      })
+      .finally(() => {
+        setStarting(false);
+      });
   };
 
   const error = startError ?? turn.error;
@@ -176,18 +179,16 @@ function GoalBudgetEditor({
     setInputError(null);
     setFeedback(null);
     setPending("update");
-    try {
-      await mutate(
-        "goalBudget:update",
-        { type: "goalBudget", expectedId: goal.id, tokenBudget: parsed },
-        () => {
-          setBudget(String(parsed));
-          setFeedback(t("Token budget updated."));
-        },
-      );
-    } finally {
+    await mutate(
+      "goalBudget:update",
+      { type: "goalBudget", expectedId: goal.id, tokenBudget: parsed },
+      () => {
+        setBudget(String(parsed));
+        setFeedback(t("Token budget updated."));
+      },
+    ).finally(() => {
       setPending(null);
-    }
+    });
   };
 
   const clearBudget = async () => {
@@ -195,18 +196,16 @@ function GoalBudgetEditor({
     setInputError(null);
     setFeedback(null);
     setPending("clear");
-    try {
-      await mutate(
-        "goalBudget:clear",
-        { type: "goalBudget", expectedId: goal.id, tokenBudget: null },
-        () => {
-          setBudget("");
-          setFeedback(t("Token budget cleared."));
-        },
-      );
-    } finally {
+    await mutate(
+      "goalBudget:clear",
+      { type: "goalBudget", expectedId: goal.id, tokenBudget: null },
+      () => {
+        setBudget("");
+        setFeedback(t("Token budget cleared."));
+      },
+    ).finally(() => {
       setPending(null);
-    }
+    });
   };
 
   return (
