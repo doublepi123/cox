@@ -2,11 +2,29 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
 import { createComputerOverlayPage, type ComputerOverlayState } from "./overlay-page.ts";
 
-type Listener = () => void;
+const actionNames = [
+  "pause",
+  "takeover",
+  "continue",
+  "stop",
+  "revoke",
+  "resume",
+  "settings",
+  "dismiss",
+] as const;
+type ActionName = (typeof actionNames)[number];
+type Listener = (event?: { key?: string; preventDefault?: () => void }) => void;
+
+function parseAttributes(source: string) {
+  const attributes = new Map<string, string>();
+  for (const match of source.matchAll(/([^\s=/>]+)(?:\s*=\s*"([^"]*)")?/g))
+    attributes.set(match[1]!.toLowerCase(), match[2] ?? "");
+  return attributes;
+}
 
 class FakeElement {
   readonly tag: string;
-  readonly id: string;
+  id = "";
   hidden = false;
   textContent = "";
   alt = "";
@@ -17,40 +35,42 @@ class FakeElement {
   readonly children: FakeElement[] = [];
   parentNode: FakeElement | null = null;
   private readonly listeners = new Map<string, Listener[]>();
-
-  constructor(tag: string, id = "") {
-    this.tag = tag;
-    this.id = id;
+  constructor(tag: string) {
+    this.tag = tag.toLowerCase();
   }
-
   addEventListener(type: string, listener: Listener) {
-    const list = this.listeners.get(type) ?? [];
-    list.push(listener);
-    this.listeners.set(type, list);
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
-
   click() {
     for (const listener of this.listeners.get("click") ?? []) listener();
   }
-
   setAttribute(name: string, value: string) {
-    this.attributes.set(name, value);
+    const key = name.toLowerCase();
+    this.attributes.set(key, value);
+    if (key === "id") this.id = value;
+    else if (key === "hidden") this.hidden = true;
+    else if (key === "src") this.src = value;
+    else if (key === "alt") this.alt = value;
+    else if (key.startsWith("data-"))
+      this.dataset[key.slice(5).replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] = value;
   }
-
   removeAttribute(name: string) {
-    this.attributes.delete(name);
+    const key = name.toLowerCase();
+    this.attributes.delete(key);
+    if (key === "hidden") this.hidden = false;
+    else if (key === "src") this.src = "";
+    else if (key === "alt") this.alt = "";
+    else if (key.startsWith("data-"))
+      delete this.dataset[key.slice(5).replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())];
   }
-
   getAttribute(name: string) {
-    return this.attributes.get(name) ?? null;
+    return this.attributes.get(name.toLowerCase()) ?? null;
   }
-
   appendChild(child: FakeElement) {
     child.parentNode = this;
     this.children.push(child);
     return child;
   }
-
   insertBefore(child: FakeElement, reference: FakeElement | null) {
     child.parentNode = this;
     const index = reference ? this.children.indexOf(reference) : -1;
@@ -58,25 +78,21 @@ class FakeElement {
     else this.children.push(child);
     return child;
   }
-
   removeChild(child: FakeElement) {
     const index = this.children.indexOf(child);
     if (index >= 0) this.children.splice(index, 1);
     child.parentNode = null;
     return child;
   }
-
   replaceChildren(...nodes: FakeElement[]) {
     for (const child of this.children) child.parentNode = null;
     this.children.splice(0, this.children.length, ...nodes);
-    for (const child of nodes) child.parentNode = this;
+    for (const node of nodes) node.parentNode = this;
   }
-
   get firstChild(): FakeElement | null {
     return this.children[0] ?? null;
   }
-
-  getElementsByTagName(tag: string): FakeElement[] {
+  getElementsByTagName(tag: string) {
     const name = tag.toUpperCase();
     const result: FakeElement[] = [];
     const visit = (node: FakeElement) => {
@@ -92,52 +108,66 @@ class FakeElement {
 
 class FakeDocument {
   readonly elements = new Map<string, FakeElement>();
-
+  readonly all: FakeElement[] = [];
+  private readonly listeners = new Map<string, Listener[]>();
   getElementById(id: string) {
     return this.elements.get(id) ?? null;
   }
-
   createElement(tag: string) {
-    return new FakeElement(tag);
+    const element = new FakeElement(tag);
+    this.all.push(element);
+    return element;
+  }
+  addEventListener(type: string, listener: Listener) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  dispatch(type: string, event?: { key?: string; preventDefault?: () => void }) {
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
   }
 }
 
-function loadOverlay(html: string) {
+function loadDocument(html: string) {
   const document = new FakeDocument();
-  for (const match of html.matchAll(/id="([^"]+)"/g)) {
-    const id = match[1]!;
-    if (!document.elements.has(id)) document.elements.set(id, new FakeElement("div", id));
+  const markup = html
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "");
+  for (const match of markup.matchAll(/<([a-zA-Z][\w:-]*)([^>]*)>/g)) {
+    const element = new FakeElement(match[1]!);
+    for (const [name, value] of parseAttributes(match[2] ?? "")) element.setAttribute(name, value);
+    document.all.push(element);
+    if (element.id && !document.elements.has(element.id))
+      document.elements.set(element.id, element);
   }
-  const panel = document.getElementById("panel")!;
+  return document;
+}
+
+function loadOverlay(html: string) {
+  const document = loadDocument(html);
+  const panel = document.getElementById("panel");
+  if (!panel) throw new Error("Overlay panel is missing.");
   const actions: string[] = [];
   const collapses: boolean[] = [];
   const navigations: string[] = [];
   let update: ((state: unknown) => void) | undefined;
   const bridge = {
-    action: (action: string) => {
-      actions.push(action);
-      return Promise.resolve();
-    },
-    collapse: (collapsed: boolean) => {
-      collapses.push(collapsed);
-      return Promise.resolve();
-    },
-    navigate: (path: string) => {
-      navigations.push(path);
-      return Promise.resolve();
-    },
+    action: (action: string) => (actions.push(action), Promise.resolve()),
+    collapse: (collapsed: boolean) => (collapses.push(collapsed), Promise.resolve()),
+    navigate: (path: string) => (navigations.push(path), Promise.resolve()),
     onUpdate: (listener: (state: unknown) => void) => {
       update = listener;
       return () => undefined;
     },
   };
-  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];
+  const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
   if (!script) throw new Error("Overlay page script is missing.");
-  runInNewContext(script, {
-    window: { coxComputerOverlay: bridge },
-    document,
-    Promise,
-  });
+  runInNewContext(script, { window: { coxComputerOverlay: bridge, document }, document, Promise });
+  const element = (id: string) => {
+    const node = document.getElementById(id);
+    if (!node) throw new Error(`Missing overlay element #${id}.`);
+    return node;
+  };
+  const button = (action: ActionName) =>
+    document.all.find((node) => node.dataset.action === action) ?? null;
   return {
     document,
     panel,
@@ -145,7 +175,15 @@ function loadOverlay(html: string) {
     collapses,
     navigations,
     update: update!,
-    element: (id: string) => document.getElementById(id)!,
+    element,
+    button,
+    visibleActions: () =>
+      new Set(
+        actionNames.filter((action) => {
+          const node = button(action);
+          return Boolean(node && !node.hidden && !panel.hidden);
+        }),
+      ),
   };
 }
 
@@ -157,17 +195,52 @@ const base: ComputerOverlayState = {
   step: "click",
   state: "operating",
 };
+const activeCompact = new Set(["pause", "takeover", "stop"]);
+const footer = ["revoke", "dismiss"];
+const labels = {
+  en: {
+    pause: "Pause",
+    takeover: "Take over",
+    continue: "Continue",
+    stop: "Stop",
+    revoke: "Revoke access",
+    resume: "Resume",
+    settings: "Settings",
+    dismiss: "Dismiss",
+  },
+  zh: {
+    pause: "暂停",
+    takeover: "接管操作",
+    continue: "继续",
+    stop: "停止",
+    revoke: "撤销授权",
+    resume: "恢复",
+    settings: "打开设置",
+    dismiss: "关闭",
+  },
+} satisfies Record<string, Record<ActionName, string>>;
+
+function expectLabels(
+  overlay: { button: (action: ActionName) => FakeElement | null },
+  expected: Record<ActionName, string>,
+) {
+  for (const action of actionNames) {
+    const node = overlay.button(action);
+    expect(node?.tag).toBe("button");
+    expect(node?.getAttribute("aria-label")).toBe(expected[action]);
+    expect(node?.getAttribute("title")).toBe(expected[action]);
+  }
+}
 
 describe("computer overlay page", () => {
-  it("escapes dynamic panel fields and renders target, ownership, preview and details", () => {
+  it("escapes dynamic values and renders compact state with accessible actions", () => {
     const html = createComputerOverlayPage("en", {
       ...base,
-      threadTitle: "<b>Title</b>",
+      threadTitle: "</script><script>alert(1)</script>",
       agent: "Agent & Co",
       environmentId: 'env"x',
       threadId: "t<1",
       state: "waiting-model",
-      step: "workflow:2/5",
       mode: "paused",
       owner: "you<",
       app: "Mail & Co",
@@ -176,137 +249,217 @@ describe("computer overlay page", () => {
       image: "data:image/png;base64,preview",
       point: { x: 2, y: -1, kind: "<img src=x>" },
       bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.5 },
-      activities: [
-        { step: "click", state: "completed", at: 1 },
-        { step: "screenshot", state: "executing-tool", at: 2 },
-      ],
+      activities: [{ step: "click", state: "completed", at: 1 }],
       grants: [{ pid: 1, processStart: 2, app: "<App>", access: "session" }],
-      receipt: {
-        status: "partial<",
-        completed: 2,
-        total: 5,
-        uncertain: true,
-        resumeId: "r<1",
+      receipt: { status: "partial<", completed: 2, total: 5, uncertain: true, resumeId: "r<1" },
+    });
+    for (const raw of [
+      "</script><script>alert(1)",
+      "<Script>",
+      "<img src=x>",
+      "<App>",
+      "r<1",
+      '/env"x',
+    ])
+      expect(html).not.toContain(raw);
+    for (const escaped of [
+      "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
+      "Agent &amp; Co",
+      "&lt;Script&gt;",
+      "&lt;img src=x&gt;",
+    ])
+      expect(html).toContain(escaped);
+    expect((html.match(/data-action="dismiss"/g) ?? []).length).toBe(1);
+
+    const overlay = loadOverlay(html);
+    expect([overlay.element("state").dataset.state, overlay.element("state").textContent]).toEqual([
+      "waiting-model",
+      "Waiting for model",
+    ]);
+    expect(overlay.element("content").hidden).toBe(true);
+    expect(overlay.element("collapse").getAttribute("aria-expanded")).toBe("false");
+    expect(overlay.visibleActions()).toEqual(new Set(["continue", "takeover", "stop"]));
+    expectLabels(overlay, labels.en);
+  });
+
+  it("starts compact and toggles details with click, keyboard and persisted expansion", () => {
+    const compact = loadOverlay(createComputerOverlayPage("en", base));
+    const content = compact.element("content");
+    const collapse = compact.element("collapse");
+    expect([
+      content.hidden,
+      collapse.getAttribute("aria-expanded"),
+      collapse.getAttribute("title"),
+    ]).toEqual([true, "false", "Expand"]);
+    collapse.click();
+    expect([
+      content.hidden,
+      collapse.getAttribute("aria-expanded"),
+      collapse.getAttribute("aria-label"),
+    ]).toEqual([false, "true", "Collapse"]);
+    collapse.click();
+    expect(content.hidden).toBe(true);
+    expect(compact.collapses).toEqual([false, true]);
+    const expanded = loadOverlay(createComputerOverlayPage("en", base, false));
+    expect([
+      expanded.element("content").hidden,
+      expanded.element("collapse").getAttribute("aria-expanded"),
+      expanded.collapses,
+    ]).toEqual([false, "true", []]);
+    const explicitCompact = loadOverlay(createComputerOverlayPage("en", base, true));
+    expect([
+      explicitCompact.element("content").hidden,
+      explicitCompact.element("collapse").getAttribute("aria-expanded"),
+      explicitCompact.collapses,
+    ]).toEqual([true, "false", []]);
+    const keyboard = loadOverlay(createComputerOverlayPage("en", base));
+    keyboard.element("collapse").click();
+    let prevented = false;
+    keyboard.document.dispatch("keydown", {
+      key: "Escape",
+      preventDefault: () => {
+        prevented = true;
       },
     });
-    expect(html).toContain("&lt;b&gt;Title&lt;/b&gt;");
-    expect(html).toContain("Agent &amp; Co");
-    expect(html).toContain('data-path="/env&quot;x/t&lt;1"');
-    expect(html).toContain("Owner: you&lt;");
-    expect(html).toContain("Mail &amp; Co");
-    expect(html).toContain("&lt;Script&gt;");
-    expect(html).not.toContain("<b>Title</b>");
-    expect(html).not.toContain("<Script>");
-    expect(html).toContain(
-      '<img alt="Target window screenshot" src="data:image/png;base64,preview">',
-    );
-    expect(html).toContain('style="left:10.00%;top:20.00%;width:80.00%;height:50.00%"');
-    expect(html).toContain('style="left:100.00%;top:0.00%"');
-    expect(html).toContain("&lt;img src=x&gt;");
-    expect(html).not.toContain("<img src=x>");
-    expect(html).toContain("Clicking · Completed");
-    expect(html).toContain("Capturing window · Executing tool");
-    expect(html).toContain("&lt;App&gt; · This conversation");
-    expect(html).toContain(
-      "Receipt · partial&lt; · 2/5 · Some results uncertain · Resume ID: r&lt;1",
-    );
-    expect(html).toContain('<button id="act-pause" data-action="pause" hidden>Pause</button>');
-    expect(html).toContain('<button id="act-continue" data-action="continue">Continue</button>');
-    expect(html).toContain('<button id="act-takeover" data-action="takeover">Take over</button>');
-    expect(html).toContain('<button id="act-resume" data-action="resume" hidden>Resume</button>');
-    expect(html).toContain('<button id="act-stop" data-action="stop">Stop</button>');
-    expect(html).toContain('<button id="act-revoke" data-action="revoke">Revoke access</button>');
+    expect(prevented).toBe(true);
+    expect(keyboard.element("content").hidden).toBe(true);
+    expect(keyboard.collapses).toEqual([false, true]);
+    keyboard.document.dispatch("keydown", { key: "Escape" });
+    expect(keyboard.collapses).toEqual([false, true]);
   });
 
-  it("renders localized waiting states and distinct labels", () => {
-    const waiting = createComputerOverlayPage("zh-CN", {
-      ...base,
-      state: "waiting-user",
-      step: "waiting-answer",
-    });
-    expect(waiting).toContain('data-state="waiting-user">等待你回答或批准');
-    expect(waiting).toContain(">暂停</button>");
-    expect(waiting).toContain(">接管操作</button>");
-    expect(waiting).toContain(">继续</button>");
-    expect(waiting).toContain(">停止</button>");
-    expect(waiting).toContain(">撤销授权</button>");
-    const paused = createComputerOverlayPage("zh-CN", {
-      ...base,
-      step: "waiting-user",
-      mode: "paused",
-    });
-    expect(paused).toContain('data-state="waiting-user">等待你暂停操作');
-    expect(paused).toContain(">继续</button>");
-  });
-
-  it("dispatches pause, takeover, continue, stop, revoke, resume, settings, dismiss and navigate", () => {
+  it("dispatches compact actions, navigation and dismiss in one click", () => {
     const overlay = loadOverlay(createComputerOverlayPage("en", base));
-    for (const action of ["pause", "takeover", "continue", "stop", "revoke", "resume", "settings"])
-      overlay.element(`act-${action}`).click();
-    expect(overlay.actions).toEqual([
-      "pause",
-      "takeover",
-      "continue",
-      "stop",
-      "revoke",
-      "resume",
-      "settings",
+    for (const action of ["pause", "takeover", "stop"] as const) overlay.button(action)!.click();
+    expect(overlay.actions).toEqual(["pause", "takeover", "stop"]);
+    expect([overlay.visibleActions(), overlay.element("content").hidden]).toEqual([
+      activeCompact,
+      true,
     ]);
-    overlay.element("act-dismiss").click();
-    expect(overlay.actions.at(-1)).toBe("dismiss");
-    expect(overlay.panel.hidden).toBe(true);
-    overlay.element("thread").dataset.path = "/env/thread";
+    expect([overlay.element("thread").tag, overlay.element("thread").dataset.path]).toEqual([
+      "button",
+      "/env/thread",
+    ]);
     overlay.element("thread").click();
     expect(overlay.navigations).toEqual(["/env/thread"]);
+    overlay.element("collapse").click();
+    for (const action of overlay.visibleActions()) overlay.button(action)!.click();
+    expect(new Set(overlay.actions)).toEqual(new Set([...activeCompact, ...footer]));
+    expect(overlay.panel.hidden).toBe(true);
+    expect(overlay.document.all.filter((node) => node.dataset.action === "dismiss")).toHaveLength(
+      1,
+    );
   });
 
-  it("keeps collapse stable across updates and recovers after terminal dismissal", () => {
+  it("exposes only applicable actions across modes, waiting states and terminal states", () => {
+    const check = (
+      value: Partial<ComputerOverlayState>,
+      compact: string[],
+      expanded?: string[],
+    ) => {
+      const overlay = loadOverlay(createComputerOverlayPage("en", { ...base, ...value }));
+      expect(overlay.visibleActions()).toEqual(new Set(compact));
+      overlay.element("collapse").click();
+      expect(overlay.visibleActions()).toEqual(new Set(expanded ?? [...compact, ...footer]));
+      return overlay;
+    };
+    check({}, ["pause", "takeover", "stop"]);
+    check({ mode: "paused" }, ["continue", "takeover", "stop"]);
+    check({ mode: "user" }, ["continue", "stop"]);
+    const waitingCases: Partial<ComputerOverlayState>[] = [
+      { state: "operating", step: "waiting-answer", mode: "active" },
+      { state: "operating", step: "waiting-user", mode: "active" },
+      { state: "waiting-user", mode: "active" },
+      { state: "waiting-confirmation", mode: "active" },
+    ];
+    for (const value of waitingCases) {
+      const waiting = check(value, ["takeover", "stop"], ["takeover", "stop", ...footer]);
+      expect(waiting.button("continue")?.hidden).toBe(true);
+      expect(waiting.button("pause")?.hidden).toBe(true);
+      const taken = check({ ...value, mode: "user" }, ["continue", "stop"]);
+      taken.button("continue")?.click();
+      expect(taken.actions).toEqual(["continue"]);
+    }
+    for (const state of ["waiting-user", "waiting-confirmation"] as const) {
+      const pausedWaiting = check({ state, mode: "paused" }, ["continue", "takeover", "stop"]);
+      expect(pausedWaiting.button("pause")?.hidden).toBe(true);
+      expect(pausedWaiting.button("continue")?.hidden).toBe(false);
+    }
+    check({ state: "stopped" }, ["resume", "dismiss"], ["resume", ...footer]);
+    check({ mode: "stopped" }, ["resume", "dismiss"], ["resume", ...footer]);
+    const failed = check(
+      { state: "failed" },
+      ["settings", "dismiss"],
+      ["settings", "stop", ...footer],
+    );
+    expect(failed.button("pause")?.hidden).toBe(true);
+    const completed = check({ state: "completed" }, ["dismiss"], ["stop", ...footer]);
+    expect(completed.visibleActions().has("dismiss")).toBe(true);
+    expect(completed.button("stop")?.hidden).toBe(false);
+    expect(completed.button("revoke")?.hidden).toBe(false);
+  });
+
+  it("preserves expansion through updates, navigates the latest thread and recovers after dismissal", () => {
     const overlay = loadOverlay(createComputerOverlayPage("en", base));
     const content = overlay.element("content");
     const collapse = overlay.element("collapse");
-    const panel = overlay.panel;
+    const thread = overlay.element("thread");
     collapse.click();
-    expect(content.hidden).toBe(true);
-    expect(collapse.textContent).toBe("+");
-    expect(collapse.getAttribute("aria-label")).toBe("Expand");
-    expect(collapse.getAttribute("aria-expanded")).toBe("false");
-    expect(overlay.collapses).toEqual([true]);
-
-    overlay.update({ ...base, state: "waiting-model", mode: "active" });
-    expect(content.hidden).toBe(true);
-    expect(collapse.textContent).toBe("+");
-    expect(overlay.collapses).toEqual([true]);
-    expect(overlay.element("act-pause").hidden).toBe(false);
-    expect(overlay.element("act-dismiss").hidden).toBe(true);
-
-    overlay.update({ ...base, state: "failed", mode: "active" });
-    expect(panel.hidden).toBe(false);
-    expect(overlay.element("act-settings").hidden).toBe(false);
-    expect(overlay.element("act-dismiss").hidden).toBe(false);
-    expect(overlay.element("act-pause").hidden).toBe(true);
-    overlay.element("act-dismiss").click();
-    expect(panel.hidden).toBe(true);
-    expect(overlay.actions.at(-1)).toBe("dismiss");
-
-    overlay.update({ ...base, state: "operating", step: "click", mode: "active" });
-    expect(panel.hidden).toBe(false);
-    expect(overlay.element("act-pause").hidden).toBe(false);
-    expect(overlay.element("act-dismiss").hidden).toBe(true);
-    expect(overlay.element("act-settings").hidden).toBe(true);
-    expect(content.hidden).toBe(true);
-    expect(overlay.collapses).toEqual([true]);
-
-    overlay.element("dismiss").click();
-    expect(panel.hidden).toBe(true);
-    expect(overlay.actions.at(-1)).toBe("dismiss");
-  });
-
-  it("updates target, ownership, details, preview highlight and virtual pointer in place", () => {
-    const overlay = loadOverlay(createComputerOverlayPage("en", base));
-    const rich: ComputerOverlayState = {
+    overlay.update({
       ...base,
       state: "waiting-model",
-      step: "click",
+      environmentId: "env-2",
+      threadId: "t-2",
+      threadTitle: "Second",
+    });
+    expect(content.hidden).toBe(false);
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+    expect([thread.textContent, thread.dataset.path]).toEqual(["Second", "/env-2/t-2"]);
+    thread.click();
+    expect(overlay.navigations).toEqual(["/env-2/t-2"]);
+    collapse.click();
+    overlay.update({
+      ...base,
+      state: "waiting-model",
+      environmentId: "env-3",
+      threadId: "t-3",
+      threadTitle: "Third",
+    });
+    expect(content.hidden).toBe(true);
+    expect([thread.textContent, thread.dataset.path]).toEqual(["Third", "/env-3/t-3"]);
+    thread.click();
+    expect(overlay.navigations).toEqual(["/env-2/t-2", "/env-3/t-3"]);
+    expect(overlay.collapses).toEqual([false, true]);
+
+    overlay.update({ ...base, state: "completed" });
+    expect(overlay.visibleActions()).toEqual(new Set(["dismiss"]));
+    overlay.button("dismiss")!.click();
+    expect(overlay.panel.hidden).toBe(true);
+    overlay.update({ ...base, state: "operating", mode: "active" });
+    expect([overlay.panel.hidden, content.hidden]).toEqual([false, true]);
+    expect(overlay.visibleActions()).toEqual(activeCompact);
+
+    collapse.click();
+    overlay.update({ ...base, state: "failed", mode: "active" });
+    expect(content.hidden).toBe(false);
+    expect(overlay.visibleActions()).toEqual(new Set(["settings", "stop", ...footer]));
+    overlay.button("dismiss")!.click();
+    expect(overlay.panel.hidden).toBe(true);
+    overlay.update({ ...base, state: "operating", mode: "active" });
+    expect([overlay.panel.hidden, content.hidden, collapse.getAttribute("aria-expanded")]).toEqual([
+      false,
+      false,
+      "true",
+    ]);
+    expect(overlay.visibleActions()).toEqual(new Set([...activeCompact, ...footer]));
+  });
+
+  it("updates target, ownership, details, preview highlight and pointer in place", () => {
+    const overlay = loadOverlay(createComputerOverlayPage("en", base));
+    const content = overlay.element("content");
+    overlay.update({
+      ...base,
+      state: "waiting-model",
       mode: "user",
       owner: "session-1",
       app: "Mail",
@@ -314,82 +467,100 @@ describe("computer overlay page", () => {
       windowId: "w1",
       icon: "data:image/png;base64,icon",
       image: "data:image/png;base64,preview",
+      foreground: true,
       point: { x: 2, y: -1, kind: "click" },
       bounds: { x: 0.9, y: 0.25, width: 0.5, height: 0.5 },
-      foreground: true,
       activities: [
         { step: "click", state: "completed", at: 1 },
         { step: "screenshot", state: "executing-tool", at: 2 },
       ],
       grants: [{ pid: 1, processStart: 2, app: "Mail", access: "session" }],
       receipt: { status: "done", completed: 2, total: 3, uncertain: true, resumeId: "r1" },
+    });
+    expect(content.hidden).toBe(true);
+    const texts: Record<string, string> = {
+      state: "Waiting for model",
+      owner: "Owner: session-1",
+      mode: "You are in control",
+      "target-app": "Mail",
+      "target-title": "Inbox",
     };
-    overlay.update(rich);
-    expect(overlay.element("state").textContent).toBe("Waiting for model");
-    expect(overlay.element("state").dataset.state).toBe("waiting-model");
-    expect(overlay.element("step").textContent).toBe("Clicking");
-    expect(overlay.element("owner").textContent).toBe("Owner: session-1");
-    expect(overlay.element("owner").hidden).toBe(false);
-    expect(overlay.element("mode").textContent).toBe("You are in control");
-    expect(overlay.element("mode").hidden).toBe(false);
-    expect(overlay.element("foreground").hidden).toBe(false);
-    expect(overlay.element("target").hidden).toBe(false);
-    expect(overlay.element("target-app").textContent).toBe("Mail");
-    expect(overlay.element("target-title").textContent).toBe("Inbox");
+    for (const [id, value] of Object.entries(texts))
+      expect(overlay.element(id).textContent).toBe(value);
+    expect([overlay.element("state").dataset.state, overlay.element("mode").dataset.mode]).toEqual([
+      "waiting-model",
+      "user",
+    ]);
     expect(overlay.element("target-icon").src).toBe("data:image/png;base64,icon");
-    expect(overlay.element("target-icon").hidden).toBe(false);
-    expect(overlay.element("act-continue").hidden).toBe(false);
-    expect(overlay.element("act-takeover").hidden).toBe(true);
-    expect(overlay.element("act-pause").hidden).toBe(true);
-    expect(overlay.element("act-stop").hidden).toBe(false);
-    expect(overlay.element("act-revoke").hidden).toBe(false);
-    expect(overlay.element("preview").hidden).toBe(false);
-    const img = overlay.element("preview").getElementsByTagName("img")[0]!;
-    expect(img.alt).toBe("Target window screenshot");
-    expect(img.src).toBe("data:image/png;base64,preview");
-    expect(overlay.element("bounds").hidden).toBe(false);
+    for (const id of [
+      "owner",
+      "mode",
+      "foreground",
+      "target",
+      "target-icon",
+      "preview",
+      "bounds",
+      "pointer",
+      "activities-section",
+      "grants-section",
+      "receipt",
+    ])
+      expect(overlay.element(id).hidden).toBe(false);
+    for (const action of ["pause", "takeover"] as const)
+      expect(overlay.button(action)?.hidden).toBe(true);
+    for (const action of ["continue", "stop"] as const)
+      expect(overlay.button(action)?.hidden).toBe(false);
+    const image = overlay.element("preview").getElementsByTagName("img")[0]!;
+    expect([image.alt, image.src]).toEqual([
+      "Target window screenshot",
+      "data:image/png;base64,preview",
+    ]);
     expect(overlay.element("bounds").style).toEqual({
       left: "90.00%",
       top: "25.00%",
       width: "10.00%",
       height: "50.00%",
     });
-    expect(overlay.element("pointer").hidden).toBe(false);
     expect(overlay.element("pointer").style).toEqual({ left: "100.00%", top: "0.00%" });
     expect(overlay.element("pointer-kind").textContent).toBe("click");
-    expect(overlay.element("pointer-kind").hidden).toBe(false);
-    expect(overlay.element("activities-section").hidden).toBe(false);
     expect(overlay.element("activities").children.map((child) => child.textContent)).toEqual([
       "Clicking · Completed",
       "Capturing window · Executing tool",
     ]);
-    expect(overlay.element("grants-section").hidden).toBe(false);
     expect(overlay.element("grants").children.map((child) => child.textContent)).toEqual([
       "Mail · This conversation",
     ]);
-    expect(overlay.element("receipt").hidden).toBe(false);
     expect(overlay.element("receipt").textContent).toBe(
       "Receipt · done · 2/3 · Some results uncertain · Resume ID: r1",
     );
 
+    overlay.element("collapse").click();
     overlay.update({ ...base, state: "operating", step: "click" });
-    expect(overlay.element("state").textContent).toBe("Executing tool");
-    expect(overlay.element("state").dataset.state).toBe("executing-tool");
-    expect(overlay.element("owner").hidden).toBe(true);
-    expect(overlay.element("mode").hidden).toBe(true);
-    expect(overlay.element("foreground").hidden).toBe(true);
-    expect(overlay.element("target").hidden).toBe(true);
-    expect(overlay.element("target-icon").hidden).toBe(true);
-    expect(overlay.element("preview").hidden).toBe(true);
+    expect(content.hidden).toBe(false);
+    expect([overlay.element("state").textContent, overlay.element("state").dataset.state]).toEqual([
+      "Executing tool",
+      "executing-tool",
+    ]);
+    for (const id of [
+      "owner",
+      "mode",
+      "foreground",
+      "target",
+      "target-icon",
+      "preview",
+      "bounds",
+      "pointer",
+      "activities-section",
+      "grants-section",
+      "receipt",
+    ])
+      expect(overlay.element(id).hidden).toBe(true);
     expect(overlay.element("preview").getElementsByTagName("img")).toHaveLength(0);
-    expect(overlay.element("bounds").hidden).toBe(true);
-    expect(overlay.element("pointer").hidden).toBe(true);
-    expect(overlay.element("activities-section").hidden).toBe(true);
     expect(overlay.element("activities").children).toHaveLength(0);
-    expect(overlay.element("grants-section").hidden).toBe(true);
-    expect(overlay.element("receipt").hidden).toBe(true);
-    expect(overlay.element("act-pause").hidden).toBe(false);
-    expect(overlay.element("act-takeover").hidden).toBe(false);
+    expect([overlay.button("pause")?.hidden, overlay.button("takeover")?.hidden]).toEqual([
+      false,
+      false,
+    ]);
   });
 
   it("rejects remote or unsafe images and hides invalid preview geometry", () => {
@@ -403,12 +574,13 @@ describe("computer overlay page", () => {
       bounds: { x: 0, y: 0, width: 0, height: 0 },
       foreground: false,
     });
-    expect(overlay.element("preview").hidden).toBe(true);
-    expect(overlay.element("preview").getElementsByTagName("img")).toHaveLength(0);
-    expect(overlay.element("bounds").hidden).toBe(true);
-    expect(overlay.element("target-icon").hidden).toBe(true);
-    expect(overlay.element("target").hidden).toBe(false);
-
+    expect([
+      overlay.element("preview").hidden,
+      overlay.element("preview").getElementsByTagName("img").length,
+      overlay.element("bounds").hidden,
+      overlay.element("target-icon").hidden,
+      overlay.element("target").hidden,
+    ]).toEqual([true, 0, true, true, false]);
     overlay.update({
       ...base,
       state: "waiting-model",
@@ -416,10 +588,171 @@ describe("computer overlay page", () => {
       bounds: { x: Number.NaN, y: 0.2, width: 0.5, height: 0.5 },
       point: { x: 0.5, y: 0.5, kind: "" },
     });
-    expect(overlay.element("preview").hidden).toBe(false);
-    expect(overlay.element("bounds").hidden).toBe(true);
-    expect(overlay.element("pointer").hidden).toBe(false);
+    expect([
+      overlay.element("preview").hidden,
+      overlay.element("preview").getElementsByTagName("img").length,
+      overlay.element("bounds").hidden,
+      overlay.element("pointer-kind").hidden,
+    ]).toEqual([false, 1, true, true]);
     expect(overlay.element("pointer").style).toEqual({ left: "50.00%", top: "50.00%" });
-    expect(overlay.element("pointer-kind").hidden).toBe(true);
+  });
+
+  it("handles blank values, thread fallback and long names without breaking compact mode", () => {
+    const blankState: ComputerOverlayState = {
+      ...base,
+      threadTitle: "",
+      agent: "",
+      step: "",
+      app: "",
+      title: "",
+      windowId: "",
+      icon: "",
+      owner: "",
+      image: "",
+      activities: [],
+      grants: [],
+      foreground: false,
+    };
+    const blank = loadOverlay(createComputerOverlayPage("en", blankState));
+    expect(blank.element("content").hidden).toBe(true);
+    blank.update(blankState);
+    expect(blank.element("thread").textContent).toBe("thread");
+    expect(blank.element("thread").dataset.path).toBe("/env/thread");
+    expect([
+      blank.element("agent").textContent,
+      blank.element("step").textContent,
+      blank.element("state").textContent,
+    ]).toEqual(["", "Executing tool", "Executing tool"]);
+    for (const id of [
+      "owner",
+      "mode",
+      "foreground",
+      "target",
+      "target-icon",
+      "preview",
+      "bounds",
+      "pointer",
+      "activities-section",
+      "grants-section",
+      "receipt",
+    ])
+      expect(blank.element(id).hidden).toBe(true);
+    expect(blank.element("preview").getElementsByTagName("img")).toHaveLength(0);
+    for (const id of ["thread", "agent", "step", "state", "owner", "mode", "target-app"])
+      expect(blank.element(id).textContent).not.toMatch(/undefined|null/);
+    blank.update({ ...blankState, threadId: "", environmentId: "" });
+    expect(blank.element("thread").hidden).toBe(true);
+
+    const long = "Very long name <&> ".repeat(40).trim();
+    const longState: ComputerOverlayState = {
+      ...base,
+      threadTitle: long,
+      agent: long,
+      step: long,
+      owner: long,
+      app: long,
+      title: long,
+      windowId: long,
+      activities: [{ step: long, state: "completed", at: 1 }],
+      grants: [{ pid: 1, processStart: 2, app: long, access: "session" }],
+      receipt: { status: long, completed: 1, total: 2, uncertain: true, resumeId: long },
+    };
+    const overlay = loadOverlay(createComputerOverlayPage("en", longState));
+    overlay.update(longState);
+    for (const id of ["thread", "agent", "step", "target-app", "target-title"])
+      expect(overlay.element(id).textContent).toBe(long);
+    expect([
+      overlay.element("thread").dataset.path,
+      overlay.element("owner").textContent,
+      overlay.element("agent").hidden,
+      overlay.visibleActions(),
+    ]).toEqual(["/env/thread", `Owner: ${long}`, true, activeCompact]);
+    expect([
+      overlay.element("activities").children[0]!.textContent,
+      overlay.element("grants").children[0]!.textContent,
+    ]).toEqual([`${long} · Completed`, `${long} · This conversation`]);
+    expect(overlay.element("receipt").textContent).toContain(long);
+  });
+
+  it("localizes states, modes and accessible action labels without a dead Continue", () => {
+    const waiting = loadOverlay(
+      createComputerOverlayPage("zh-CN", {
+        ...base,
+        state: "waiting-user",
+        step: "waiting-answer",
+      }),
+    );
+    expect([waiting.element("state").dataset.state, waiting.element("state").textContent]).toEqual([
+      "waiting-user",
+      "等待你回答或批准",
+    ]);
+    expect(waiting.visibleActions()).toEqual(new Set(["takeover", "stop"]));
+    expect(waiting.button("continue")?.hidden).toBe(true);
+    expectLabels(waiting, labels.zh);
+    expect(waiting.element("collapse").getAttribute("aria-label")).toBe("展开");
+    waiting.element("collapse").click();
+    expect(waiting.element("collapse").getAttribute("aria-label")).toBe("收起");
+    expect(waiting.visibleActions()).toEqual(new Set(["takeover", "stop", ...footer]));
+
+    const paused = loadOverlay(
+      createComputerOverlayPage("zh-CN", { ...base, step: "waiting-user", mode: "paused" }),
+    );
+    paused.update({ ...base, step: "waiting-user", mode: "paused" });
+    expect([
+      paused.element("state").textContent,
+      paused.element("mode").textContent,
+      paused.element("mode").dataset.mode,
+    ]).toEqual(["等待你暂停操作", "已暂停", "paused"]);
+    expect(paused.visibleActions()).toEqual(new Set(["continue", "takeover", "stop"]));
+
+    const active = loadOverlay(createComputerOverlayPage("zh-CN", { ...base, mode: "active" }));
+    active.update({ ...base, mode: "active" });
+    expect([active.element("mode").textContent, active.element("mode").dataset.mode]).toEqual([
+      "运行中",
+      "active",
+    ]);
+    expect(active.visibleActions()).toEqual(activeCompact);
+
+    const englishWaiting = loadOverlay(
+      createComputerOverlayPage("en", {
+        ...base,
+        state: "operating",
+        step: "waiting-answer",
+        mode: "active",
+      }),
+    );
+    expect(englishWaiting.element("state").textContent).toBe("Waiting for your answer or approval");
+    expect(englishWaiting.visibleActions()).toEqual(new Set(["takeover", "stop"]));
+    expect(englishWaiting.button("continue")?.hidden).toBe(true);
+
+    const user = loadOverlay(createComputerOverlayPage("en", { ...base, mode: "user" }));
+    user.update({ ...base, mode: "user" });
+    expect([
+      user.element("mode").textContent,
+      user.button("continue")?.getAttribute("aria-label"),
+    ]).toEqual(["You are in control", "Continue"]);
+    expect(user.visibleActions()).toEqual(new Set(["continue", "stop"]));
+    const localizedUser = loadOverlay(
+      createComputerOverlayPage("zh-CN", { ...base, mode: "user" }),
+    );
+    localizedUser.update({ ...base, mode: "user" });
+    expect([
+      localizedUser.element("mode").textContent,
+      localizedUser.button("continue")?.getAttribute("aria-label"),
+    ]).toEqual(["你正在操作", "继续"]);
+
+    const stopped = loadOverlay(
+      createComputerOverlayPage("zh-CN", { ...base, state: "stopped", mode: "stopped" }),
+    );
+    stopped.update({ ...base, state: "stopped", mode: "stopped" });
+    expect([stopped.element("state").textContent, stopped.element("mode").textContent]).toEqual([
+      "已停止",
+      "已停止",
+    ]);
+    expect(stopped.visibleActions()).toEqual(new Set(["resume", "dismiss"]));
+    expect([
+      stopped.button("resume")?.getAttribute("aria-label"),
+      stopped.button("dismiss")?.getAttribute("aria-label"),
+    ]).toEqual(["恢复", "关闭"]);
   });
 });

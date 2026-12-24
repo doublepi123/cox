@@ -28,7 +28,10 @@ describe("local agent instructions", () => {
     }
     assert.include(COX_DESKTOP_TOOL_ROUTING, "Cox Desktop's MCP tools are the default");
     assert.include(COX_DESKTOP_TOOL_ROUTING, "do not silently switch");
-    assert.include(COX_DESKTOP_TOOL_ROUTING, "foreground requires a separate user approval");
+    assert.include(
+      COX_DESKTOP_TOOL_ROUTING,
+      "The native Cox prompt is where the user grants foreground approval",
+    );
   });
 
   it("routes runtimes without native subagents through Cox delegation", () => {

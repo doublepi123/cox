@@ -19,19 +19,28 @@ const chinese = {
   Settings: "设置",
   Usage: "用量",
   "Computer Control…": "电脑操控…",
-  "Allow foreground computer control?": "允许电脑控制切换到前台吗？",
-  "Allow computer control for this app?": "允许电脑控制操作此应用吗？",
+  "Allow Cox to control {app}?": "允许 Cox 控制“{app}”吗？",
+  "Allow Cox to control {app} and use temporary foreground for this window?":
+    "允许 Cox 控制“{app}”并对此窗口使用临时前台控制吗？",
+  "Allow Cox to use temporary foreground for {app}?": "允许 Cox 对“{app}”使用临时前台控制吗？",
+  "Allow Cox to use temporary foreground for this window?": "允许 Cox 对此窗口使用临时前台控制吗？",
   "Continue the interrupted computer workflow?": "继续中断的电脑流程吗？",
+  "Reason: {reason}": "原因：{reason}",
+  "Window: {window}": "窗口：{window}",
+  "Task: {task}": "任务：{task}",
+  "App access applies only to this app instance and excludes destructive actions and file uploads. Foreground is temporary for this window only: it switches focus and sends pointer and keyboard input. Observe Only never grants foreground.":
+    "应用访问仅限此应用实例，不包含破坏性操作或文件上传。前台控制仅对此窗口临时有效：会切换焦点并发送指针和键盘输入。仅查看不会授予前台控制。",
+  "App access applies only to this app instance and excludes destructive actions and file uploads. Observe Only is view-only; foreground still needs a separate prompt.":
+    "应用访问仅限此应用实例，不包含破坏性操作或文件上传。仅查看只能查看，前台控制仍需单独确认。",
+  "Foreground is temporary for this window only: it switches focus to this window and sends pointer and keyboard input.":
+    "前台控制仅对此窗口临时有效：会切换到该窗口并发送指针和键盘输入。",
   "Already verified steps will not be repeated. Uncertain steps are checked before continuing.":
     "不会重复已验证的步骤。继续前会核对结果未确认的步骤。",
-  "Only this conversation and app instance. Foreground control still needs separate confirmation.":
-    "仅对此对话与当前应用进程有效。前台控制仍需单独确认。",
-  "This app permission does not approve destructive actions or file uploads.":
-    "此应用授权不等于同意破坏性操作或上传文件。",
   "Don't Allow": "不允许",
-  "Allow for This Conversation": "允许此对话使用",
-  "Allow Once": "仅允许一次",
-  "Allow for This Task": "允许此任务使用",
+  "Allow for This Task": "允许本次任务",
+  "More Options…": "更多选项…",
+  Once: "仅本次",
+  "This Conversation": "本次对话",
   "Observe Only": "仅查看",
   "Resume computer control?": "恢复电脑控制吗？",
   "Check the task before continuing. Previous actions will not be replayed.":

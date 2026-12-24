@@ -69,11 +69,11 @@ describe("computer acceptance edges", () => {
     ];
     const target = { x: -1200, y: -100, width: 800, height: 600 };
     expect(selectComputerOverlayDisplay(target, displays)).toBe(displays[1]);
-    expect(computerOverlayBounds({ target, displays, width: 350, height: 164 })).toEqual({
-      x: -768,
-      y: -82,
-      width: 350,
-      height: 164,
+    expect(computerOverlayBounds({ target, displays, width: 320, height: 206 })).toEqual({
+      x: 782,
+      y: -137,
+      width: 320,
+      height: 206,
     });
 
     const client = new EngineClient(process.execPath, [

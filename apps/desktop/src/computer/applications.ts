@@ -212,6 +212,64 @@ function sameWindow(a: TargetWindow, b: TargetWindow): boolean {
   );
 }
 
+function verifiedWindowIdentity(window: TargetWindow): boolean {
+  const identity = window.identity;
+  return (
+    identity !== null &&
+    (identity.windowNumber === null || identity.windowNumber === window.id) &&
+    identity.pid === window.pid &&
+    identity.processStart !== null
+  );
+}
+
+async function resolveAlreadyFocusedWindow(
+  ctx: NativeContext,
+  target: TargetWindow,
+): Promise<TargetWindow | null> {
+  ctx.guard();
+  const raw = await ctx.windows();
+  ctx.guard();
+  if (!Array.isArray(raw))
+    fail(
+      "unavailable",
+      "The desktop window list is unavailable.",
+      "Re-read computer status before retrying.",
+    );
+  let targetMatches = 0;
+  let candidate: TargetWindow | null = null;
+  let focusedRecords = 0;
+  let focused: TargetWindow | null = null;
+  for (const entry of raw) {
+    const record = asComputerRecord(entry);
+    if (!record) continue;
+    if (record.id === target.id) {
+      targetMatches += 1;
+      candidate = readTargetWindow(record);
+    }
+    if (record.focused !== true) continue;
+    focusedRecords += 1;
+    focused = readTargetWindow(record);
+  }
+  if (targetMatches !== 1)
+    fail(
+      targetMatches > 1 ? "invalid" : "not-found",
+      targetMatches > 1
+        ? `The window list reported more than one "${target.id}" entry.`
+        : "The target window changed after foreground approval.",
+      "Refresh the window list and approve the exact current window again.",
+    );
+  if (!candidate || !sameWindow(candidate, target))
+    fail(
+      "not-found",
+      "The target window changed after foreground approval.",
+      "Refresh the window list and approve the exact current window again.",
+    );
+  if (!verifiedWindowIdentity(candidate)) return null;
+  if (focusedRecords !== 1 || !focused) return null;
+  if (!sameWindow(focused, target) || !verifiedWindowIdentity(focused)) return null;
+  return focused;
+}
+
 function validateWindowId(value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || value.length > 256 || CONTROL.test(value))
     fail(
@@ -634,7 +692,16 @@ async function executeWindow(
       "Refresh the window list and approve the exact current window again.",
     );
   let approved = rechecked;
-  if (action !== "activate") {
+  if (action === "activate") {
+    const alreadyFocused = await resolveAlreadyFocusedWindow(ctx, rechecked);
+    if (alreadyFocused) {
+      ctx.guard();
+      await ctx.verify();
+      ctx.guard();
+      const verified = await resolveAlreadyFocusedWindow(ctx, rechecked);
+      if (verified) return { windowId, action, window: verified };
+    }
+  } else {
     approved = await requireFocusedOwner(ctx, rechecked);
     ctx.guard();
   }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildComputerPanelSnapshot,
+  clampComputerOverlayBounds,
   COMPUTER_ACTIVITY_LIMIT,
   ComputerControlGate,
   ComputerPanelHistory,
@@ -214,9 +215,10 @@ describe("computer overlay layout", () => {
   };
 
   it("sizes collapsed, image, and text overlays", () => {
-    expect(computerOverlaySize(false, false)).toEqual({ width: 350, height: 164 });
-    expect(computerOverlaySize(true, false)).toEqual({ width: 350, height: 314 });
-    expect(computerOverlaySize(true, true)).toEqual({ width: 350, height: 44 });
+    expect(computerOverlaySize(false, false)).toEqual({ width: 320, height: 206 });
+    expect(computerOverlaySize(true, false)).toEqual({ width: 320, height: 350 });
+    expect(computerOverlaySize(false, true)).toEqual({ width: 320, height: 56 });
+    expect(computerOverlaySize(true, true)).toEqual({ width: 320, height: 56 });
   });
 
   it("selects the display containing or overlapping the target", () => {
@@ -230,40 +232,108 @@ describe("computer overlay layout", () => {
     expect(selectComputerOverlayDisplay(outside, [left, right])).toBe(right);
   });
 
-  it("follows the target inside the selected display and clamps at edges", () => {
+  it("places the overlay at the top-right of the selected display work area", () => {
     expect(
       computerOverlayBounds({
         target: { x: 100, y: 100, width: 800, height: 600 },
         displays: [left],
-        width: 350,
-        height: 164,
+        width: 320,
+        height: 206,
       }),
-    ).toEqual({ x: 532, y: 118, width: 350, height: 164 });
+    ).toEqual({ x: 1582, y: 18, width: 320, height: 206 });
     expect(
       computerOverlayBounds({
         target: { x: 2900, y: 700, width: 500, height: 300 },
         displays: [left, right],
-        width: 350,
-        height: 314,
+        width: 320,
+        height: 350,
       }),
-    ).toEqual({ x: 3032, y: 570, width: 350, height: 314 });
+    ).toEqual({ x: 3182, y: 42, width: 320, height: 350 });
     expect(
       computerOverlayBounds({
         displays: [left],
-        width: 350,
-        height: 164,
+        width: 320,
+        height: 206,
       }),
-    ).toEqual({ x: 1552, y: 18, width: 350, height: 164 });
+    ).toEqual({ x: 1582, y: 18, width: 320, height: 206 });
   });
 
   it("anchors to the selected display when the target is on another screen", () => {
     const bounds = computerOverlayBounds({
       target: { x: 2000, y: 100, width: 1200, height: 700 },
       displays: [left, right],
-      width: 350,
-      height: 164,
+      width: 320,
+      height: 206,
     });
-    expect(bounds.x).toBe(2832);
-    expect(bounds.y).toBe(118);
+    expect(bounds).toEqual({ x: 3182, y: 42, width: 320, height: 206 });
+  });
+
+  it("keeps negative-origin displays and small work areas inside bounds", () => {
+    const negative = {
+      bounds: { x: -1440, y: -180, width: 2560, height: 1440 },
+      workArea: { x: -1440, y: -155, width: 2560, height: 1415 },
+    };
+    expect(
+      computerOverlayBounds({
+        target: { x: -1200, y: -100, width: 800, height: 600 },
+        displays: [left, negative],
+        width: 320,
+        height: 206,
+      }),
+    ).toEqual({ x: 782, y: -137, width: 320, height: 206 });
+    expect(
+      computerOverlayBounds({
+        displays: [
+          {
+            bounds: { x: 0, y: 0, width: 280, height: 180 },
+            workArea: { x: 0, y: 20, width: 280, height: 160 },
+          },
+        ],
+        width: 320,
+        height: 350,
+      }),
+    ).toEqual({ x: 0, y: 20, width: 280, height: 160 });
+  });
+
+  it("clamps dragged and expanded overlays without moving unchanged positions", () => {
+    const negative = {
+      bounds: { x: -1440, y: -180, width: 2560, height: 1440 },
+      workArea: { x: -1440, y: -155, width: 2560, height: 1415 },
+    };
+    expect(
+      clampComputerOverlayBounds({
+        bounds: { x: 400, y: 300, width: 320, height: 206 },
+        displays: [left],
+      }),
+    ).toEqual({ x: 400, y: 300, width: 320, height: 206 });
+    expect(
+      clampComputerOverlayBounds({
+        bounds: { x: 1800, y: 1000, width: 320, height: 350 },
+        displays: [left],
+      }),
+    ).toEqual({ x: 1600, y: 730, width: 320, height: 350 });
+    expect(
+      clampComputerOverlayBounds({
+        bounds: { x: -2000, y: -2000, width: 320, height: 206 },
+        displays: [left, negative],
+      }),
+    ).toEqual({ x: -1440, y: -155, width: 320, height: 206 });
+    expect(
+      clampComputerOverlayBounds({
+        bounds: { x: 5000, y: 5000, width: 320, height: 206 },
+        displays: [left],
+      }),
+    ).toEqual({ x: 1600, y: 874, width: 320, height: 206 });
+    expect(
+      clampComputerOverlayBounds({
+        bounds: { x: 50, y: 50, width: 320, height: 350 },
+        displays: [
+          {
+            bounds: { x: 0, y: 0, width: 300, height: 200 },
+            workArea: { x: 0, y: 0, width: 300, height: 200 },
+          },
+        ],
+      }),
+    ).toEqual({ x: 0, y: 0, width: 300, height: 200 });
   });
 });

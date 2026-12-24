@@ -26,6 +26,7 @@ export interface DesktopConnectionSnapshot {
 
 interface StoredConnections extends DesktopConnectionSnapshot {
   readonly version: 1;
+  readonly lastOpenedProfileId?: string | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -60,6 +61,15 @@ function decodeTarget(value: unknown, profiles: ReadonlyArray<RemoteConnectionPr
   return { kind: "remote", profileId } as const;
 }
 
+function decodeLastOpenedProfileId(
+  value: unknown,
+  profiles: ReadonlyArray<RemoteConnectionProfile>,
+): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const profileId = value.toLowerCase();
+  return profiles.some((profile) => profile.id === profileId) ? profileId : undefined;
+}
+
 export class DesktopConnectionStore {
   private readonly file: string;
   private state: StoredConnections;
@@ -81,11 +91,13 @@ export class DesktopConnectionStore {
     const profiles = value.profiles.map(decodeProfile);
     if (new Set(profiles.map((profile) => profile.id)).size !== profiles.length)
       throw new Error("Invalid duplicate connection settings.");
+    const lastOpenedProfileId = decodeLastOpenedProfileId(value.lastOpenedProfileId, profiles);
     this.state = {
       version: 1,
       active: decodeTarget(value.active, profiles),
       profiles,
       openInNewWindow: value.openInNewWindow ?? true,
+      ...(lastOpenedProfileId ? { lastOpenedProfileId } : {}),
     };
   }
 
@@ -97,16 +109,39 @@ export class DesktopConnectionStore {
     });
   }
 
+  startupTarget(): DesktopConnectionTarget {
+    if (this.state.lastOpenedProfileId)
+      return { kind: "remote", profileId: this.state.lastOpenedProfileId };
+    return structuredClone(this.state.active);
+  }
+
+  rememberOpenedRemote(id: string): void {
+    const profileId = remoteProfileId(id);
+    if (!this.profile(profileId)) throw new Error("Unknown remote server.");
+    const primary =
+      this.state.active?.kind === "remote" && this.state.active.profileId === profileId
+        ? undefined
+        : profileId;
+    if (this.state.lastOpenedProfileId === primary) return;
+    this.update({ ...this.state, lastOpenedProfileId: primary });
+  }
+
+  disconnectRemote(id: string): void {
+    const profileId = remoteProfileId(id);
+    const clearActive =
+      this.state.active?.kind === "remote" && this.state.active.profileId === profileId;
+    const clearOverride = this.state.lastOpenedProfileId === profileId;
+    if (!clearActive && !clearOverride) return;
+    this.update({
+      ...this.state,
+      active: clearActive ? null : this.state.active,
+      lastOpenedProfileId: clearOverride ? undefined : this.state.lastOpenedProfileId,
+    });
+  }
+
   setOpenInNewWindow(openInNewWindow: boolean): void {
     if (this.state.openInNewWindow === openInNewWindow) return;
-    const previous = this.state;
-    this.state = { ...previous, openInNewWindow };
-    try {
-      this.persist();
-    } catch (error) {
-      this.state = previous;
-      throw error;
-    }
+    this.update({ ...this.state, openInNewWindow });
   }
 
   profile(id: string): RemoteConnectionProfile | undefined {
@@ -132,48 +167,40 @@ export class DesktopConnectionStore {
       ...inspection,
       origin: normalizedOrigin,
     };
-    const previous = this.state;
-    this.state = {
+    this.update({
       ...this.state,
       profiles: existing
         ? this.state.profiles.map((candidate) =>
             candidate.id === existing.id ? profile : candidate,
           )
         : [...this.state.profiles, profile],
-    };
-    try {
-      this.persist();
-    } catch (error) {
-      this.state = previous;
-      throw error;
-    }
+    });
     return profile;
   }
 
   setActive(active: DesktopConnectionTarget): void {
     if (active?.kind === "remote" && !this.profile(active.profileId))
       throw new Error("Unknown remote server.");
-    const previous = this.state;
-    this.state = { ...this.state, active };
-    try {
-      this.persist();
-    } catch (error) {
-      this.state = previous;
-      throw error;
-    }
+    this.update({ ...this.state, active, lastOpenedProfileId: undefined });
   }
 
   remove(id: string): void {
     const profileId = remoteProfileId(id);
-    const previous = this.state;
-    this.state = {
+    this.update({
       ...this.state,
       active:
         this.state.active?.kind === "remote" && this.state.active.profileId === profileId
           ? null
           : this.state.active,
+      lastOpenedProfileId:
+        this.state.lastOpenedProfileId === profileId ? undefined : this.state.lastOpenedProfileId,
       profiles: this.state.profiles.filter((profile) => profile.id !== profileId),
-    };
+    });
+  }
+
+  private update(next: StoredConnections): void {
+    const previous = this.state;
+    this.state = next;
     try {
       this.persist();
     } catch (error) {

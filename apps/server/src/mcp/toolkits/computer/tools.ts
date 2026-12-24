@@ -63,11 +63,11 @@ const Point = {
   ),
 };
 const BACKGROUND =
-  'Input defaults to background even after a previous foreground grant. If background cannot reach the target, stop or use a suitable background accessibility action. Switch only after the user agrees to foreground operation, and explicitly pass delivery:"foreground" for each such action. A `stopped` failure means the user stopped computer control: stop and tell the user; never retry around it.';
+  'Input defaults to background even after a previous foreground grant. Reuse a current valid foreground grant when available; otherwise, if background cannot reach the target, use a suitable background accessibility action or pass delivery:"foreground" to request approval directly for click, press, type, or scroll. The native Cox prompt is where the user grants foreground approval: do not first ask for a separate chat confirmation or tell the user to switch apps, stop input before asking, or do the action manually. A `stopped` failure or user takeover means stop and tell the user; never retry around it. A declined or refused foreground request means do not continue in the foreground.';
 const Delivery = Schema.optional(
   Schema.Literals(["background", "foreground"]).annotate({
     description:
-      "Omission always means background. Pass foreground only when the user has agreed to give up focus; Cox checks the separate window grant.",
+      "Omission always means background. Pass foreground to reuse a current valid grant, or on click, press, type, or scroll to request approval directly in Cox's native prompt. Element and workflow actions still need an exact current grant; use computer_foreground when none is current. Never assume consent or ask for a separate chat confirmation.",
   }),
 );
 
@@ -242,7 +242,7 @@ export const ZoomTool = Tool.make("computer_zoom", {
 const WorkflowTool = Tool.make("computer_workflow", {
   ...shared,
   description:
-    "Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and processStart from computer_windows. Use observed exact role, nativeId or title, optionally scoped by ancestors; do not guess IDs or reuse transient refs as IDs. Assert, wait or wait_actionable up to five seconds. Background never requests foreground. Focus-risk operations require explicit foreground delivery and an existing user-approved grant. No coordinates, scripts, submission, navigation, save or capture. After interruption, read computer_workflow_status if available. With the user's permission, pass the receipt's resume_token and the same window, identity, delivery and complete original steps. Cox asks for fresh permission, never repeats verified steps and never redispatches an uncertain operation.",
+    "Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and processStart from computer_windows. Use observed exact role, nativeId or title, optionally scoped by ancestors; do not guess IDs or reuse transient refs as IDs. Assert, wait or wait_actionable up to five seconds. Background never requests foreground. Focus-risk operations require explicit foreground delivery and an exact current user-approved grant; if none is current, call computer_foreground first with what will be done in reason. Do not first ask for a separate chat confirmation or tell the user to switch apps, stop input before asking, or do the action manually. No coordinates, scripts, submission, navigation, save or capture. After interruption, read computer_workflow_status if available. With the user's permission, pass the receipt's resume_token and the same window, identity, delivery and complete original steps. Cox asks for fresh permission, never repeats verified steps and never redispatches an uncertain operation. A `stopped` failure, refused request, or user takeover means stop and tell the user; never retry around it.",
   parameters: Schema.Struct({
     window_id: WindowId,
     identity: DesktopComputerWorkflowIdentity,
@@ -354,7 +354,7 @@ const ScrollTool = Tool.make("computer_scroll", {
 
 const ElementTool = Tool.make("computer_element", {
   ...shared,
-  description: `Act on a fresh accessibility ref from computer_ui_tree. An ordinary macOS text setValue can work in background. Focus, press, Windows value writes, other value writes, and Mac click or typeText can change focus: they require a current user-approved computer_foreground grant and explicit delivery:"foreground". A \`stopped\` failure means stop and tell the user; never retry around it.`,
+  description: `Act on a fresh accessibility ref from computer_ui_tree. An ordinary macOS text setValue can work in background. Focus, press, Windows value writes, other value writes, and Mac click or typeText can change focus: they need an exact current user-approved computer_foreground grant and explicit delivery:"foreground". If no current grant exists, call computer_foreground with what will be done in reason first; the native Cox prompt handles approval, so do not first ask for a separate chat confirmation or tell the user to switch apps, stop input before asking, or do the action manually. A \`stopped\` failure or user takeover means stop and tell the user; never retry around it. A declined request means do not continue in the foreground.`,
   parameters: Schema.Struct({
     ref: Schema.String,
     action: Schema.Literals(["press", "click", "focus", "setValue", "typeText"]),
@@ -369,7 +369,7 @@ const ElementTool = Tool.make("computer_element", {
 const ForegroundTool = Tool.make("computer_foreground", {
   ...shared,
   description:
-    'Ask the user to allow foreground control of a window ahead of time. Explain why in reason. Cox shows the request and waits for the user\'s decision; `declined` means do not continue in the foreground. Input tools with delivery:"foreground" ask the same question themselves.',
+    "Request foreground control of a window through Cox's native prompt, or reuse a current valid grant for the same target. Explain what will be done in reason. Without a current valid grant, Cox shows the native prompt and waits for the user's decision, and `declined` means do not continue in the foreground. Never assume consent. Do not first ask for a separate chat confirmation or tell the user to switch apps, stop input before asking, or do the action manually. Explicit computer_click, computer_press, computer_type, and computer_scroll with delivery:\"foreground\" can request approval directly; computer_element and computer_workflow need an exact current grant, so call this first if needed. A `stopped` failure or user takeover means stop and tell the user; never retry around it.",
   parameters: Schema.Struct({ window_id: WindowId, reason: Schema.String }),
   success: Result,
 })

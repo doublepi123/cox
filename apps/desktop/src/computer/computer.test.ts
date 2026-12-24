@@ -22,7 +22,33 @@ import {
 } from "./engine.ts";
 import { createComputerOverlayPage } from "./overlay-page.ts";
 import { prepareComputerActionReply } from "./reply.ts";
-import { createComputerAppApprovals } from "./app-approval.ts";
+import { createComputerAppApprovals, type ComputerAppDecision } from "./app-approval.ts";
+
+function overlayElement(html: string, id: string) {
+  const attribute = html.indexOf(`id="${id}"`);
+  if (attribute < 0) return undefined;
+  const start = html.lastIndexOf("<", attribute);
+  const openEnd = html.indexOf(">", attribute);
+  const close = html.indexOf("</", openEnd);
+  return {
+    tag: html.slice(start, openEnd + 1),
+    text: html.slice(openEnd + 1, close < 0 ? undefined : close),
+  };
+}
+
+function overlayState(html: string) {
+  const element = overlayElement(html, "state");
+  if (!element) throw new Error("Overlay state element is missing.");
+  return {
+    state: /data-state="([^"]*)"/.exec(element.tag)?.[1],
+    text: element.text,
+  };
+}
+
+function overlayActionVisible(html: string, action: string) {
+  const element = overlayElement(html, `act-${action}`);
+  return Boolean(element && /^<button\b/i.test(element.tag) && !/\bhidden\b/.test(element.tag));
+}
 
 const directories: string[] = [];
 async function fakeEngine(script: string) {
@@ -83,7 +109,8 @@ function engineEvents(client: EngineClient, method: string) {
     waiters.clear();
   });
   return async (expected: number) => {
-    while (count < expected) {
+    for (;;) {
+      if (count >= expected) return;
       const { promise, resolve } = Promise.withResolvers<void>();
       waiters.add(resolve);
       await promise;
@@ -1330,14 +1357,16 @@ describe("desktop computer host", () => {
     await client.close();
   });
   it("renders every overlay operation state", () => {
-    for (const value of [
-      "operating",
-      "waiting-model",
-      "waiting-confirmation",
-      "completed",
-      "failed",
-      "stopped",
-    ] as const) {
+    const expected = {
+      operating: ["executing-tool", "Executing tool", "stop"],
+      "waiting-model": ["waiting-model", "Waiting for model", "stop"],
+      "waiting-confirmation": ["waiting-confirmation", "Waiting for confirmation", "stop"],
+      completed: ["completed", "Completed", "dismiss"],
+      failed: ["failed", "Failed", "settings"],
+      stopped: ["stopped", "Stopped", "resume"],
+    } as const;
+    for (const value of Object.keys(expected) as (keyof typeof expected)[]) {
+      const [state, label, action] = expected[value];
       const html = createComputerOverlayPage("en", {
         threadId: "thread",
         environmentId: "env",
@@ -1346,10 +1375,8 @@ describe("desktop computer host", () => {
         step: "Typing",
         state: value,
       });
-      expect(html).toContain(`data-state="${value === "operating" ? "executing-tool" : value}"`);
-      expect(html).toContain(
-        value === "stopped" ? "Resume" : value === "failed" ? "Settings" : "Stop",
-      );
+      expect(overlayState(html)).toEqual({ state, text: label });
+      expect(overlayActionVisible(html, action)).toBe(true);
     }
   });
   it("distinguishes waiting for the user from executing and waiting for the model", () => {
@@ -1360,19 +1387,33 @@ describe("desktop computer host", () => {
       agent: "Agent",
     };
     expect(
-      createComputerOverlayPage("zh-CN", { ...overlay, state: "operating", step: "waiting-user" }),
-    ).toContain('data-state="waiting-user">等待你暂停操作');
+      overlayState(
+        createComputerOverlayPage("zh-CN", {
+          ...overlay,
+          state: "operating",
+          step: "waiting-user",
+        }),
+      ),
+    ).toEqual({ state: "waiting-user", text: "等待你暂停操作" });
     expect(
-      createComputerOverlayPage("en", { ...overlay, state: "operating", step: "click" }),
-    ).toContain('data-state="executing-tool">Executing tool');
-    expect(
-      createComputerOverlayPage("en", {
-        ...overlay,
-        state: "waiting-model",
-        step: "screenshot",
-        image: "data:image/png;base64,preview",
-      }),
-    ).toContain('<img alt="Target window screenshot" src="data:image/png;base64,preview">');
+      overlayState(
+        createComputerOverlayPage("en", { ...overlay, state: "operating", step: "click" }),
+      ),
+    ).toEqual({ state: "executing-tool", text: "Executing tool" });
+    const waitingModel = createComputerOverlayPage("en", {
+      ...overlay,
+      state: "waiting-model",
+      step: "screenshot",
+      image: "data:image/png;base64,preview",
+    });
+    expect(overlayState(waitingModel)).toEqual({
+      state: "waiting-model",
+      text: "Waiting for model",
+    });
+    const image = [...waitingModel.matchAll(/<img\b[^>]*>/g)]
+      .map((match) => match[0])
+      .find((tag) => tag.includes("data:image/png;base64,preview"));
+    expect(image).toContain("Target window screenshot");
   });
   it("keeps a form checkpoint's resume metadata separate from its screenshot", () => {
     const capture = {
@@ -1970,6 +2011,7 @@ describe("desktop computer host", () => {
       });
     `);
     const details: string[] = [];
+    const signals: Array<AbortSignal | undefined> = [];
     let mode: "decline" | "pending" | "allow" = "decline";
     let pending: { promise: Promise<boolean>; resolve: (value: boolean) => void } | undefined;
     let confirming!: () => void;
@@ -1979,8 +2021,9 @@ describe("desktop computer host", () => {
     const executor = new ComputerExecutor(client, "resume", {
       state: () => state(),
       confirmForeground: async () => false,
-      confirmNative: async (detail) => {
+      confirmNative: async (detail, signal) => {
         details.push(detail);
+        signals.push(signal);
         if (mode === "decline") return false;
         if (mode === "allow") return true;
         const gate = Promise.withResolvers<boolean>();
@@ -2012,6 +2055,7 @@ describe("desktop computer host", () => {
       await confirmStarted;
       executor.cancelThread("t");
       await expect(cancelled).rejects.toMatchObject({ code: "cancelled" });
+      expect(signals.at(-1)?.aborted).toBe(true);
       pending!.resolve(true);
       await Promise.resolve();
       await expect(client.request("test.captures")).resolves.toEqual([]);
@@ -2750,6 +2794,388 @@ describe("desktop computer host", () => {
       await client.request("test.swap");
       await client.request("test.releaseCapture");
       expect((await second).image).toBeUndefined();
+    } finally {
+      await client.close();
+    }
+  });
+  it("combines foreground with app approval and reuses only a focused grant for the same process", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [], raises = [];
+      let focused = "o", wStart = 123;
+      const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      const windowsList = () => [
+        { id: "w", app: "Fixture", title: "Doc", pid: 10, focused: focused === "w", identity: { windowNumber: "w", pid: 10, processStart: wStart } },
+        { id: "o", app: "Other", title: "Notes", pid: 20, focused: focused === "o", identity: { windowNumber: "o", pid: 20, processStart: 9 } },
+      ];
+      rl.on("line", (line) => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = windowsList();
+        if (m.method === "control.grant" || m.method === "raiseWindow" || m.method === "typeText")
+          result = { method: m.method, params: m.params };
+        if (m.method === "raiseWindow") { focused = m.params.windowId; raises.push(m.params.windowId); }
+        if (m.method === "test.focus") { focused = m.params.id; result = null; }
+        if (m.method === "test.processStart") { wStart = m.params.value; result = null; }
+        if (m.method === "test.methods") result = methods;
+        if (m.method === "test.raises") result = raises;
+        write(m.id, result);
+      });
+    `);
+    const prompts: Array<{ foreground: boolean; reason?: string }> = [];
+    const approvals = createComputerAppApprovals(async (target) => {
+      prompts.push({
+        foreground: target.foreground !== undefined,
+        ...(target.foreground ? { reason: target.foreground.reason } : {}),
+      });
+      return true;
+    });
+    let separate = 0;
+    const operations: string[] = [];
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
+      state: () => state(),
+      authorizeTarget: approvals.authorize,
+      confirmForeground: async () => {
+        separate += 1;
+        return true;
+      },
+      showOperation: ({ state, step }) => operations.push(`${state}:${step}`),
+      refreshState: async () => state(),
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"], threadId = "t") =>
+      executor.execute({ threadId, threadTitle: "Thread", agent: "Agent", action });
+    try {
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys" });
+      expect(prompts).toEqual([{ foreground: true, reason: "Needs keys" }]);
+      expect(separate).toBe(0);
+      expect(operations.some((entry) => entry.startsWith("waiting-confirmation"))).toBe(false);
+      expect(await client.request("test.raises")).toEqual(["w"]);
+      await expect(
+        run({ kind: "foreground", windowId: "w", reason: "Needs keys again" }),
+      ).resolves.toMatchObject({ foreground: true, raised: false });
+      await run({ kind: "type", windowId: "w", text: "x", delivery: "foreground" });
+      expect(prompts).toHaveLength(1);
+      expect(separate).toBe(0);
+      expect(await client.request("test.raises")).toEqual(["w"]);
+      await client.request("test.focus", { id: "o" });
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys after focus loss" });
+      expect(prompts).toHaveLength(1);
+      expect(separate).toBe(1);
+      expect(operations.some((entry) => entry.startsWith("waiting-confirmation"))).toBe(true);
+      expect(await client.request("test.raises")).toEqual(["w", "w"]);
+      await client.request("test.processStart", { value: 456 });
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys in new process" });
+      expect(prompts).toEqual([
+        { foreground: true, reason: "Needs keys" },
+        { foreground: true, reason: "Needs keys in new process" },
+      ]);
+      expect(separate).toBe(1);
+      expect(await client.request("test.raises")).toEqual(["w", "w", "w"]);
+      expect(
+        (await client.request<string[]>("test.methods")).filter(
+          (method) => method === "control.grant",
+        ),
+      ).toHaveLength(3);
+      await expect(
+        run({ kind: "foreground", windowId: "w", reason: "Other owner" }, "t2"),
+      ).rejects.toMatchObject({ code: "busy" });
+      expect(prompts).toHaveLength(2);
+      await executor.threadEvent("t", "completed");
+      await run({ kind: "foreground", windowId: "w", reason: "New owner" }, "t2");
+      expect(prompts).toEqual([
+        { foreground: true, reason: "Needs keys" },
+        { foreground: true, reason: "Needs keys in new process" },
+        { foreground: true, reason: "New owner" },
+      ]);
+      expect(await client.request("test.raises")).toEqual(["w", "w", "w", "w"]);
+    } finally {
+      await client.close();
+    }
+  });
+  it("honors a once grant per request and renews combined foreground approval after focus loss, pause, stop, revoke and denial", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [], raises = [];
+      let focused = "o";
+      const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      const windowsList = () => [
+        { id: "w", app: "Fixture", title: "Doc", pid: 10, focused: focused === "w", identity: { windowNumber: "w", pid: 10, processStart: 123 } },
+        { id: "o", app: "Other", title: "Notes", pid: 20, focused: focused === "o", identity: { windowNumber: "o", pid: 20, processStart: 9 } },
+      ];
+      rl.on("line", (line) => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = windowsList();
+        if (m.method === "control.grant" || m.method === "raiseWindow")
+          result = { method: m.method, params: m.params };
+        if (m.method === "raiseWindow") { focused = m.params.windowId; raises.push(m.params.windowId); }
+        if (m.method === "test.focus") { focused = m.params.id; result = null; }
+        if (m.method === "test.methods") result = methods;
+        if (m.method === "test.raises") result = raises;
+        write(m.id, result);
+      });
+    `);
+    let decision: ComputerAppDecision = "once";
+    let appPrompts = 0;
+    let combinedPrompts = 0;
+    const approvals = createComputerAppApprovals(async (target) => {
+      appPrompts += 1;
+      if (target.foreground) combinedPrompts += 1;
+      return decision;
+    });
+    let separate = 0;
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
+      state: () => state(),
+      authorizeTarget: approvals.authorize,
+      confirmForeground: async () => {
+        separate += 1;
+        return true;
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action });
+    const raisedW = async () =>
+      (await client.request<string[]>("test.raises")).filter((windowId) => windowId === "w").length;
+    try {
+      await run({ kind: "foreground", windowId: "w", reason: "First" });
+      expect({ appPrompts, combinedPrompts, separate, raised: await raisedW() }).toEqual({
+        appPrompts: 1,
+        combinedPrompts: 1,
+        separate: 0,
+        raised: 1,
+      });
+      await run({ kind: "foreground", windowId: "w", reason: "First again" });
+      expect({ appPrompts, combinedPrompts, separate, raised: await raisedW() }).toEqual({
+        appPrompts: 2,
+        combinedPrompts: 1,
+        separate: 0,
+        raised: 1,
+      });
+      await client.request("test.focus", { id: "o" });
+      await run({ kind: "foreground", windowId: "w", reason: "Second" });
+      expect({ appPrompts, combinedPrompts, separate, raised: await raisedW() }).toEqual({
+        appPrompts: 3,
+        combinedPrompts: 2,
+        separate: 0,
+        raised: 2,
+      });
+      await executor.controlPanel("t", { kind: "pause" });
+      expect(await executor.panel("t", false)).toMatchObject({ foreground: false });
+      await executor.controlPanel("t", { kind: "resume" });
+      await run({ kind: "foreground", windowId: "w", reason: "After pause" });
+      expect({ appPrompts, combinedPrompts, separate, raised: await raisedW() }).toEqual({
+        appPrompts: 4,
+        combinedPrompts: 3,
+        separate: 0,
+        raised: 3,
+      });
+      await executor.stop();
+      expect(await executor.panel("t", false)).toMatchObject({ foreground: false });
+      await executor.resume();
+      await run({ kind: "foreground", windowId: "w", reason: "After stop" });
+      expect({ appPrompts, combinedPrompts, separate, raised: await raisedW() }).toEqual({
+        appPrompts: 5,
+        combinedPrompts: 4,
+        separate: 0,
+        raised: 4,
+      });
+      await executor.controlPanel("t", { kind: "revoke", pid: 10, processStart: 123 });
+      expect(await executor.panel("t", false)).toMatchObject({ foreground: false });
+      await run({ kind: "foreground", windowId: "w", reason: "After revoke" });
+      expect({ appPrompts, combinedPrompts, separate, raised: await raisedW() }).toEqual({
+        appPrompts: 6,
+        combinedPrompts: 5,
+        separate: 0,
+        raised: 5,
+      });
+      decision = false;
+      await client.request("test.focus", { id: "o" });
+      await expect(
+        run({ kind: "foreground", windowId: "w", reason: "Denied" }),
+      ).rejects.toMatchObject({ code: "declined" });
+      expect({ appPrompts, combinedPrompts, separate, raised: await raisedW() }).toEqual({
+        appPrompts: 7,
+        combinedPrompts: 6,
+        separate: 0,
+        raised: 5,
+      });
+      expect(
+        (await client.request<string[]>("test.methods")).filter(
+          (method) => method === "control.grant",
+        ),
+      ).toHaveLength(5);
+    } finally {
+      await client.close();
+    }
+  });
+  it("keeps a separate foreground prompt when app access is already cached", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [], raises = [];
+      let focused = "w";
+      const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      rl.on("line", (line) => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [
+          { id: "w", app: "Fixture", title: "Doc", pid: 10, focused: focused === "w", identity: { windowNumber: "w", pid: 10, processStart: 123 } },
+        ];
+        if (m.method === "capture") result = { mimeType: "image/png", width: 10, height: 10, frameId: "f", data: "x" };
+        if (m.method === "control.grant" || m.method === "raiseWindow") result = { method: m.method, params: m.params };
+        if (m.method === "raiseWindow") { focused = m.params.windowId; raises.push(m.params.windowId); }
+        if (m.method === "test.methods") result = methods;
+        if (m.method === "test.raises") result = raises;
+        write(m.id, result);
+      });
+    `);
+    let appPrompts = 0;
+    let combinedPrompts = 0;
+    const approvals = createComputerAppApprovals(async (target) => {
+      appPrompts += 1;
+      if (target.foreground) combinedPrompts += 1;
+      return true;
+    });
+    const authorizeInputs: boolean[] = [];
+    let separate = 0;
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
+      state: () => state(),
+      authorizeTarget: async (target) => {
+        authorizeInputs.push(target.foreground !== undefined);
+        return approvals.authorize(target);
+      },
+      confirmForeground: async () => {
+        separate += 1;
+        return true;
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action });
+    try {
+      await run({ kind: "screenshot", windowId: "w" });
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys" });
+      expect(authorizeInputs).toEqual([false, true]);
+      expect({ appPrompts, combinedPrompts, separate }).toEqual({
+        appPrompts: 1,
+        combinedPrompts: 0,
+        separate: 1,
+      });
+      expect(await client.request("test.raises")).toEqual(["w"]);
+      expect(
+        (await client.request<string[]>("test.methods")).filter(
+          (method) => method === "control.grant",
+        ),
+      ).toHaveLength(1);
+      approvals.restrict("t", 10, 123, "observe");
+      await executor.controlPanel("t", { kind: "observe", pid: 10, processStart: 123 });
+      expect(await executor.panel("t", false)).toMatchObject({ foreground: false });
+      await expect(
+        run({ kind: "foreground", windowId: "w", reason: "Needs keys after downgrade" }),
+      ).rejects.toMatchObject({ code: "declined" });
+      expect(authorizeInputs).toEqual([false, true, true]);
+      expect({ appPrompts, combinedPrompts, separate }).toEqual({
+        appPrompts: 1,
+        combinedPrompts: 0,
+        separate: 1,
+      });
+      expect(await client.request("test.raises")).toEqual(["w"]);
+      expect(
+        (await client.request<string[]>("test.methods")).filter(
+          (method) => method === "control.grant",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await client.close();
+    }
+  });
+  it("ignores a late combined foreground approval after cancellation", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const methods = [], raises = [];
+      let focused = "o";
+      const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      rl.on("line", (line) => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        methods.push(m.method);
+        let result = null;
+        if (m.method === "windows") result = [
+          { id: "w", app: "Fixture", title: "Doc", pid: 10, focused: focused === "w", identity: { windowNumber: "w", pid: 10, processStart: 123 } },
+        ];
+        if (m.method === "control.grant" || m.method === "raiseWindow") result = { method: m.method, params: m.params };
+        if (m.method === "raiseWindow") { focused = m.params.windowId; raises.push(m.params.windowId); }
+        if (m.method === "test.methods") result = methods;
+        if (m.method === "test.raises") result = raises;
+        write(m.id, result);
+      });
+    `);
+    const gate = Promise.withResolvers<ComputerAppDecision>();
+    const promptReady = Promise.withResolvers<void>();
+    let appPrompts = 0;
+    let lateApproved: (() => void) | undefined;
+    const approvals = createComputerAppApprovals(async (target) => {
+      appPrompts += 1;
+      if (appPrompts === 1) {
+        lateApproved = target.foreground?.approved;
+        promptReady.resolve();
+        return gate.promise;
+      }
+      return true;
+    });
+    let separate = 0;
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
+      state: () => state(),
+      authorizeTarget: approvals.authorize,
+      confirmForeground: async () => {
+        separate += 1;
+        return true;
+      },
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const run = (
+      action: Parameters<ComputerExecutor["execute"]>[0]["action"],
+      signal?: AbortSignal,
+    ) => executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action }, signal);
+    try {
+      const controller = new AbortController();
+      const pending = run(
+        { kind: "foreground", windowId: "w", reason: "Needs keys" },
+        controller.signal,
+      );
+      await promptReady.promise;
+      expect(lateApproved).toBeDefined();
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+      lateApproved?.();
+      gate.resolve(true);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(separate).toBe(0);
+      expect(await client.request("test.raises")).toEqual([]);
+      expect(await client.request<string[]>("test.methods")).not.toContain("control.grant");
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys again" });
+      expect(appPrompts).toBe(2);
+      expect(separate).toBe(0);
+      expect(await client.request("test.raises")).toEqual(["w"]);
+      expect(
+        (await client.request<string[]>("test.methods")).filter(
+          (method) => method === "control.grant",
+        ),
+      ).toHaveLength(1);
     } finally {
       await client.close();
     }

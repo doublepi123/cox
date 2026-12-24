@@ -368,7 +368,11 @@ describe("window actions", () => {
       if (options.env.COX_WINDOW_ACTION === "move") moved = true;
       return "ok\n";
     });
-    const { ctx, events } = createCtx({
+    const {
+      ctx,
+      events,
+      calls: ctxCalls,
+    } = createCtx({
       windows: async () => (moved ? [windowRecord({ x: 1234, y: 2345 })] : [windowRecord()]),
     });
     const result = await executeAppCommand(
@@ -393,6 +397,8 @@ describe("window actions", () => {
     expect(call.options.env.COX_WINDOW_TARGET_X).toBe("1234");
     expect(call.options.env.COX_WINDOW_TARGET_Y).toBe("2345");
     expect(events.indexOf("foreground")).toBeLessThan(events.length);
+    expect(ctxCalls.confirm).toHaveLength(1);
+    expect(ctxCalls.confirm[0]).toContain("Allow move of window win-1");
   });
 
   it("rejects a window whose identity changes after approval without running a script", async () => {
@@ -434,17 +440,158 @@ describe("window actions", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("activates via the supported raiseWindow RPC and verifies focus", async () => {
+  it("treats repeated activation of the exact verified focused window as a no-op", async () => {
     const { runner, calls } = createRunner(() => "unexpected");
-    const { ctx, calls: ctxCalls } = createCtx({ rpc: async () => null });
+    const { ctx, calls: ctxCalls } = createCtx({ windows: async () => [windowRecord()] });
+    const result = await executeAppCommand(
+      { op: "window", windowId: "win-1", action: "activate" },
+      ctx,
+      { runner },
+    );
+    expect(result).toMatchObject({
+      windowId: "win-1",
+      action: "activate",
+      window: { id: "win-1", pid: 4242, focused: true },
+    });
+    expect(ctxCalls.requireForeground).toBeGreaterThan(0);
+    expect(ctxCalls.guard).toBeGreaterThan(0);
+    expect(ctxCalls.verify).toBeGreaterThan(1);
+    expect(ctxCalls.confirm).toHaveLength(0);
+    expect(ctxCalls.rpc).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("separately confirms activation of a nonfocused window via raiseWindow and verifies focus", async () => {
+    const { runner, calls } = createRunner(() => "unexpected");
+    let raised = false;
+    const { ctx, calls: ctxCalls } = createCtx({
+      rpc: async (method) => {
+        if (method === "raiseWindow") raised = true;
+        return null;
+      },
+      windows: async () => [windowRecord({ focused: raised })],
+    });
     const result = await executeAppCommand(
       { op: "window", windowId: "win-1", action: "activate" },
       ctx,
       { runner },
     );
     expect(result).toMatchObject({ action: "activate", window: { id: "win-1", focused: true } });
+    expect(ctxCalls.confirm).toHaveLength(1);
     expect(ctxCalls.rpc).toEqual([{ method: "raiseWindow", params: { windowId: "win-1" } }]);
     expect(ctxCalls.requireForeground).toBeGreaterThan(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("requires exact verified focused identity for the activation no-op", async () => {
+    const { runner, calls } = createRunner(() => "unexpected");
+    let unverifiedRaised = false;
+    const unverified = createCtx({
+      rpc: async (method) => {
+        if (method === "raiseWindow") unverifiedRaised = true;
+        return null;
+      },
+      windows: async () => [
+        windowRecord({
+          focused: unverifiedRaised,
+          identity: { windowNumber: "win-1", pid: 4242 },
+        }),
+      ],
+    });
+    const unverifiedResult = await executeAppCommand(
+      { op: "window", windowId: "win-1", action: "activate" },
+      unverified.ctx,
+      { runner },
+    );
+    expect(unverifiedResult).toMatchObject({
+      action: "activate",
+      window: { id: "win-1", focused: true },
+    });
+    expect(unverified.calls.confirm).toHaveLength(1);
+    expect(unverified.calls.rpc).toEqual([
+      { method: "raiseWindow", params: { windowId: "win-1" } },
+    ]);
+
+    let mismatchedRaised = false;
+    const mismatched = createCtx({
+      rpc: async (method) => {
+        if (method === "raiseWindow") mismatchedRaised = true;
+        return null;
+      },
+      windows: async () => [
+        windowRecord({
+          focused: mismatchedRaised,
+          identity: { windowNumber: "win-other", pid: 4242, processStart: 9001 },
+        }),
+      ],
+    });
+    const mismatchedResult = await executeAppCommand(
+      { op: "window", windowId: "win-1", action: "activate" },
+      mismatched.ctx,
+      { runner },
+    );
+    expect(mismatchedResult).toMatchObject({
+      action: "activate",
+      window: { id: "win-1", focused: true },
+    });
+    expect(mismatched.calls.confirm).toHaveLength(1);
+    expect(mismatched.calls.rpc).toEqual([
+      { method: "raiseWindow", params: { windowId: "win-1" } },
+    ]);
+
+    const duplicate = createCtx({ windows: async () => [windowRecord(), windowRecord()] });
+    await expect(
+      executeAppCommand({ op: "window", windowId: "win-1", action: "activate" }, duplicate.ctx, {
+        runner,
+      }),
+    ).rejects.toMatchObject({ code: "invalid" });
+    expect(duplicate.calls.confirm).toHaveLength(0);
+    expect(duplicate.calls.rpc).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("confirms and raises when focused ownership is ambiguous", async () => {
+    const { runner, calls } = createRunner(() => "unexpected");
+    let raised = false;
+    const { ctx, calls: ctxCalls } = createCtx({
+      rpc: async (method) => {
+        if (method === "raiseWindow") raised = true;
+        return null;
+      },
+      windows: async () =>
+        raised ? [windowRecord()] : [windowRecord(), windowRecord({ id: "win-2", focused: true })],
+    });
+    const result = await executeAppCommand(
+      { op: "window", windowId: "win-1", action: "activate" },
+      ctx,
+      { runner },
+    );
+    expect(result).toMatchObject({ action: "activate", window: { id: "win-1", focused: true } });
+    expect(ctxCalls.confirm).toHaveLength(1);
+    expect(ctxCalls.rpc).toEqual([{ method: "raiseWindow", params: { windowId: "win-1" } }]);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects activation when the exact focused identity changes", async () => {
+    let count = 0;
+    const { runner, calls } = createRunner(() => "unexpected");
+    const { ctx, calls: ctxCalls } = createCtx({
+      windows: async () => {
+        count += 1;
+        return count <= 2
+          ? [windowRecord()]
+          : [
+              windowRecord({
+                identity: { windowNumber: "win-1", pid: 4242, processStart: 9999 },
+              }),
+            ];
+      },
+    });
+    await expect(
+      executeAppCommand({ op: "window", windowId: "win-1", action: "activate" }, ctx, { runner }),
+    ).rejects.toMatchObject({ code: "not-found" });
+    expect(ctxCalls.confirm).toHaveLength(0);
+    expect(ctxCalls.rpc).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });
 
@@ -498,7 +645,7 @@ describe("window actions", () => {
         return null;
       },
       windows: async () => {
-        if (!raised) return [windowRecord()];
+        if (!raised) return [windowRecord({ focused: false })];
         polls += 1;
         return polls === 1
           ? [windowRecord({ focused: false }), windowRecord({ id: "win-2", focused: true })]
@@ -529,7 +676,7 @@ describe("window actions", () => {
         if (method === "raiseWindow") closedRaised = true;
         return null;
       },
-      windows: async () => (closedRaised ? [] : [windowRecord()]),
+      windows: async () => (closedRaised ? [] : [windowRecord({ focused: false })]),
     });
     await expect(
       executeAppCommand({ op: "window", windowId: "win-1", action: "activate" }, closed.ctx, {
@@ -547,7 +694,7 @@ describe("window actions", () => {
       windows: async () =>
         ambiguousRaised
           ? [windowRecord({ focused: true }), windowRecord({ id: "win-2", focused: true })]
-          : [windowRecord()],
+          : [windowRecord({ focused: false })],
     });
     await expect(
       executeAppCommand({ op: "window", windowId: "win-1", action: "activate" }, ambiguous.ctx, {
@@ -577,6 +724,8 @@ describe("window actions", () => {
     );
     expect(result).toEqual({ windowId: "win-1", action: "close", window: null });
     expect(calls[0]!.options.env.COX_WINDOW_ACTION).toBe("close");
+    expect(ctxCalls.confirm).toHaveLength(1);
+    expect(ctxCalls.confirm[0]).toContain("Allow close of window win-1");
     expect(ctxCalls.verify).toBeGreaterThan(0);
   });
 

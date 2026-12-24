@@ -6,10 +6,10 @@ import type {
 import type { WindowBounds } from "../window-display.ts";
 
 export const COMPUTER_ACTIVITY_LIMIT = 40;
-export const COMPUTER_OVERLAY_WIDTH = 350;
-export const COMPUTER_OVERLAY_HEIGHT = 164;
-export const COMPUTER_OVERLAY_IMAGE_HEIGHT = 314;
-export const COMPUTER_OVERLAY_COLLAPSED_HEIGHT = 44;
+export const COMPUTER_OVERLAY_WIDTH = 320;
+export const COMPUTER_OVERLAY_HEIGHT = 206;
+export const COMPUTER_OVERLAY_IMAGE_HEIGHT = 350;
+export const COMPUTER_OVERLAY_COLLAPSED_HEIGHT = 56;
 const OVERLAY_MARGIN = 18;
 
 export type ComputerPanelActivity = ComputerPanelSnapshot["activities"][number];
@@ -266,6 +266,18 @@ export function selectComputerOverlayDisplay(
   return nearest;
 }
 
+function overlayArea(display: ComputerOverlayDisplay | undefined, width: number, height: number) {
+  return (
+    display?.workArea ??
+    display?.bounds ?? {
+      x: 0,
+      y: 0,
+      width: Math.max(width, 1280),
+      height: Math.max(height, 720),
+    }
+  );
+}
+
 export function computerOverlayBounds(input: {
   readonly target?: WindowBounds;
   readonly displays: readonly ComputerOverlayDisplay[];
@@ -273,32 +285,32 @@ export function computerOverlayBounds(input: {
   readonly height: number;
 }): WindowBounds {
   const display = selectComputerOverlayDisplay(input.target, input.displays);
-  const area = display?.workArea ??
-    display?.bounds ?? {
-      x: 0,
-      y: 0,
-      width: Math.max(input.width, 1280),
-      height: Math.max(input.height, 720),
-    };
-  const width = Math.min(input.width, area.width);
-  const height = Math.min(input.height, area.height);
+  const area = overlayArea(display, input.width, input.height);
+  const width = Math.round(Math.min(Math.max(1, input.width), area.width));
+  const height = Math.round(Math.min(Math.max(1, input.height), area.height));
   const maxX = area.x + area.width - width;
   const maxY = area.y + area.height - height;
-  if (!input.target || overlapArea(input.target, area) === 0)
-    return {
-      x: Math.round(Math.min(Math.max(maxX - OVERLAY_MARGIN, area.x), maxX)),
-      y: Math.round(Math.min(Math.max(area.y + OVERLAY_MARGIN, area.y), maxY)),
-      width,
-      height,
-    };
   return {
-    x: Math.round(
-      Math.min(
-        Math.max(input.target.x + input.target.width - width - OVERLAY_MARGIN, area.x),
-        maxX,
-      ),
-    ),
-    y: Math.round(Math.min(Math.max(input.target.y + OVERLAY_MARGIN, area.y), maxY)),
+    x: Math.round(Math.min(Math.max(maxX - OVERLAY_MARGIN, area.x), maxX)),
+    y: Math.round(Math.min(Math.max(area.y + OVERLAY_MARGIN, area.y), maxY)),
+    width,
+    height,
+  };
+}
+
+export function clampComputerOverlayBounds(input: {
+  readonly bounds: WindowBounds;
+  readonly displays: readonly ComputerOverlayDisplay[];
+}): WindowBounds {
+  const display = selectComputerOverlayDisplay(input.bounds, input.displays);
+  const area = overlayArea(display, input.bounds.width, input.bounds.height);
+  const width = Math.round(Math.min(Math.max(1, input.bounds.width), area.width));
+  const height = Math.round(Math.min(Math.max(1, input.bounds.height), area.height));
+  const maxX = area.x + area.width - width;
+  const maxY = area.y + area.height - height;
+  return {
+    x: Math.round(Math.min(Math.max(input.bounds.x, area.x), maxX)),
+    y: Math.round(Math.min(Math.max(input.bounds.y, area.y), maxY)),
     width,
     height,
   };

@@ -448,6 +448,13 @@ async function start() {
   expect(fixture.errors).not.toHaveBeenCalled();
 }
 
+function stubArgv(...args: string[]) {
+  vi.stubGlobal(
+    "process",
+    Object.assign(Object.create(process), { resourcesPath, argv: ["Cox", ...args] }),
+  );
+}
+
 it("forwards system resume only after a window reports ready", async () => {
   fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
   await start();
@@ -1260,6 +1267,93 @@ describe("desktop connection manager windows", () => {
     });
   });
 
+  it("restores the last opened remote satellite on a cold launch", async () => {
+    fixture.files.set(
+      connectionsFile,
+      JSON.stringify({
+        version: 1,
+        active: { kind: "local" },
+        profiles: [saved],
+        lastOpenedProfileId: saved.id,
+      }),
+    );
+    await start();
+    const restored = primary();
+    expect(restored.visible).toBe(true);
+    expect(restored.webContents.getURL()).toBe(inspection.origin);
+    expect(restored.options.webPreferences?.partition).toBe("persist:cox-remote-" + saved.id);
+    expect(fixture.windows.filter((value) => !value.destroyed)).toEqual([restored]);
+    expect(fixture.launchBackend).not.toHaveBeenCalled();
+    const stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(stored.active).toEqual({ kind: "remote", profileId: saved.id });
+    expect(stored.lastOpenedProfileId).toBeUndefined();
+  });
+
+  it("opens an explicitly requested local instance on a cold launch", async () => {
+    stubArgv("--cox-instance=local");
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    fixture.files.set(
+      connectionsFile,
+      JSON.stringify({
+        version: 1,
+        active: { kind: "remote", profileId: saved.id },
+        profiles: [saved],
+        lastOpenedProfileId: saved.id,
+      }),
+    );
+    await start();
+    const local = primary();
+    expect(local.visible).toBe(true);
+    expect(local.webContents.getURL()).toBe(localOrigin);
+    expect(local.options.webPreferences?.partition).toBe("persist:cox-desktop");
+    expect(fixture.windows.filter((value) => !value.destroyed)).toEqual([local]);
+    expect(fixture.launchBackend).toHaveBeenCalledOnce();
+    expect(fixture.inspect).not.toHaveBeenCalled();
+    const stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(stored.active).toEqual({ kind: "local" });
+    expect(stored.lastOpenedProfileId).toBeUndefined();
+  });
+
+  it("opens an explicitly requested known remote instance on a cold launch", async () => {
+    stubArgv("--cox-instance=" + saved.id);
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    fixture.files.set(
+      connectionsFile,
+      JSON.stringify({ version: 1, active: { kind: "local" }, profiles: [saved] }),
+    );
+    await start();
+    const restored = primary();
+    expect(restored.visible).toBe(true);
+    expect(restored.webContents.getURL()).toBe(inspection.origin);
+    expect(restored.options.webPreferences?.partition).toBe("persist:cox-remote-" + saved.id);
+    expect(fixture.windows.filter((value) => !value.destroyed)).toEqual([restored]);
+    expect(fixture.launchBackend).not.toHaveBeenCalled();
+    const stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(stored.active).toEqual({ kind: "remote", profileId: saved.id });
+    expect(stored.lastOpenedProfileId).toBeUndefined();
+  });
+
+  it("falls back to the saved startup target for an unknown requested instance", async () => {
+    stubArgv("--cox-instance=00000000-0000-4000-8000-000000000000");
+    fixture.files.set(
+      connectionsFile,
+      JSON.stringify({
+        version: 1,
+        active: { kind: "local" },
+        profiles: [saved],
+        lastOpenedProfileId: saved.id,
+      }),
+    );
+    await start();
+    const restored = primary();
+    expect(restored.webContents.getURL()).toBe(inspection.origin);
+    expect(restored.options.webPreferences?.partition).toBe("persist:cox-remote-" + saved.id);
+    expect(fixture.windows.filter((value) => !value.destroyed)).toEqual([restored]);
+    const stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(stored.active).toEqual({ kind: "remote", profileId: saved.id });
+    expect(stored.lastOpenedProfileId).toBeUndefined();
+  });
+
   it.each([null, "false", 0, {}, undefined])(
     "rejects an invalid new-window preference %j",
     async (choice) => {
@@ -1381,10 +1475,12 @@ describe("desktop connection manager windows", () => {
     expect(first.webContents.session.clearStorageData).not.toHaveBeenCalled();
     expect(first.webContents.session.clearCache).not.toHaveBeenCalled();
     expect(first.webContents.session.clearAuthCache).not.toHaveBeenCalled();
-    expect(JSON.parse(fixture.files.get(connectionsFile)!)).toMatchObject({
+    const remaining = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(remaining).toMatchObject({
       active: { kind: "local" },
       profiles: stored.profiles,
     });
+    expect(remaining.lastOpenedProfileId).toBe(stored.profiles[1]!.id);
     expect(
       decodeURIComponent(target.webContents.getURL()).match(/data-action="disconnect"/g),
     ).toHaveLength(1);
@@ -1441,11 +1537,39 @@ describe("desktop connection manager windows", () => {
     expect(
       stored.profiles.some((profile: RemoteConnectionProfile) => profile.id === saved.id),
     ).toBe(true);
+    const other = stored.profiles.find(
+      (profile: RemoteConnectionProfile) => profile.origin === "https://other.example.com",
+    ) as RemoteConnectionProfile;
+    expect(stored.lastOpenedProfileId).toBe(other.id);
     expect(
       decodeURIComponent(target.webContents.getURL()).match(/data-action="disconnect"/g),
     ).toHaveLength(1);
     expect(fixture.launchBackend).not.toHaveBeenCalled();
     expect(fixture.quit).not.toHaveBeenCalled();
+  });
+
+  it("clears a matching last-opened remote when disconnecting a satellite", async () => {
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    await start();
+    const local = primary();
+    await invoke("cox:connections-show", local);
+    const target = manager();
+    await invoke("cox:connections-connect", target, {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    const remote = satellites()[0]!;
+    const stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    const profileId = stored.profiles[0].id as string;
+    expect(stored).toMatchObject({ active: { kind: "local" }, lastOpenedProfileId: profileId });
+    await invoke("cox:connections-disconnect", target, profileId);
+    expect(remote.destroyed).toBe(true);
+    const remaining = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(remaining).toMatchObject({
+      active: { kind: "local" },
+      profiles: [{ id: profileId }],
+    });
+    expect(remaining.lastOpenedProfileId).toBeUndefined();
   });
 
   it("restricts Disconnect to a valid id from the trusted Connections main frame", async () => {
@@ -1510,6 +1634,48 @@ describe("desktop connection manager windows", () => {
       kind: "local",
     });
     expect(fixture.launchBackend).toHaveBeenCalledTimes(1);
+  });
+
+  it("remembers a remote opened in a new window without changing the local primary", async () => {
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    await start();
+    const local = primary();
+    await invoke("cox:connections-show", local);
+    await invoke("cox:connections-connect", manager(), {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    const remote = satellites()[0]!;
+    const stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    const profileId = stored.profiles[0].id as string;
+    expect(remote.options.webPreferences?.partition).toBe("persist:cox-remote-" + profileId);
+    expect(stored).toMatchObject({
+      active: { kind: "local" },
+      lastOpenedProfileId: profileId,
+      openInNewWindow: true,
+    });
+    expect(local.visible).toBe(true);
+    expect(local.webContents.getURL()).toBe(localOrigin);
+  });
+
+  it("returns a failed last-opened remote startup to Connections without local fallback", async () => {
+    fixture.files.set(
+      connectionsFile,
+      JSON.stringify({
+        version: 1,
+        active: { kind: "local" },
+        profiles: [saved],
+        lastOpenedProfileId: saved.id,
+      }),
+    );
+    fixture.inspect.mockRejectedValueOnce(new Error("Remote server is unavailable"));
+    await start();
+    expect(primary().visible).toBe(false);
+    expect(primary().webContents.getURL()).toBe("about:blank");
+    expect(decodeURIComponent(manager().webContents.getURL())).toContain(
+      "Remote server is unavailable",
+    );
+    expect(fixture.launchBackend).not.toHaveBeenCalled();
   });
 
   it("returns a failed startup connection to its own window with no local fallback", async () => {
@@ -1595,6 +1761,25 @@ describe("desktop connection manager windows", () => {
     expect(fixture.quit).not.toHaveBeenCalled();
   });
 
+  it("forgets a last-opened satellite and clears its startup selection", async () => {
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    await start();
+    const local = primary();
+    await invoke("cox:connections-show", local);
+    const target = manager();
+    await invoke("cox:connections-connect", target, {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    const remote = satellites()[0]!;
+    const profileId = JSON.parse(fixture.files.get(connectionsFile)!).profiles[0].id as string;
+    await invoke("cox:connections-forget", target, profileId);
+    expect(remote.destroyed).toBe(true);
+    const forgotten = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(forgotten).toMatchObject({ active: { kind: "local" }, profiles: [] });
+    expect(forgotten.lastOpenedProfileId).toBeUndefined();
+  });
+
   it("activates the most recently focused instance without restoring a closed one", async () => {
     await start();
     const connections = manager();
@@ -1631,6 +1816,44 @@ describe("desktop connection manager windows", () => {
     expect(lab.destroyed).toBe(true);
     expect(connections.visible).toBe(false);
     expect(fixture.launchBackend).not.toHaveBeenCalled();
+  });
+
+  it("remembers repeated explicit connects but not focus, hide, local switching or close", async () => {
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    await start();
+    const local = primary();
+    await invoke("cox:connections-show", local);
+    const firstManager = manager();
+    await invoke("cox:connections-connect", firstManager, {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    const remote = satellites()[0]!;
+    const profileId = JSON.parse(fixture.files.get(connectionsFile)!).profiles[0].id as string;
+    await invoke("cox:connections-local", firstManager);
+    let stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(stored.active).toEqual({ kind: "local" });
+    expect(stored.lastOpenedProfileId).toBeUndefined();
+    remote.focus();
+    remote.hide();
+    expect(JSON.parse(fixture.files.get(connectionsFile)!).lastOpenedProfileId).toBeUndefined();
+    await invoke("cox:connections-show", remote);
+    const nextManager = manager();
+    await invoke("cox:connections-connect", nextManager, {
+      id: profileId,
+      openInNewWindow: true,
+    });
+    stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(stored).toMatchObject({ active: { kind: "local" }, lastOpenedProfileId: profileId });
+    expect(satellites()).toEqual([remote]);
+    expect(fixture.focused).toBe(remote);
+    await invoke("cox:connections-local", nextManager);
+    expect(JSON.parse(fixture.files.get(connectionsFile)!).lastOpenedProfileId).toBeUndefined();
+    remote.focus();
+    remote.hide();
+    remote.close();
+    await vi.waitFor(() => expect(remote.destroyed).toBe(true));
+    expect(JSON.parse(fixture.files.get(connectionsFile)!).lastOpenedProfileId).toBeUndefined();
   });
 
   it("focuses an open instance on activation instead of opening Connections", async () => {
@@ -1705,6 +1928,9 @@ describe("desktop connection manager windows", () => {
     expect(fixture.windows.filter((value) => !value.destroyed)).toEqual([local]);
     expect(local.webContents.getURL()).toBe(localOrigin);
     expect(local.visible).toBe(true);
+    const stored = JSON.parse(fixture.files.get(connectionsFile)!);
+    expect(stored.active).toEqual({ kind: "local" });
+    expect(stored).not.toHaveProperty("lastOpenedProfileId");
     expect(fixture.quit).not.toHaveBeenCalled();
   });
 
@@ -2411,6 +2637,9 @@ describe("desktop connection manager windows", () => {
     expect(page).toContain("Remote page failed to load");
     expect(page).toContain('value="Office &lt;&quot;West&quot;&gt; &amp; Co"');
     expect(page).toContain(`value="${inspection.origin}/?first=1&amp;second=2"`);
+    expect(JSON.parse(fixture.files.get(connectionsFile)!)).not.toHaveProperty(
+      "lastOpenedProfileId",
+    );
     expect(fixture.quit).not.toHaveBeenCalled();
   });
 

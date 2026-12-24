@@ -87,9 +87,21 @@ import { macAppIdentityResolver } from "./computer/app-identity.ts";
 import { createComputerOverlayPage, type ComputerOverlayState } from "./computer/overlay-page.ts";
 import { createComputerAppApprovals } from "./computer/app-approval.ts";
 import {
+  foregroundApprovalDecision,
+  foregroundApprovalPrompt,
+  requestAppApproval,
+  type NativePrompt,
+} from "./computer/approval-dialog.ts";
+import {
+  isTrustedApprovalWindow,
+  waitForTrustedApprovalWindow,
+  type ApprovalFocusHost,
+} from "./computer/approval-focus.ts";
+import {
   buildComputerPanelSnapshot,
   ComputerControlGate,
   ComputerPanelHistory,
+  clampComputerOverlayBounds,
   computerOverlayBounds,
   computerOverlaySize,
   isComputerPanelThreadId,
@@ -1316,8 +1328,12 @@ async function start() {
   let computerOverlayState: ComputerOverlayStateWithPanel | undefined;
   let computerOverlayReady = false;
   let computerOverlayPending: ComputerOverlayStateWithPanel | undefined;
-  let computerOverlayCollapsed = false;
+  let computerOverlayCollapsed = true;
   let computerOverlayHideTimer: NodeJS.Timeout | undefined;
+  let computerOverlayDismissedThread: string | undefined;
+  let computerOverlayTaskThread: string | undefined;
+  let computerOverlayTaskEnded = false;
+  let computerOverlayBoundsApplied: WindowBounds | undefined;
   const computerGate = new ComputerControlGate();
   const computerPanelHistory = new ComputerPanelHistory();
   const computerPanelCache = new Map<string, Partial<ComputerPanelSnapshot>>();
@@ -1408,118 +1424,87 @@ async function start() {
     );
     return promise;
   };
-  const waitForComputerApprovalFocus = (
-    target: BrowserWindow,
-    signal?: AbortSignal,
-  ): Promise<void> => {
-    if (signal?.aborted) return Promise.reject(computerPromptCancelled());
-    if (target.isDestroyed()) return Promise.reject(computerPromptCancelled());
-    if (target.isFocused()) return Promise.resolve();
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (error?: { code: "timeout" | "cancelled"; message: string }) => {
-      clearTimeout(timer);
-      target.removeListener("focus", focused);
-      target.removeListener("closed", closed);
-      signal?.removeEventListener("abort", aborted);
-      if (error) reject(error);
-      else resolve();
-    };
-    const focused = () => finish();
-    const closed = () => finish(computerPromptCancelled());
-    const aborted = () => finish(computerPromptCancelled());
-    timer = setTimeout(
-      () =>
-        finish({
-          code: "timeout",
-          message: "The computer approval request expired.",
-        }),
-      25_000,
-    );
-    target.once("focus", focused);
-    target.once("closed", closed);
-    signal?.addEventListener("abort", aborted, { once: true });
-    return promise;
+  const computerApprovalFocus: ApprovalFocusHost<BrowserWindow> = {
+    currentMain: () => window,
+    isDestroyed: (target) => target.isDestroyed(),
+    access: accessForWindow,
+    owner: mainOwner,
+    pageKind: (target) => pageWindows.get(target)?.kind,
+    url: (target) => target.webContents.getURL(),
+    focusedWindow: () => BrowserWindow.getFocusedWindow() ?? undefined,
+    subscribeFocus: (listener) => {
+      const onFocus = (_event: Event, target: BrowserWindow) => listener(target);
+      app.on("browser-window-focus", onFocus);
+      return () => app.off("browser-window-focus", onFocus);
+    },
+    subscribeClosed: (target, listener) => {
+      target.once("closed", listener);
+      return () => target.removeListener("closed", listener);
+    },
+    timeoutMs: 25_000,
   };
-  const computerAppApprovals = createComputerAppApprovals(async (target) => {
-    const signal =
-      "signal" in target && target.signal instanceof AbortSignal ? target.signal : undefined;
-    const promptSignal = signal
-      ? AbortSignal.any([signal, computerPromptAbort.signal])
+  const presentComputerApproval = async <Decision>(options: {
+    signal?: AbortSignal;
+    prepare?: () => void;
+    indicateWaiting: () => void;
+    run: (show: (prompt: NativePrompt) => Promise<number>) => Promise<Decision>;
+  }): Promise<Decision> => {
+    const promptSignal = options.signal
+      ? AbortSignal.any([options.signal, computerPromptAbort.signal])
       : computerPromptAbort.signal;
     if (promptSignal.aborted || !computerPromptActive()) throw computerPromptCancelled();
-    const approvalWindow = window;
-    if (!approvalWindow || approvalWindow.isDestroyed()) throw computerPromptCancelled();
-    const meta = computerThreadMeta.get(target.threadId) ?? computerOverlayState;
-    recordComputerActivity(target.threadId, "approval", "waiting-confirmation");
-    if (!approvalWindow.isFocused() && meta) {
-      publishComputerOverlay({
-        ...meta,
-        threadId: target.threadId,
-        state: "waiting-confirmation",
-        step: "open-cox-to-approve",
-      });
-      showComputerOverlay();
-    }
-    await waitForComputerApprovalFocus(approvalWindow, promptSignal);
-    if (
-      promptSignal.aborted ||
-      !computerPromptActive() ||
-      approvalWindow !== window ||
-      approvalWindow.isDestroyed()
-    )
+    const parent = window;
+    if (!parent || !isTrustedApprovalWindow(computerApprovalFocus, parent, parent))
       throw computerPromptCancelled();
-    const response = await computerPromptResponse(
-      () =>
-        dialog.showMessageBox(approvalWindow, {
-          type: "question",
-          message: target.resumeWorkflow
-            ? text("Continue the interrupted computer workflow?")
-            : text("Allow computer control for this app?"),
-          detail: [
-            `${target.app.slice(0, 120)} · ${target.title.slice(0, 160)}`,
-            `${target.threadTitle.slice(0, 160)} · ${target.agent.slice(0, 80)}`,
-            ...(target.resumeWorkflow
-              ? [
-                  text(
-                    "Already verified steps will not be repeated. Uncertain steps are checked before continuing.",
-                  ),
-                ]
-              : [
-                  text(
-                    "Only this conversation and app instance. Foreground control still needs separate confirmation.",
-                  ),
-                  text("This app permission does not approve destructive actions or file uploads."),
-                ]),
-          ].join("\n"),
-          buttons: target.resumeWorkflow
-            ? [text("Don't Allow"), text("Resume")]
-            : [
-                text("Don't Allow"),
-                text("Allow for This Conversation"),
-                text("Allow Once"),
-                text("Allow for This Task"),
-                text("Observe Only"),
-              ],
-          cancelId: 0,
-          defaultId: 0,
-        }),
+    options.prepare?.();
+    const approvalWindow = await waitForTrustedApprovalWindow(
+      computerApprovalFocus,
+      parent,
       promptSignal,
+      options.indicateWaiting,
     );
-    if (
-      promptSignal.aborted ||
-      !computerPromptActive() ||
-      approvalWindow !== window ||
-      approvalWindow.isDestroyed()
-    )
-      throw computerPromptCancelled();
-    if (target.resumeWorkflow) return response === 1;
-    if (response === 1) return true;
-    if (response === 2) return "once";
-    if (response === 3) return "task";
-    if (response === 4) return "observe";
-    return false;
-  });
+    const ensureActive = () => {
+      if (
+        promptSignal.aborted ||
+        !computerPromptActive() ||
+        !isTrustedApprovalWindow(computerApprovalFocus, parent, approvalWindow)
+      )
+        throw computerPromptCancelled();
+    };
+    ensureActive();
+    const show = async (prompt: NativePrompt): Promise<number> => {
+      ensureActive();
+      const response = await computerPromptResponse(
+        () => dialog.showMessageBox(approvalWindow, { ...prompt, signal: promptSignal }),
+        promptSignal,
+      );
+      ensureActive();
+      return response;
+    };
+    const result = await options.run(show);
+    ensureActive();
+    return result;
+  };
+  const computerAppApprovals = createComputerAppApprovals((target) =>
+    presentComputerApproval({
+      ...("signal" in target && target.signal instanceof AbortSignal
+        ? { signal: target.signal }
+        : {}),
+      prepare: () => recordComputerActivity(target.threadId, "approval", "waiting-confirmation"),
+      indicateWaiting: () => {
+        const meta = computerThreadMeta.get(target.threadId) ?? computerOverlayState;
+        if (!meta) return;
+        publishComputerOverlay({
+          ...meta,
+          threadId: target.threadId,
+          state: "waiting-confirmation",
+          step: "open-cox-to-approve",
+        });
+        showComputerOverlay(true);
+      },
+      run: (show) => requestAppApproval(systemLocale(), target, show),
+    }),
+  );
   revokeComputerAccess = () => {
     computerAppApprovals.revoke();
     browserLink.revoke();
@@ -1533,11 +1518,93 @@ async function start() {
     string,
     Pick<ComputerOverlayState, "environmentId" | "threadTitle" | "agent">
   >();
-  const publishComputerOverlay = (state: ComputerOverlayStateWithPanel) => {
+  const computerOverlayDisplays = () => {
+    try {
+      const primary = screen.getPrimaryDisplay();
+      const all = screen.getAllDisplays();
+      return [primary, ...all.filter((display) => display.id !== primary.id)];
+    } catch {
+      return [];
+    }
+  };
+  const clearComputerOverlayHideTimer = () => {
     if (computerOverlayHideTimer !== undefined) {
       clearTimeout(computerOverlayHideTimer);
       computerOverlayHideTimer = undefined;
     }
+  };
+  const beginComputerOverlayTask = (threadId: string, state: string) => {
+    const terminal = state === "completed" || state === "failed" || state === "stopped";
+    if (computerOverlayTaskThread !== threadId) {
+      computerOverlayTaskThread = threadId;
+      computerOverlayTaskEnded = false;
+      computerOverlayDismissedThread = undefined;
+    } else if (computerOverlayTaskEnded && !terminal) {
+      computerOverlayTaskEnded = false;
+      computerOverlayDismissedThread = undefined;
+    }
+    if (terminal) computerOverlayTaskEnded = true;
+  };
+  const computerOverlayCurrentBounds = (): WindowBounds | undefined => {
+    const overlay = computerOverlayWindow;
+    if (overlay && !overlay.isDestroyed() && typeof overlay.getBounds === "function") {
+      try {
+        return overlay.getBounds();
+      } catch {}
+    }
+    return computerOverlayBoundsApplied;
+  };
+  const resizeComputerOverlay = (
+    overlay: BrowserWindow,
+    size: { readonly width: number; readonly height: number },
+  ) => {
+    if (overlay.isMinimized()) return;
+    const current = computerOverlayCurrentBounds();
+    const desired = clampComputerOverlayBounds({
+      bounds: {
+        x: current?.x ?? 0,
+        y: current?.y ?? 0,
+        width: size.width,
+        height: size.height,
+      },
+      displays: computerOverlayDisplays(),
+    });
+    if (
+      current &&
+      current.x === desired.x &&
+      current.y === desired.y &&
+      current.width === desired.width &&
+      current.height === desired.height
+    ) {
+      computerOverlayBoundsApplied = desired;
+      return;
+    }
+    if (
+      (!current || current.width !== desired.width || current.height !== desired.height) &&
+      typeof overlay.setSize === "function"
+    )
+      overlay.setSize(desired.width, desired.height);
+    if (
+      (!current || current.x !== desired.x || current.y !== desired.y) &&
+      typeof overlay.setPosition === "function"
+    )
+      overlay.setPosition(desired.x, desired.y);
+    computerOverlayBoundsApplied = desired;
+  };
+  const showComputerOverlay = (force = false) => {
+    if (
+      !force &&
+      computerOverlayDismissedThread !== undefined &&
+      computerOverlayDismissedThread === computerOverlayTaskThread
+    )
+      return;
+    const overlay = computerOverlayWindow;
+    if (!overlay || overlay.isDestroyed() || overlay.isMinimized()) return;
+    clearComputerOverlayHideTimer();
+    if (typeof overlay.showInactive === "function") overlay.showInactive();
+  };
+  const publishComputerOverlay = (state: ComputerOverlayStateWithPanel) => {
+    clearComputerOverlayHideTimer();
     const cached = computerPanelCache.get(state.threadId);
     const next: ComputerOverlayStateWithPanel = {
       ...cached,
@@ -1548,33 +1615,30 @@ async function start() {
       foreground: state.foreground ?? false,
     };
     computerOverlayState = next;
-    const displays = (() => {
-      try {
-        return screen.getAllDisplays();
-      } catch {
-        return [];
-      }
-    })();
+    const terminal =
+      next.state === "completed" || next.state === "failed" || next.state === "stopped";
+    const previousThread = computerOverlayTaskThread;
+    const wasEnded = computerOverlayTaskEnded;
+    beginComputerOverlayTask(next.threadId, next.state);
+    const newTask = (previousThread !== next.threadId || wasEnded) && !terminal;
+    const displays = computerOverlayDisplays();
     const size = computerOverlaySize(next.image !== undefined, computerOverlayCollapsed);
-    const bounds = computerOverlayBounds({
-      ...(next.bounds !== undefined ? { target: next.bounds } : {}),
-      displays,
-      width: size.width,
-      height: size.height,
-    });
     let created = false;
     let overlayWindow = computerOverlayWindow;
     if (!overlayWindow || overlayWindow.isDestroyed()) {
       created = true;
       computerOverlayReady = false;
       computerOverlayPending = undefined;
+      const bounds = computerOverlayBounds({
+        displays,
+        width: size.width,
+        height: size.height,
+      });
       overlayWindow = new BrowserWindow({
         x: bounds.x,
         y: bounds.y,
         width: bounds.width,
         height: bounds.height,
-        minWidth: 260,
-        minHeight: 52,
         frame: false,
         transparent: true,
         resizable: false,
@@ -1589,6 +1653,7 @@ async function start() {
           additionalArguments: ["--cox-computer-overlay=true"],
         },
       });
+      computerOverlayBoundsApplied = bounds;
       computerOverlayWindow = overlayWindow;
       const overlay = overlayWindow;
       overlay.webContents.once("did-finish-load", () => {
@@ -1603,26 +1668,29 @@ async function start() {
           computerOverlayWindow = undefined;
           computerOverlayReady = false;
           computerOverlayPending = undefined;
+          computerOverlayBoundsApplied = undefined;
+          computerOverlayCollapsed = true;
         }
-        if (computerOverlayHideTimer !== undefined) {
-          clearTimeout(computerOverlayHideTimer);
-          computerOverlayHideTimer = undefined;
-        }
+        clearComputerOverlayHideTimer();
       });
     }
-    if (!overlayWindow.isMinimized()) {
-      if (typeof overlayWindow.setSize === "function")
-        overlayWindow.setSize(bounds.width, bounds.height);
-      if (typeof overlayWindow.setPosition === "function")
-        overlayWindow.setPosition(bounds.x, bounds.y);
-    }
+    if (!created) resizeComputerOverlay(overlayWindow, size);
     if (created) {
-      if (!overlayWindow.isMinimized() && typeof overlayWindow.showInactive === "function")
+      const dismissed =
+        computerOverlayDismissedThread !== undefined &&
+        computerOverlayDismissedThread === computerOverlayTaskThread;
+      if (
+        !dismissed &&
+        !overlayWindow.isMinimized() &&
+        typeof overlayWindow.showInactive === "function"
+      )
         overlayWindow.showInactive();
       void overlayWindow
         .loadURL(
           "data:text/html;charset=utf-8," +
-            encodeURIComponent(createComputerOverlayPage(systemLocale(), next)),
+            encodeURIComponent(
+              createComputerOverlayPage(systemLocale(), next, computerOverlayCollapsed),
+            ),
         )
         .catch(() => {});
     } else if (computerOverlayReady) {
@@ -1630,6 +1698,8 @@ async function start() {
     } else {
       computerOverlayPending = next;
     }
+    if (newTask) showComputerOverlay();
+    if (next.state === "waiting-confirmation") showComputerOverlay(true);
     if (next.state === "completed") {
       computerOverlayHideTimer = setTimeout(() => {
         computerOverlayHideTimer = undefined;
@@ -1642,11 +1712,6 @@ async function start() {
       }, 4_000);
       computerOverlayHideTimer.unref?.();
     }
-  };
-  const showComputerOverlay = () => {
-    const overlay = computerOverlayWindow;
-    if (!overlay || overlay.isDestroyed() || overlay.isMinimized()) return;
-    if (typeof overlay.showInactive === "function") overlay.showInactive();
   };
   const publishComputerState = () => {
     const missing = Object.entries(computerState.permissions)
@@ -1989,97 +2054,41 @@ async function start() {
       computerExecutor = new ComputerExecutor(engine.client, engine.resumeToken, {
         state: () => computerState,
         authorizeTarget: computerAppApprovals.authorize,
-        confirmForeground: async (input) => {
-          const { agent, threadTitle, windowId, reason } = input;
-          const app = "app" in input && typeof input.app === "string" ? input.app : "";
-          const title = "title" in input && typeof input.title === "string" ? input.title : "";
+        confirmForeground: (input) => {
           const signal =
             "signal" in input && input.signal instanceof AbortSignal ? input.signal : undefined;
-          const promptSignal = signal
-            ? AbortSignal.any([signal, computerPromptAbort.signal])
-            : computerPromptAbort.signal;
-          if (promptSignal.aborted || !computerPromptActive()) throw computerPromptCancelled();
-          const approvalWindow = window;
-          if (!approvalWindow || approvalWindow.isDestroyed()) throw computerPromptCancelled();
-          showComputerOverlay();
-          await waitForComputerApprovalFocus(approvalWindow, promptSignal);
-          if (
-            promptSignal.aborted ||
-            !computerPromptActive() ||
-            approvalWindow !== window ||
-            approvalWindow.isDestroyed()
-          )
-            throw computerPromptCancelled();
-          const response = await computerPromptResponse(
-            () =>
-              dialog.showMessageBox(approvalWindow, {
-                type: "question",
-                message: text("Allow foreground computer control?"),
-                detail: [
-                  [app, title].filter(Boolean).join(" · "),
-                  `${agent} · ${threadTitle} · ${windowId}`,
-                  reason,
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
-                buttons: [text("Cancel"), text("Allow")],
-                cancelId: 0,
-                defaultId: 0,
-              }),
-            promptSignal,
-          );
-          if (
-            promptSignal.aborted ||
-            !computerPromptActive() ||
-            approvalWindow !== window ||
-            approvalWindow.isDestroyed()
-          )
-            throw computerPromptCancelled();
-          return response === 1;
+          return presentComputerApproval({
+            ...(signal ? { signal } : {}),
+            indicateWaiting: () => showComputerOverlay(true),
+            run: async (show) =>
+              foregroundApprovalDecision(
+                await show(foregroundApprovalPrompt(systemLocale(), input)),
+              ),
+          });
         },
-        confirmNative: async (detail) => {
-          const promptSignal = computerPromptAbort.signal;
-          if (promptSignal.aborted || !computerPromptActive()) throw computerPromptCancelled();
-          const approvalWindow = window;
-          if (!approvalWindow || approvalWindow.isDestroyed()) throw computerPromptCancelled();
-          const meta = computerOverlayState;
-          if (!approvalWindow.isFocused() && meta) {
-            publishComputerOverlay({
-              ...meta,
-              state: "waiting-confirmation",
-              step: "open-cox-to-approve",
-            });
-            showComputerOverlay();
-          }
-          await waitForComputerApprovalFocus(approvalWindow, promptSignal);
-          if (
-            promptSignal.aborted ||
-            !computerPromptActive() ||
-            approvalWindow !== window ||
-            approvalWindow.isDestroyed()
-          )
-            throw computerPromptCancelled();
-          const response = await computerPromptResponse(
-            () =>
-              dialog.showMessageBox(approvalWindow, {
+        confirmNative: (detail, signal?: AbortSignal) =>
+          presentComputerApproval({
+            ...(signal ? { signal } : {}),
+            indicateWaiting: () => {
+              const meta = computerOverlayState;
+              if (!meta) return;
+              publishComputerOverlay({
+                ...meta,
+                state: "waiting-confirmation",
+                step: "open-cox-to-approve",
+              });
+              showComputerOverlay(true);
+            },
+            run: async (show) =>
+              (await show({
                 type: "question",
                 message: text("Cox permission"),
                 detail: detail.slice(0, 2000),
                 buttons: [text("Cancel"), text("Allow")],
                 cancelId: 0,
                 defaultId: 0,
-              }),
-            promptSignal,
-          );
-          if (
-            promptSignal.aborted ||
-            !computerPromptActive() ||
-            approvalWindow !== window ||
-            approvalWindow.isDestroyed()
-          )
-            throw computerPromptCancelled();
-          return response === 1;
-        },
+              })) === 1,
+          }),
         showOperation: (input) => {
           recordComputerActivity(input.threadId, input.step, input.state);
           const meta = computerThreadMeta.get(input.threadId) ?? computerOverlayState;
@@ -2351,10 +2360,10 @@ async function start() {
         void openSettings("/settings/tools#computer-control", true, window).catch(() => {});
       return;
     }
-    if (computerOverlayHideTimer !== undefined) {
-      clearTimeout(computerOverlayHideTimer);
-      computerOverlayHideTimer = undefined;
-    }
+    if (parsed !== "dismiss") throw new Error("Invalid computer overlay action.");
+    computerOverlayDismissedThread =
+      computerOverlayState?.threadId ?? computerOverlayTaskThread ?? "";
+    clearComputerOverlayHideTimer();
     computerOverlayWindow.hide();
   });
   ipcMain.handle("cox:computer-overlay-navigate", (event, path: unknown) => {
@@ -2382,12 +2391,11 @@ async function start() {
     )
       throw new Error("Untrusted computer overlay request.");
     computerOverlayCollapsed = collapsed;
-    const size = computerOverlaySize(
-      computerOverlayState?.image !== undefined,
-      computerOverlayCollapsed,
-    );
-    if (!computerOverlayWindow.isMinimized() && typeof computerOverlayWindow.setSize === "function")
-      computerOverlayWindow.setSize(size.width, size.height);
+    if (!computerOverlayWindow.isDestroyed())
+      resizeComputerOverlay(
+        computerOverlayWindow,
+        computerOverlaySize(computerOverlayState?.image !== undefined, computerOverlayCollapsed),
+      );
   });
   const checkActiveUpdates = async () => {
     if (isRemoteContext()) await clientUpdates?.check();
@@ -3470,6 +3478,7 @@ async function start() {
                 },
           };
         try {
+          beginComputerOverlayTask(request.threadId, "operating");
           showComputerOverlay();
           recordComputerActivity(request.threadId, request.action.kind, "operating");
           const executed = await computerExecutor.execute(request, signal);
@@ -3543,6 +3552,14 @@ async function start() {
         }
         if (event.state === "completed" || event.state === "failed")
           computerAppApprovals.endTask(event.threadId);
+        if (
+          (event.state === "completed" ||
+            event.state === "failed" ||
+            event.state === "stopped" ||
+            event.state === "cancelled") &&
+          computerOverlayTaskThread === event.threadId
+        )
+          computerOverlayTaskEnded = true;
         void computerExecutor?.threadEvent(event.threadId, event.state).catch((error: unknown) => {
           process.stderr.write(`Computer control thread event failed: ${String(error)}\n`);
         });
@@ -3859,6 +3876,7 @@ async function start() {
       return { action: "deny" };
     });
     let signingIn = false;
+    let signInCompletion: Promise<void> | undefined;
     const guard = (event: Event, url: string) => {
       if (isBackendNavigation(url, profile.origin)) return;
       event.preventDefault();
@@ -3867,15 +3885,20 @@ async function start() {
         return;
       }
       signingIn = true;
-      void signInToGateway(remotePartition(profile.id), profile.origin, (line) => log.write(line))
+      const completion = signInToGateway(remotePartition(profile.id), profile.origin, (line) =>
+        log.write(line),
+      )
         .then(async () => {
           if (!target.isDestroyed()) await target.loadURL(profile.origin);
         })
         .catch((error: unknown) => {
           log.write("Cloudflare Access sign-in or workspace reload failed.\n");
           if (isGatewayLoadFailureMessage(error)) showGatewaySignInFailure(error);
+          throw error;
         })
         .finally(() => (signingIn = false));
+      void completion.catch(() => {});
+      signInCompletion = completion;
     };
     target.webContents.on("will-navigate", guard);
     target.webContents.on("will-redirect", guard);
@@ -3909,10 +3932,14 @@ async function start() {
     });
     if (process.platform === "win32") target.setMenuBarVisibility(false);
     try {
-      await target.loadURL(profile.origin);
+      try {
+        await target.loadURL(profile.origin);
+      } catch (error) {
+        if (!signingIn && !signInCompletion) throw error;
+      }
+      if (signInCompletion) await signInCompletion;
       return target;
     } catch (error) {
-      if (signingIn) return target;
       if (!target.isDestroyed()) target.destroy();
       throw error;
     }
@@ -3945,10 +3972,11 @@ async function start() {
             ? window
             : undefined))
         : undefined;
-      if (connected) {
+      if (existing && connected) {
         if (connected.isMinimized()) connected.restore();
         connected.show();
         connected.focus();
+        connectionStore.rememberOpenedRemote(existing.id);
         return;
       }
       const requestedOrigin = URL.parse(targetOrigin.trim())?.origin;
@@ -3995,6 +4023,7 @@ async function start() {
         if (
           approvedQuit ||
           quitPending ||
+          target.isDestroyed() ||
           owner?.isDestroyed() ||
           (manager &&
             (manager.isDestroyed() ||
@@ -4005,6 +4034,7 @@ async function start() {
           if (!target.isDestroyed()) target.destroy();
           return;
         }
+        connectionStore.rememberOpenedRemote(profile.id);
         if (!input.openInNewWindow && owner && !owner.isDestroyed()) owner.destroy();
         if (!input.openInNewWindow && manager && !manager.isDestroyed()) manager.close();
         if (input.openInNewWindow && manager && !manager.isDestroyed()) {
@@ -4067,8 +4097,8 @@ async function start() {
         window?.hide();
         replaceMainWindow("persist:cox-desktop");
         connectionMode = "manager";
-        connectionStore.setActive(null);
       }
+      connectionStore.disconnectRemote(profile.id);
       await showConnections(undefined, undefined, true);
     } finally {
       switchingConnections = false;
@@ -4191,12 +4221,22 @@ async function start() {
   }
   openRequestedInstance = focusInstance;
   presentExistingSurface = presentOpenSurface;
-  const active = connectionStore.snapshot().active;
-  if (active?.kind === "remote") await connectRemote({ id: active.profileId });
-  else if (active?.kind === "local") await startLocal();
-  else await showConnectionManager(connectionRecoveryError);
   const requested = instanceIdFromArgv(process.argv);
-  if (requested) focusInstance(requested);
+  const requestedProfile =
+    requested && requested !== LOCAL_INSTANCE_ID
+      ? connectionStore
+          .snapshot()
+          .profiles.find((profile) => profile.id === requested.toLowerCase())
+      : undefined;
+  const initialTarget =
+    requested === LOCAL_INSTANCE_ID
+      ? ({ kind: "local" } as const)
+      : requestedProfile
+        ? ({ kind: "remote", profileId: requestedProfile.id } as const)
+        : connectionStore.startupTarget();
+  if (initialTarget?.kind === "remote") await connectRemote({ id: initialTarget.profileId });
+  else if (initialTarget?.kind === "local") await startLocal();
+  else await showConnectionManager(connectionRecoveryError);
 }
 
 if (process.versions.electron) process.stderr.write("cox: single-instance\n");

@@ -53,6 +53,213 @@ describe("desktop connection persistence", () => {
     expect(stored).not.toContain("credential");
   });
 
+  it("remembers a remote satellite for startup without changing the primary", () => {
+    const directory = home();
+    const store = new DesktopConnectionStore(directory);
+    const primary = store.saveRemote(inspection, {});
+    const satellite = store.saveRemote(
+      { ...inspection, origin: "https://other.example.com", environmentId: "environment-2" },
+      {},
+    );
+    store.setActive({ kind: "remote", profileId: primary.id });
+    store.rememberOpenedRemote(satellite.id);
+    expect(store.snapshot()).toEqual({
+      active: { kind: "remote", profileId: primary.id },
+      profiles: [primary, satellite],
+      openInNewWindow: true,
+    });
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: satellite.id });
+    expect(
+      JSON.parse(readFileSync(join(directory, "connections.json"), "utf8")).lastOpenedProfileId,
+    ).toBe(satellite.id);
+
+    const restored = new DesktopConnectionStore(directory);
+    expect(restored.snapshot().active).toEqual({ kind: "remote", profileId: primary.id });
+    expect(restored.startupTarget()).toEqual({ kind: "remote", profileId: satellite.id });
+  });
+
+  it("remembers a remote satellite when the primary is local", () => {
+    const directory = home();
+    const store = new DesktopConnectionStore(directory);
+    const profile = store.saveRemote(inspection, {});
+    store.rememberOpenedRemote(profile.id);
+    expect(store.snapshot().active).toEqual({ kind: "local" });
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: profile.id });
+    expect(new DesktopConnectionStore(directory).startupTarget()).toEqual({
+      kind: "remote",
+      profileId: profile.id,
+    });
+  });
+
+  it("clears the startup override when the satellite becomes the primary", () => {
+    const directory = home();
+    const store = new DesktopConnectionStore(directory);
+    const primary = store.saveRemote(inspection, {});
+    const satellite = store.saveRemote(
+      { ...inspection, origin: "https://other.example.com", environmentId: "environment-2" },
+      {},
+    );
+    store.setActive({ kind: "remote", profileId: primary.id });
+    store.rememberOpenedRemote(satellite.id);
+    store.rememberOpenedRemote(primary.id);
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: primary.id });
+    expect(
+      JSON.parse(readFileSync(join(directory, "connections.json"), "utf8")),
+    ).not.toHaveProperty("lastOpenedProfileId");
+  });
+
+  it("clears the startup override when the primary changes", () => {
+    const directory = home();
+    const store = new DesktopConnectionStore(directory);
+    const primary = store.saveRemote(inspection, {});
+    const satellite = store.saveRemote(
+      { ...inspection, origin: "https://other.example.com", environmentId: "environment-2" },
+      {},
+    );
+    store.setActive({ kind: "remote", profileId: primary.id });
+    store.rememberOpenedRemote(satellite.id);
+    store.setActive({ kind: "local" });
+    expect(store.snapshot().active).toEqual({ kind: "local" });
+    expect(store.startupTarget()).toEqual({ kind: "local" });
+    expect(
+      JSON.parse(readFileSync(join(directory, "connections.json"), "utf8")),
+    ).not.toHaveProperty("lastOpenedProfileId");
+    expect(new DesktopConnectionStore(directory).startupTarget()).toEqual({ kind: "local" });
+  });
+
+  it("disconnects matching remote state while preserving unrelated state", () => {
+    const directory = home();
+    const store = new DesktopConnectionStore(directory);
+    const primary = store.saveRemote(inspection, {});
+    const satellite = store.saveRemote(
+      { ...inspection, origin: "https://other.example.com", environmentId: "environment-2" },
+      {},
+    );
+    store.setActive({ kind: "remote", profileId: primary.id });
+    store.rememberOpenedRemote(satellite.id);
+
+    store.disconnectRemote(satellite.id);
+    expect(store.snapshot()).toEqual({
+      active: { kind: "remote", profileId: primary.id },
+      profiles: [primary, satellite],
+      openInNewWindow: true,
+    });
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: primary.id });
+
+    store.rememberOpenedRemote(satellite.id);
+    store.disconnectRemote(primary.id);
+    expect(store.snapshot().active).toBeNull();
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: satellite.id });
+    expect(new DesktopConnectionStore(directory).startupTarget()).toEqual({
+      kind: "remote",
+      profileId: satellite.id,
+    });
+
+    store.disconnectRemote(satellite.id);
+    expect(store.startupTarget()).toBeNull();
+    expect(new DesktopConnectionStore(directory).startupTarget()).toBeNull();
+  });
+
+  it("clears a matching startup override when its profile is removed", () => {
+    const directory = home();
+    const store = new DesktopConnectionStore(directory);
+    const primary = store.saveRemote(inspection, {});
+    const satellite = store.saveRemote(
+      { ...inspection, origin: "https://other.example.com", environmentId: "environment-2" },
+      {},
+    );
+    store.setActive({ kind: "remote", profileId: primary.id });
+    store.rememberOpenedRemote(satellite.id);
+    store.remove(satellite.id);
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: primary.id });
+    expect(
+      JSON.parse(readFileSync(join(directory, "connections.json"), "utf8")),
+    ).not.toHaveProperty("lastOpenedProfileId");
+  });
+
+  it.each([null, 123, false, {}, [], "not-a-profile", "00000000-0000-4000-8000-000000000000"])(
+    "ignores a malformed or stale startup override %j from saved settings",
+    (lastOpenedProfileId) => {
+      const directory = home();
+      const profile = new DesktopConnectionStore(directory).saveRemote(inspection, {});
+      const stored = JSON.stringify({
+        version: 1,
+        active: { kind: "remote", profileId: profile.id },
+        lastOpenedProfileId,
+        profiles: [profile],
+        openInNewWindow: true,
+      });
+      writeFileSync(join(directory, "connections.json"), stored);
+      const store = new DesktopConnectionStore(directory);
+      expect(store.snapshot()).toEqual({
+        active: { kind: "remote", profileId: profile.id },
+        profiles: [profile],
+        openInNewWindow: true,
+      });
+      expect(store.startupTarget()).toEqual({ kind: "remote", profileId: profile.id });
+      expect(readFileSync(join(directory, "connections.json"), "utf8")).toBe(stored);
+    },
+  );
+
+  it("defaults startup to the primary for settings saved before the override existed", () => {
+    const directory = home();
+    const profile = new DesktopConnectionStore(directory).saveRemote(inspection, {});
+    const stored = JSON.stringify({
+      version: 1,
+      active: { kind: "remote", profileId: profile.id },
+      profiles: [profile],
+    });
+    writeFileSync(join(directory, "connections.json"), stored);
+    const store = new DesktopConnectionStore(directory);
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: profile.id });
+    expect(readFileSync(join(directory, "connections.json"), "utf8")).toBe(stored);
+  });
+
+  it("rolls back a remembered satellite when persistence fails", () => {
+    const directory = home();
+    const store = new DesktopConnectionStore(directory, null);
+    const primary = store.saveRemote(inspection, {});
+    const satellite = store.saveRemote(
+      { ...inspection, origin: "https://other.example.com", environmentId: "environment-2" },
+      {},
+    );
+    store.setActive({ kind: "remote", profileId: primary.id });
+    const file = join(directory, "connections.json");
+    rmSync(file, { force: true });
+    mkdirSync(file);
+    expect(() => store.rememberOpenedRemote(satellite.id)).toThrow();
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: primary.id });
+    expect(store.snapshot().active).toEqual({ kind: "remote", profileId: primary.id });
+    rmSync(file, { recursive: true });
+    store.rememberOpenedRemote(satellite.id);
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: satellite.id });
+  });
+
+  it("rolls back a disconnected remote and primary when persistence fails", () => {
+    const directory = home();
+    const store = new DesktopConnectionStore(directory, null);
+    const primary = store.saveRemote(inspection, {});
+    const satellite = store.saveRemote(
+      { ...inspection, origin: "https://other.example.com", environmentId: "environment-2" },
+      {},
+    );
+    store.setActive({ kind: "remote", profileId: primary.id });
+    store.rememberOpenedRemote(satellite.id);
+    const file = join(directory, "connections.json");
+    rmSync(file, { force: true });
+    mkdirSync(file);
+    expect(() => store.disconnectRemote(satellite.id)).toThrow();
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: satellite.id });
+    expect(store.snapshot().active).toEqual({ kind: "remote", profileId: primary.id });
+    expect(() => store.setActive({ kind: "local" })).toThrow();
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: satellite.id });
+    expect(store.snapshot().active).toEqual({ kind: "remote", profileId: primary.id });
+    rmSync(file, { recursive: true });
+    store.disconnectRemote(primary.id);
+    expect(store.snapshot().active).toBeNull();
+    expect(store.startupTarget()).toEqual({ kind: "remote", profileId: satellite.id });
+  });
+
   it("defaults new-window connections on without creating a settings file", () => {
     const directory = home();
     expect(new DesktopConnectionStore(directory, null).snapshot()).toEqual({
