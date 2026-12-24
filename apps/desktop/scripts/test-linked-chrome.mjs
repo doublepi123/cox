@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -155,7 +155,9 @@ try {
         active.status !== "complete"
       )
         continue;
-      await popup.getByRole("button", { name: "Share this tab" }).click();
+      const share = popup.getByRole("button", { name: "Share this tab" });
+      await share.waitFor({ state: "visible" });
+      await share.press("Enter");
       if (
         await popup
           .getByText("Shared: " + site, { exact: true })
@@ -201,14 +203,23 @@ try {
   };
   const refNamed = async (name) => (await refsNamed(name))[0];
   const review = async (label) => {
-    if (!approval || approval.isClosed()) {
-      const opened = track(context.waitForEvent("page"));
-      await popup.getByRole("button", { name: "Review Chrome request" }).click();
-      approval = await resolveTracked(opened);
-    }
-    const button = approval.getByRole("button", { name: label });
+    await popup.locator("#target").waitFor({ timeout: 10_000 });
+    const button = popup.getByRole("button", { name: label });
     await button.waitFor({ timeout: 10_000 });
+    assert.equal(await button.getAttribute("id"), "acceptClick");
+    assert.equal(await popup.locator("#decline").isVisible(), true);
     return button;
+  };
+  const clickInline = async (label) => {
+    const pages = context.pages().length;
+    const button = await review(label);
+    if (label === "Allow click") {
+      const prompt = await popup.locator("#target").innerText();
+      assert.match(prompt, /control labelled “[^“”]+” by the webpage/);
+      assert.equal((prompt.match(/[“”]/g) ?? []).length, 2, prompt);
+    }
+    await button.click();
+    assert.equal(context.pages().length, pages, "Inline approval must not open another window.");
   };
   const verifyFigure = async (marker, checksum) => {
     for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -224,13 +235,13 @@ try {
   };
 
   let operation = track(call({ operation: "upload", ref: await ref("file", "Guide image") }));
-  await popup.getByRole("button", { name: "Review Chrome request" }).waitFor();
+  await popup.getByRole("button", { name: "Open in separate window" }).waitFor();
   assert.equal(await popup.locator("#acceptClick").isVisible(), false);
   assert.equal(await popup.locator("#upload").isVisible(), false);
   assert.equal(await popup.locator("#decline").isVisible(), false);
   assert.equal(await destination.locator("#image").evaluate((input) => input.files.length), 0);
   const opened = track(context.waitForEvent("page"));
-  await popup.getByRole("button", { name: "Review Chrome request" }).click();
+  await popup.getByRole("button", { name: "Open in separate window" }).click();
   let approval = await resolveTracked(opened);
   await approval
     .getByText(/Send a file to .* Guide image|Send a file to .*“Guide image”/)
@@ -254,6 +265,7 @@ try {
   await approval.getByRole("button", { name: "Send selected file" }).click();
   assert.deepEqual(await resolveTracked(operation), { selected: true, verified: false });
   console.log("Gateway screenshot selected.");
+  await approval.close();
 
   operation = track(
     call({
@@ -261,15 +273,17 @@ try {
       ref: await ref("checkbox", "Simulate interruption after insert"),
     }),
   );
-  await approval.getByRole("button", { name: "Allow click" }).click();
+  const inlinePages = context.pages().length;
+  await clickInline("Allow click");
   assert.deepEqual(await resolveTracked(operation), { dispatched: true });
+  assert.equal(context.pages().length, inlinePages);
   operation = track(call({ operation: "click", ref: await ref("button", "Insert image") }));
-  await approval.getByText(/Insert image.*the webpage/).waitFor();
-  await approval.getByRole("button", { name: "Allow click" }).click();
+  await popup.getByText(/Insert image.*the webpage/).waitFor();
+  await clickInline("Allow click");
   assert.deepEqual(await resolveTracked(operation), { dispatched: true });
+  assert.equal(context.pages().length, inlinePages);
   await destination.getByText(/Outcome unknown/).waitFor();
   console.log("Gateway insert acknowledgement lost; reopening guide.");
-  await approval.close();
 
   await destination.reload();
   await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
@@ -295,8 +309,9 @@ try {
 
   await destination.locator("#marker").selectOption("binding-figure");
   operation = track(call({ operation: "upload", ref: await ref("file", "Guide image") }));
+  await popup.getByRole("button", { name: "Open in separate window" }).waitFor();
   const bindingApproval = track(context.waitForEvent("page"));
-  await popup.getByRole("button", { name: "Review Chrome request" }).click();
+  await popup.getByRole("button", { name: "Open in separate window" }).click();
   approval = await resolveTracked(bindingApproval);
   const bindingPicker = approval.getByLabel("Choose one file (4 MB max)");
   await bindingPicker.waitFor();
@@ -308,8 +323,9 @@ try {
   await approval.getByRole("button", { name: "Send selected file" }).click();
   assert.deepEqual(await resolveTracked(operation), { selected: true, verified: false });
   console.log("Binding screenshot selected after approval appeared.");
+  await approval.close();
   operation = track(call({ operation: "click", ref: await ref("button", "Insert image") }));
-  await approval.getByRole("button", { name: "Allow click" }).click();
+  await clickInline("Allow click");
   assert.deepEqual(await resolveTracked(operation), { dispatched: true });
   await destination.getByText("Inserted and acknowledged", { exact: true }).waitFor();
   const bindingChecksum = createHash("sha256").update(bindingPng).digest("hex");
@@ -398,43 +414,95 @@ try {
     ref: await ref("link", "Gateway link with secret"),
   });
   const linkRejected = assert.rejects(linkPending, /declined/);
-  await approval.getByText(/Gateway link with secret/).waitFor();
-  const linkPrompt = await approval.locator("#target").innerText();
+  await popup
+    .locator("#target")
+    .filter({ hasText: /Gateway link with secret/ })
+    .waitFor();
+  const linkPrompt = await popup.locator("#target").innerText();
   assert.ok(linkPrompt.includes("It would open "), linkPrompt);
   assert.ok(linkPrompt.includes(site + "/gateway?view=exact&token=[hidden]#[hidden]"), linkPrompt);
   assert.ok(!linkPrompt.includes("link-secret-token"));
   assert.ok(!linkPrompt.includes("secret-link-fragment"));
-  await approval.locator("#language").click();
-  const zhLinkPrompt = await approval.locator("#target").innerText();
+  assert.equal(await popup.locator("#decline").isVisible(), true);
+  assert.equal(
+    await popup.getByRole("button", { name: "Open in separate window" }).isVisible(),
+    true,
+  );
+  if (process.env.COX_APPROVAL_SCREENSHOT) {
+    await popup.bringToFront();
+    const viewport = popup.viewportSize();
+    await popup.setViewportSize({ width: 370, height: 720 });
+    await mkdir(dirname(process.env.COX_APPROVAL_SCREENSHOT), { recursive: true });
+    await popup.locator("#approval").screenshot({ path: process.env.COX_APPROVAL_SCREENSHOT });
+    if (viewport) await popup.setViewportSize(viewport);
+  }
+  await popup.locator("#language").click();
+  await popup
+    .locator("#target")
+    .filter({ hasText: /将打开 / })
+    .waitFor();
+  assert.equal(await popup.getByRole("button", { name: "在单独窗口打开" }).isVisible(), true);
+  const zhLinkPrompt = await popup.locator("#target").innerText();
   assert.ok(zhLinkPrompt.includes("将打开 "), zhLinkPrompt);
   assert.ok(
     zhLinkPrompt.includes(site + "/gateway?view=exact&token=[hidden]#[hidden]"),
     zhLinkPrompt,
   );
-  await approval.locator("#language").click();
-  assert.equal(await approval.locator("#pair").isVisible(), false);
-  assert.equal(await approval.locator("#sharing").isVisible(), false);
-  assert.equal(await approval.locator("#reset").isVisible(), false);
-  await approval.locator("#reset").evaluate((element) => element.click());
+  await popup.locator("#language").click();
+  await popup
+    .locator("#target")
+    .filter({ hasText: /It would open / })
+    .waitFor();
+  const requestId = await popup.evaluate(async () => {
+    const result = await chrome.runtime.sendMessage({ kind: "status", action: "status" });
+    return result?.request?.id ?? null;
+  });
+  assert.ok(requestId, "The inline request must expose an id for stale-id checks.");
+  for (const action of ["acceptClick", "decline"]) {
+    const stale = await popup.evaluate(
+      async ({ action, id }) =>
+        chrome.runtime.sendMessage({ kind: action, action, id: id + "-stale" }),
+      { action, id: requestId },
+    );
+    assert.match(stale.error, /no longer active/);
+  }
+  await popup.locator("#acceptClick").evaluate((element) => element.click());
+  await popup.locator("#decline").evaluate((element) => element.click());
   await setTimeout(150);
+  assert.equal(await popup.locator("#acceptClick").isVisible(), true);
+  assert.equal(await popup.locator("#decline").isVisible(), true);
   assert.equal(broker.status("fixture").origin, site);
   assert.equal(await destination.evaluate(() => window.__hiddenAction), undefined);
-  await approval.getByRole("button", { name: "Decline" }).click();
+  assert.equal(await popup.locator("#pair").isVisible(), false);
+  assert.equal(await popup.locator("#share").isVisible(), false);
+  assert.equal(await popup.locator("#reset").isVisible(), false);
+  await popup.locator("#reset").evaluate((element) => element.click());
+  await setTimeout(150);
+  assert.equal(broker.status("fixture").origin, site);
+  const linkPages = context.pages().length;
+  await popup.locator("#decline").click();
   await linkRejected;
+  assert.equal(context.pages().length, linkPages);
 
   const formPending = call({
     operation: "click",
     ref: await ref("button", "Gateway form with secret"),
   });
   const formRejected = assert.rejects(formPending, /declined/);
-  await approval.getByText(/Gateway form with secret/).waitFor();
+  await popup
+    .locator("#target")
+    .filter({ hasText: /Gateway form with secret/ })
+    .waitFor();
   await setTimeout(900);
-  const formPrompt = await approval.locator("#target").innerText();
+  const formPrompt = await popup.locator("#target").innerText();
   assert.ok(formPrompt.includes("It would submit the form to "), formPrompt);
   assert.ok(formPrompt.includes(site + "/binding?mode=exact&access_token=[hidden]"), formPrompt);
   assert.ok(!formPrompt.includes("form-secret-token"));
-  await approval.getByRole("button", { name: "Decline" }).click();
+  const formPages = context.pages().length;
+  await popup.locator("#decline").click();
   await formRejected;
+  assert.equal(context.pages().length, formPages);
+  await popup.locator("#decline").waitFor({ state: "hidden" });
   console.log("Exact sanitized form and link destinations shown and declined.");
 
   await destination.evaluate(() => history.pushState(null, "", "/document?stale=1"));
@@ -449,11 +517,10 @@ try {
   await shareGuide();
   console.log("A changed document URL cleared the stale shared document.");
 
-  const pending = call({ operation: "click", ref: await ref("button", "Insert image") });
-  const rejected = assert.rejects(pending, /unshared or navigated/);
-  await approval.getByRole("button", { name: "Allow click" }).waitFor();
+  const pending = track(call({ operation: "click", ref: await ref("button", "Insert image") }));
+  await popup.getByRole("button", { name: "Allow click" }).waitFor();
   await destination.goto(site + "/gateway");
-  await rejected;
+  await assert.rejects(resolveTracked(pending), /unshared or navigated/);
   assert.equal(broker.status("fixture").origin, null);
   console.log(
     "Chrome activeTab, both configuration screenshots, no duplicate after uncertain read-back and revocation passed.",
@@ -497,7 +564,7 @@ try {
       key: "Enter",
     }),
   );
-  await (await review("Allow key press")).click();
+  await clickInline("Allow key press");
   assert.deepEqual(await resolveTracked(keyPending), { dispatched: true, key: "Enter" });
   assert.equal(await destination.locator("#key-output").innerText(), "Key Enter");
 
@@ -518,8 +585,8 @@ try {
     }),
   );
   await review("Allow drag");
-  assert.match(await approval.locator("#target").innerText(), /Drag card.*Drop zone/);
-  await approval.locator("#acceptClick").click();
+  assert.match(await popup.locator("#target").innerText(), /Drag card.*Drop zone/);
+  await clickInline("Allow drag");
   assert.deepEqual(await resolveTracked(dragPending), {
     dragged: true,
     target: "Drag card",
@@ -530,12 +597,12 @@ try {
   const deniedDownload = call({ operation: "download", ref: await refNamed("Download guide") });
   const deniedRejected = assert.rejects(deniedDownload, /declined/);
   await review("Allow download");
-  assert.match(await approval.locator("#target").innerText(), /Download guide/);
-  await approval.getByRole("button", { name: "Decline" }).click();
+  assert.match(await popup.locator("#target").innerText(), /Download guide/);
+  await popup.locator("#decline").click();
   await deniedRejected;
-  await approval.locator("#acceptClick").waitFor({ state: "hidden" });
-  await approval.locator("#decline").waitFor({ state: "hidden" });
-  await approval.locator("#target").waitFor({ state: "hidden" });
+  await popup.locator("#acceptClick").waitFor({ state: "hidden" });
+  await popup.locator("#decline").waitFor({ state: "hidden" });
+  await popup.locator("#target").waitFor({ state: "hidden" });
   assert.equal(broker.status("fixture").origin, site);
   assert.deepEqual(
     await destination.evaluate(() => fetch("/api/downloads").then((response) => response.json())),
@@ -549,9 +616,9 @@ try {
     if (pickup) expirePickup(pickup);
   });
   await expiredRejected;
-  await approval.locator("#acceptClick").waitFor({ state: "hidden" });
-  await approval.locator("#decline").waitFor({ state: "hidden" });
-  await approval.locator("#target").waitFor({ state: "hidden" });
+  await popup.locator("#acceptClick").waitFor({ state: "hidden" });
+  await popup.locator("#decline").waitFor({ state: "hidden" });
+  await popup.locator("#target").waitFor({ state: "hidden" });
   assert.equal(broker.status("fixture").origin, site);
   assert.deepEqual(
     await destination.evaluate(() => fetch("/api/downloads").then((response) => response.json())),
@@ -562,7 +629,13 @@ try {
   const approvedDownload = track(
     call({ operation: "download", ref: await refNamed("Download guide") }),
   );
-  await (await review("Allow download")).click();
+  await popup
+    .locator("#target")
+    .filter({ hasText: /Download guide/ })
+    .waitFor();
+  assert.match(await popup.locator("#target").innerText(), /It downloads from /);
+  assert.ok((await popup.locator("#target").innerText()).includes(site + "/download/guide.txt"));
+  await clickInline("Allow download");
   assert.deepEqual(await resolveTracked(approvedDownload), {
     downloaded: true,
     target: "Download guide",
@@ -592,10 +665,22 @@ try {
     ),
   );
 
-  const capture = async () => {
+  const capture = async (viaApprovalWindow = false) => {
     const shotPending = track(call({ operation: "screenshot" }));
-    const button = await review("Allow screenshot");
-    assert.match(await approval.locator("#target").innerText(), /screenshot/i);
+    let button;
+    let fallbackWindow;
+    if (viaApprovalWindow) {
+      await popup.locator("#target").waitFor();
+      const fallbackOpened = track(context.waitForEvent("page"));
+      await popup.locator("#openApproval").click();
+      fallbackWindow = await resolveTracked(fallbackOpened);
+      await fallbackWindow.locator("#target").waitFor();
+      assert.match(await fallbackWindow.locator("#target").innerText(), /screenshot/i);
+      button = fallbackWindow.locator("#acceptClick");
+    } else {
+      button = await review("Allow screenshot");
+      assert.match(await popup.locator("#target").innerText(), /screenshot/i);
+    }
     await button.click();
     const result = await resolveTracked(shotPending);
     assert.equal(typeof result.pngBase64, "string");
@@ -607,10 +692,11 @@ try {
     const ratio = await destination.evaluate(() => window.devicePixelRatio);
     assert.ok(result.width === width || Math.round(result.width * ratio) === width);
     assert.ok(result.height === height || Math.round(result.height * ratio) === height);
-    await approval.locator("#acceptClick").waitFor({ state: "hidden" });
+    await popup.locator("#acceptClick").waitFor({ state: "hidden" });
+    if (fallbackWindow) await fallbackWindow.close();
     return bytes;
   };
-  const firstScreenshot = await capture();
+  const firstScreenshot = await capture(true);
   await call({ operation: "scroll", x: 0, y: 320 });
   await destination.waitForFunction(() => window.scrollY > 0);
   const secondScreenshot = await capture();
@@ -646,8 +732,8 @@ try {
       ),
     );
     const insertButton = await review("Allow insert");
-    assert.equal(await approval.locator("#upload").isVisible(), false);
-    const prompt = await approval.locator("#target").innerText();
+    assert.equal(await popup.locator("#upload").isVisible(), false);
+    const prompt = await popup.locator("#target").innerText();
     assert.match(prompt, /Guide image/);
     assert.ok(prompt.includes(target));
     assert.ok(prompt.includes(artifactDocument));
@@ -660,7 +746,7 @@ try {
     const clickPending = track(
       call({ operation: "click", ref: await ref("button", "Insert image") }),
     );
-    await (await review("Allow click")).click();
+    await clickInline("Allow click");
     assert.deepEqual(await resolveTracked(clickPending), { dispatched: true });
     await verifyFigure(marker, checksum);
     const verification = await call({
@@ -760,7 +846,7 @@ try {
     /No Chrome tab|unshared|shared page changed/,
   );
   console.log("Extended actions, artifacts, same-origin opt-in and revocation passed.");
-  await approval.close();
+  if (approval && !approval.isClosed()) await approval.close();
 
   console.log("Validating pair selection and background tab sharing.");
   const secondSetup = await broker.start({ threadId: "fixture-two" });
@@ -822,9 +908,56 @@ try {
   assert.deepEqual(secureTabs, [{ active: false }]);
   const secureInspection = await broker.execute("fixture-two", { operation: "inspect" });
   assert.ok(secureInspection.elements.some((element) => element.name === "Secure action"));
-  await popup.locator("#unshare").click();
-  await popup.getByText("Paired; no tab shared", { exact: true }).waitFor();
-  assert.equal(broker.status("fixture-two").origin, null);
+  const revokeStatus = Promise.withResolvers();
+  let interceptedRevoke = false;
+  const revokeRoute = async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    assert.equal(interceptedRevoke, false, "Only one revocation POST should be intercepted.");
+    interceptedRevoke = true;
+    let continued = false;
+    try {
+      const status = await popup.evaluate(() =>
+        chrome.runtime.sendMessage({ kind: "status", action: "status" }),
+      );
+      assert.equal(broker.status("fixture-two").origin, secureSite);
+      assert.equal(await popup.locator("#status").innerText(), "Shared: " + secureSite);
+      assert.equal(
+        await popup.getByText("Paired; no tab shared", { exact: true }).isVisible(),
+        false,
+      );
+      await route.continue();
+      continued = true;
+      revokeStatus.resolve(status);
+    } catch (error) {
+      revokeStatus.reject(error);
+      if (!continued) await route.continue().catch(() => {});
+    }
+  };
+  await context.route("**/cox-browser-link/revoke", revokeRoute);
+  try {
+    await popup.locator("#unshare").click();
+    const statusDuringRevoke = await Promise.race([
+      revokeStatus.promise,
+      setTimeout(10_000, undefined, { ref: false }).then(() => {
+        throw new Error("Timed out waiting for revocation status.");
+      }),
+    ]);
+    assert.equal(interceptedRevoke, true);
+    assert.equal(statusDuringRevoke.paired, true);
+    assert.equal(statusDuringRevoke.origin, secureSite);
+    await popup.getByText("Paired; no tab shared", { exact: true }).waitFor({ timeout: 10_000 });
+    const statusAfterRevoke = await popup.evaluate(() =>
+      chrome.runtime.sendMessage({ kind: "status", action: "status" }),
+    );
+    assert.equal(statusAfterRevoke.origin, null);
+    assert.equal(broker.status("fixture-two").origin, null);
+    await assert.rejects(
+      broker.execute("fixture-two", { operation: "inspect" }),
+      /No Chrome tab|unshared|shared page changed/,
+    );
+  } finally {
+    await context.unroute("**/cox-browser-link/revoke", revokeRoute);
+  }
   console.log("Pair selection and background tab sharing passed.");
 } finally {
   await context?.close();

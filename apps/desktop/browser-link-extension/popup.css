@@ -79,3 +79,112 @@ button {
   border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
   border-radius: 4px;
 }
+[hidden] {
+  display: none !important;
+}
+#approval {
+  --approval-primary: #0b57d0;
+  --approval-primary-content: #fff;
+  --approval-danger: #b3261e;
+  --approval-muted: color-mix(in srgb, currentColor 72%, transparent);
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+#approval h2 {
+  font-size: 15px;
+  line-height: 1.35;
+  margin: 0 0 8px;
+}
+#approval p {
+  margin: 0;
+}
+#target {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.5;
+}
+#approval label {
+  font-size: 13px;
+  line-height: 1.4;
+}
+#approval input {
+  padding: 6px;
+  font: inherit;
+}
+#sendFile,
+.approvalActions button {
+  min-height: 32px;
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.25;
+  font-weight: 600;
+  cursor: pointer;
+}
+#sendFile,
+#acceptClick {
+  background: var(--approval-primary);
+  border-color: var(--approval-primary);
+  color: var(--approval-primary-content);
+}
+#sendFile:hover,
+#acceptClick:hover {
+  filter: brightness(0.93);
+}
+#decline {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--approval-danger) 55%, transparent);
+  color: var(--approval-danger);
+}
+#decline:hover {
+  background: color-mix(in srgb, var(--approval-danger) 8%, transparent);
+}
+.approvalActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+#openApproval {
+  flex-basis: 100%;
+  padding: 2px 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--approval-muted);
+  font-weight: 500;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+#openApproval:hover {
+  color: currentColor;
+}
+#approval[data-operation="upload"] #openApproval {
+  flex-basis: auto;
+  padding: 6px 12px;
+  border-color: var(--approval-primary);
+  background: var(--approval-primary);
+  color: var(--approval-primary-content);
+  text-align: center;
+  text-decoration: none;
+}
+@media (prefers-color-scheme: dark) {
+  #approval {
+    --approval-primary: #a8c7fa;
+    --approval-primary-content: #062e6f;
+    --approval-danger: #f2b8b5;
+  }
+}
+@media (max-width: 360px) {
+  main {
+    padding: 10px;
+  }
+}

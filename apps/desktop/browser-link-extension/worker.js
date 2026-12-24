@@ -22,6 +22,7 @@ let pendingRequests = [];
 let pickup = null;
 const sessionChecks = new Map();
 const pairFailures = new Map();
+const pendingRevocations = new Map();
 
 importScripts("operate.js");
 
@@ -165,6 +166,7 @@ function selectedPairing() {
 async function removePairing(tokenId, tell = false) {
   const link = links.get(tokenId);
   if (link) await stop(link, tell);
+  pendingRevocations.delete(tokenId);
   pairings = pairings.filter((pair) => pair.tokenId !== tokenId);
   pairFailures.delete(tokenId);
   if (selectedPair === tokenId) selectedPair = pairings[0]?.tokenId ?? null;
@@ -293,8 +295,60 @@ function findSharedTab(tabId) {
   return matches;
 }
 
+async function waitForRevocation(tokenId) {
+  for (;;) {
+    const pending = pendingRevocations.get(tokenId);
+    if (!pending || pending.failed) return;
+    await pending.promise;
+  }
+}
+
+function beginRevocation(link) {
+  const tokenId = link.tokenId;
+  const pending = {
+    link,
+    origin: activeOrigin(link) ?? link.origin,
+    failed: false,
+    error: null,
+    promise: null,
+  };
+  pending.promise = post(link, "revoke").then(
+    () => {
+      if (pendingRevocations.get(tokenId) === pending) pendingRevocations.delete(tokenId);
+    },
+    (error) => {
+      if (error?.status === 403 || error?.status === 409) {
+        if (pendingRevocations.get(tokenId) === pending) pendingRevocations.delete(tokenId);
+        return;
+      }
+      pending.failed = true;
+      pending.error = error;
+    },
+  );
+  pendingRevocations.set(tokenId, pending);
+  return pending;
+}
+
+function revocationError(pending) {
+  const error = pending?.error;
+  if (error && isTemporaryFailure(error)) return error;
+  return temporaryError("Cox is temporarily unavailable.");
+}
+
+async function retryRevocation(tokenId) {
+  const pending = pendingRevocations.get(tokenId);
+  if (!pending) return true;
+  if (!pending.failed) await pending.promise;
+  const current = pendingRevocations.get(tokenId);
+  if (!current) return true;
+  if (!current.failed) return false;
+  const retried = beginRevocation(current.link);
+  await retried.promise;
+  return !retried.failed;
+}
+
 async function stop(link, tell) {
-  if (!link || links.get(link.tokenId) !== link) return;
+  if (!link || links.get(link.tokenId) !== link) return true;
   links.delete(link.tokenId);
   clearTimeout(link.pollTimer);
   link.pollTimer = null;
@@ -306,7 +360,10 @@ async function stop(link, tell) {
   if (pickup && pickup.link === link) pickup = null;
   activateNextRequest();
   void updateBadge();
-  if (tell) await post(link, "revoke").catch(() => {});
+  if (!tell) return true;
+  const pending = beginRevocation(link);
+  await pending.promise;
+  return !pending.failed;
 }
 
 function next(link, delay) {
@@ -1078,12 +1135,18 @@ async function revalidateTab(link, record) {
 
 async function attachTab(pair, tab, document, sameOrigin, activateChrome) {
   const origin = document.origin;
-  let link = links.get(pair.tokenId);
-  if (link && link.origin !== origin) {
+  let link;
+  for (;;) {
+    await waitForRevocation(pair.tokenId);
+    const pending = pendingRevocations.get(pair.tokenId);
+    if (pending && !pending.failed) continue;
+    link = links.get(pair.tokenId) ?? null;
+    if (!link || link.origin === origin) break;
     await stop(link, true);
-    link = null;
   }
   if (link) {
+    const failed = pendingRevocations.get(pair.tokenId);
+    if (failed?.failed) pendingRevocations.delete(pair.tokenId);
     let existing = link.tabs.find((record) => record.tabId === tab.id) ?? null;
     if (existing && existing.href !== document.href) {
       link.tabs = link.tabs.filter((record) => record !== existing);
@@ -1095,8 +1158,11 @@ async function attachTab(pair, tab, document, sameOrigin, activateChrome) {
       existing.title = tab.title ?? existing.title ?? "";
       existing.windowId = tab.windowId;
       link.active = existing.shareId;
-      if (activateChrome && typeof chrome.tabs.update === "function")
+      if (activateChrome && typeof chrome.tabs.update === "function") {
         await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+        if (links.get(pair.tokenId) !== link)
+          throw new Error("The tab navigated during sharing. Try again.");
+      }
       updateBadge();
       return link;
     }
@@ -1113,8 +1179,11 @@ async function attachTab(pair, tab, document, sameOrigin, activateChrome) {
     };
     link.tabs.push(record);
     link.active = record.shareId;
-    if (activateChrome && typeof chrome.tabs.update === "function")
+    if (activateChrome && typeof chrome.tabs.update === "function") {
       await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+      if (links.get(pair.tokenId) !== link)
+        throw new Error("The tab navigated during sharing. Try again.");
+    }
     if (!link.polling && !link.pollTimer) next(link, 0);
     updateBadge();
     return link;
@@ -1145,12 +1214,17 @@ async function attachTab(pair, tab, document, sameOrigin, activateChrome) {
     temporaryFailure: false,
   };
   links.set(pair.tokenId, link);
-  if (activateChrome && typeof chrome.tabs.update === "function")
+  if (activateChrome && typeof chrome.tabs.update === "function") {
     await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    if (links.get(pair.tokenId) !== link)
+      throw new Error("The tab navigated during sharing. Try again.");
+  }
   try {
     await post(link, "share", { origin });
     if (links.get(pair.tokenId) !== link)
       throw new Error("The tab navigated during sharing. Try again.");
+    const failed = pendingRevocations.get(pair.tokenId);
+    if (failed?.failed) pendingRevocations.delete(pair.tokenId);
     link.temporaryFailure = false;
     pairFailures.delete(pair.tokenId);
     updateBadge();
@@ -1268,16 +1342,19 @@ function snapshot() {
   const pair = selectedPairing();
   if (pair && selectedPair !== pair.tokenId) selectedPair = pair.tokenId;
   const link = pair ? (links.get(pair.tokenId) ?? null) : null;
+  const pending = pair ? (pendingRevocations.get(pair.tokenId) ?? null) : null;
   const request = pickup;
   const requestOrigin = request ? activeOrigin(request.link) : null;
-  const origin = requestOrigin ?? activeOrigin(link);
+  const origin = requestOrigin ?? activeOrigin(link) ?? pending?.origin ?? null;
   return {
     paired: pairings.length > 0,
     origin,
     pairs: pairings.map((entry) => ({ tokenId: entry.tokenId, label: entry.label })),
     selectedPair: pair?.tokenId ?? "",
     request: requestSnapshot(request),
-    temporaryFailure: Boolean(link?.temporaryFailure || pairFailures.get(pair?.tokenId)),
+    temporaryFailure: Boolean(
+      link?.temporaryFailure || pairFailures.get(pair?.tokenId) || pending?.failed,
+    ),
   };
 }
 
@@ -1289,6 +1366,7 @@ function senderWindow(urlString) {
     return null;
   }
   const popup = new URL(chrome.runtime.getURL("popup.html"));
+  if (url.origin !== popup.origin) return null;
   if (url.protocol !== popup.protocol || url.host !== popup.host || url.pathname !== popup.pathname)
     return null;
   return url.hash === "#approval" ? "approval" : "main";
@@ -1371,6 +1449,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (existing) {
         const oldLink = links.get(existing.tokenId);
         if (oldLink) await stop(oldLink, false);
+        pendingRevocations.delete(existing.tokenId);
         pair = { ...existing, token: response.token, label };
         pairings = pairings.map((entry) => (entry.tokenId === existing.tokenId ? pair : entry));
       } else {
@@ -1390,13 +1469,39 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (approvalWindow) throw new Error("Open the extension popup to stop sharing.");
       const pair = selectedPairing();
       const link = pair ? links.get(pair.tokenId) : null;
-      if (link) await stop(link, true);
+      if (link) {
+        if (!(await stop(link, true))) throw revocationError(pendingRevocations.get(pair.tokenId));
+      } else if (pair) {
+        const pending = pendingRevocations.get(pair.tokenId);
+        if (pending?.failed) {
+          if (!(await retryRevocation(pair.tokenId)))
+            throw revocationError(pendingRevocations.get(pair.tokenId));
+        } else if (pending) {
+          await waitForRevocation(pair.tokenId);
+          if (pendingRevocations.get(pair.tokenId)?.failed)
+            throw revocationError(pendingRevocations.get(pair.tokenId));
+        }
+      }
     } else if (action === "unshareAll") {
       if (approvalWindow) throw new Error("Open the extension popup to stop sharing.");
-      for (const link of links.values()) await stop(link, true);
+      const earlier = [...pendingRevocations.keys()];
+      const failures = [];
+      for (const link of links.values()) if (!(await stop(link, true))) failures.push(link.tokenId);
+      for (const tokenId of earlier) {
+        const pending = pendingRevocations.get(tokenId);
+        if (!pending) continue;
+        if (pending.failed) {
+          if (!(await retryRevocation(tokenId))) failures.push(tokenId);
+        } else {
+          await pending.promise;
+          if (pendingRevocations.get(tokenId)?.failed) failures.push(tokenId);
+        }
+      }
+      if (failures.length) throw revocationError(pendingRevocations.get(failures[0]));
     } else if (action === "reset") {
       if (approvalWindow) throw new Error("Open the extension popup to forget Cox.");
       for (const link of links.values()) await stop(link, true);
+      pendingRevocations.clear();
       pairings = [];
       selectedPair = null;
       pairFailures.clear();
@@ -1425,19 +1530,30 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         height: 620,
       });
     } else if (action === "selection" || action === "acceptClick" || action === "decline") {
+      if (message.kind !== action)
+        throw new Error("The approval does not match this Chrome operation.");
       const request = pickup;
       if (
-        !approvalWindow ||
         !request ||
         request.busy ||
         request.command.id !== message.id ||
         links.get(request.link.tokenId) !== request.link
       )
         throw new Error("The request is no longer active.");
+      if (!approvalWindow) {
+        if (action === "selection" || request.command.operation === "upload")
+          throw new Error("Open the Chrome request window to choose a file.");
+        if (!approvalOperations.has(request.command.operation))
+          throw new Error("The approval does not match this Chrome operation.");
+      }
       await decide(request, message);
     } else if (action === "status") {
       await Promise.all(
-        pairings.map((pair) => (links.has(pair.tokenId) ? null : checkSession(pair))),
+        pairings.map((pair) =>
+          links.has(pair.tokenId) || pendingRevocations.has(pair.tokenId)
+            ? null
+            : checkSession(pair),
+        ),
       );
     } else throw new Error("Unknown browser link request.");
     return snapshot();

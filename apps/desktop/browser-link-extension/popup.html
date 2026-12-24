@@ -6,6 +6,22 @@
   <link rel="stylesheet" href="popup.css" />
   <body>
     <main>
+      <section id="approval" hidden>
+        <h2 id="approvalTitle">Chrome request</h2>
+        <p id="target" hidden></p>
+        <form id="upload" hidden>
+          <label
+            ><span id="fileLabel">Choose one file (4 MB max)</span>
+            <input id="file" type="file" required
+          /></label>
+          <button id="sendFile">Send selected file</button>
+        </form>
+        <div class="approvalActions">
+          <button id="acceptClick" hidden>Allow click</button>
+          <button id="decline" hidden>Decline</button>
+          <button id="openApproval" hidden>Open in separate window</button>
+        </div>
+      </section>
       <header>
         <h1 id="heading">Cox Linked Browser</h1>
         <button id="language" type="button" aria-label="Switch language">中文</button>
@@ -36,7 +52,7 @@
           Share only the selected Chrome tab with the Cox thread. Navigation or closing this tab
           ends sharing.
         </p>
-        <label class="check"
+        <label id="sameOriginRow" class="check"
           ><input id="sameOrigin" type="checkbox" />
           <span id="sameOriginLabel">Allow Cox to continue on the same origin in this tab</span>
         </label>
@@ -76,17 +92,6 @@
           never read or shared.
         </p>
       </section>
-      <button id="openApproval" hidden>Review Chrome request</button>
-      <p id="target" hidden></p>
-      <form id="upload" hidden>
-        <label
-          ><span id="fileLabel">Choose one file (4 MB max)</span>
-          <input id="file" type="file" required
-        /></label>
-        <button id="sendFile">Send selected file</button>
-      </form>
-      <button id="acceptClick" hidden>Allow click</button>
-      <button id="decline" hidden>Decline</button>
       <p id="error" role="alert"></p>
     </main>
     <script src="popup.js"></script>

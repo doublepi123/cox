@@ -47,7 +47,7 @@ const messages = {
     openBackground: "Request origin and open background tab",
     backgroundPrompt:
       "Chrome will ask to allow this one origin so Cox can open it in a new inactive tab.",
-    openApproval: "Review Chrome request",
+    openApproval: "Open in separate window",
     fileLabel: "Choose one file (4 MB max)",
     sendFile: "Send selected file",
     acceptClick: "Allow click",
@@ -58,6 +58,7 @@ const messages = {
     acceptArtifact: "Allow insert",
     acceptGeneric: "Allow action",
     decline: "Decline",
+    approvalTitle: "Chrome request",
     sendFilePrompt: "Send a file to {origin} in the field labelled “{name}” by the webpage.",
     clickPrompt:
       "Allow Cox to click the control labelled “{name}” by the webpage on {origin}? This may submit a form or make a change.",
@@ -115,7 +116,7 @@ const messages = {
     backgroundUrl: "地址",
     openBackground: "请求来源权限并打开后台标签页",
     backgroundPrompt: "Chrome 将询问是否允许此单个来源，以便 Cox 在新的非活动标签页中打开它。",
-    openApproval: "查看 Chrome 请求",
+    openApproval: "在单独窗口打开",
     fileLabel: "选择一个文件（最大 4 MB）",
     sendFile: "发送所选文件",
     acceptClick: "允许点击",
@@ -126,6 +127,7 @@ const messages = {
     acceptArtifact: "允许插入",
     acceptGeneric: "允许操作",
     decline: "拒绝",
+    approvalTitle: "Chrome 请求",
     sendFilePrompt: "向网页中标签为“{name}”的字段发送文件到 {origin}。",
     clickPrompt: "允许 Cox 点击 {origin} 上网页中标为“{name}”的控件？这可能会提交表单或做出更改。",
     clickDestinationLink: "将打开 {destination}。",
@@ -260,6 +262,7 @@ const zhErrors = new Map([
   ["This file input does not accept PNG artifacts.", "此文件输入框不接受 PNG 制品。"],
   ["Unlabelled file inputs cannot receive artifacts.", "未标记的文件输入框无法接收制品。"],
   ["The browser did not accept the PNG artifact.", "浏览器未接受 PNG 制品。"],
+  ["Open the Chrome request window to choose a file.", "请打开 Chrome 请求窗口以选择文件。"],
 ]);
 
 function preferredLanguage() {
@@ -290,6 +293,33 @@ const pendingActions = new Set();
 let actionRunning = false;
 let actionEpoch = 0;
 let statusInFlight = false;
+let approvalRevision = 0;
+let approvalSignature = "";
+let approvalGesture = null;
+
+function clearApprovalGesture() {
+  approvalGesture = null;
+}
+
+function requestSignature(current, origin) {
+  if (!current) return "";
+  return JSON.stringify([
+    current.id,
+    current.operation,
+    current.name,
+    current.target,
+    current.role,
+    current.destination,
+    current.destinationKind,
+    current.accept,
+    current.key,
+    current.to,
+    current.document,
+    current.artifactId,
+    current.text,
+    origin,
+  ]);
+}
 
 function t(key, values = {}) {
   const template = messages[language]?.[key] ?? messages.en[key] ?? messages.en.unavailable ?? key;
@@ -370,7 +400,7 @@ function destinationSuffix(current, linkKey, formKey, genericKey) {
 }
 
 function promptFor(current, origin) {
-  const name = "“" + (current.name || "") + "”";
+  const name = current.name || "";
   const text = (value) => (typeof value === "string" ? value : "");
   switch (current.operation) {
     case "upload":
@@ -425,10 +455,17 @@ function promptFor(current, origin) {
   }
 }
 
+function inlineRequest() {
+  if (!request) return null;
+  if (approvalWindow) return request;
+  return request.operation === "upload" ? null : request;
+}
+
 function renderPrompt() {
-  const show = approvalWindow && Boolean(request);
+  const current = inlineRequest();
+  const show = Boolean(current);
   get("target").hidden = !show;
-  get("target").textContent = show ? promptFor(request, lastResult.origin) : "";
+  get("target").textContent = show ? promptFor(current, lastResult.origin) : "";
 }
 
 function readPairs(result) {
@@ -462,7 +499,7 @@ function renderPairs() {
     select.append(option);
   }
   if (selected && pairs.some((pair) => pair.tokenId === selected)) select.value = selected;
-  const show = lastResult.paired && pairs.length > 0 && !approvalWindow;
+  const show = lastResult.paired && pairs.length > 0 && !approvalWindow && !lastResult.request;
   get("pairsSection").hidden = !show;
   select.disabled = !show;
 }
@@ -471,6 +508,12 @@ function render(result) {
   const origin = typeof result.origin === "string" ? result.origin : null;
   const paired = Boolean(result.paired);
   const nextRequest = result.request ?? null;
+  const nextSignature = requestSignature(nextRequest, origin);
+  if (nextSignature !== approvalSignature) {
+    approvalSignature = nextSignature;
+    approvalRevision += 1;
+    clearApprovalGesture();
+  }
   lastResult = {
     paired,
     origin,
@@ -481,18 +524,33 @@ function render(result) {
   };
   renderStatus();
   renderPairs();
-  get("pair").hidden = approvalWindow || (paired && !pairingOpen);
-  get("pairAnother").hidden = approvalWindow || !paired || pairingOpen;
+  const pending = Boolean(nextRequest);
+  const pendingMain = pending && !approvalWindow;
+  const reviewable = approvalWindow
+    ? nextRequest
+    : nextRequest?.operation === "upload"
+      ? null
+      : nextRequest;
+  get("approval").hidden = !pending;
+  get("pair").hidden = approvalWindow || pending || (paired && !pairingOpen);
+  get("pairAnother").hidden = approvalWindow || pending || !paired || pairingOpen;
   get("sharing").hidden = approvalWindow || !paired;
+  get("sharingText").hidden = pendingMain;
+  get("sameOriginRow").hidden = pendingMain;
+  get("sameOriginHint").hidden = pendingMain;
+  get("share").hidden = pendingMain;
+  get("reset").hidden = pendingMain;
   get("unshare").hidden = !origin;
   get("unshareAll").hidden = !origin;
-  get("backgroundForm").hidden = approvalWindow || !paired;
-  get("openApproval").hidden = approvalWindow || !nextRequest;
+  get("backgroundForm").hidden = approvalWindow || pending || !paired;
+  get("privacySection").hidden = approvalWindow || pending;
+  get("openApproval").hidden = approvalWindow || !pending;
   get("upload").hidden = !approvalWindow || nextRequest?.operation !== "upload";
   const operation = nextRequest?.operation ?? "";
-  get("acceptClick").hidden = !approvalWindow || !nextRequest || !approvalOperations.has(operation);
+  get("approval").dataset.operation = operation;
+  get("acceptClick").hidden = !reviewable || !approvalOperations.has(operation);
   get("acceptClick").textContent = t(approvalLabel(operation));
-  get("decline").hidden = !approvalWindow || !nextRequest;
+  get("decline").hidden = !reviewable;
   if (request && request.id !== nextRequest?.id) get("file").value = "";
   request = nextRequest;
   renderPrompt();
@@ -523,6 +581,7 @@ function applyLanguage() {
   get("background").textContent = t("openBackground");
   get("backgroundPrompt").textContent = t("backgroundPrompt");
   get("openApproval").textContent = t("openApproval");
+  get("approvalTitle").textContent = t("approvalTitle");
   get("fileLabel").textContent = t("fileLabel");
   get("sendFile").textContent = t("sendFile");
   get("acceptClick").textContent = t(approvalLabel(request?.operation ?? ""));
@@ -743,8 +802,51 @@ get("backgroundForm").addEventListener("submit", async (event) => {
 });
 
 for (const id of ["acceptClick", "decline"]) {
-  get(id).addEventListener("click", (event) => {
+  const button = get(id);
+  button.addEventListener("pointerdown", (event) => {
+    if (!event.isTrusted || event.button !== 0 || !request || !isAvailable(id)) {
+      clearApprovalGesture();
+      return;
+    }
+    approvalGesture = {
+      type: "pointer",
+      id: request.id,
+      kind: id,
+      revision: approvalRevision,
+    };
+  });
+  button.addEventListener("pointercancel", clearApprovalGesture);
+  button.addEventListener("pointerleave", clearApprovalGesture);
+  button.addEventListener("keydown", (event) => {
+    if (
+      !event.isTrusted ||
+      event.repeat ||
+      (event.key !== "Enter" && event.key !== " ") ||
+      !request ||
+      !isAvailable(id)
+    ) {
+      clearApprovalGesture();
+      return;
+    }
+    approvalGesture = {
+      type: "key",
+      id: request.id,
+      kind: id,
+      revision: approvalRevision,
+    };
+  });
+  button.addEventListener("click", (event) => {
+    const gesture = approvalGesture;
+    clearApprovalGesture();
     if (!event.isTrusted || !request || !isAvailable(id)) return;
+    if (
+      !gesture ||
+      gesture.id !== request.id ||
+      gesture.kind !== id ||
+      gesture.revision !== approvalRevision
+    )
+      return;
+    if (event.detail > 0 ? gesture.type !== "pointer" : gesture.type !== "key") return;
     const requestId = request.id;
     enqueueAction(id + ":" + requestId, async () => {
       if (!request || request.id !== requestId || !isAvailable(id)) return;
@@ -752,6 +854,7 @@ for (const id of ["acceptClick", "decline"]) {
     });
   });
 }
+get("file").accept = allowedFiles;
 
 get("upload").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -785,8 +888,13 @@ get("upload").addEventListener("submit", (event) => {
   });
 });
 
-get("file").accept = allowedFiles;
 if (approvalWindow) get("pair").hidden = true;
+window.addEventListener("pointerup", () => {
+  setTimeout(() => {
+    if (approvalGesture?.type === "pointer") clearApprovalGesture();
+  }, 0);
+});
+window.addEventListener("blur", clearApprovalGesture);
 applyLanguage();
 void pollStatus();
 setInterval(() => void pollStatus(), 750);
