@@ -204,8 +204,13 @@ a proposed plan with a link back to the conversation.
   tools are also on, agents are asked to save a memory on their own when you correct how they
   work, state a lasting preference or confirm an approach worked. Don't store secrets.
 - **Memory maintenance.** Open Project knowledge → Memories → Project → Memory maintenance.
-  **Automatic memory capture** is separate from tidying existing entries. Choose a dedicated
-  model and opt in to completed replies, weekly history review, or both. Cox checks every five
+  Choose one agent, model and reasoning level for maintenance and capture. Only agents bound
+  to a Cox model service are eligible. Cox does not launch the agent's CLI or load its other
+  tools. Local duplicate checks work without an agent. If you used separate models before,
+  choose an agent again before resuming capture and re-enable scheduled agent reviews.
+
+  **Automatic memory capture** uses a single turn without tools. Opt in to completed replies,
+  weekly history review, or both. Cox checks every five
   minutes while running. Each batch covers up to five eligible turns, using ordinary user text,
   final answers, prior-turn context and eligible project memories. The model may charge for
   requests, including failed requests. Both sources share a daily UTC budget of completed
@@ -215,9 +220,12 @@ a proposed plan with a link back to the conversation.
   without discarding valid facts in the same response. New facts are saved as project memories,
   never as personal entries or edits to existing memories.
 
-  Check for duplicates locally or choose a model service for semantic merges, conflict review,
-  distillation and archiving. The model receives eligible project memory text and may charge
-  for requests; personal memories are excluded. Remote model endpoints must use HTTPS.
+  **Agent reviews** can search and read project source files to check facts, inspect eligible
+  project memories, and propose merges, conflict resolutions, revisions and archives. The
+  selected service receives memory text and any code the agent reads. Each turn may incur
+  charges. Personal memories are excluded. Remote model endpoints must use HTTPS. The agent
+  cannot run commands, modify files, use external MCP tools, browse the web or directly change
+  memories. If a run fails, use the run ID in the panel to find its server diagnostics.
   A model pass accepts at most 100 memories and a 160 KiB prompt. Larger inputs are rejected
   rather than silently truncated. Schedules are off by default. While running,
   the server checks every five minutes for daily, weekly or 20-new-memory schedules.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.114 — 2026-12-24
+
+- Project memory maintenance and capture now share one Cox model-service agent and its reasoning settings. Select an agent to resume previously configured capture and re-enable scheduled agent reviews.
+- The maintenance agent can check project source files with read-only tools before submitting suggestions for approval. It cannot execute commands, edit files or use external tools. Automatic capture still runs without tools.
+- Memory reviews now report why they failed and show a run ID for troubleshooting. Local duplicate checks, review, limited automatic changes and undo remain available.
+
 ## 0.2.113 — 2026-12-24
 
 - Automatic memory capture keeps failed batches queued without using the daily quota. Capture status distinguishes timeouts, model errors, incomplete output and invalid results. Server diagnostics omit conversation text and credentials.
