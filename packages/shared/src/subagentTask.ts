@@ -1,3 +1,18 @@
+export const OMP_WORKPOOL_ITEM_MARKER = "/workpool:";
+
+export function isOmpWorkpoolItem(item: {
+  readonly type: string;
+  readonly origin?: string;
+  readonly nativeItemRef?: { readonly driver?: string; readonly nativeId: string | null } | null;
+}): boolean {
+  return (
+    item.type === "subagent" &&
+    item.origin === "provider_native" &&
+    item.nativeItemRef?.driver === "omp" &&
+    item.nativeItemRef.nativeId?.includes(OMP_WORKPOOL_ITEM_MARKER) === true
+  );
+}
+
 const ASSIGNMENT_PREFIX = /^\s*Complete assignment thoroughly:\s*/i;
 const WORKPOOL_OPEN = /^<workpool\b[^>]*>/i;
 const ITEM_ONE_HEADING = /^[ \t]*##[ \t]+Item[ \t]+1\b[^\r\n]*(?:\r\n|\n|$)/im;

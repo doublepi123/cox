@@ -15,6 +15,7 @@ import { sideThreadKindOf } from "../sideThread.ts";
 import {
   deriveWorkflowGroups,
   isActiveSubagentStatus,
+  isOmpWorkpoolCoordinator,
   isTerminalSubagentStatus,
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
@@ -89,6 +90,7 @@ export function deriveThreadTurnSubagents(
   const eligible = projection.subagents.filter(
     (subagent) =>
       (subagent.runId === null || !rolledBackRunIds.has(subagent.runId)) &&
+      !isOmpWorkpoolCoordinator(subagent) &&
       (shellIds === null || !isGoneChildSubagent(subagent, shellIds)),
   );
   const [first] = eligible;
@@ -461,6 +463,7 @@ export function partitionProjectionSubagents(
   const kept = new Set<ThreadId>();
   const rolledBackOnly = new Set<ThreadId>();
   for (const subagent of projection.subagents) {
+    if (isOmpWorkpoolCoordinator(subagent)) continue;
     if (subagent.runId !== null && rolledBackRunIds.has(subagent.runId)) {
       collectSubagentThreadIds(subagent, rolledBackOnly);
       continue;
@@ -541,6 +544,7 @@ export function hasAnyThreadSubagents(input: {
     let shellIds: Set<ThreadId> | null = null;
     for (const subagent of projection.subagents) {
       if (subagent.runId !== null && rolledBackRunIds?.has(subagent.runId) === true) continue;
+      if (isOmpWorkpoolCoordinator(subagent)) continue;
       if (input.childShellsComplete === true) {
         shellIds ??= new Set(input.shells.map((shell) => shell.id));
         if (isGoneChildSubagent(subagent, shellIds)) continue;

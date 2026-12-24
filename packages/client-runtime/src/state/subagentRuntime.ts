@@ -425,6 +425,14 @@ export interface VisibleSubagentInstance extends ActiveSubagentInstance {
 type ProjectedSubagentInstance = ProjectedSubagentInput &
   Pick<OrchestrationV2Subagent, "driver" | "providerInstanceId" | "origin">;
 
+export function isOmpWorkpoolCoordinator(source: ProjectedSubagentInstance): boolean {
+  return (
+    source.driver === "omp" &&
+    source.origin === "provider_native" &&
+    source.workflow?.graph !== undefined
+  );
+}
+
 function visibleInstanceFromRuntime(
   agent: RuntimeSubagent,
   source: ProjectedSubagentInstance,
@@ -462,7 +470,7 @@ export function deriveActiveSubagentInstances(
 ): ReadonlyArray<VisibleSubagentInstance> {
   return subagents.flatMap((source, index) => {
     if (source.childThreadId && goneChildren?.has(source.childThreadId)) return [];
-    if (!isActiveSubagentStatus(source.status)) return [];
+    if (!isActiveSubagentStatus(source.status) || isOmpWorkpoolCoordinator(source)) return [];
     const active = projectSubagentAt(subagents, index).filter((agent) =>
       isActiveSubagentStatus(agent.status),
     );
@@ -484,6 +492,7 @@ export function deriveVisibleSubagentInstances(
         !(source.childThreadId && goneChildren?.has(source.childThreadId)) &&
         (source.driver === "omo" || source.driver === "omp") &&
         source.origin === "provider_native" &&
+        !isOmpWorkpoolCoordinator(source) &&
         isTerminalSubagentStatus(source.status),
     )
     .toSorted(

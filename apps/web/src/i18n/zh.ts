@@ -3461,8 +3461,8 @@ export const zh = {
   "Language server (LSP)": "语言服务器（LSP）",
   "Leave inherited to let Oh My Pi choose its own preset.":
     "保持继承，让 Oh My Pi 使用自己的预设。",
-  "Limits how many delegated tasks run at once. Set 0 for no limit, or leave empty to inherit.":
-    "限制同时运行的委派任务数。设为 0 表示不限，留空表示继承。",
+  "Limits concurrent tasks per session. Each workpool has its own limit. Set 0 for no limit, or leave empty to inherit.":
+    "限制单个会话内的并发任务数。每个工作池单独应用此上限。设为 0 表示不限，留空表示继承。",
   "MCP namespace threshold": "MCP 命名空间阈值",
   "Main responses": "主要回复",
   "Maximum concurrent tasks": "最大并发任务数",

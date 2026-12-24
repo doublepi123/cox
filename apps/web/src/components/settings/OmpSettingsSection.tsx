@@ -605,7 +605,7 @@ export function OmpSettingsSection({
         <SettingsRow
           title={t("Maximum concurrent tasks")}
           description={t(
-            "Limits how many delegated tasks run at once. Set 0 for no limit, or leave empty to inherit.",
+            "Limits concurrent tasks per session. Each workpool has its own limit. Set 0 for no limit, or leave empty to inherit.",
           )}
           control={
             <OmpOptionalNumber

@@ -471,6 +471,23 @@ it("uses the original projection ordinal for an untitled fallback", async () => 
     .toBeVisible();
 });
 
+it("shows the OMP workers without an extra workpool agent in the batch", async () => {
+  using _language = languageScope();
+  const driver = ProviderDriverKind.make("omp");
+  const items = ["audit-1", "workpool:audit", "audit-2"].map((id) =>
+    subagent(id, {
+      driver,
+      origin: "provider_native",
+      childThreadId: null,
+      nativeItemRef: { driver, nativeId: `session/${id}`, strength: "strong" },
+    }),
+  );
+  using _records = mockRecords(items.map((item) => record(item)));
+  await using screen = await render(view(batchRow(items), context(new Set(), vi.fn(), vi.fn())));
+  await expect.element(screen.getByText("2 remaining")).toBeVisible();
+  expect(screen.container.querySelectorAll('[data-v2-item-type="subagent"]')).toHaveLength(2);
+});
+
 it("folds adjacent provider-turn batches independently within the same run", () => {
   const first = Array.from({ length: 6 }, (_, index) =>
     subagent(`first-${index}`, { status: "completed" }),

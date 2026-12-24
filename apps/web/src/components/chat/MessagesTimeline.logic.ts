@@ -22,6 +22,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { shallow } from "zustand/vanilla/shallow";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
+import { isOmpWorkpoolItem } from "@t3tools/shared/subagentTask";
 import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
@@ -1766,17 +1767,20 @@ function attachTrailingToolGroupsToAssistant(
 // Hide delegation rows only when task ids identify durable child cards; prompts can repeat.
 function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
   const childrenByRun = new Map<RunId, Set<string>>();
+  let hasWorkpool = false;
   for (const entry of entries) {
     if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
     const item = entry.projectedItem.item;
+    if (isOmpWorkpoolItem(item)) hasWorkpool = true;
     if (item.origin !== "app_owned" || item.runId === null) continue;
     const children = childrenByRun.get(item.runId) ?? new Set<string>();
     children.add(item.subagentId);
     childrenByRun.set(item.runId, children);
   }
-  if (childrenByRun.size === 0) return entries;
+  if (!hasWorkpool && childrenByRun.size === 0) return entries;
 
   return entries.filter((entry) => {
+    if (entry.kind === "event") return !isOmpWorkpoolItem(entry.projectedItem.item);
     if (entry.kind !== "work" || workEntryDisplayIndicatesToolFailure(entry.entry)) return true;
     const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
     if (

@@ -3,7 +3,7 @@ import {
   OrchestrationV2WorkflowGraph,
 } from "@t3tools/contracts";
 import type { PiRpcRecord } from "@t3tools/provider-pi/server";
-import { subagentTaskTitle } from "@t3tools/shared/subagentTask";
+import { OMP_WORKPOOL_ITEM_MARKER, subagentTaskTitle } from "@t3tools/shared/subagentTask";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -398,7 +398,7 @@ export class OmpWorkflow {
       const terminal =
         graph.status === "completed" || graph.status === "failed" || graph.status === "cancelled";
       results.push({
-        nativeTaskId: `${nativeThreadId}/workpool:${graph.runId}`,
+        nativeTaskId: `${nativeThreadId}${OMP_WORKPOOL_ITEM_MARKER}${graph.runId}`,
         taskRef: graph.runId,
         agent: graph.name,
         task: graph.name,

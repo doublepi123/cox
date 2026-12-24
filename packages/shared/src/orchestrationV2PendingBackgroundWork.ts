@@ -9,6 +9,7 @@ import type {
 import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 
+import { isOmpWorkpoolItem } from "./subagentTask.ts";
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
@@ -143,6 +144,7 @@ type PendingBackgroundWorkTurnItem = {
   readonly owningProviderInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
   readonly runId?: OrchestrationV2Run["id"] | string | null;
   readonly nativeItemRef?: {
+    readonly driver?: string;
     readonly nativeId: string | null;
   } | null;
   readonly input?: unknown;
@@ -381,6 +383,10 @@ export function deriveRunningSubagentCount(input: {
       continue;
     }
     const taskId = nativeTaskIdFromTurnItem(item);
+    if (isOmpWorkpoolItem(item)) {
+      byTaskId.delete(taskId);
+      continue;
+    }
     const existing = byTaskId.get(taskId);
     if (existing === undefined) {
       byTaskId.set(taskId, item.childThreadId ?? null);

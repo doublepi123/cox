@@ -3618,8 +3618,8 @@ export const en = {
   "Language server (LSP)": "Language server (LSP)",
   "Leave inherited to let Oh My Pi choose its own preset.":
     "Leave inherited to let Oh My Pi choose its own preset.",
-  "Limits how many delegated tasks run at once. Set 0 for no limit, or leave empty to inherit.":
-    "Limits how many delegated tasks run at once. Set 0 for no limit, or leave empty to inherit.",
+  "Limits concurrent tasks per session. Each workpool has its own limit. Set 0 for no limit, or leave empty to inherit.":
+    "Limits concurrent tasks per session. Each workpool has its own limit. Set 0 for no limit, or leave empty to inherit.",
   "MCP namespace threshold": "MCP namespace threshold",
   "Main responses": "Main responses",
   "Maximum concurrent tasks": "Maximum concurrent tasks",

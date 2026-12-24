@@ -20,6 +20,7 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2WorkflowGraph,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -27,6 +28,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { deriveRunningSubagentCount } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { it } from "vite-plus/test";
 import { OmpAdapterDriver } from "./adapter.ts";
@@ -188,7 +190,7 @@ it.skipIf(!nativeOmpLauncher)(
             JSON.stringify({
               modelRoles: { default: "fixture/fixture" },
               retry: { enabled: false, maxRetries: 0 },
-              task: { maxConcurrency: 1 },
+              task: { maxConcurrency: 2 },
               eval: { workpool: { freshAgents: false } },
             }),
           );
@@ -308,6 +310,8 @@ it.skipIf(!nativeOmpLauncher)(
             runtimePolicy,
           });
           const approvals = new Set<string>();
+          const items = new Map<string, OrchestrationV2TurnItem>();
+          let peakWorkers = 0;
           let completedGraph: OrchestrationV2WorkflowGraph | undefined;
           let observedRunningState = false;
           let rootTerminal = false;
@@ -324,6 +328,13 @@ it.skipIf(!nativeOmpLauncher)(
                 requestId: event.runtimeRequest.id,
                 decision: "accept",
               });
+            }
+            if (event.type === "turn_item.updated" && event.turnItem.type === "subagent") {
+              items.set(event.turnItem.id, event.turnItem);
+              peakWorkers = Math.max(
+                peakWorkers,
+                deriveRunningSubagentCount({ providerThreads: [], turnItems: [...items.values()] }),
+              );
             }
             if (event.type === "subagent.updated") {
               const graph = event.subagent.workflow?.graph;
@@ -371,6 +382,7 @@ it.skipIf(!nativeOmpLauncher)(
             ),
             `Expected the real worker subagent ${workerTaskId} to be projected`,
           );
+          assert.equal(peakWorkers, 1, "The Cox overlay limits the pool to one running worker");
           assert.equal(observedRunningState, true, "Expected a live running Workpool batch state");
           assert.equal(graph.status, "completed", JSON.stringify(graph));
           assert.deepEqual(

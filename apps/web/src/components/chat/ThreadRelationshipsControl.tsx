@@ -17,6 +17,7 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   deriveWorkflowGroups,
+  isOmpWorkpoolCoordinator,
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -661,9 +662,12 @@ export function ThreadRelationshipsPanel(props: {
     (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
   );
   const runningCount =
-    (projection?.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
-    ).length ?? 0) +
+    projected.filter(
+      (agent) =>
+        agent.childThreadId === null &&
+        agent.status === "running" &&
+        !isOmpWorkpoolCoordinator(agent),
+    ).length +
     active.filter(({ edge }) => edge.status === "running").length +
     reopened.size;
 

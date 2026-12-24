@@ -285,6 +285,48 @@ it("keeps a right-to-left agent title's opening words", async () => {
   await expect.element(screen.getByText(title, { exact: true })).toHaveAttribute("dir", "rtl");
 });
 
+it("counts only OMP workers while a workpool runs and after it finishes", async () => {
+  using _language = languageScope();
+  const worker = nativeAgent({
+    driver: ompProvider.driver,
+    providerInstanceId: ompProvider.instanceId,
+  });
+  state.subagents = [
+    worker,
+    {
+      ...worker,
+      id: NodeId.make("pool"),
+      title: "Audit pool",
+      workflow: {
+        phases: [],
+        agents: [],
+        graph: {
+          schemaVersion: 1,
+          runId: "audit",
+          parentSessionId: "parent",
+          generation: 1,
+          lastSeq: 1,
+          name: "Audit pool",
+          status: "running",
+          createdAt: 100,
+          updatedAt: 200,
+          nodes: [{ id: "audit-1", label: "Audit", prompt: "Check", state: "running", attempt: 1 }],
+          edges: [],
+          waves: [],
+        },
+      },
+    },
+  ];
+  await using screen = await render(
+    <ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />,
+  );
+  await expect.element(screen.getByLabelText("1 active subagents")).toBeVisible();
+  state.subagents = state.subagents.map((entry) => ({ ...entry, status: "completed" }));
+  await screen.rerender(<ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />);
+  await expect.element(screen.getByLabelText("0 active subagents, 1 recent subagents")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Audit pool");
+});
+
 it("counts workflow workers without duplicating the coordinator", async () => {
   using _language = languageScope();
   state.subagents = [

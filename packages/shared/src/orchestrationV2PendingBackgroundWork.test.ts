@@ -509,6 +509,42 @@ describe("derivePendingBackgroundWork kinds", () => {
 });
 
 describe("deriveRunningSubagentCount", () => {
+  it("keeps OMP pools pending without counting them as workers, even on a provider echo", () => {
+    const taskId = "session/workpool:review";
+    const item = {
+      id: "pool",
+      type: "subagent",
+      origin: "provider_native",
+      title: "review",
+      status: "running",
+      nativeItemRef: { driver: "omp", nativeId: taskId },
+    } as const;
+    const workers = Array.from({ length: 8 }, (_, index) => ({
+      ...item,
+      id: `worker-${index}`,
+      nativeItemRef: { driver: "omp", nativeId: `session/review-${index}` },
+    }));
+    const input = {
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" as const },
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("omp"),
+          pendingBackgroundTasks: [{ taskId, kind: "subagent" as const }],
+        },
+      ],
+      turnItems: [item, ...workers],
+    };
+    expect(deriveRunningSubagentCount(input)).toBe(8);
+    expect(derivePendingBackgroundWork(input)).toContainEqual(expect.objectContaining({ taskId }));
+    expect(deriveRunningSubagentCount({ ...input, turnItems: [item] })).toBe(0);
+    expect(
+      deriveRunningSubagentCount({
+        providerThreads: [],
+        turnItems: [{ ...item, nativeItemRef: { driver: "pi", nativeId: taskId } }],
+      }),
+    ).toBe(1);
+  });
+
   it("counts active subagent items while the parent run is active", () => {
     const input = {
       latestRun: { id: "run-1" as never, ordinal: 1, status: "running" as const },
