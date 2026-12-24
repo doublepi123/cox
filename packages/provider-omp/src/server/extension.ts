@@ -7,6 +7,7 @@ import {
   OMP_CONTROL_INPUT_PREFIX,
   OMP_CONTROL_RESULT_PREFIX,
 } from "./extensionControl.ts";
+import { OMP_OUTPUT_EXTENSION } from "./rpcOutput.ts";
 
 export const OMP_T3_MCP_EXTENSION_FILENAME = "cox-omp-extension.ts";
 export const OMP_APPROVAL_MODE_ENV = "COX_OMP_APPROVAL_MODE";
@@ -45,6 +46,8 @@ const CONTROL_ENV = ${JSON.stringify(OMP_CONTROL_CHALLENGE_ENV)};
 const CONTROL_INPUT_PREFIX = ${JSON.stringify(OMP_CONTROL_INPUT_PREFIX)};
 const CONTROL_RESULT_PREFIX = ${JSON.stringify(OMP_CONTROL_RESULT_PREFIX)};
 const CONTROL_TEXT_LIMIT = 32000;
+
+${OMP_OUTPUT_EXTENSION}
 
 const controlFailure = (code, message) => {
   const error = new Error(message);
@@ -302,11 +305,13 @@ export default async function coxOmpExtension(omp) {
   await settleToolUpdates();
   if (typeof controlChallenge === "string" && controlChallenge.length > 0 && typeof omp.on === "function") {
     let controlStarted = false;
+    const startOutput = registerOutput(omp, controlChallenge);
     adapted.on("session_start", (_event, ctx) => {
       if (controlStarted || !ctx || ctx.mode !== "rpc") return;
       if (!ctx.agent || ctx.agent.kind !== "main") return;
       if (!ctx.ui || typeof ctx.ui.input !== "function" || typeof ctx.ui.notify !== "function") return;
       controlStarted = true;
+      startOutput(ctx.ui);
       startControl(ctx, controlChallenge);
     });
   }

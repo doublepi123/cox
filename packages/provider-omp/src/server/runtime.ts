@@ -28,7 +28,8 @@ import { OmpTodoUpdates } from "./todo.ts";
 import { ompForkBeforeEntry } from "./session.ts";
 import { makeOmpControls } from "./controls.ts";
 import { makeOmpControlCommand, ompTypedPromptRefusal } from "./controlCommand.ts";
-import { createOmpExtensionControl } from "./extensionControl.ts";
+import { createOmpExtensionControl, OMP_CONTROL_CHALLENGE_ENV } from "./extensionControl.ts";
+import { createOmpOutput, OMP_SESSION_EVENTS } from "./rpcOutput.ts";
 import { ompHistoryRequest } from "./history.ts";
 import { createOmpLocalMemory } from "./localMemory.ts";
 
@@ -44,10 +45,14 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
   const scope = yield* Effect.scope;
   const decoder = new OmpFrameDecoder();
   const extension = createOmpExtensionControl();
+  const output = createOmpOutput(extension.env[OMP_CONTROL_CHALLENGE_ENV]);
   const connection = yield* makePiRpcConnection({
     ...options,
     env: { ...options.env, ...extension.env },
-    decodeIncomingRecord: (record) => decoder.incoming(record, options.decodeIncomingRecord),
+    decodeIncomingRecord: (record) => {
+      const frame = decoder.incoming(record, options.decodeIncomingRecord);
+      return frame === undefined ? undefined : output.decode(frame);
+    },
   });
   const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
   const ready = yield* Deferred.make<void, PiRpcError>();
@@ -599,6 +604,11 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
     while (true) {
       const record = yield* Queue.take(connection.events);
       if (extension.observe(record)) continue;
+      if (record.type === "cox.omp.preview") {
+        yield* connection.send({ type: "extension_ui_response", id: record.id, value: "ok" });
+        yield* Queue.offer(events, ompRecord(record.event));
+        continue;
+      }
       if (
         record.type === "response" &&
         record.command === "prompt" &&
@@ -696,7 +706,17 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
       operation: "startup",
       detail: "OMP did not confirm protocol v2",
     });
-  yield* startupRequest({ type: "set_subagent_subscription", level: "events" });
+  if (output.enabled) {
+    yield* startupRequest({
+      type: "set_event_filter",
+      events: OMP_SESSION_EVENTS,
+      messageUpdates: "delta",
+    });
+  }
+  yield* startupRequest({
+    type: "set_subagent_subscription",
+    level: output.enabled ? "progress" : "events",
+  });
   const startupState = bind(yield* startupRequest({ type: "get_state" }));
   canContinueOmoHistory = Array.isArray(startupState.continueShortcuts);
   return {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import type { PiRpcConnection, PiRpcRecord } from "@t3tools/provider-pi/server";
 import { OMP_EXTENSION_SOURCE } from "./extension.ts";
+import { createOmpOutput } from "./rpcOutput.ts";
 import {
   OMP_CONTROL_CHALLENGE_ENV,
   OMP_CONTROL_INPUT_PREFIX,
@@ -325,6 +326,92 @@ const loadExtensionHarness = async (options?: {
 };
 
 describe("OMP extension control transport", () => {
+  it("bounds tool previews before RPC and keeps sibling results flowing while the reader stalls", async () => {
+    const control = createOmpExtensionControl();
+    const challenge = controlChallenge(control);
+    const output = createOmpOutput(challenge);
+    const frames: PiRpcRecord[] = [];
+    const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+    const on = (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+      handlers.set(name, handler);
+    };
+    const previous = process.env[TEST_CHALLENGE_ENV];
+    process.env[TEST_CHALLENGE_ENV] = challenge;
+    try {
+      const factory = await loadExtension();
+      await factory({ on, events: { on } });
+    } finally {
+      if (previous === undefined) delete process.env[TEST_CHALLENGE_ENV];
+      else process.env[TEST_CHALLENGE_ENV] = previous;
+    }
+    const send = (request: PiRpcRecord) => {
+      const frame = { type: "extension_ui_request", ...request };
+      if (control.observe(frame)) return;
+      const decoded = output.decode(frame);
+      if (decoded) frames.push(decoded);
+    };
+    const ack = Promise.withResolvers<string>();
+    const ctx = {
+      mode: "rpc",
+      agent: { kind: "main" },
+      ui: {
+        notify: (message: string) => send({ method: "notify", message }),
+        input: (title: string, placeholder?: string) => {
+          send({ method: "input", title, placeholder, id: placeholder ? "preview" : "control" });
+          return placeholder ? ack.promise : Promise.withResolvers<string>().promise;
+        },
+      },
+    };
+    const emit = (type: string, data: PiRpcRecord) => {
+      const handler = handlers.get(type);
+      assert(handler);
+      return handler({ type, ...data }, ctx);
+    };
+    await emit("session_start", {});
+    expect(output.enabled).toBe(true);
+    const text = "界".repeat(350_000);
+    const update = {
+      toolCallId: "large",
+      toolName: "bash",
+      partialResult: { content: [{ type: "text", text }], details: { trace: text } },
+    };
+    emit("tool_execution_update", update);
+    for (let index = 0; index < 300; index++) {
+      emit("tool_execution_update", { ...update, toolCallId: "parallel" });
+      emit("task:subagent:event", {
+        id: "child",
+        event: { type: "tool_execution_update", ...update },
+      });
+    }
+    emit("task:subagent:event", {
+      id: "sibling",
+      event: { type: "message_end", message: { role: "assistant", content: "finished" } },
+    });
+    expect(frames).toMatchObject([
+      {
+        type: "cox.omp.preview",
+        id: "preview",
+        event: { toolCallId: "large", partialResult: { content: [{ text: "界".repeat(5461) }] } },
+      },
+      {
+        type: "subagent_event",
+        payload: { id: "sibling", event: { message: { content: "finished" } } },
+      },
+    ]);
+    expect(Buffer.byteLength(JSON.stringify(frames))).toBeLessThan(17 * 1024);
+    ack.resolve("ok");
+    await ack.promise;
+    emit("tool_execution_update", update);
+    emit("tool_execution_update", { ...update, toolCallId: "parallel" });
+    expect(frames[2]).toMatchObject({ event: { toolCallId: "parallel" } });
+    const result = {
+      type: "tool_execution_end",
+      toolCallId: "large",
+      result: { content: "local://1.log" },
+    };
+    expect(output.decode(result)).toBe(result);
+  });
+
   it("accepts only its challenge handshake and sanitizes memory requests", async () => {
     const fixture = makeControl(() => ({
       ok: true,

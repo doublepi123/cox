@@ -100,39 +100,41 @@ it.skipIf(!nativeOmpLauncher)(
           })}\n\n`;
         const key = marker === "QA_TODO" && issued.has(marker) ? `${marker}_DONE` : marker;
         const tool =
-          marker === "QA_READ"
-            ? { name: "read", args: { path: path.join(workspace, "fixture.txt") } }
-            : marker === "QA_ALLOW" || marker === "QA_DENY"
-              ? {
-                  name: "write",
-                  args: { path: path.join(workspace, `${marker}.txt`), content: marker },
-                }
-              : marker === "QA_TODO"
+          marker === "QA_OUTPUT"
+            ? { name: "bash", args: { command: "cat output.txt" } }
+            : marker === "QA_READ"
+              ? { name: "read", args: { path: path.join(workspace, "fixture.txt") } }
+              : marker === "QA_ALLOW" || marker === "QA_DENY"
                 ? {
-                    name: "todo",
-                    args: issued.has(marker)
-                      ? { op: "done", task: "Native fixture task" }
-                      : { op: "init", items: ["Native fixture task"] },
+                    name: "write",
+                    args: { path: path.join(workspace, `${marker}.txt`), content: marker },
                   }
-                : marker === "QA_ASK"
+                : marker === "QA_TODO"
                   ? {
-                      name: "ask",
-                      args: {
-                        html: '<form><p>Pick a store.</p><fieldset><legend>Store</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite</label><label><input type="radio" name="store" value="redis"> Redis</label></fieldset><label>Days <input type="number" name="days" value="30"></label></form>',
-                      },
+                      name: "todo",
+                      args: issued.has(marker)
+                        ? { op: "done", task: "Native fixture task" }
+                        : { op: "init", items: ["Native fixture task"] },
                     }
-                  : marker === "QA_TASK"
+                  : marker === "QA_ASK"
                     ? {
-                        name: "task",
+                        name: "ask",
                         args: {
-                          task: "QA_CHILD",
-                          solutionSpace: "Return fixture text",
-                          agent: "task",
-                          isolated: false,
-                          tools: [],
+                          html: '<form><p>Pick a store.</p><fieldset><legend>Store</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite</label><label><input type="radio" name="store" value="redis"> Redis</label></fieldset><label>Days <input type="number" name="days" value="30"></label></form>',
                         },
                       }
-                    : undefined;
+                    : marker === "QA_TASK"
+                      ? {
+                          name: "task",
+                          args: {
+                            task: "QA_CHILD",
+                            solutionSpace: "Return fixture text",
+                            agent: "task",
+                            isolated: false,
+                            tools: [],
+                          },
+                        }
+                      : undefined;
         if (tool && !issued.has(key)) {
           issued.add(key);
           response.write(
@@ -173,6 +175,10 @@ it.skipIf(!nativeOmpLauncher)(
           yield* fs.makeDirectory(workspace);
           yield* fs.writeFileString(path.join(workspace, "fixture.txt"), "NATIVE_READ_CONTENT");
           yield* fs.writeFileString(
+            path.join(workspace, "output.txt"),
+            "PREVIEW_OUTPUT\n".repeat(80_000),
+          );
+          yield* fs.writeFileString(
             path.join(agent, "config.yml"),
             JSON.stringify({
               modelRoles: { default: "fixture/fixture" },
@@ -208,7 +214,7 @@ it.skipIf(!nativeOmpLauncher)(
             binaryPath: launcher,
             agentDir: agent,
             launchArgs:
-              "--no-extensions --no-skills --no-rules --no-context-files --no-title --no-lsp --no-pty --no-judge --no-spotlight --no-prewalk --tools read,write,todo,task,ask",
+              "--no-extensions --no-skills --no-rules --no-context-files --no-title --no-lsp --no-pty --no-judge --no-spotlight --no-prewalk --tools read,write,todo,task,ask,bash",
           };
           const prepared = yield* prepareOmpConfiguration(
             config,
@@ -432,6 +438,17 @@ it.skipIf(!nativeOmpLauncher)(
               "Native ask form answers must reach the model as submitted data",
             );
           }
+          yield* start("QA_OUTPUT");
+          yield* settle();
+          const preview = captured
+            .flatMap((event) => (event.type === "command_output.delta" ? [event.chunk] : []))
+            .join("");
+          assert(preview.includes("PREVIEW_OUTPUT"));
+          assert(Buffer.byteLength(preview) <= 16 * 1024);
+          assert(
+            requests.some((body) => /local:\/\/\d+\.log/.test(body)),
+            "Output was not saved",
+          );
           yield* start("QA_TASK");
           yield* settle();
           assert(
@@ -560,7 +577,7 @@ it.skipIf(!nativeOmpLauncher)(
           assert.equal(rootRequests.length, 1);
           assert(rootRequests[0]?.includes("QA_AFTER_ROOT"));
           const priorInput =
-            /QA_(?:READ|ALLOW|DENY|TODO|TASK|CHILD|AFTER_ROLLBACK|HOLD|RECOVERED|QUEUED_MUST_NOT_RUN)/;
+            /QA_(?:READ|ALLOW|DENY|TODO|OUTPUT|TASK|CHILD|AFTER_ROLLBACK|HOLD|RECOVERED|QUEUED_MUST_NOT_RUN)/;
           assert(rootRequests.every((body) => !priorInput.test(body)));
           const rootFile = providerThread.nativeThreadRef?.nativeId;
           assert(rootFile);

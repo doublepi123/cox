@@ -26,7 +26,7 @@ export type OmpControlEditAction = {
 export type OmpExtensionControlAction = OmpControlAction | OmpControlEditAction;
 
 export interface OmpExtensionControl {
-  readonly env: NodeJS.ProcessEnv;
+  readonly env: { readonly [OMP_CONTROL_CHALLENGE_ENV]: string };
   readonly observe: (event: PiRpcRecord) => boolean;
   readonly request: (
     send: PiRpcConnection["send"],
@@ -83,7 +83,7 @@ export function createOmpExtensionControl(): OmpExtensionControl {
   const challenge = NodeCrypto.randomBytes(24).toString("hex");
   const inputTitle = `${OMP_CONTROL_INPUT_PREFIX}${challenge}`;
   const resultPrefix = `${OMP_CONTROL_RESULT_PREFIX}${challenge}:`;
-  const env: NodeJS.ProcessEnv = { [OMP_CONTROL_CHALLENGE_ENV]: challenge };
+  const env = { [OMP_CONTROL_CHALLENGE_ENV]: challenge };
   let serial = 0;
   let readyId: string | undefined;
   let readyWaiter: PendingControl | undefined;

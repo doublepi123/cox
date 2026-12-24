@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Oh My Pi limits live tool previews so a command with very large output no longer interrupts other agents in the same session. Final results and saved output remain available.
+
 ## 0.2.114 — 2026-12-24
 
 - Project memory maintenance and capture now share one Cox model-service agent and its reasoning settings. Select an agent to resume previously configured capture and re-enable scheduled agent reviews.
