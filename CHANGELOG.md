@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.113 — 2026-12-24
+
+- Automatic memory capture keeps failed batches queued without using the daily quota. Capture status distinguishes timeouts, model errors, incomplete output and invalid results. Server diagnostics omit conversation text and credentials.
+- Memory capture gives reasoning models more room for a complete JSON response, accepts Markdown-wrapped JSON and saves valid memories even when other entries are rejected.
+- Oh My Pi task graphs no longer show a stale failure when an explicitly marked retry of the same independent task succeeds in that workpool.
+
 ## 0.2.112 — 2026-12-24
 
 - Cox Desktop 0.2.58 and Cox Mobile 0.1.20 reopen the last instance you opened, including servers opened in a separate desktop window. If the connection fails, retry or choose another server in Connections.
