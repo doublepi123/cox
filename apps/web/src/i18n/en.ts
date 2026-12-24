@@ -9412,8 +9412,8 @@ export const en = {
     "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.",
   "Turn on automatic apply": "Turn on automatic apply",
   "Tidy up in a new chat": "Tidy up in a new chat",
-  "Maintain project memories without starting a chat":
-    "Maintain project memories without starting a chat",
+  "Review project memories. Agent reviews also appear in the project thread list with a summary.":
+    "Review project memories. Agent reviews also appear in the project thread list with a summary.",
   "Apply or dismiss all pending suggestions before running maintenance again.":
     "Apply or dismiss all pending suggestions before running maintenance again.",
   "Automatic memory capture": "Automatic memory capture",

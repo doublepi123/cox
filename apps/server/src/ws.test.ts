@@ -1676,6 +1676,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(ModelServiceGateway.ModelServiceGateway)({}),
+  Layer.mock(EventSink.EventSinkV2)({}),
+  Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
     eventLogId: "test-log",
     holdsCursor: () => true,

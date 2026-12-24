@@ -189,7 +189,7 @@ it("gates maintenance separately from tidy-up and hides it for personal or disab
   const maintenance = screen.getByRole("button", { name: "Memory maintenance" });
   expect(maintenance.element()).toHaveAttribute(
     "title",
-    "Maintain project memories without starting a chat",
+    "Review project memories. Agent reviews also appear in the project thread list with a summary.",
   );
   expect(screen.getByRole("button", { name: "Tidy up" }).element()).toHaveAttribute(
     "title",

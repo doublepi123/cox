@@ -9062,7 +9062,8 @@ export const zh = {
     "Cox 将自动合并完全重复的记忆，并自动归档符合条件、超过 90 天的低优先级记忆。语义合并、提炼和冲突始终需要手动检查。你可以随时关闭。",
   "Turn on automatic apply": "启用自动应用",
   "Tidy up in a new chat": "在新对话中整理",
-  "Maintain project memories without starting a chat": "维护项目记忆，不新建对话",
+  "Review project memories. Agent reviews also appear in the project thread list with a summary.":
+    "检查项目记忆。使用智能体检查时，项目会话列表中也会显示本次检查的摘要。",
   "Apply or dismiss all pending suggestions before running maintenance again.":
     "请先应用或忽略所有待处理建议，再重新运行维护。",
   "Automatic memory capture": "自动提取项目记忆",

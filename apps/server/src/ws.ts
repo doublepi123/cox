@@ -188,9 +188,11 @@ import {
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
+import { EventSinkV2 } from "./orchestration-v2/EventSink.ts";
 import {
   ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
   ProjectionStoreThreadNotFoundError,
+  ProjectionStoreV2,
 } from "./orchestration-v2/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
@@ -1786,6 +1788,8 @@ export const layerWsRpc = (
         | ModelServiceGateway
         | ProjectService.ProjectService
         | ThreadManagementService.ThreadManagementService
+        | EventSinkV2
+        | ProjectionStoreV2
       >();
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;

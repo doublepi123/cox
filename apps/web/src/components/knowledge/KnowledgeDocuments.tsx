@@ -403,7 +403,9 @@ export function KnowledgeDocumentsView(
                 variant="ghost"
                 size="compact"
                 aria-haspopup="dialog"
-                title={t("Maintain project memories without starting a chat")}
+                title={t(
+                  "Review project memories. Agent reviews also appear in the project thread list with a summary.",
+                )}
                 onClick={() => setMaintenanceOpen(true)}
               >
                 <WandSparklesIcon />

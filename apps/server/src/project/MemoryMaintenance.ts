@@ -40,6 +40,7 @@ import {
 } from "./memoryAnalysisError.ts";
 import { captureDirections, type CaptureCursor, type CaptureDirection } from "./capturePolicy.ts";
 import { readCaptureTurns, type CaptureTurn } from "./captureTurns.ts";
+import { makeMaintenanceReporter, type MaintenanceReport } from "./MemoryMaintenanceThread.ts";
 
 const day = 86_400_000;
 const active = new Set<string>();
@@ -104,12 +105,14 @@ export type MemoryRuntime = {
   readonly settings: () => Promise<ServerSettings>;
   readonly generate: GatewayGenerate;
   readonly context?: Context.Context<never>;
+  readonly reportMaintenance?: (report: MaintenanceReport) => Promise<void>;
 };
 
 export const memoryRuntimeFor = Effect.fn("Memory.runtime")(function* (scope: KnowledgeScope) {
   const projects = yield* ProjectStoreV2;
   const serverSettings = yield* ServerSettingsService;
   const gateway = yield* ModelServiceGateway;
+  const maintenanceReporter = yield* makeMaintenanceReporter;
   const context = yield* Effect.context<never>();
   const run = Effect.runPromiseWith(context);
   return {
@@ -128,6 +131,7 @@ export const memoryRuntimeFor = Effect.fn("Memory.runtime")(function* (scope: Kn
       gateway.generate
         ? gateway.generate(input)
         : Effect.fail(new ModelServiceError({ status: 503, detail: "Agent runtime unavailable." })),
+    reportMaintenance: maintenanceReporter,
     context,
   } satisfies MemoryRuntime;
 });
@@ -371,11 +375,25 @@ export function maintainProject(
           if (state.suggestions.length) return state;
           active.add(key);
           const at = DateTime.formatIso(DateTime.makeUnsafe(now));
+          let report: MaintenanceReport | null = null;
           try {
-            const { revision } =
-              agent && entries.length
+            const reservation =
+              agent !== null && entries.length > 0
                 ? await writeMaintenance(scope, state.revision, { type: "reserve", at, runId })
-                : state;
+                : null;
+            const revision = reservation?.revision ?? state.revision;
+            if (reservation !== null && agent !== null) {
+              report = {
+                phase: "started",
+                runId,
+                projectId: scope.projectId,
+                at,
+                modelSelection: agent.modelSelection,
+                scheduled: input === null,
+                entryCount: entries.length,
+              };
+              await runtime.reportMaintenance?.(report);
+            }
             let suggestions;
             try {
               if (!entries.length) {
@@ -413,14 +431,42 @@ export function maintainProject(
                 if (run.used) await run.current();
               }
             } catch (cause) {
-              failure = asMemoryFailure(cause);
-              return await writeMaintenance(scope, revision, {
+              const analysisFailure = asMemoryFailure(cause);
+              failure = analysisFailure;
+              const failed = await writeMaintenance(scope, revision, {
                 type: "failure",
                 at,
-                error: memoryFailureMessage("maintenance", failure),
+                error: memoryFailureMessage("maintenance", analysisFailure),
               });
+              if (report)
+                await runtime.reportMaintenance?.({
+                  ...report,
+                  phase: "failed",
+                  code: analysisFailure.code,
+                });
+              return failed;
             }
-            return await writeMaintenance(scope, revision, { type: "result", at, suggestions });
+            const persisted = await writeMaintenance(scope, revision, {
+              type: "result",
+              at,
+              suggestions,
+            });
+            if (report)
+              await runtime.reportMaintenance?.({
+                ...report,
+                phase: "completed",
+                proposed: suggestions.length,
+                pending: persisted.suggestions.length,
+              });
+            return persisted;
+          } catch (cause) {
+            if (report)
+              await runtime.reportMaintenance?.({
+                ...report,
+                phase: "failed",
+                code: maintenanceFailureDetails(cause).code,
+              });
+            throw cause;
           } finally {
             active.delete(key);
           }
