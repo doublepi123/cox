@@ -4862,6 +4862,25 @@ const OmpControlBoundedText = Schema.String.check(
 );
 const OmpControlIdentifier = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const OmpControlTokenBudget = Schema.Int.check(Schema.isFinite(), Schema.isGreaterThan(0));
+const OmpControlPositiveLimit = Schema.Int.check(
+  Schema.isFinite(),
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+);
+const OmpControlNonNegativeLimit = NonNegativeInt.check(
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+);
+const OmpControlLoopCondition = Schema.Struct({
+  command: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(32_000),
+    Schema.makeFilter(
+      (command) => command.trim().length > 0 && !command.includes("\n") && !command.includes("\r"),
+      { expected: "a non-empty single-line command" },
+    ),
+  ),
+  until: Schema.Boolean,
+});
 const OmpControlCacheMode = Schema.Literals(["off", "streaming", "idle"]);
 const OmpControlQueueDeliveryMode = Schema.Literals(["one-at-a-time", "all"]);
 const OmpControlInterruptMode = Schema.Literals(["wait", "immediate"]);
@@ -4914,6 +4933,39 @@ export const OmpControlAction = Schema.Union([
     type: Schema.Literal("memorySave"),
     content: OmpControlBoundedText,
   }),
+  Schema.Struct({
+    type: Schema.Literal("goalBudget"),
+    expectedId: OmpControlIdentifier,
+    tokenBudget: Schema.NullOr(OmpControlTokenBudget),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("loopStart"),
+    limit: Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literal("iterations"),
+        iterations: OmpControlPositiveLimit,
+      }),
+      Schema.Struct({
+        kind: Schema.Literal("duration"),
+        seconds: OmpControlPositiveLimit,
+      }),
+    ]),
+    condition: Schema.optional(OmpControlLoopCondition),
+  }),
+  Schema.Struct({ type: Schema.Literal("loopOff") }),
+  Schema.Struct({ type: Schema.Literal("loopPause") }),
+  Schema.Struct({
+    type: Schema.Literal("textTools"),
+    op: Schema.Literals(["status", "on", "off", "reset"]),
+    expectedModel: OmpControlIdentifier,
+  }),
+  Schema.Struct({ type: Schema.Literal("localMemoryRead") }),
+  Schema.Struct({
+    type: Schema.Literal("localMemoryEdit"),
+    revision: OmpControlIdentifier,
+    index: OmpControlNonNegativeLimit,
+    content: Schema.NullOr(OmpControlBoundedText),
+  }),
 ]);
 export type OmpControlAction = typeof OmpControlAction.Type;
 
@@ -4936,6 +4988,31 @@ const OmpControlQueue = Schema.Struct({
   steering: Schema.Array(Schema.String),
   followUp: Schema.Array(Schema.String),
   liveSteered: NonNegativeInt,
+});
+
+const OmpControlLoopLimit = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("iterations"),
+    initial: OmpControlNonNegativeLimit,
+    remaining: OmpControlNonNegativeLimit,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("duration"),
+    durationMs: OmpControlNonNegativeLimit,
+    deadlineMs: OmpControlNonNegativeLimit,
+  }),
+]);
+
+const OmpControlLoop = Schema.Struct({
+  state: Schema.Literals(["running", "paused", "waiting"]),
+  limit: Schema.optional(OmpControlLoopLimit),
+  condition: Schema.optional(OmpControlLoopCondition),
+});
+
+const OmpControlLocalMemory = Schema.Struct({
+  revision: Schema.String,
+  lessons: Schema.Array(Schema.String),
+  summary: Schema.optional(Schema.String),
 });
 
 const OmpControlMemoryItem = Schema.Struct({
@@ -4965,6 +5042,11 @@ export const OrchestrationV2OmpControlResult = Schema.Struct({
   followUpMode: Schema.optional(OmpControlQueueDeliveryMode),
   interruptMode: Schema.optional(OmpControlInterruptMode),
   memory: Schema.optional(OmpControlMemoryStatus),
+  loop: Schema.optional(Schema.NullOr(OmpControlLoop)),
+  loopNotice: Schema.optional(Schema.String),
+  textToolsModel: Schema.optional(Schema.String),
+  textToolsStatus: Schema.optional(Schema.String),
+  localMemory: Schema.optional(OmpControlLocalMemory),
   goalSupported: Schema.Boolean,
 });
 export type OrchestrationV2OmpControlResult = typeof OrchestrationV2OmpControlResult.Type;

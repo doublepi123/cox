@@ -12,6 +12,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ClockIcon,
+  CornerDownRightIcon,
   CornerUpLeftIcon,
   LayersIcon,
   ListIcon,
@@ -28,7 +29,7 @@ import {
   defaultOmoDagRunExpanded,
   omoDagCompletedCount,
   omoDagRunTitle,
-  resolveOmoDagUpstreamLinks,
+  resolveOmoDagRunDependencies,
   type OmoDagScope,
 } from "./OmoDagPanel.overview.logic";
 
@@ -326,7 +327,10 @@ function RunGroup({
   );
   const providerLabel =
     providerEntry?.displayName ?? (run.driver === "omp" ? t("Oh My Pi") : "OMO");
-  const upstreamLinks = resolveOmoDagUpstreamLinks(run, allRuns);
+  const { upstreamLinks, downstreamLinks, dependentImpact } = resolveOmoDagRunDependencies(
+    run,
+    allRuns,
+  );
   return (
     <article
       className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card/70 shadow-xs transition-colors focus-within:border-foreground/25"
@@ -443,13 +447,56 @@ function RunGroup({
                   <span aria-hidden className="shrink-0 opacity-50">
                     ←
                   </span>
-                  <span className="min-w-0 truncate font-medium text-foreground">
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                     {omoDagRunTitle(sourceRun)} · {sourceNode.label}
                   </span>
+                  <RunStatusPill status={sourceRun.status} />
                 </button>
               </li>
             ))}
           </ul>
+        ) : null}
+        {downstreamLinks.length > 0 ? (
+          <div className="mt-1.5 ml-1 min-w-0">
+            <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-3xs text-muted-foreground">
+              <span className="shrink-0 font-medium text-foreground">{t("Downstream impact")}</span>
+              <span className="min-w-0 break-words">
+                {t("Total {total} dependent nodes across {runs} task pools ({direct} direct)", {
+                  total: dependentImpact.dependentNodes,
+                  runs: dependentImpact.dependentRuns,
+                  direct: downstreamLinks.length,
+                })}
+              </span>
+            </p>
+            <ul
+              className="mt-1 space-y-1 border-l border-info/30 pl-2"
+              aria-label={t("Downstream tasks")}
+            >
+              {downstreamLinks.map(({ sourceNode, dependentRun, dependentNode }) => (
+                <li key={`${dependentRun.id}:${dependentNode.id}`} className="min-w-0 text-2xs">
+                  <button
+                    type="button"
+                    className="flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left text-muted-foreground outline-none hover:bg-info/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={t("Open downstream task {label}", { label: dependentNode.label })}
+                    data-omo-dag-downstream={`${run.id}:${sourceNode.id}:${dependentRun.id}:${dependentNode.id}`}
+                    onClick={() => onOpen(dependentRun.id, dependentNode.id)}
+                  >
+                    <CornerDownRightIcon aria-hidden className="size-3 shrink-0 text-info" />
+                    <span className="max-w-24 shrink-0 truncate" title={sourceNode.label}>
+                      {sourceNode.label}
+                    </span>
+                    <span aria-hidden className="shrink-0 opacity-50">
+                      →
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                      {omoDagRunTitle(dependentRun)} · {dependentNode.label}
+                    </span>
+                    <RunStatusPill status={dependentRun.status} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         {run.truncated ? (
           <p className="mt-2 flex w-full min-w-0 items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1.5 text-2xs leading-4 font-medium text-warning-foreground">

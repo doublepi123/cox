@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
@@ -9,6 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import type { PiRpcRecord } from "@t3tools/provider-pi/server";
 import { makeOmpRpcConnection } from "./runtime.ts";
+import { makeOmpControlCommand, ompTypedPromptRefusal } from "./controlCommand.ts";
 import { ompRecord } from "./framing.ts";
 import { ompTodoSnapshot } from "./todo.ts";
 
@@ -18,6 +20,8 @@ const harness = Effect.fnUntraced(function* (options?: {
   ) => { readonly success?: boolean; readonly data?: unknown; readonly error?: string } | undefined;
   readonly btwInjectSupported?: Effect.Effect<boolean>;
   readonly todoUpdatedSupported?: Effect.Effect<boolean>;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly args?: ReadonlyArray<string>;
 }) {
   const stdout = yield* Queue.unbounded<Uint8Array>();
   const writes = yield* Queue.unbounded<PiRpcRecord>();
@@ -137,9 +141,9 @@ const harness = Effect.fnUntraced(function* (options?: {
   const connection = yield* makeOmpRpcConnection(
     {
       command: "omp",
-      args: [],
+      args: options?.args ?? [],
       cwd: undefined,
-      env: {},
+      env: options?.env ?? {},
     },
     options?.btwInjectSupported === undefined && options?.todoUpdatedSupported === undefined
       ? undefined
@@ -1043,5 +1047,490 @@ describe("OMP native subagent console and handoff", () => {
         failure: { _tag: "PiRpcError", detail: "Nothing to hand off yet." },
       });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("OMP control commands and typed prompt guards", () => {
+  it("classifies guarded typed slash commands", () => {
+    expect(ompTypedPromptRefusal("/loop --while 'bun test'")).toContain("loop controls");
+    expect(ompTypedPromptRefusal("/loop --until=check")).toContain("loop controls");
+    expect(ompTypedPromptRefusal("/loop 5 --until 'bun test'")).toContain("loop controls");
+    expect(ompTypedPromptRefusal("/loop 10m --while=check")).toContain("loop controls");
+    expect(ompTypedPromptRefusal("/loop:--until check")).toContain("loop controls");
+    expect(ompTypedPromptRefusal("/loop\t10M  --WHILE=check")).toContain("loop controls");
+    expect(ompTypedPromptRefusal("/loop 5 SECONDS --until check")).toContain("loop controls");
+    expect(ompTypedPromptRefusal("/LOOP --until check")).toContain("loop controls");
+    expect(ompTypedPromptRefusal("/loop off")).toBeUndefined();
+    expect(ompTypedPromptRefusal("/loop OFF")).toBeUndefined();
+    expect(ompTypedPromptRefusal("/loop")).toBeUndefined();
+    expect(ompTypedPromptRefusal("/loop 5 fix --until flag")).toBeUndefined();
+    expect(ompTypedPromptRefusal("/text-tools on")).toContain("text tools controls");
+    expect(ompTypedPromptRefusal("/text-tools off")).toContain("text tools controls");
+    expect(ompTypedPromptRefusal("/text-tools reset")).toContain("text tools controls");
+    expect(ompTypedPromptRefusal("/text-tools:ON")).toContain("text tools controls");
+    expect(ompTypedPromptRefusal("/TEXT-TOOLS\treset")).toContain("text tools controls");
+    expect(ompTypedPromptRefusal("/text-tools status")).toBeUndefined();
+    expect(ompTypedPromptRefusal("hello /loop --until x")).toBeUndefined();
+  });
+
+  it.effect("blocks raw shell loop conditions and text-tool changes", () =>
+    Effect.gen(function* () {
+      const fake = yield* harness();
+      for (const message of [
+        "/loop 5 --until 'bun test'",
+        "/loop --while check",
+        "/text-tools on",
+      ]) {
+        const result = yield* fake.connection.send({ type: "prompt", message }).pipe(Effect.result);
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "PiRpcError",
+            operation: "prompt",
+            detail: expect.stringContaining("controls"),
+          },
+        });
+      }
+      yield* fake.connection.send({ type: "prompt", message: "/loop off" });
+      expect((yield* fake.takeWrite("prompt")).message).toBe("/loop off");
+      yield* fake.connection.send({ type: "prompt", message: "/text-tools status" });
+      expect((yield* fake.takeWrite("prompt")).message).toBe("/text-tools status");
+      expect(
+        fake.records.filter((record) => record.type === "prompt").map((record) => record.message),
+      ).toEqual(["/loop off", "/text-tools status"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("blocks raw guarded commands even in full access", () =>
+    Effect.gen(function* () {
+      const fake = yield* harness({
+        env: { COX_OMP_APPROVAL_MODE: "yolo" },
+        args: ["--yolo"],
+      });
+      for (const message of ["/loop --while check", "/text-tools on"]) {
+        const result = yield* fake.connection.send({ type: "prompt", message }).pipe(Effect.result);
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "PiRpcError",
+            operation: "prompt",
+            detail: expect.stringContaining("controls"),
+          },
+        });
+      }
+      yield* fake.connection.send({ type: "prompt", message: "/loop off" });
+      expect((yield* fake.takeWrite("prompt")).message).toBe("/loop off");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "routes a private text-tools status command without bleeding frames into the main turn",
+    () =>
+      Effect.gen(function* () {
+        const state = {
+          sessionId: "parent-1",
+          sessionFile: "/parent-1",
+          isStreaming: false,
+          isCompacting: false,
+          queuedMessageCount: 0,
+          hasPendingAsyncWork: false,
+          isSettled: true,
+          todoPhases: [],
+          queuedMessages: { steering: [], followUp: [], liveSteered: 0 },
+          loop: null,
+          model: { provider: "native", id: "model-1" },
+        };
+        const fake = yield* harness({
+          respond: (record) => {
+            if (record.type === "get_state") return { data: state };
+            if (record.type === "get_available_commands")
+              return { data: { commands: [{ name: "text-tools" }] } };
+            return undefined;
+          },
+        });
+        const ready = yield* Queue.take(fake.connection.events);
+        expect(ready.type).toBe("ready");
+        const pending = yield* fake.connection
+          .request({
+            type: "extension_request",
+            name: "cox.omp.control",
+            data: {
+              nativeThreadId: "/parent-1",
+              action: { type: "textTools", op: "status", expectedModel: "native/model-1" },
+            },
+          })
+          .pipe(Effect.forkChild);
+        const prompt = yield* fake.takeWrite("prompt");
+        expect(prompt).toMatchObject({ type: "prompt", message: "/text-tools status" });
+        yield* fake.emit({ type: "command_output", text: "Text tools: off" });
+        yield* fake.emit({
+          type: "response",
+          id: prompt.id,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        });
+        const result = ompRecord(yield* Fiber.join(pending));
+        expect(result).toMatchObject({
+          textToolsModel: "native/model-1",
+          textToolsStatus: "Text tools: off",
+        });
+        yield* fake.emit({ type: "agent_end", messages: [] });
+        const next = yield* Queue.take(fake.connection.events);
+        expect(next.type).toBe("agent_end");
+        expect(yield* Queue.size(fake.connection.events)).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  const makeTransport = Effect.fnUntraced(function* (managedPrompts?: () => ReadonlySet<string>) {
+    const sent = yield* Queue.unbounded<PiRpcRecord>();
+    const transport = makeOmpControlCommand({
+      send: (record) => Queue.offer(sent, record).pipe(Effect.asVoid),
+      ...(managedPrompts === undefined ? {} : { managedPrompts }),
+    });
+    return { transport, sent };
+  });
+
+  it.effect("resolves a local builtin from its correlated response without prompt_result", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeTransport();
+      const running = yield* fake.transport
+        .command("/text-tools status", 5_000)
+        .pipe(Effect.forkChild);
+      const prompt = yield* Queue.take(fake.sent);
+      expect(prompt).toMatchObject({ type: "prompt", message: "/text-tools status" });
+      const id = String(prompt.id);
+      expect(fake.transport.observe({ type: "command_output", text: "Text tools: off" })).toBe(
+        true,
+      );
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        }),
+      ).toBe(true);
+      expect(yield* Fiber.join(running)).toBe("Text tools: off");
+      expect(
+        fake.transport.observe({
+          type: "prompt_result",
+          id,
+          status: "completed",
+          agentInvoked: false,
+          sessionSettled: false,
+        }),
+      ).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("waits for prompt_result on agent turns and fails closed on command rejection", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeTransport();
+      const waiting = yield* fake.transport
+        .command("/loop 2", 5_000)
+        .pipe(Effect.flip, Effect.forkChild);
+      const first = yield* Queue.take(fake.sent);
+      const firstId = String(first.id);
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: firstId,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: true },
+        }),
+      ).toBe(true);
+      expect(
+        fake.transport.observe({
+          type: "prompt_result",
+          id: firstId,
+          status: "error",
+          error: { message: "turn failed" },
+          agentInvoked: true,
+          sessionSettled: false,
+        }),
+      ).toBe(true);
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        _tag: "PiRpcError",
+        operation: "omp-command",
+        detail: "turn failed",
+      });
+      const rejected = yield* fake.transport
+        .command("/loop off", 5_000)
+        .pipe(Effect.flip, Effect.forkChild);
+      const second = yield* Queue.take(fake.sent);
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: String(second.id),
+          command: "prompt",
+          success: false,
+          error: "not supported",
+        }),
+      ).toBe(true);
+      expect(yield* Fiber.join(rejected)).toMatchObject({
+        _tag: "PiRpcError",
+        operation: "omp-command",
+        detail: "not supported",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails closed on prompt_result before response and on reset", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeTransport();
+      const aborted = yield* fake.transport
+        .command("/loop off", 5_000)
+        .pipe(Effect.flip, Effect.forkChild);
+      const first = yield* Queue.take(fake.sent);
+      const firstId = String(first.id);
+      expect(
+        fake.transport.observe({
+          type: "prompt_result",
+          id: firstId,
+          status: "aborted",
+          agentInvoked: true,
+          sessionSettled: true,
+        }),
+      ).toBe(true);
+      expect(yield* Fiber.join(aborted)).toMatchObject({
+        _tag: "PiRpcError",
+        operation: "omp-command",
+        detail: "Oh My Pi aborted the command.",
+      });
+      expect(
+        fake.transport.observe({ type: "response", id: firstId, command: "prompt", success: true }),
+      ).toBe(true);
+      const reset = yield* fake.transport
+        .command("/loop off", 5_000)
+        .pipe(Effect.flip, Effect.forkChild);
+      const second = yield* Queue.take(fake.sent);
+      fake.transport.reset();
+      expect(yield* Fiber.join(reset)).toMatchObject({
+        _tag: "PiRpcError",
+        operation: "omp-command",
+        detail: "The Oh My Pi session changed.",
+      });
+      expect(fake.transport.observe({ type: "command_output", text: "late reset output" })).toBe(
+        false,
+      );
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: String(second.id),
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        }),
+      ).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("times out without waiting for session_settled", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeTransport();
+      const running = yield* fake.transport
+        .command("/loop off", 250)
+        .pipe(Effect.flip, Effect.forkChild);
+      const prompt = yield* Queue.take(fake.sent);
+      const id = String(prompt.id);
+      yield* TestClock.adjust(Duration.millis(250));
+      expect(yield* Fiber.join(running)).toMatchObject({
+        _tag: "PiRpcTimeoutError",
+        operation: "omp-command",
+        timeoutMs: 250,
+      });
+      expect(fake.transport.observe({ type: "command_output", text: "late output" })).toBe(false);
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        }),
+      ).toBe(true);
+      expect(fake.transport.observe({ type: "command_output", text: "main output" })).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not capture output across reset or a late response", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeTransport();
+      const first = yield* fake.transport
+        .command("/loop off", 5_000)
+        .pipe(Effect.flip, Effect.forkChild);
+      const firstPrompt = yield* Queue.take(fake.sent);
+      const firstId = String(firstPrompt.id);
+      fake.transport.reset();
+      expect(yield* Fiber.join(first)).toMatchObject({
+        _tag: "PiRpcError",
+        operation: "omp-command",
+        detail: "The Oh My Pi session changed.",
+      });
+      expect(fake.transport.observe({ type: "command_output", text: "old output" })).toBe(false);
+      const second = yield* fake.transport
+        .command("/text-tools status", 5_000)
+        .pipe(Effect.forkChild);
+      const secondPrompt = yield* Queue.take(fake.sent);
+      const secondId = String(secondPrompt.id);
+      expect(fake.transport.observe({ type: "command_output", text: "old turn output" })).toBe(
+        true,
+      );
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: firstId,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: true },
+        }),
+      ).toBe(true);
+      expect(fake.transport.observe({ type: "command_output", text: "still old" })).toBe(true);
+      expect(
+        fake.transport.observe({
+          type: "prompt_result",
+          id: firstId,
+          status: "completed",
+          agentInvoked: true,
+          sessionSettled: true,
+        }),
+      ).toBe(true);
+      expect(fake.transport.observe({ type: "command_output", text: "new output" })).toBe(true);
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: secondId,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        }),
+      ).toBe(true);
+      expect(yield* Fiber.join(second)).toBe("new output");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds capture after a timed-out agent command until prompt_result", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeTransport();
+      const timed = yield* fake.transport
+        .command("/loop 2", 250)
+        .pipe(Effect.flip, Effect.forkChild);
+      const firstPrompt = yield* Queue.take(fake.sent);
+      const firstId = String(firstPrompt.id);
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: firstId,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: true },
+        }),
+      ).toBe(true);
+      yield* TestClock.adjust(Duration.millis(250));
+      expect(yield* Fiber.join(timed)).toMatchObject({
+        _tag: "PiRpcTimeoutError",
+        timeoutMs: 250,
+      });
+      const second = yield* fake.transport
+        .command("/text-tools status", 5_000)
+        .pipe(Effect.forkChild);
+      const secondPrompt = yield* Queue.take(fake.sent);
+      const secondId = String(secondPrompt.id);
+      expect(fake.transport.observe({ type: "command_output", text: "loop output" })).toBe(true);
+      expect(
+        fake.transport.observe({
+          type: "prompt_result",
+          id: firstId,
+          status: "completed",
+          agentInvoked: true,
+          sessionSettled: true,
+        }),
+      ).toBe(true);
+      expect(fake.transport.observe({ type: "command_output", text: "Text tools: off" })).toBe(
+        true,
+      );
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: secondId,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        }),
+      ).toBe(true);
+      expect(yield* Fiber.join(second)).toBe("Text tools: off");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not let a timed-out command suppress a later managed prompt reply", () =>
+    Effect.gen(function* () {
+      let managed = new Set<string>();
+      const fake = yield* makeTransport(() => managed);
+      const running = yield* fake.transport
+        .command("/loop off", 250)
+        .pipe(Effect.flip, Effect.forkChild);
+      const prompt = yield* Queue.take(fake.sent);
+      yield* TestClock.adjust(Duration.millis(250));
+      expect(yield* Fiber.join(running)).toMatchObject({ _tag: "PiRpcTimeoutError" });
+      managed = new Set(["cox-omp-main"]);
+      expect(fake.transport.observe({ type: "command_output", text: "main reply" })).toBe(false);
+      const next = yield* fake.transport
+        .command("/text-tools status", 5_000)
+        .pipe(Effect.forkChild);
+      const nextPrompt = yield* Queue.take(fake.sent);
+      expect(fake.transport.observe({ type: "command_output", text: "main turn output" })).toBe(
+        false,
+      );
+      managed = new Set();
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: String(prompt.id),
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        }),
+      ).toBe(true);
+      expect(fake.transport.observe({ type: "command_output", text: "Text tools: on" })).toBe(true);
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id: String(nextPrompt.id),
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        }),
+      ).toBe(true);
+      expect(yield* Fiber.join(next)).toBe("Text tools: on");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("captures only command_output that belongs to the private command", () =>
+    Effect.gen(function* () {
+      let managed = new Set<string>(["cox-omp-7"]);
+      const fake = yield* makeTransport(() => managed);
+      const running = yield* fake.transport
+        .command("/text-tools status", 5_000)
+        .pipe(Effect.forkChild);
+      const prompt = yield* Queue.take(fake.sent);
+      const id = String(prompt.id);
+      expect(fake.transport.observe({ type: "command_output", text: "other turn" })).toBe(false);
+      managed = new Set();
+      expect(fake.transport.observe({ type: "command_output", text: "Text tools: on" })).toBe(true);
+      expect(
+        fake.transport.observe({
+          type: "response",
+          id,
+          command: "prompt",
+          success: true,
+          data: { agentInvoked: false },
+        }),
+      ).toBe(true);
+      expect(yield* Fiber.join(running)).toBe("Text tools: on");
+      expect(fake.transport.observe({ type: "command_output", text: "late output" })).toBe(false);
+    }).pipe(Effect.scoped),
   );
 });

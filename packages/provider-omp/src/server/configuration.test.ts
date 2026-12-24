@@ -4,6 +4,9 @@ import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcessSpawner } from "effect/process";
 import { parse as parseYaml } from "yaml";
 import {
   configuredOmpLaunchArgs,
@@ -211,6 +214,76 @@ effectIt.layer(NodeServices.layer)("prepareOmpConfiguration", (it) => {
       expect(prepared.environment.PI_CODING_AGENT_DIR).toBe(agentDir);
       expect(prepared.settings.sessionDir).toBe(`${agentDir}/sessions`);
       expect(yield* fs.exists(agentDir)).toBe(true);
+    }),
+  );
+
+  it.effect("applies version-gated overlay settings from the probed launcher version", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = (yield* fs.makeTempDirectoryScoped().pipe(Effect.scoped)).replace(/\\/g, "/");
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(900_000_101),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.encodeText(Stream.make("omp/19.8.12\n")),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        ),
+      );
+      const prepared = yield* prepareOmpConfiguration(
+        settings({
+          enabled: true,
+          taskMaxConcurrency: 3,
+          taskCapEffortAtParent: false,
+          thinkingTitles: true,
+        }),
+        { PATH: "/bin" },
+        baseDir,
+        "instance-1",
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      expect(prepared.configOverlayPath).toBeDefined();
+      if (prepared.configOverlayPath === undefined) return;
+      expect(parseYaml(yield* fs.readFileString(prepared.configOverlayPath))).toEqual({
+        task: { maxConcurrency: 3, capEffortAtParent: false },
+        thinkingTitles: true,
+        computer: { enabled: false, takeover: "refuse" },
+        browser: { relay: false },
+      });
+    }),
+  );
+
+  it.effect("does not probe a disabled launcher for version-gated overlay settings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = (yield* fs.makeTempDirectoryScoped().pipe(Effect.scoped)).replace(/\\/g, "/");
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.die("disabled Oh My Pi launcher must not be probed"),
+      );
+      const prepared = yield* prepareOmpConfiguration(
+        settings({
+          enabled: false,
+          binaryPath: "omp-disabled",
+          taskCapEffortAtParent: true,
+          thinkingTitles: true,
+        }),
+        { PATH: "/bin" },
+        baseDir,
+        "instance-1",
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      expect(prepared.configOverlayPath).toBeDefined();
+      if (prepared.configOverlayPath === undefined) return;
+      expect(parseYaml(yield* fs.readFileString(prepared.configOverlayPath))).toEqual({
+        computer: { enabled: false, takeover: "refuse" },
+        browser: { relay: false },
+      });
     }),
   );
 });

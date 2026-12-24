@@ -2,6 +2,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { OrchestrationV2OmpControlResult, type OmpControlAction } from "@t3tools/contracts";
 import { type PiRpcError, type PiRpcTimeoutError } from "@t3tools/provider-pi/server";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -17,6 +18,7 @@ import {
   nativeOmpLauncher,
   ompNativeEnvironment,
   ompRawCommand,
+  probeOmpVersion,
 } from "./ompNativeTestkit.ts";
 import { makeOmpRpcConnection } from "./runtime.ts";
 
@@ -42,6 +44,7 @@ it.skipIf(!nativeOmpLauncher)(
     const launcher = nativeOmpLauncher;
     assert(launcher);
     const held = Promise.withResolvers<void>();
+    let modelRequests = 0;
     const server = createServer((request, response) => {
       let body = "";
       request.on("data", (chunk: Buffer) => {
@@ -60,6 +63,7 @@ it.skipIf(!nativeOmpLauncher)(
           return;
         }
         const parsed = decodeModelRequest(JSON.parse(body));
+        modelRequests += 1;
         const user = JSON.stringify(
           parsed.messages.findLast((message) => message.role === "user")?.content ?? "",
         );
@@ -124,6 +128,8 @@ it.skipIf(!nativeOmpLauncher)(
             }),
           );
           const environment = ompNativeEnvironment(temporary, agent);
+          const version = yield* Effect.promise(() => probeOmpVersion(launcher, environment));
+          const slashSupported = compareSemverVersions(version, "19.8.7") >= 0;
           const launch = buildOmpLaunch({
             launchArgs: [
               "--no-skills",
@@ -172,6 +178,34 @@ it.skipIf(!nativeOmpLauncher)(
           assert.equal(inspected.steeringMode, "one-at-a-time");
           assert.equal(inspected.followUpMode, "one-at-a-time");
           assert.equal(inspected.interruptMode, "immediate");
+
+          const beforeBlocked = modelRequests;
+          const transcriptBefore = yield* fs
+            .readFileString(nativeThreadId)
+            .pipe(Effect.orElseSucceed(() => ""));
+          for (const message of ["/loop 1 --while 'exit 0'", "/loop 1 --until 'exit 0'"]) {
+            const refusal = yield* expectControlError(
+              connection.request({ type: "prompt", message }),
+            );
+            assert.equal(
+              refusal,
+              "Loops with a shell condition can only be started from the loop controls.",
+            );
+          }
+          for (const message of ["/text-tools on", "/text-tools off", "/text-tools reset"]) {
+            const refusal = yield* expectControlError(
+              connection.request({ type: "prompt", message }),
+            );
+            assert.equal(
+              refusal,
+              "Text tool calls can only be changed from the text tools controls.",
+            );
+          }
+          assert.equal(modelRequests, beforeBlocked);
+          assert.equal(
+            yield* fs.readFileString(nativeThreadId).pipe(Effect.orElseSucceed(() => "")),
+            transcriptBefore,
+          );
 
           const created = yield* control({
             type: "goal",
@@ -259,6 +293,14 @@ it.skipIf(!nativeOmpLauncher)(
             control({ type: "remove", queue: "followUp", message: "queued-remove" }),
           );
           assert(gone.includes("no longer queued"));
+          if (slashSupported) {
+            const beforeActiveLoopOff = modelRequests;
+            const activeLoopOff = yield* connection
+              .request({ type: "prompt", message: "/loop off" })
+              .pipe(Effect.timeout("10 seconds"));
+            assert.equal(ompRecord(activeLoopOff).agentInvoked, false);
+            assert.equal(modelRequests, beforeActiveLoopOff);
+          }
           yield* connection.terminate;
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.timeout("100 seconds")),
       );

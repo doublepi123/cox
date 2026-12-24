@@ -50,6 +50,8 @@ describe("Oh My Pi config overlay", () => {
         taskMaxConcurrency: 0,
         taskMaxRecursionDepth: -1,
         taskIsolation: false,
+        taskCapEffortAtParent: false,
+        thinkingTitles: false,
         advisorEnabled: false,
         prewalkEnabled: false,
         modelPresets: {
@@ -70,6 +72,7 @@ describe("Oh My Pi config overlay", () => {
         evalJavaScript: false,
         mcpNamespaceThreshold: 0,
       }),
+      "19.8.9",
     );
     expect(overlay).toEqual({
       modelRoles: { default: "cox/main", smol: "@slow" },
@@ -79,6 +82,7 @@ describe("Oh My Pi config overlay", () => {
         maxConcurrency: 0,
         maxRecursionDepth: -1,
         isolation: { enabled: false },
+        capEffortAtParent: false,
         prewalk: false,
       },
       advisor: { enabled: false },
@@ -96,12 +100,60 @@ describe("Oh My Pi config overlay", () => {
       lsp: { enabled: false },
       eval: { py: false, js: false },
       mcp: { namespaceThreshold: 0 },
+      thinkingTitles: false,
       computer: { enabled: false, takeover: "refuse" },
       browser: { relay: false },
     });
     expect(buildOmpConfigOverlay(decodeSettings({}))).toEqual({
       computer: { enabled: false, takeover: "refuse" },
       browser: { relay: false },
+    });
+  });
+
+  it("version-gates thinkingTitles and task.capEffortAtParent while preserving other task settings", () => {
+    const config = decodeSettings({
+      agentModels: { scout: "cox/main" },
+      taskMaxConcurrency: 2,
+      taskCapEffortAtParent: false,
+      thinkingTitles: true,
+    });
+    expect(validateOmpConfigSettings(config)).toBeUndefined();
+    const baseTask = {
+      agentModelOverrides: { scout: "cox/main" },
+      maxConcurrency: 2,
+    };
+    const boundary = {
+      computer: { enabled: false, takeover: "refuse" },
+      browser: { relay: false },
+    };
+    expect(buildOmpConfigOverlay(config, "19.8.6")).toEqual({
+      task: baseTask,
+      ...boundary,
+    });
+    expect(buildOmpConfigOverlay(config, null)).toEqual({
+      task: baseTask,
+      ...boundary,
+    });
+    expect(buildOmpConfigOverlay(config, "19.8.7")).toEqual({
+      task: { ...baseTask, capEffortAtParent: false },
+      ...boundary,
+    });
+    expect(buildOmpConfigOverlay(config, "19.8.8")).toEqual({
+      task: { ...baseTask, capEffortAtParent: false },
+      ...boundary,
+    });
+    const latest = buildOmpConfigOverlay(config, "19.8.12");
+    expect(latest).toEqual({
+      task: { ...baseTask, capEffortAtParent: false },
+      thinkingTitles: true,
+      ...boundary,
+    });
+    expect(parseYaml(stringifyYaml(latest))).toEqual(latest);
+    const minimum = buildOmpConfigOverlay(config, "19.8.9");
+    expect(parseYaml(stringifyYaml(minimum))).toEqual({
+      task: { ...baseTask, capEffortAtParent: false },
+      thinkingTitles: true,
+      ...boundary,
     });
   });
 
@@ -232,6 +284,52 @@ describe("Oh My Pi config overlay", () => {
 });
 
 effectIt.layer(NodeServices.layer)("Oh My Pi overlay snapshots", (it) => {
+  it.effect("roundtrips version-gated native settings through prepared overlays", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped().pipe(
+        Effect.scoped,
+        Effect.map((dir) => dir.replace(/\\/g, "/")),
+      );
+      const config = settings({
+        taskMaxConcurrency: 0,
+        taskCapEffortAtParent: true,
+        thinkingTitles: false,
+      });
+      const current = yield* prepareOmpConfiguration(
+        config,
+        { PATH: "/bin" },
+        baseDir,
+        "versioned",
+        Effect.succeed(false),
+        "19.8.9",
+      );
+      expect(current.configOverlayPath).toBeDefined();
+      if (current.configOverlayPath === undefined) return;
+      expect(parseYaml(yield* fs.readFileString(current.configOverlayPath))).toEqual({
+        task: { maxConcurrency: 0, capEffortAtParent: true },
+        thinkingTitles: false,
+        computer: { enabled: false, takeover: "refuse" },
+        browser: { relay: false },
+      });
+      const older = yield* prepareOmpConfiguration(
+        config,
+        { PATH: "/bin" },
+        baseDir,
+        "versioned-old",
+        Effect.succeed(false),
+        "19.8.6",
+      );
+      expect(older.configOverlayPath).toBeDefined();
+      if (older.configOverlayPath === undefined) return;
+      expect(parseYaml(yield* fs.readFileString(older.configOverlayPath))).toEqual({
+        task: { maxConcurrency: 0 },
+        computer: { enabled: false, takeover: "refuse" },
+        browser: { relay: false },
+      });
+    }),
+  );
+
   it.effect("writes content-addressed snapshots atomically with private permissions", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

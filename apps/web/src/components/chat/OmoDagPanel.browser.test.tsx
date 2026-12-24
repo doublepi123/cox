@@ -1,3 +1,4 @@
+import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
   NodeId,
@@ -36,13 +37,15 @@ vi.mock(import("../../state/environments"), () => ({
 import { act, render } from "../../../test/render";
 import { setLanguagePreference } from "../../i18n";
 import { LANGUAGE_STORAGE_KEY, parseLanguagePreference } from "../../i18n/language";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 vi.mock(import("./OmoSubagentConsole"), () => ({
   OmoSubagentConsole: ({ subagentId }) => (
     <div data-testid="workflow-subagent-console">{subagentId}</div>
   ),
 }));
 
-import { OmoDagPanel } from "./OmoDagPanel";
+import { OmoDagPanel as OmoDagPanelView } from "./OmoDagPanel";
+import { ThreadActionTurnContext, type ThreadActionTurn } from "./useThreadActionTurn";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("parent");
@@ -412,6 +415,27 @@ function poolCoordinator(
         : "Coordinator prompt must not become a graph node",
     workflow: { name: options.title ?? value.name, phases: [], agents: [], graph: value },
   });
+}
+
+const panelTurn: ThreadActionTurn = {
+  start: async () => false,
+  busy: false,
+  canStart: true,
+  error: null,
+  fullAccess: false,
+};
+
+function OmoDagPanel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  return (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadActionTurnContext.Provider value={panelTurn}>
+        <OmoDagPanelView {...props} />
+      </ThreadActionTurnContext.Provider>
+    </RegistryContext.Provider>
+  );
 }
 
 function languageScope() {
@@ -1921,3 +1945,258 @@ it.each([
     expect(new Set(ids).size).toBe(ids.length);
   },
 );
+
+it("navigates cross-pool upstream and downstream node links across graph, list and expanded views", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  const source = poolGraph({
+    runId: "source-pool",
+    name: "Contract research",
+    states: ["completed"],
+    labels: ["Inspect contract"],
+    updatedAt: 1_000,
+  });
+  const dependent = poolGraph({
+    runId: "dependent-pool",
+    name: "Client delivery",
+    states: ["running", "completed"],
+    labels: ["Implement client", "Verify client"],
+    updatedAt: 5_000,
+    upstream: { 0: { runId: "source-pool", nodeId: "node-1" } },
+  });
+  state.subagents = [poolCoordinator("source", source), poolCoordinator("dependent", dependent)];
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Session tasks" })).toBeVisible();
+  await screen.getByRole("button", { name: "Select graph node Implement client" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Open upstream node Inspect contract" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Open upstream node Inspect contract" }).click();
+  await expect.element(screen.getByRole("heading", { name: "Dependency graph" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Dependency run" }))
+    .toHaveValue("source:source-pool");
+  await expect
+    .element(screen.getByRole("button", { name: "Select graph node Inspect contract" }))
+    .toHaveAttribute("aria-pressed", "true");
+  const sourceDetails = screen.container.querySelector("[data-omo-dag-details]");
+  expect(sourceDetails?.textContent).toContain("Inspect contract");
+  const downstreamLink = screen.getByRole("button", {
+    name: "Open downstream node Implement client",
+  });
+  await expect.element(downstreamLink).toBeVisible();
+  expect(sourceDetails?.contains(downstreamLink.element())).toBe(true);
+
+  await screen.getByRole("button", { name: "List view" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Open downstream node Implement client" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Open downstream node Implement client" }).click();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Dependency run" }))
+    .toHaveValue("dependent:dependent-pool");
+  await expect
+    .element(screen.getByRole("button", { name: "Select graph node Implement client" }))
+    .toHaveAttribute("aria-pressed", "true");
+
+  await screen.getByRole("button", { name: "Graph view" }).click();
+  await screen.getByRole("button", { name: "Expand graph" }).click();
+  const dependentDialog = page.getByRole("dialog", { name: "Client delivery" });
+  await expect.element(dependentDialog).toBeVisible();
+  await dependentDialog
+    .getByRole("button", { name: "Open upstream node Inspect contract" })
+    .click();
+  const sourceDialog = page.getByRole("dialog", { name: "Contract research" });
+  await expect.element(sourceDialog).toBeVisible();
+  await expect
+    .element(sourceDialog.getByRole("button", { name: "Select graph node Inspect contract" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await sourceDialog.getByRole("button", { name: "Open downstream node Implement client" }).click();
+  const returnedDialog = page.getByRole("dialog", { name: "Client delivery" });
+  await expect.element(returnedDialog).toBeVisible();
+  await expect
+    .element(returnedDialog.getByRole("button", { name: "Select graph node Implement client" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await returnedDialog.getByRole("button", { name: "Close" }).click();
+  await expect.element(returnedDialog).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("heading", { name: "Dependency graph" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Dependency run" }))
+    .toHaveValue("dependent:dependent-pool");
+});
+
+it("keeps cross-pool node navigation accurate across status filters and turn scope", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  const oldTurn = RunId.make("turn-old");
+  const currentTurn = RunId.make("turn-current");
+  state.runs = [
+    { id: oldTurn, ordinal: 1 },
+    { id: currentTurn, ordinal: 2 },
+  ];
+  const historicalSource = poolGraph({
+    runId: "historical-source",
+    name: "Historical source",
+    states: ["completed"],
+    labels: ["Old contract"],
+    updatedAt: 1_000,
+  });
+  const currentDependent = poolGraph({
+    runId: "current-dependent",
+    name: "Current dependent",
+    states: ["running"],
+    labels: ["New implementation"],
+    updatedAt: 5_000,
+    upstream: { 0: { runId: "historical-source", nodeId: "node-1" } },
+  });
+  state.subagents = [
+    poolCoordinator("historical", historicalSource, { turnId: oldTurn }),
+    poolCoordinator("current", currentDependent, { turnId: currentTurn }),
+  ];
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Session tasks" })).toBeVisible();
+  await expect.element(screen.getByRole("combobox", { name: "Turn history" })).toHaveValue("all");
+  await screen.getByRole("button", { name: /^Completed/ }).click();
+  expect(screen.container.querySelectorAll("[data-omo-dag-run]")).toHaveLength(1);
+  await screen.getByRole("button", { name: "Select graph node Old contract" }).click();
+  await screen.getByRole("button", { name: "Open downstream node New implementation" }).click();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Dependency run" }))
+    .toHaveValue("current:current-dependent");
+  await expect
+    .element(screen.getByRole("button", { name: "Select graph node New implementation" }))
+    .toHaveAttribute("aria-pressed", "true");
+
+  await screen.getByRole("button", { name: "All tasks" }).click();
+  await expect.element(screen.getByRole("heading", { name: "Session tasks" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /^All/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(screen.container.querySelectorAll("[data-omo-dag-run]")).toHaveLength(2);
+
+  await screen.getByRole("button", { name: "Current turn" }).click();
+  expect(screen.container.querySelectorAll("[data-omo-dag-run]")).toHaveLength(1);
+  await expect
+    .element(screen.getByRole("button", { name: "Open upstream node Old contract" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Open upstream node Old contract" }).click();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Dependency run" }))
+    .toHaveValue("historical:historical-source");
+  await expect
+    .element(screen.getByRole("button", { name: "Select graph node Old contract" }))
+    .toHaveAttribute("aria-pressed", "true");
+
+  await screen.getByRole("button", { name: "All tasks" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Whole session" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(screen.container.querySelectorAll("[data-omo-dag-run]")).toHaveLength(2);
+});
+
+it("queues failed tasks with error and attempt, jumps to the node, and filters historical turns", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  const oldTurn = RunId.make("turn-old");
+  const currentTurn = RunId.make("turn-current");
+  state.runs = [
+    { id: oldTurn, ordinal: 1 },
+    { id: currentTurn, ordinal: 2 },
+  ];
+  const oldGraph = poolGraph({
+    runId: "old-failed",
+    name: "Old verification",
+    states: ["failed"],
+    labels: ["Verify old batch"],
+    updatedAt: 1_000,
+    status: "failed",
+  });
+  const oldFailed = {
+    ...oldGraph,
+    nodes: oldGraph.nodes.map((node) => ({
+      ...node,
+      attempt: 2,
+      lastError: { code: "worker_failed", message: "Old attempt failed" },
+    })),
+  };
+  const currentGraph = poolGraph({
+    runId: "current-failed",
+    name: "Verification delivery",
+    states: ["failed", "completed"],
+    labels: ["Verify current batch", "Publish report"],
+    updatedAt: 5_000,
+    status: "failed",
+  });
+  const currentFailed = {
+    ...currentGraph,
+    nodes: currentGraph.nodes.map((node, index) =>
+      index === 0
+        ? {
+            ...node,
+            attempt: 3,
+            lastError: { code: "native_failed", message: "Raw current failure\n/path.ts:7" },
+          }
+        : node,
+    ),
+  };
+  state.subagents = [
+    poolCoordinator("historical", oldFailed, { turnId: oldTurn }),
+    poolCoordinator("current", currentFailed, { turnId: currentTurn }),
+  ];
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+
+  const queue = screen.container.querySelector("[data-omo-dag-failure-queue]");
+  expect(queue?.querySelectorAll("[data-omo-dag-failure]")).toHaveLength(2);
+  expect(queue?.textContent).toContain("Raw current failure");
+  expect(queue?.textContent).toContain("Attempt 3");
+  await screen.getByRole("button", { name: "Open failed task Verify current batch" }).click();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Dependency run" }))
+    .toHaveValue("current:current-failed");
+  await expect
+    .element(screen.getByRole("button", { name: "Select graph node Verify current batch" }))
+    .toHaveAttribute("aria-pressed", "true");
+  const details = screen.container.querySelector("[data-omo-dag-details]");
+  expect(details?.textContent).toContain("Raw current failure");
+  expect(screen.getByRole("button", { name: "Open workflow subagent" }).query()).toBeNull();
+  const taskActions = details?.querySelector("[data-omo-dag-task-actions]");
+  expect(taskActions?.getAttribute("data-state")).toBe("failed");
+  expect(taskActions?.textContent).toContain("Node: Verify current batch (node-1)");
+  await expect.element(screen.getByRole("button", { name: "Retry failed task" })).toBeVisible();
+
+  await screen.getByRole("button", { name: "All tasks" }).click();
+  const turnFilter = screen.getByRole("combobox", { name: "Turn history" });
+  await turnFilter.selectOptions(oldTurn);
+  expect(
+    Array.from(screen.container.querySelectorAll("[data-omo-dag-run]"), (group) =>
+      group.getAttribute("data-omo-dag-run"),
+    ),
+  ).toEqual(["historical:old-failed"]);
+  expect(
+    screen.container.querySelectorAll("[data-omo-dag-failure-queue] [data-omo-dag-failure]"),
+  ).toHaveLength(1);
+  await expect
+    .element(screen.getByRole("button", { name: "Open failed task Verify old batch" }))
+    .toBeVisible();
+
+  await turnFilter.selectOptions(currentTurn);
+  expect(
+    Array.from(screen.container.querySelectorAll("[data-omo-dag-run]"), (group) =>
+      group.getAttribute("data-omo-dag-run"),
+    ),
+  ).toEqual(["current:current-failed"]);
+  await expect
+    .element(screen.getByRole("button", { name: "Open failed task Verify current batch" }))
+    .toBeVisible();
+
+  await turnFilter.selectOptions("all");
+  expect(screen.container.querySelectorAll("[data-omo-dag-run]")).toHaveLength(2);
+});

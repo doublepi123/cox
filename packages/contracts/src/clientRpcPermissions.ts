@@ -142,9 +142,23 @@ export function clientRpcRequiredScopes(
         return [action.op === "get" ? AuthOrchestrationReadScope : AuthOrchestrationOperateScope];
       case "memoryStatus":
       case "memorySearch":
+      case "localMemoryRead":
         return [AuthOrchestrationReadScope, AuthProvidersManageScope];
       case "memorySave":
+      case "localMemoryEdit":
         return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
+      case "textTools":
+        return action.op === "status"
+          ? [AuthOrchestrationReadScope, AuthProvidersManageScope]
+          : [AuthOrchestrationOperateScope, AuthProvidersManageScope];
+      case "goalBudget":
+      case "loopOff":
+      case "loopPause":
+        return [AuthOrchestrationOperateScope];
+      case "loopStart":
+        return action.condition === undefined
+          ? [AuthOrchestrationOperateScope]
+          : [AuthOrchestrationOperateScope, AuthTerminalOperateScope];
       default:
         return [AuthOrchestrationOperateScope];
     }

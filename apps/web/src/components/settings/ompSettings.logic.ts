@@ -65,6 +65,8 @@ export interface OmpSettingsDraft {
   readonly taskMaxConcurrency?: number | undefined;
   readonly taskMaxRecursionDepth?: number | undefined;
   readonly taskIsolation?: boolean | undefined;
+  readonly taskCapEffortAtParent?: boolean | undefined;
+  readonly thinkingTitles?: boolean | undefined;
   readonly advisorEnabled?: boolean | undefined;
   readonly prewalkEnabled?: boolean | undefined;
   readonly modelPresets: Record<string, OmpModelPreset>;
@@ -86,6 +88,8 @@ const OMP_SCALAR_KEYS = [
   "taskMaxConcurrency",
   "taskMaxRecursionDepth",
   "taskIsolation",
+  "taskCapEffortAtParent",
+  "thinkingTitles",
   "advisorEnabled",
   "prewalkEnabled",
   "modelPreset",
@@ -186,6 +190,8 @@ export function readOmpSettings(value: unknown): OmpSettingsDraft {
     taskMaxConcurrency: optionalNumber(config, "taskMaxConcurrency"),
     taskMaxRecursionDepth: optionalNumber(config, "taskMaxRecursionDepth"),
     taskIsolation: optionalBoolean(config, "taskIsolation"),
+    taskCapEffortAtParent: optionalBoolean(config, "taskCapEffortAtParent"),
+    thinkingTitles: optionalBoolean(config, "thinkingTitles"),
     advisorEnabled: optionalBoolean(config, "advisorEnabled"),
     prewalkEnabled: optionalBoolean(config, "prewalkEnabled"),
     modelPresets: presetRecord(config.modelPresets),

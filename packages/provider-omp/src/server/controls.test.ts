@@ -1,8 +1,24 @@
 import { describe, expect, it } from "@effect/vitest";
-import { PiRpcError, type PiRpcRecord, type PiRpcTimeoutError } from "@t3tools/provider-pi/server";
+import type { OmpControlAction } from "@t3tools/contracts";
+import { PiRpcError, PiRpcTimeoutError, type PiRpcRecord } from "@t3tools/provider-pi/server";
 import * as Effect from "effect/Effect";
 import { makeOmpControls } from "./controls.ts";
 import { ompRecord } from "./framing.ts";
+
+type LocalMemorySnapshot = {
+  readonly revision: string;
+  readonly lessons: readonly string[];
+  readonly summary?: string;
+};
+type LocalMemoryAction = Extract<
+  OmpControlAction,
+  { readonly type: "localMemoryRead" | "localMemoryEdit" }
+>;
+type CommandHandler = (
+  text: string,
+  timeoutMs: number,
+  state: PiRpcRecord,
+) => Effect.Effect<string, PiRpcError | PiRpcTimeoutError>;
 
 type Goal = {
   readonly id: string;
@@ -30,10 +46,23 @@ const makeHarness = (initial?: {
   readonly removeResult?: PiRpcRecord;
   readonly promoteResult?: PiRpcRecord;
   readonly extensionError?: PiRpcError;
+  readonly timeoutMs?: number;
+  readonly command?: CommandHandler;
+  readonly commandsResult?: unknown;
+  readonly commandsError?: PiRpcError | PiRpcTimeoutError;
+  readonly localMemory?: (
+    action: LocalMemoryAction,
+  ) => Effect.Effect<LocalMemorySnapshot, PiRpcError>;
+  readonly onAbort?: (state: PiRpcRecord) => void;
+  readonly abortError?: PiRpcError | PiRpcTimeoutError;
+  readonly onGetState?: (state: PiRpcRecord, observe: (event: PiRpcRecord) => void) => void;
 }) => {
   const requests: PiRpcRecord[] = [];
+  const commandRequests: Array<{ readonly text: string; readonly timeoutMs: number }> = [];
+  const localMemoryRequests: LocalMemoryAction[] = [];
   const extensionRequests: Array<{ readonly nativeThreadId: string; readonly action: unknown }> =
     [];
+  let observeEvent: (event: PiRpcRecord) => void = () => undefined;
   let goalSequence = 1;
   const state: PiRpcRecord = {
     sessionId: "session-1",
@@ -64,12 +93,37 @@ const makeHarness = (initial?: {
       liveSteered: queue().liveSteered ?? 0,
     };
   };
-  const request = (record: PiRpcRecord): Effect.Effect<unknown, PiRpcError> =>
+  const request = (record: PiRpcRecord): Effect.Effect<unknown, PiRpcError | PiRpcTimeoutError> =>
     Effect.gen(function* () {
       requests.push(record);
       switch (record.type) {
-        case "get_state":
-          return structuredClone(state);
+        case "get_state": {
+          const snapshot = structuredClone(state);
+          initial?.onGetState?.(state, observeEvent);
+          return snapshot;
+        }
+        case "get_available_commands":
+          if (initial?.commandsError !== undefined) return yield* initial.commandsError;
+          return (
+            initial?.commandsResult ?? {
+              commands: [
+                { name: "loop", source: "builtin" },
+                { name: "goal", source: "builtin" },
+                { name: "text-tools", source: "builtin" },
+              ],
+            }
+          );
+        case "abort":
+          if (initial?.abortError !== undefined) return yield* initial.abortError;
+          if (initial?.onAbort !== undefined) {
+            initial.onAbort(state);
+            return undefined;
+          }
+          if (state.loop !== null && typeof state.loop === "object") {
+            const loop = ompRecord(state.loop);
+            if (loop.state === "running") state.loop = { ...loop, state: "paused" };
+          }
+          return undefined;
         case "goal": {
           const op = record.op;
           if (op === "get") return { goal: currentGoal(), state: state.goal };
@@ -176,8 +230,26 @@ const makeHarness = (initial?: {
           return initial?.memory?.(action) ?? {};
         }),
     },
+    ...(initial?.timeoutMs === undefined ? {} : { timeoutMs: initial.timeoutMs }),
+    ...(initial?.command === undefined
+      ? {}
+      : {
+          command: (text: string, timeoutMs: number) => {
+            commandRequests.push({ text, timeoutMs });
+            return initial.command!(text, timeoutMs, state);
+          },
+        }),
+    ...(initial?.localMemory === undefined
+      ? {}
+      : {
+          localMemory: (action: LocalMemoryAction) => {
+            localMemoryRequests.push(action);
+            return initial.localMemory!(action);
+          },
+        }),
   });
-  return { controls, requests, extensionRequests, state };
+  observeEvent = controls.observe;
+  return { controls, requests, commandRequests, localMemoryRequests, extensionRequests, state };
 };
 
 const failureOf = (effect: Effect.Effect<unknown, PiRpcError | PiRpcTimeoutError>) =>
@@ -185,6 +257,13 @@ const failureOf = (effect: Effect.Effect<unknown, PiRpcError | PiRpcTimeoutError
     const failure = yield* Effect.flip(Effect.asVoid(effect));
     expect(failure._tag).toBe("PiRpcError");
     if (failure._tag !== "PiRpcError") throw failure;
+    return failure;
+  });
+
+const timeoutOf = (effect: Effect.Effect<unknown, PiRpcError | PiRpcTimeoutError>) =>
+  Effect.gen(function* () {
+    const failure = yield* Effect.flip(Effect.asVoid(effect));
+    expect(failure._tag).toBe("PiRpcTimeoutError");
     return failure;
   });
 
@@ -650,6 +729,1217 @@ describe("OMP live controls", () => {
       const missing = yield* missingGoal.controls.control({ type: "inspect" });
       expect(missing.goal).toBeNull();
       expect(missing.goalSupported).toBe(false);
+    }),
+  );
+
+  it.effect("tracks native loop state, loop updates and loop notices until reset", () =>
+    Effect.gen(function* () {
+      const running = {
+        state: "running",
+        limit: { kind: "iterations", initial: 3, remaining: 2 },
+        condition: { command: "bun test", until: true },
+      };
+      const fixture = makeHarness({ state: { loop: running } });
+      expect((yield* fixture.controls.control({ type: "inspect" })).loop).toEqual(running);
+      const paused = { ...running, state: "paused" };
+      fixture.state.loop = paused;
+      fixture.controls.observe({ type: "loop_updated", loop: paused });
+      fixture.controls.observe({
+        type: "notice",
+        source: "loop",
+        level: "info",
+        message: "Loop limit reached. Loop mode disabled.",
+      });
+      const observed = yield* fixture.controls.control({ type: "inspect" });
+      expect(observed.loop).toEqual(paused);
+      expect(observed.loopNotice).toBe("Loop limit reached. Loop mode disabled.");
+      fixture.controls.observe({
+        type: "notice",
+        source: "session-persistence",
+        level: "warning",
+        message: "Other notice",
+      });
+      expect((yield* fixture.controls.control({ type: "inspect" })).loopNotice).toBe(
+        "Loop limit reached. Loop mode disabled.",
+      );
+      fixture.state.loop = null;
+      fixture.controls.observe({ type: "loop_updated", loop: null });
+      expect((yield* fixture.controls.control({ type: "inspect" })).loop).toBeNull();
+      fixture.controls.observe({ type: "loop_updated", loop: { state: "broken" } });
+      expect((yield* fixture.controls.control({ type: "inspect" })).loop).toBeNull();
+      fixture.state.loop = running;
+      fixture.controls.reset();
+      const afterReset = yield* fixture.controls.control({ type: "inspect" });
+      expect(afterReset.loop).toEqual(running);
+      expect(afterReset.loopNotice).toBeUndefined();
+      const unsupported = yield* makeHarness().controls.control({ type: "inspect" });
+      expect("loop" in unsupported).toBe(false);
+      const off = makeHarness({ state: { loop: null } });
+      expect((yield* off.controls.control({ type: "inspect" })).loop).toBeNull();
+      const invalid = makeHarness({ state: { loop: { state: "weird" } } });
+      const invalidFailure = yield* failureOf(invalid.controls.control({ type: "inspect" }));
+      expect(invalidFailure.detail).toContain("invalid loop");
+    }),
+  );
+
+  it.effect("prefers loop updates racing get_state and refreshes authoritative loop state", () =>
+    Effect.gen(function* () {
+      const running = {
+        state: "running",
+        limit: { kind: "iterations", initial: 3, remaining: 2 },
+        condition: { command: "bun test", until: true },
+      };
+      const paused = { ...running, state: "paused" };
+
+      let racing = true;
+      const first = makeHarness({
+        state: { loop: running },
+        onGetState: (state, observe) => {
+          if (!racing) return;
+          racing = false;
+          observe({ type: "loop_updated", loop: paused });
+          state.loop = paused;
+        },
+      });
+      expect((yield* first.controls.control({ type: "inspect" })).loop).toEqual(paused);
+      expect((yield* first.controls.control({ type: "inspect" })).loop).toEqual(paused);
+
+      let racingOff = true;
+      const second = makeHarness({
+        state: { loop: running },
+        onGetState: (_state, observe) => {
+          if (!racingOff) return;
+          racingOff = false;
+          observe({ type: "loop_updated", loop: null });
+        },
+      });
+      expect((yield* second.controls.control({ type: "inspect" })).loop).toBeNull();
+      expect((yield* second.controls.control({ type: "inspect" })).loop).toEqual(running);
+
+      const stale = makeHarness({ state: { loop: running } });
+      stale.controls.observe({ type: "loop_updated", loop: paused });
+      stale.state.loop = null;
+      expect((yield* stale.controls.control({ type: "inspect" })).loop).toBeNull();
+
+      let racingThenOff = true;
+      const third = makeHarness({
+        state: { loop: running },
+        onGetState: (_state, observe) => {
+          if (!racingThenOff) return;
+          racingThenOff = false;
+          observe({ type: "loop_updated", loop: paused });
+        },
+      });
+      expect((yield* third.controls.control({ type: "inspect" })).loop).toEqual(paused);
+      third.state.loop = null;
+      expect((yield* third.controls.control({ type: "inspect" })).loop).toBeNull();
+    }),
+  );
+
+  it.effect("arms loops with validated limits and safely quoted shell conditions", () =>
+    Effect.gen(function* () {
+      const fixture = makeHarness({
+        state: { loop: null },
+        timeoutMs: 1234,
+        command: (text, _timeout, state) =>
+          Effect.sync(() => {
+            if (text !== "/loop 4") return "unexpected";
+            state.loop = {
+              state: "waiting",
+              limit: { kind: "iterations", initial: 4, remaining: 4 },
+            };
+            return "Loop mode enabled.";
+          }),
+      });
+      const armed = yield* fixture.controls.control({
+        type: "loopStart",
+        limit: { kind: "iterations", iterations: 4 },
+      });
+      expect(armed.loop).toEqual({
+        state: "waiting",
+        limit: { kind: "iterations", initial: 4, remaining: 4 },
+      });
+      expect(fixture.commandRequests).toEqual([{ text: "/loop 4", timeoutMs: 1234 }]);
+      const alreadyOn = yield* failureOf(
+        fixture.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 1 },
+        }),
+      );
+      expect(alreadyOn.detail).toContain("already on");
+      expect(fixture.commandRequests).toHaveLength(1);
+
+      const quoted = ["'", "echo ", "'\\''", "hello", "'\\''", "'"].join("");
+      const conditionCommand = `/loop 90s --until ${quoted}`;
+      const conditionFixture = makeHarness({
+        state: { loop: null },
+        command: (text, _timeout, state) =>
+          Effect.sync(() => {
+            if (text !== conditionCommand) return "unexpected";
+            state.loop = {
+              state: "waiting",
+              limit: { kind: "duration", durationMs: 90_000, deadlineMs: 1_000_000 },
+              condition: { command: "echo 'hello'", until: true },
+            };
+            return "Loop mode enabled.";
+          }),
+      });
+      const conditioned = yield* conditionFixture.controls.control({
+        type: "loopStart",
+        limit: { kind: "duration", seconds: 90 },
+        condition: { command: " echo 'hello' ", until: true },
+      });
+      expect(conditioned.loop).toEqual({
+        state: "waiting",
+        limit: { kind: "duration", durationMs: 90_000, deadlineMs: 1_000_000 },
+        condition: { command: "echo 'hello'", until: true },
+      });
+      expect(conditionFixture.commandRequests[0]?.text).toBe(conditionCommand);
+
+      const whileFixture = makeHarness({
+        state: { loop: null },
+        command: (text, _timeout, state) =>
+          Effect.sync(() => {
+            if (text !== "/loop 2 --while 'bun test'") return "unexpected";
+            state.loop = {
+              state: "waiting",
+              limit: { kind: "iterations", initial: 2, remaining: 2 },
+              condition: { command: "bun test", until: false },
+            };
+            return "Loop mode enabled.";
+          }),
+      });
+      yield* whileFixture.controls.control({
+        type: "loopStart",
+        limit: { kind: "iterations", iterations: 2 },
+        condition: { command: "bun test", until: false },
+      });
+
+      const invalid = makeHarness({ command: () => Effect.succeed("unexpected") });
+      const emptyCommand = yield* failureOf(
+        invalid.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 2 },
+          condition: { command: "   ", until: true },
+        }),
+      );
+      expect(emptyCommand.detail).toContain("non-empty");
+      const multiline = yield* failureOf(
+        invalid.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 2 },
+          condition: { command: "bun test\necho x", until: true },
+        }),
+      );
+      expect(multiline.detail).toContain("single-line");
+      const nul = yield* failureOf(
+        invalid.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 2 },
+          condition: { command: "bun\0test", until: true },
+        }),
+      );
+      expect(nul.detail).toContain("not supported");
+      const zeroCount = yield* failureOf(
+        invalid.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 0 },
+        }),
+      );
+      expect(zeroCount.detail).toContain("positive integer");
+      const fractional = yield* failureOf(
+        invalid.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 1.5 },
+        }),
+      );
+      expect(fractional.detail).toContain("positive integer");
+      const zeroDuration = yield* failureOf(
+        invalid.controls.control({ type: "loopStart", limit: { kind: "duration", seconds: 0 } }),
+      );
+      expect(zeroDuration.detail).toContain("positive whole number");
+      const hugeDuration = yield* failureOf(
+        invalid.controls.control({
+          type: "loopStart",
+          limit: { kind: "duration", seconds: Number.MAX_SAFE_INTEGER },
+        }),
+      );
+      expect(hugeDuration.detail).toContain("positive whole number");
+      expect(invalid.requests).toEqual([]);
+      expect(invalid.commandRequests).toEqual([]);
+
+      const unsupported = makeHarness({
+        state: {},
+        command: () => Effect.succeed("unexpected"),
+      });
+      const unsupportedFailure = yield* failureOf(
+        unsupported.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 1 },
+        }),
+      );
+      expect(unsupportedFailure.detail).toContain("loop controls");
+      expect(unsupported.commandRequests).toEqual([]);
+
+      const noCommand = makeHarness({ state: { loop: null } });
+      const noCommandFailure = yield* failureOf(
+        noCommand.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 1 },
+        }),
+      );
+      expect(noCommandFailure.detail).toContain("native slash controls");
+
+      const unconfirmed = makeHarness({
+        state: { loop: null },
+        command: () => Effect.succeed("Loop mode enabled."),
+      });
+      const unconfirmedFailure = yield* failureOf(
+        unconfirmed.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 1 },
+        }),
+      );
+      expect(unconfirmedFailure.detail).toContain("did not arm");
+
+      const failing = makeHarness({
+        state: { loop: null },
+        command: () =>
+          Effect.fail(new PiRpcError({ operation: "command", detail: "loop refused" })),
+      });
+      const commandFailure = yield* failureOf(
+        failing.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 1 },
+        }),
+      );
+      expect(commandFailure.detail).toBe("loop refused");
+      const timing = makeHarness({
+        state: { loop: null },
+        command: () => Effect.fail(new PiRpcTimeoutError({ operation: "command", timeoutMs: 50 })),
+      });
+      yield* timeoutOf(
+        timing.controls.control({
+          type: "loopStart",
+          limit: { kind: "iterations", iterations: 1 },
+        }),
+      );
+    }),
+  );
+
+  it.effect("turns loops off idempotently and pauses only empty running loops via abort", () =>
+    Effect.gen(function* () {
+      const running = {
+        state: "running",
+        limit: { kind: "iterations", initial: 2, remaining: 2 },
+        condition: { command: "bun test", until: false },
+      };
+      const fixture = makeHarness({
+        state: { loop: running },
+        command: (text, _timeout, state) =>
+          Effect.sync(() => {
+            if (text === "/loop off") {
+              state.loop = null;
+              return "Loop mode disabled.";
+            }
+            return "unexpected";
+          }),
+      });
+      fixture.controls.observe({
+        type: "notice",
+        source: "loop",
+        level: "info",
+        message: "Old loop notice",
+      });
+      const off = yield* fixture.controls.control({ type: "loopOff" });
+      expect(off.loop).toBeNull();
+      expect(off.loopNotice).toBeUndefined();
+      expect(fixture.commandRequests).toEqual([{ text: "/loop off", timeoutMs: 30_000 }]);
+
+      const idleOff = yield* fixture.controls.control({ type: "loopOff" });
+      expect(idleOff.loop).toBeNull();
+      expect(fixture.commandRequests).toHaveLength(1);
+
+      const unconfirmedOff = makeHarness({
+        state: { loop: running },
+        command: () => Effect.succeed("Loop mode disabled."),
+      });
+      const unconfirmedOffFailure = yield* failureOf(
+        unconfirmedOff.controls.control({ type: "loopOff" }),
+      );
+      expect(unconfirmedOffFailure.detail).toContain("did not turn loop mode off");
+
+      const unsupportedOff = makeHarness({
+        state: {},
+        command: () => Effect.succeed("unexpected"),
+      });
+      const unsupportedOffFailure = yield* failureOf(
+        unsupportedOff.controls.control({ type: "loopOff" }),
+      );
+      expect(unsupportedOffFailure.detail).toContain("loop controls");
+      expect(unsupportedOff.commandRequests).toEqual([]);
+
+      const failureOff = makeHarness({
+        state: { loop: running },
+        command: () =>
+          Effect.fail(new PiRpcError({ operation: "command", detail: "loop offline" })),
+      });
+      const failureOffResult = yield* failureOf(failureOff.controls.control({ type: "loopOff" }));
+      expect(failureOffResult.detail).toBe("loop offline");
+      const timeoutOff = makeHarness({
+        state: { loop: running },
+        command: () => Effect.fail(new PiRpcTimeoutError({ operation: "command", timeoutMs: 25 })),
+      });
+      yield* timeoutOf(timeoutOff.controls.control({ type: "loopOff" }));
+
+      const pauseFixture = makeHarness({ state: { loop: running } });
+      const paused = yield* pauseFixture.controls.control({ type: "loopPause" });
+      expect(paused.loop).toEqual({ ...running, state: "paused" });
+      expect(pauseFixture.commandRequests).toEqual([]);
+      expect(pauseFixture.requests.map((record) => record.type)).toEqual([
+        "get_state",
+        "abort",
+        "get_state",
+      ]);
+      expect(pauseFixture.requests.some((record) => record.type === "prompt")).toBe(false);
+
+      const queued = makeHarness({
+        state: {
+          loop: running,
+          queuedMessages: { steering: ["next"], followUp: [], liveSteered: 0 },
+        },
+      });
+      const queuedFailure = yield* failureOf(queued.controls.control({ type: "loopPause" }));
+      expect(queuedFailure.detail).toContain("regular Cox stop");
+      expect(queued.requests.some((record) => record.type === "abort")).toBe(false);
+
+      const queuedFollowUp = makeHarness({
+        state: {
+          loop: running,
+          queuedMessages: { steering: [], followUp: ["later"], liveSteered: 0 },
+        },
+      });
+      const queuedFollowUpFailure = yield* failureOf(
+        queuedFollowUp.controls.control({ type: "loopPause" }),
+      );
+      expect(queuedFollowUpFailure.detail).toContain("regular Cox stop");
+
+      const missingQueue = makeHarness({
+        state: { loop: running, queuedMessages: null },
+      });
+      const missingQueueFailure = yield* failureOf(
+        missingQueue.controls.control({ type: "loopPause" }),
+      );
+      expect(missingQueueFailure.detail).toContain("did not report its message queue");
+
+      const waiting = makeHarness({ state: { loop: { state: "waiting" } } });
+      const waitingFailure = yield* failureOf(waiting.controls.control({ type: "loopPause" }));
+      expect(waitingFailure.detail).toContain("waiting for a prompt");
+
+      const alreadyPaused = makeHarness({ state: { loop: { ...running, state: "paused" } } });
+      const pausedFailure = yield* failureOf(alreadyPaused.controls.control({ type: "loopPause" }));
+      expect(pausedFailure.detail).toContain("already paused");
+
+      const noLoop = makeHarness({ state: { loop: null } });
+      const noLoopFailure = yield* failureOf(noLoop.controls.control({ type: "loopPause" }));
+      expect(noLoopFailure.detail).toContain("no active loop");
+
+      const unsupported = makeHarness({ state: {} });
+      const unsupportedFailure = yield* failureOf(
+        unsupported.controls.control({ type: "loopPause" }),
+      );
+      expect(unsupportedFailure.detail).toContain("loop controls");
+      expect(unsupported.requests.some((record) => record.type === "abort")).toBe(false);
+
+      const abortFailure = makeHarness({
+        state: { loop: running },
+        abortError: new PiRpcError({ operation: "abort", detail: "cannot abort" }),
+      });
+      const abortError = yield* failureOf(abortFailure.controls.control({ type: "loopPause" }));
+      expect(abortError.detail).toBe("cannot abort");
+
+      const abortTimeout = makeHarness({
+        state: { loop: running },
+        abortError: new PiRpcTimeoutError({ operation: "abort", timeoutMs: 10 }),
+      });
+      yield* timeoutOf(abortTimeout.controls.control({ type: "loopPause" }));
+
+      const unconfirmedPause = makeHarness({ state: { loop: running }, onAbort: () => undefined });
+      const unconfirmedPauseFailure = yield* failureOf(
+        unconfirmedPause.controls.control({ type: "loopPause" }),
+      );
+      expect(unconfirmedPauseFailure.detail).toContain("did not pause");
+
+      const changedPause = makeHarness({
+        state: { loop: running },
+        onAbort: (state) => {
+          state.loop = {
+            ...ompRecord(state.loop),
+            state: "paused",
+            limit: { kind: "iterations", initial: 9, remaining: 9 },
+          };
+        },
+      });
+      const changedPauseFailure = yield* failureOf(
+        changedPause.controls.control({ type: "loopPause" }),
+      );
+      expect(changedPauseFailure.detail).toContain("did not pause");
+
+      const noThread = makeHarness({ state: { loop: running }, noThread: true });
+      const noThreadFailure = yield* failureOf(noThread.controls.control({ type: "loopPause" }));
+      expect(noThreadFailure.detail).toContain("no longer active");
+      expect(noThread.requests).toEqual([]);
+    }),
+  );
+
+  it.effect("confirms loop actions from loop updates racing post-action refreshes", () =>
+    Effect.gen(function* () {
+      const waiting = {
+        state: "waiting",
+        limit: { kind: "iterations", initial: 1, remaining: 1 },
+      };
+      let startReads = 0;
+      const start = makeHarness({
+        state: { loop: null },
+        command: () => Effect.succeed("Loop mode enabled."),
+        onGetState: (_state, observe) => {
+          startReads++;
+          if (startReads === 2) observe({ type: "loop_updated", loop: waiting });
+        },
+      });
+      const armed = yield* start.controls.control({
+        type: "loopStart",
+        limit: { kind: "iterations", iterations: 1 },
+      });
+      expect(armed.loop).toEqual(waiting);
+
+      const running = {
+        state: "running",
+        limit: { kind: "iterations", initial: 2, remaining: 2 },
+      };
+      const paused = { ...running, state: "paused" };
+      let pauseReads = 0;
+      const pause = makeHarness({
+        state: { loop: running },
+        onAbort: () => undefined,
+        onGetState: (_state, observe) => {
+          pauseReads++;
+          if (pauseReads === 2) observe({ type: "loop_updated", loop: paused });
+        },
+      });
+      const pausedLoop = yield* pause.controls.control({ type: "loopPause" });
+      expect(pausedLoop.loop).toEqual(paused);
+    }),
+  );
+
+  it.effect("adjusts live goal budgets only for the same active or budget-limited goal", () =>
+    Effect.gen(function* () {
+      const original = activeGoal({ tokenBudget: 100 });
+      const fixture = makeHarness({
+        state: { goal: goalState(original), loop: null },
+        command: (text, _timeout, state) =>
+          Effect.sync(() => {
+            if (text === "/goal budget 200") {
+              state.goal = goalState(activeGoal({ tokenBudget: 200 }));
+              return "Goal budget set to 200.";
+            }
+            if (text === "/goal budget off") {
+              state.goal = goalState(activeGoal());
+              return "Goal budget cleared.";
+            }
+            return "unexpected";
+          }),
+      });
+      const set = yield* fixture.controls.control({
+        type: "goalBudget",
+        expectedId: "goal-1",
+        tokenBudget: 200,
+      });
+      expect(set.goal?.tokenBudget).toBe(200);
+      const cleared = yield* fixture.controls.control({
+        type: "goalBudget",
+        expectedId: "goal-1",
+        tokenBudget: null,
+      });
+      expect(cleared.goal?.tokenBudget).toBeUndefined();
+      expect("tokenBudget" in (cleared.goal ?? {})).toBe(false);
+      expect(fixture.commandRequests.map((request) => request.text)).toEqual([
+        "/goal budget 200",
+        "/goal budget off",
+      ]);
+
+      const limited = makeHarness({
+        state: {
+          goal: goalState(
+            activeGoal({ tokenBudget: 50, tokensUsed: 60, status: "budget-limited" }),
+          ),
+          loop: null,
+        },
+        command: (_text, _timeout, state) =>
+          Effect.sync(() => {
+            state.goal = goalState(activeGoal({ tokenBudget: 200, tokensUsed: 60 }));
+            return "Goal budget set to 200.";
+          }),
+      });
+      const reactivated = yield* limited.controls.control({
+        type: "goalBudget",
+        expectedId: "goal-1",
+        tokenBudget: 200,
+      });
+      expect(reactivated.goal?.status).toBe("active");
+      expect(reactivated.goal?.tokenBudget).toBe(200);
+
+      const stale = yield* failureOf(
+        fixture.controls.control({ type: "goalBudget", expectedId: "goal-2", tokenBudget: 200 }),
+      );
+      expect(stale.detail).toContain("goal changed");
+      expect(fixture.commandRequests).toHaveLength(2);
+
+      const paused = makeHarness({
+        state: { goal: goalState(activeGoal({ status: "paused", tokenBudget: 100 })), loop: null },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const pausedFailure = yield* failureOf(
+        paused.controls.control({ type: "goalBudget", expectedId: "goal-1", tokenBudget: 200 }),
+      );
+      expect(pausedFailure.detail).toContain("Resume the goal");
+      expect(paused.commandRequests).toEqual([]);
+
+      const complete = makeHarness({
+        state: {
+          goal: goalState(activeGoal({ status: "complete", tokenBudget: 100 })),
+          loop: null,
+        },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const completeFailure = yield* failureOf(
+        complete.controls.control({ type: "goalBudget", expectedId: "goal-1", tokenBudget: 200 }),
+      );
+      expect(completeFailure.detail).toContain("already complete");
+
+      const noGoal = makeHarness({ state: { goal: null, loop: null } });
+      const noGoalFailure = yield* failureOf(
+        noGoal.controls.control({ type: "goalBudget", expectedId: "goal-1", tokenBudget: 200 }),
+      );
+      expect(noGoalFailure.detail).toContain("no goal");
+
+      const invalidBudget = makeHarness({ state: { goal: goalState(original), loop: null } });
+      const invalidFailure = yield* failureOf(
+        invalidBudget.controls.control({
+          type: "goalBudget",
+          expectedId: "goal-1",
+          tokenBudget: 0,
+        }),
+      );
+      expect(invalidFailure.detail).toContain("positive integer");
+      expect(invalidBudget.requests).toEqual([]);
+
+      const unsupportedGoals = makeHarness({
+        state: { goal: goalState(original), loop: null },
+        command: () => Effect.succeed("unexpected"),
+      });
+      delete unsupportedGoals.state.goal;
+      const unsupportedGoalsFailure = yield* failureOf(
+        unsupportedGoals.controls.control({
+          type: "goalBudget",
+          expectedId: "goal-1",
+          tokenBudget: 200,
+        }),
+      );
+      expect(unsupportedGoalsFailure.detail).toContain("support goals");
+
+      const unsupportedSlash = makeHarness({
+        state: { goal: goalState(original) },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const unsupportedSlashFailure = yield* failureOf(
+        unsupportedSlash.controls.control({
+          type: "goalBudget",
+          expectedId: "goal-1",
+          tokenBudget: 200,
+        }),
+      );
+      expect(unsupportedSlashFailure.detail).toContain("native slash controls");
+      expect(unsupportedSlash.commandRequests).toEqual([]);
+
+      const unconfirmed = makeHarness({
+        state: { goal: goalState(original), loop: null },
+        command: () => Effect.succeed("Goal budget set to 200."),
+      });
+      const unconfirmedFailure = yield* failureOf(
+        unconfirmed.controls.control({
+          type: "goalBudget",
+          expectedId: "goal-1",
+          tokenBudget: 200,
+        }),
+      );
+      expect(unconfirmedFailure.detail).toContain("did not apply the goal budget");
+
+      const changedId = makeHarness({
+        state: { goal: goalState(original), loop: null },
+        command: (_text, _timeout, state) =>
+          Effect.sync(() => {
+            state.goal = goalState(activeGoal({ id: "goal-2", tokenBudget: 200 }));
+            return "Goal budget set to 200.";
+          }),
+      });
+      const changedIdFailure = yield* failureOf(
+        changedId.controls.control({ type: "goalBudget", expectedId: "goal-1", tokenBudget: 200 }),
+      );
+      expect(changedIdFailure.detail).toContain("goal changed");
+
+      const failing = makeHarness({
+        state: { goal: goalState(original), loop: null },
+        command: () =>
+          Effect.fail(new PiRpcError({ operation: "command", detail: "budget refused" })),
+      });
+      const failure = yield* failureOf(
+        failing.controls.control({ type: "goalBudget", expectedId: "goal-1", tokenBudget: 200 }),
+      );
+      expect(failure.detail).toBe("budget refused");
+      const timing = makeHarness({
+        state: { goal: goalState(original), loop: null },
+        command: () => Effect.fail(new PiRpcTimeoutError({ operation: "command", timeoutMs: 30 })),
+      });
+      yield* timeoutOf(
+        timing.controls.control({ type: "goalBudget", expectedId: "goal-1", tokenBudget: 200 }),
+      );
+
+      const noThread = makeHarness({
+        state: { goal: goalState(original), loop: null },
+        command: () => Effect.succeed("unexpected"),
+        noThread: true,
+      });
+      const noThreadFailure = yield* failureOf(
+        noThread.controls.control({ type: "goalBudget", expectedId: "goal-1", tokenBudget: 200 }),
+      );
+      expect(noThreadFailure.detail).toContain("no longer active");
+      expect(noThread.requests).toEqual([]);
+      expect(noThread.commandRequests).toEqual([]);
+    }),
+  );
+
+  it.effect("binds text-tools controls to the advertised command and current model", () =>
+    Effect.gen(function* () {
+      const modelState = { loop: null, model: { provider: "provider", id: "model" } };
+      const fixture = makeHarness({
+        state: modelState,
+        command: (text) =>
+          Effect.succeed(
+            text === "/text-tools status"
+              ? "Text tools are disabled for provider/model."
+              : "Text tools are enabled for provider/model.",
+          ),
+      });
+      const inspected = yield* fixture.controls.control({ type: "inspect" });
+      expect(inspected.textToolsModel).toBe("provider/model");
+      expect(inspected.textToolsStatus).toBeUndefined();
+      expect(fixture.requests.map((record) => record.type)).toEqual([
+        "get_state",
+        "get_available_commands",
+      ]);
+      const status = yield* fixture.controls.control({
+        type: "textTools",
+        op: "status",
+        expectedModel: "provider/model",
+      });
+      expect(status.textToolsModel).toBe("provider/model");
+      expect(status.textToolsStatus).toBe("Text tools are disabled for provider/model.");
+      const enabled = yield* fixture.controls.control({
+        type: "textTools",
+        op: "on",
+        expectedModel: "provider/model",
+      });
+      expect(enabled.textToolsStatus).toBe("Text tools are enabled for provider/model.");
+      expect(fixture.commandRequests.map((request) => request.text)).toEqual([
+        "/text-tools status",
+        "/text-tools on",
+      ]);
+      const reinspected = yield* fixture.controls.control({ type: "inspect" });
+      expect(reinspected.textToolsStatus).toBe("Text tools are enabled for provider/model.");
+      expect(reinspected.textToolsModel).toBe("provider/model");
+      expect(
+        fixture.requests.filter((record) => record.type === "get_available_commands").length,
+      ).toBe(1);
+      fixture.controls.reset();
+      const afterReset = yield* fixture.controls.control({ type: "inspect" });
+      expect(afterReset.textToolsStatus).toBeUndefined();
+      expect(afterReset.textToolsModel).toBe("provider/model");
+      expect(
+        fixture.requests.filter((record) => record.type === "get_available_commands").length,
+      ).toBe(1);
+
+      const off = yield* fixture.controls.control({
+        type: "textTools",
+        op: "off",
+        expectedModel: "provider/model",
+      });
+      expect(off.textToolsStatus).toBe("Text tools are enabled for provider/model.");
+      const resetOp = yield* fixture.controls.control({
+        type: "textTools",
+        op: "reset",
+        expectedModel: "provider/model",
+      });
+      expect(resetOp.textToolsStatus).toBe("Text tools are enabled for provider/model.");
+      expect(fixture.commandRequests.map((request) => request.text)).toEqual([
+        "/text-tools status",
+        "/text-tools on",
+        "/text-tools off",
+        "/text-tools reset",
+      ]);
+
+      const stale = makeHarness({
+        state: modelState,
+        command: () => Effect.succeed("unexpected"),
+      });
+      const staleFailure = yield* failureOf(
+        stale.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/other",
+        }),
+      );
+      expect(staleFailure.detail).toContain("model changed");
+      expect(stale.commandRequests).toEqual([]);
+      expect(stale.requests.some((record) => record.type === "get_available_commands")).toBe(false);
+
+      const noModel = makeHarness({
+        state: { loop: null },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const noModelFailure = yield* failureOf(
+        noModel.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(noModelFailure.detail).toContain("No model is selected");
+      expect(noModel.requests.some((record) => record.type === "get_available_commands")).toBe(
+        false,
+      );
+
+      const oldVersion = makeHarness({
+        state: { model: { provider: "provider", id: "model" } },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const oldInspected = yield* oldVersion.controls.control({ type: "inspect" });
+      expect(oldInspected.textToolsModel).toBeUndefined();
+      expect("loop" in oldInspected).toBe(false);
+      expect(oldVersion.requests.map((record) => record.type)).toEqual(["get_state"]);
+
+      const catalogDown = makeHarness({
+        state: modelState,
+        commandsError: new PiRpcTimeoutError({
+          operation: "get_available_commands",
+          timeoutMs: 50,
+        }),
+        command: () => Effect.succeed("unexpected"),
+      });
+      const catalogDownInspected = yield* catalogDown.controls.control({ type: "inspect" });
+      expect(catalogDownInspected.textToolsModel).toBeUndefined();
+      expect(catalogDownInspected.textToolsStatus).toBeUndefined();
+      expect(catalogDown.requests.map((record) => record.type)).toEqual([
+        "get_state",
+        "get_available_commands",
+      ]);
+
+      const noTextTools = makeHarness({
+        state: modelState,
+        commandsResult: { commands: [{ name: "goal", source: "builtin" }] },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const noTextToolsInspected = yield* noTextTools.controls.control({ type: "inspect" });
+      expect(noTextToolsInspected.textToolsModel).toBeUndefined();
+
+      const invalidModel = makeHarness({
+        state: { loop: null, model: { provider: "", id: "model" } },
+      });
+      const invalidModelFailure = yield* failureOf(
+        invalidModel.controls.control({ type: "inspect" }),
+      );
+      expect(invalidModelFailure.detail).toContain("invalid model state");
+
+      const invalidExpected = makeHarness({ state: modelState });
+      const invalidExpectedFailure = yield* failureOf(
+        invalidExpected.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "   ",
+        }),
+      );
+      expect(invalidExpectedFailure.detail).toContain("expected model is invalid");
+      expect(invalidExpected.requests).toEqual([]);
+
+      const unadvertised = makeHarness({
+        state: modelState,
+        commandsResult: { commands: [{ name: "goal", source: "builtin" }] },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const unadvertisedFailure = yield* failureOf(
+        unadvertised.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(unadvertisedFailure.detail).toContain("does not advertise");
+      const unadvertisedAgain = yield* failureOf(
+        unadvertised.controls.control({
+          type: "textTools",
+          op: "on",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(unadvertisedAgain.detail).toContain("does not advertise");
+      expect(
+        unadvertised.requests.filter((record) => record.type === "get_available_commands").length,
+      ).toBe(1);
+      expect(unadvertised.commandRequests).toEqual([]);
+
+      const invalidCatalog = makeHarness({
+        state: modelState,
+        commandsResult: { commands: "broken" },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const invalidCatalogFailure = yield* failureOf(
+        invalidCatalog.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(invalidCatalogFailure.detail).toContain("invalid command catalog");
+      expect(invalidCatalog.commandRequests).toEqual([]);
+
+      const catalogError = makeHarness({
+        state: modelState,
+        commandsError: new PiRpcError({
+          operation: "get_available_commands",
+          detail: "catalog offline",
+        }),
+        command: () => Effect.succeed("unexpected"),
+      });
+      const catalogFailure = yield* failureOf(
+        catalogError.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(catalogFailure.detail).toBe("catalog offline");
+      const catalogTimeout = makeHarness({
+        state: modelState,
+        commandsError: new PiRpcTimeoutError({
+          operation: "get_available_commands",
+          timeoutMs: 40,
+        }),
+        command: () => Effect.succeed("unexpected"),
+      });
+      yield* timeoutOf(
+        catalogTimeout.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+
+      const unsupportedSlash = makeHarness({
+        state: { model: { provider: "provider", id: "model" } },
+        command: () => Effect.succeed("unexpected"),
+      });
+      const unsupportedSlashFailure = yield* failureOf(
+        unsupportedSlash.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(unsupportedSlashFailure.detail).toContain("native slash controls");
+
+      const noCommand = makeHarness({ state: modelState });
+      const noCommandFailure = yield* failureOf(
+        noCommand.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(noCommandFailure.detail).toContain("native slash controls");
+      expect(noCommand.requests.some((record) => record.type === "get_available_commands")).toBe(
+        false,
+      );
+
+      const emptyReply = makeHarness({
+        state: modelState,
+        command: () => Effect.succeed("   "),
+      });
+      const emptyReplyFailure = yield* failureOf(
+        emptyReply.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(emptyReplyFailure.detail).toContain("did not return a text-tools status");
+
+      const mutating = makeHarness({
+        state: modelState,
+        command: (_text, _timeout, state) =>
+          Effect.sync(() => {
+            state.model = { provider: "provider", id: "other" };
+            return "Text tools are enabled.";
+          }),
+      });
+      const mutatingFailure = yield* failureOf(
+        mutating.controls.control({
+          type: "textTools",
+          op: "on",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(mutatingFailure.detail).toContain("model changed");
+
+      const refused = makeHarness({
+        state: modelState,
+        command: () =>
+          Effect.fail(
+            new PiRpcError({
+              operation: "text-tools",
+              detail: "text tools are unavailable for this model",
+            }),
+          ),
+      });
+      const refusal = yield* failureOf(
+        refused.controls.control({
+          type: "textTools",
+          op: "on",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(refusal.detail).toContain("unavailable");
+      const timing = makeHarness({
+        state: modelState,
+        command: () =>
+          Effect.fail(new PiRpcTimeoutError({ operation: "text-tools", timeoutMs: 20 })),
+      });
+      yield* timeoutOf(
+        timing.controls.control({
+          type: "textTools",
+          op: "on",
+          expectedModel: "provider/model",
+        }),
+      );
+
+      const noThread = makeHarness({
+        state: modelState,
+        command: () => Effect.succeed("unexpected"),
+        noThread: true,
+      });
+      const noThreadFailure = yield* failureOf(
+        noThread.controls.control({
+          type: "textTools",
+          op: "status",
+          expectedModel: "provider/model",
+        }),
+      );
+      expect(noThreadFailure.detail).toContain("no longer active");
+      expect(noThread.requests).toEqual([]);
+      expect(noThread.commandRequests).toEqual([]);
+    }),
+  );
+
+  it.effect("reads and edits local memory only when native local memory is active", () =>
+    Effect.gen(function* () {
+      const memoryStatus = {
+        backend: "local",
+        active: true,
+        writable: true,
+        searchable: false,
+        message: "Local memory is active.",
+      };
+      const snapshot = {
+        revision: "rev-1",
+        lessons: ["First lesson"],
+        summary: "Summary",
+      };
+      const edited = { revision: "rev-2", lessons: ["Edited lesson"], summary: "Summary" };
+      const cleared = { revision: "rev-3", lessons: [], summary: "Summary" };
+      const fixture = makeHarness({
+        state: { loop: null },
+        memory: () => memoryStatus,
+        localMemory: (action) =>
+          Effect.succeed(
+            action.type === "localMemoryRead"
+              ? snapshot
+              : action.content === null
+                ? cleared
+                : edited,
+          ),
+      });
+      const read = yield* fixture.controls.control({ type: "localMemoryRead" });
+      expect(read.localMemory).toEqual(snapshot);
+      expect(read.memory).toEqual(memoryStatus);
+      expect(fixture.extensionRequests).toEqual([
+        { nativeThreadId: "/session-1", action: { type: "memoryStatus" } },
+      ]);
+      expect(fixture.localMemoryRequests).toEqual([{ type: "localMemoryRead" }]);
+      expect(fixture.requests.every((record) => record.type === "get_state")).toBe(true);
+      const edit = yield* fixture.controls.control({
+        type: "localMemoryEdit",
+        revision: "rev-1",
+        index: 0,
+        content: "Edited lesson",
+      });
+      expect(edit.localMemory).toEqual(edited);
+      expect(fixture.localMemoryRequests.at(-1)).toEqual({
+        type: "localMemoryEdit",
+        revision: "rev-1",
+        index: 0,
+        content: "Edited lesson",
+      });
+      const remove = yield* fixture.controls.control({
+        type: "localMemoryEdit",
+        revision: "rev-2",
+        index: 0,
+        content: null,
+      });
+      expect(remove.localMemory).toEqual(cleared);
+
+      const inactive = makeHarness({
+        state: { loop: null },
+        memory: () => ({ ...memoryStatus, active: false }),
+        localMemory: () => Effect.succeed(snapshot),
+      });
+      const inactiveFailure = yield* failureOf(
+        inactive.controls.control({ type: "localMemoryRead" }),
+      );
+      expect(inactiveFailure.detail).toContain("Memory is not active");
+      expect(inactive.localMemoryRequests).toEqual([]);
+      expect(inactive.extensionRequests).toHaveLength(1);
+
+      const otherBackend = makeHarness({
+        state: { loop: null },
+        memory: () => ({ ...memoryStatus, backend: "off" }),
+        localMemory: () => Effect.succeed(snapshot),
+      });
+      const backendFailure = yield* failureOf(
+        otherBackend.controls.control({ type: "localMemoryRead" }),
+      );
+      expect(backendFailure.detail).toContain("off memory backend");
+      expect(otherBackend.localMemoryRequests).toEqual([]);
+
+      const invalidStatus = makeHarness({
+        state: { loop: null },
+        memory: () => ({ backend: "local" }),
+        localMemory: () => Effect.succeed(snapshot),
+      });
+      const statusFailure = yield* failureOf(
+        invalidStatus.controls.control({ type: "localMemoryRead" }),
+      );
+      expect(statusFailure.detail).toContain("invalid memory status");
+      expect(invalidStatus.localMemoryRequests).toEqual([]);
+
+      const extensionError = makeHarness({
+        state: { loop: null },
+        extensionError: new PiRpcError({ operation: "extension_request", detail: "offline" }),
+        localMemory: () => Effect.succeed(snapshot),
+      });
+      const offlineFailure = yield* failureOf(
+        extensionError.controls.control({ type: "localMemoryRead" }),
+      );
+      expect(offlineFailure.detail).toBe("offline");
+      expect(extensionError.localMemoryRequests).toEqual([]);
+
+      const noOption = makeHarness({ state: { loop: null }, memory: () => memoryStatus });
+      const noOptionFailure = yield* failureOf(
+        noOption.controls.control({ type: "localMemoryRead" }),
+      );
+      expect(noOptionFailure.detail).toContain("Local memory is not available");
+      expect(noOption.requests).toEqual([]);
+      expect(noOption.extensionRequests).toEqual([]);
+
+      const noThread = makeHarness({
+        state: { loop: null },
+        noThread: true,
+        memory: () => memoryStatus,
+        localMemory: () => Effect.succeed(snapshot),
+      });
+      const noThreadFailure = yield* failureOf(
+        noThread.controls.control({ type: "localMemoryRead" }),
+      );
+      expect(noThreadFailure.detail).toContain("no longer active");
+      expect(noThread.requests).toEqual([]);
+      expect(noThread.extensionRequests).toEqual([]);
+      expect(noThread.localMemoryRequests).toEqual([]);
+
+      const invalidEdits = makeHarness({
+        state: { loop: null },
+        memory: () => memoryStatus,
+        localMemory: () => Effect.succeed(edited),
+      });
+      const revisionFailure = yield* failureOf(
+        invalidEdits.controls.control({
+          type: "localMemoryEdit",
+          revision: "",
+          index: 0,
+          content: "Edited lesson",
+        }),
+      );
+      expect(revisionFailure.detail).toContain("revision is invalid");
+      const negativeIndex = yield* failureOf(
+        invalidEdits.controls.control({
+          type: "localMemoryEdit",
+          revision: "rev-1",
+          index: -1,
+          content: "Edited lesson",
+        }),
+      );
+      expect(negativeIndex.detail).toContain("index is invalid");
+      const fractionalIndex = yield* failureOf(
+        invalidEdits.controls.control({
+          type: "localMemoryEdit",
+          revision: "rev-1",
+          index: 1.5,
+          content: "Edited lesson",
+        }),
+      );
+      expect(fractionalIndex.detail).toContain("index is invalid");
+      const emptyContent = yield* failureOf(
+        invalidEdits.controls.control({
+          type: "localMemoryEdit",
+          revision: "rev-1",
+          index: 0,
+          content: "   ",
+        }),
+      );
+      expect(emptyContent.detail).toContain("content must be non-empty");
+      expect(invalidEdits.requests).toEqual([]);
+      expect(invalidEdits.extensionRequests).toEqual([]);
+      expect(invalidEdits.localMemoryRequests).toEqual([]);
+
+      const localFailure = makeHarness({
+        state: { loop: null },
+        memory: () => memoryStatus,
+        localMemory: () =>
+          Effect.fail(
+            new PiRpcError({
+              operation: "local-memory",
+              detail: "Local memory changed since it was loaded. Reload and try again.",
+            }),
+          ),
+      });
+      const staleFailure = yield* failureOf(
+        localFailure.controls.control({
+          type: "localMemoryEdit",
+          revision: "rev-1",
+          index: 0,
+          content: "Edited lesson",
+        }),
+      );
+      expect(staleFailure.detail).toContain("changed since it was loaded");
+      expect(localFailure.extensionRequests).toHaveLength(1);
+      expect(localFailure.localMemoryRequests).toHaveLength(1);
     }),
   );
 });

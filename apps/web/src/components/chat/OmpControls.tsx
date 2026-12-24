@@ -15,7 +15,10 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { OmpGoalActions } from "./OmpGoalActions";
+import { OmpLoopControls } from "./OmpLoopControls";
 import { OmpMemoryInspector } from "./OmpMemoryInspector";
+import { OmpTextTools } from "./OmpTextTools";
 import { useOmpControl } from "./useOmpControl";
 
 type ControlResult = OrchestrationV2OmpControlResult;
@@ -28,6 +31,9 @@ type Translate = (key: string, values?: Readonly<Record<string, string | number>
 
 const SELECT_CLASS =
   "h-7 min-w-0 max-w-full rounded-md border border-border/70 bg-card px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
+
+const LOOP_REFRESH_INTERVAL_MS = 500;
+const LOOP_REFRESH_MIN_INTERVAL_MS = 400;
 
 const GOAL_STATUS_LABELS = {
   active: "Active",
@@ -117,6 +123,10 @@ function OmpControlsSession({
   const [goalInputError, setGoalInputError] = useState<string | null>(null);
   const mountedRef = useRef(false);
   const inspectTokenRef = useRef(0);
+  const inspectRequestRef = useRef(0);
+  const activeInspectRequestRef = useRef(0);
+  const inspectInFlightRef = useRef(false);
+  const lastInspectAtRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -126,22 +136,42 @@ function OmpControlsSession({
     };
   }, []);
 
-  const runInspect = useStableCallback(async () => {
+  const inspect = useStableCallback(async (silent: boolean) => {
     const token = ++inspectTokenRef.current;
-    setInspectPending(true);
-    setError(null);
+    const requestId = ++inspectRequestRef.current;
+    activeInspectRequestRef.current = requestId;
+    inspectInFlightRef.current = true;
+    lastInspectAtRef.current = Date.now();
+    if (!silent) {
+      setInspectPending(true);
+      setError(null);
+    }
     const result = await runOmpControl({
       environmentId,
       input: { threadId, action: { type: "inspect" } },
+    }).finally(() => {
+      if (activeInspectRequestRef.current === requestId) inspectInFlightRef.current = false;
     });
     if (!mountedRef.current || token !== inspectTokenRef.current) return;
-    setInspectPending(false);
+    if (!silent) setInspectPending(false);
     if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
+      if (isAtomCommandInterrupted(result) || silent) return;
       setError(atomCommandFailureMessage(result) || t("Could not load Oh My Pi session controls."));
       return;
     }
     setSnapshot(result.value);
+  });
+
+  const runInspect = useStableCallback(() => inspect(false));
+
+  const pollInspect = useStableCallback(() => {
+    if (!mountedRef.current) return Promise.resolve();
+    if (pendingActionRef.current !== null) return Promise.resolve();
+    if (inspectInFlightRef.current) return Promise.resolve();
+    if (Date.now() - lastInspectAtRef.current < LOOP_REFRESH_MIN_INTERVAL_MS) {
+      return Promise.resolve();
+    }
+    return inspect(true);
   });
 
   useEffect(() => {
@@ -149,7 +179,7 @@ function OmpControlsSession({
   }, [runInspect]);
 
   const runMutation = useStableCallback(
-    async (key: string, action: OmpControlAction, onSuccess?: () => void) => {
+    async (key: string, action: OmpControlAction, onSuccess?: () => void): Promise<void> => {
       if (pendingActionRef.current !== null) return;
       pendingActionRef.current = key;
       setPendingAction(key);
@@ -174,6 +204,16 @@ function OmpControlsSession({
       onSuccess?.();
     },
   );
+
+  const loopActive = snapshot !== null && snapshot.loop !== undefined && snapshot.loop !== null;
+
+  useEffect(() => {
+    if (!loopActive) return;
+    const timer = window.setInterval(() => {
+      void pollInspect();
+    }, LOOP_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [loopActive, pollInspect]);
 
   const submitGoal = (event: FormEvent) => {
     event.preventDefault();
@@ -418,7 +458,24 @@ function OmpControlsSession({
                 </form>
               </>
             )}
+            <OmpGoalActions
+              environmentId={environmentId}
+              threadId={threadId}
+              snapshot={snapshot}
+              busy={pendingAction !== null}
+              mutate={runMutation}
+              refresh={runInspect}
+            />
           </section>
+
+          <OmpLoopControls
+            environmentId={environmentId}
+            threadId={threadId}
+            snapshot={snapshot}
+            busy={pendingAction !== null}
+            mutate={runMutation}
+            refresh={runInspect}
+          />
 
           <section
             aria-label={t("Native Oh My Pi queue")}
@@ -702,6 +759,14 @@ function OmpControlsSession({
               ) : null}
             </div>
           </section>
+
+          <OmpTextTools
+            environmentId={environmentId}
+            threadId={threadId}
+            snapshot={snapshot}
+            busy={pendingAction !== null}
+            mutate={runMutation}
+          />
 
           <OmpMemoryInspector environmentId={environmentId} threadId={threadId} />
         </>

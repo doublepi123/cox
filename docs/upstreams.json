@@ -82,11 +82,11 @@
       "open": [
         {
           "id": "omo-computer-engine-pin",
-          "summary": "The desktop computer engine stays at v5.1.81. The 2026-12-23 review through v5.1.188 kept the senpi-desktop/1 ABI, protocol 1 and the asset names unchanged, but a bump needs a rebuilt patched macOS engine and pnpm desktop:test on macOS and Windows, which this Linux round could not run."
+          "summary": "The desktop computer engine stays at v5.1.81. The 2026-12-23 review through v5.1.188 kept the senpi-desktop/1 ABI, protocol 1 and the asset names unchanged, but a bump needs a rebuilt patched macOS engine and pnpm desktop:test on macOS and Windows, which this Linux round could not run. GitHub Actions run 51486807416 on main 3490bc0d202 passed both native-omo ubuntu jobs (5.1.108 and latest npm 5.1.164); it does not rebuild or verify the desktop engine."
         },
         {
           "id": "omo-role-catalog-native",
-          "summary": "npm omo-ai latest is 5.1.164 while tags reached v5.1.188. The v5.1.168 role/category retirement and legacy category mappings are version-gated and covered by unit, browser and fixture tests. The active Opus 5.6 role chains and profile lanes are used by every runtime version but covered by unit tests only, because no published 5.1.168 or newer npm package exists; native-omo runs cover 5.1.108 and 5.1.164 only. Recheck when npm publishes and run native-omo against it."
+          "summary": "npm omo-ai latest is 5.1.164 while tags reached v5.1.188, and the native catalog and desktop engine limits remain open. GitHub Actions run 51486807416 on main 3490bc0d202 passed both native-omo ubuntu jobs (5.1.108 minimum and latest npm 5.1.164). The v5.1.168 role/category retirement and legacy category mappings are version-gated and covered by unit, browser and fixture tests. The active Opus 5.6 role chains and profile lanes are used by every runtime version but covered by unit tests only, because no published 5.1.168 or newer npm package exists; native-omo runs cover 5.1.108 and 5.1.164 only. Recheck when npm publishes and run native-omo against it."
         }
       ]
     },
@@ -205,31 +205,11 @@
       "open": [
         {
           "id": "omp-ask-form-notes-images",
-          "summary": "19.8.9 RPC validates named form data only. Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
+          "summary": "OMP RPC form responses carry named field data only (unchanged through 19.8.12). Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
         },
         {
-          "id": "omp-native-platforms",
-          "summary": "The expanded native-omp matrix covers Linux, macOS, Windows and standalone musl. Confirm hosted runner results before claiming cross-platform verification. Authenticated model turns remain outside the offline fixtures."
-        },
-        {
-          "id": "omp-rpc-loop",
-          "summary": "19.8.7 adds RPC /loop (prompt and compact modes with iteration or duration limits and --while/--until conditions; reset is unsupported), get_state.loop/LoopState and loop_updated frames; abort pauses and session switches end it. Cox has no loop status or control UI."
-        },
-        {
-          "id": "omp-rpc-goal",
-          "summary": "19.8.7 lets RPC run /goal <objective> with set/show/pause/resume/drop/budget operations and /guided-goal, returning the first prompt. Cox has no goal editor or budget controls."
-        },
-        {
-          "id": "omp-setting-thinking-titles",
-          "summary": "19.8.9 adds thinkingTitles (boolean, default false) for live short Claude thinking titles. Add a version-gated OMP setting on 19.8.9+ if wanted."
-        },
-        {
-          "id": "omp-setting-task-cap-effort-at-parent",
-          "summary": "19.8.7 adds task.capEffortAtParent (boolean, default true) to cap subagent thinking effort at the parent. Cox inherits the default; decide whether to expose a disable switch."
-        },
-        {
-          "id": "omp-setting-text-tool-call-models",
-          "summary": "19.8.12 adds tools.textToolCallModels, a per-model consent record written by omp's prompt, and changes tools.textToolCalls to default false. Cox does not expose a per-model text-tool-call consent or textToolCallModels UI and must not opt in or bypass that consent; add a version-gated control only if wanted."
+          "id": "omp-authenticated-turns",
+          "summary": "GitHub Actions run 51486807416 on main 3490bc0d202 passed 12/12 native-omp jobs: OMP 18.20.2 and 19.8.12 on Linux x64, Linux arm64, macOS arm64, Windows x64 and standalone musl x64/arm64. Authenticated model turns, OAuth logins and paid provider requests remain outside the offline fixtures and were not verified in the 2026-12-23 or 2026-12-24 rounds."
         }
       ]
     },

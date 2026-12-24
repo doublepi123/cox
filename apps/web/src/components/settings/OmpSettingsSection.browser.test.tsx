@@ -391,6 +391,9 @@ describe("Oh My Pi native settings", () => {
     await screen
       .getByRole("combobox", { name: "Subagent isolation", exact: true })
       .selectOptions("off");
+    await expect
+      .element(screen.getByRole("combobox", { name: "Cap subagent effort at parent" }))
+      .toBeDisabled();
     await openGroup(screen, "Advisor & planning");
     await screen.getByRole("combobox", { name: "Advisor", exact: true }).selectOptions("on");
     await expect
@@ -412,6 +415,7 @@ describe("Oh My Pi native settings", () => {
     await screen.getByRole("combobox", { name: "Language server (LSP)" }).selectOptions("off");
     await screen.getByRole("combobox", { name: "Python evaluation" }).selectOptions("on");
     await screen.getByRole("combobox", { name: "JavaScript evaluation" }).selectOptions("off");
+    await expect.element(screen.getByRole("combobox", { name: "Thinking titles" })).toBeDisabled();
     await expect
       .element(screen.getByRole("textbox", { name: "MCP namespace threshold" }))
       .toBeDisabled();
@@ -440,6 +444,72 @@ describe("Oh My Pi native settings", () => {
         }),
       }),
     );
+  });
+
+  it("gates thinking titles and parent effort cap by live version", async () => {
+    setLanguagePreference("en");
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance({ taskCapEffortAtParent: false })}
+        models={models}
+        ompVersion="19.8.8"
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await openGroup(screen, "Subagents");
+    await expect
+      .element(screen.getByRole("combobox", { name: "Cap subagent effort at parent" }))
+      .toBeEnabled();
+    await expect
+      .element(screen.getByRole("combobox", { name: "Cap subagent effort at parent" }))
+      .toHaveValue("off");
+    await openGroup(screen, "Tools & execution");
+    await expect.element(screen.getByRole("combobox", { name: "Thinking titles" })).toBeDisabled();
+    await expect
+      .element(
+        screen.getByText(
+          "Requires Oh My Pi 19.8.9 or newer. Upgrade Oh My Pi to edit this setting.",
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it("persists newer thinking titles and parent effort cap settings and clears them when inherited", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn(async (_next: ProviderInstanceConfig) => true);
+    await using screen = await renderWithRegistry(
+      <OmpSettingsSection
+        instance={makeInstance()}
+        models={models}
+        ompVersion="19.8.9"
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await openGroup(screen, "Subagents");
+    await screen
+      .getByRole("combobox", { name: "Cap subagent effort at parent" })
+      .selectOptions("off");
+    await openGroup(screen, "Tools & execution");
+    await screen.getByRole("combobox", { name: "Thinking titles" }).selectOptions("on");
+    await screen.getByRole("button", { name: "Apply Oh My Pi settings" }).click();
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          taskCapEffortAtParent: false,
+          thinkingTitles: true,
+        }),
+      }),
+    );
+    await screen
+      .getByRole("combobox", { name: "Cap subagent effort at parent" })
+      .selectOptions("inherit");
+    await screen.getByRole("combobox", { name: "Thinking titles" }).selectOptions("inherit");
+    await screen.getByRole("button", { name: "Apply Oh My Pi settings" }).click();
+    const resetConfig = save.mock.calls.at(-1)?.[0]?.config as Record<string, unknown>;
+    expect(resetConfig).not.toHaveProperty("taskCapEffortAtParent");
+    expect(resetConfig).not.toHaveProperty("thinkingTitles");
   });
 
   it("creates, duplicates, renames and selects model presets", async () => {

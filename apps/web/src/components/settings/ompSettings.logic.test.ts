@@ -89,6 +89,8 @@ describe("OMP draft mapping", () => {
       taskMaxConcurrency: 0,
       taskMaxRecursionDepth: -1,
       taskIsolation: false,
+      taskCapEffortAtParent: false,
+      thinkingTitles: true,
       advisorEnabled: false,
     };
     expect(applyOmpSettings({ binaryPath: "omp", editMode: "patch" }, draft)).toEqual({
@@ -97,8 +99,14 @@ describe("OMP draft mapping", () => {
       taskMaxConcurrency: 0,
       taskMaxRecursionDepth: -1,
       taskIsolation: false,
+      taskCapEffortAtParent: false,
+      thinkingTitles: true,
       advisorEnabled: false,
     });
+    expect(applyOmpSettings({}, { ...emptyOmpSettings(), thinkingTitles: undefined })).toEqual({});
+    expect(
+      applyOmpSettings({}, { ...emptyOmpSettings(), taskCapEffortAtParent: undefined }),
+    ).toEqual({});
   });
 
   it("round-trips supported values and removes reset fields without touching unrelated config", () => {
@@ -107,6 +115,8 @@ describe("OMP draft mapping", () => {
       roleModels: { default: "cox/main:high" },
       roleFallbacks: { default: [] },
       taskIsolation: false,
+      taskCapEffortAtParent: false,
+      thinkingTitles: true,
       evalPython: true,
     };
     expect(readOmpSettings(applyOmpSettings({}, readOmpSettings(original)))).toEqual(
@@ -168,6 +178,27 @@ describe("OMP draft mapping", () => {
     expect(ompBooleanFromTriState("inherit")).toBeUndefined();
     expect(ompBooleanFromTriState("off")).toBe(false);
     expect(ompBooleanFromTriState("on")).toBe(true);
+  });
+
+  it("round-trips thinking titles and parent effort cap independently of unset values", () => {
+    const unset = readOmpSettings({});
+    expect(unset.thinkingTitles).toBeUndefined();
+    expect(unset.taskCapEffortAtParent).toBeUndefined();
+    const draft = {
+      ...emptyOmpSettings(),
+      thinkingTitles: false,
+      taskCapEffortAtParent: false,
+    };
+    expect(readOmpSettings(applyOmpSettings({}, draft))).toEqual({
+      ...unset,
+      thinkingTitles: false,
+      taskCapEffortAtParent: false,
+    });
+    expect(readOmpSettings({ thinkingTitles: false, taskCapEffortAtParent: true })).toEqual({
+      ...unset,
+      thinkingTitles: false,
+      taskCapEffortAtParent: true,
+    });
   });
 });
 

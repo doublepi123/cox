@@ -2578,7 +2578,10 @@ const make = Effect.gen(function* () {
       case "inspect":
       case "memoryStatus":
       case "memorySearch":
+      case "localMemoryRead":
         return false;
+      case "textTools":
+        return action.op !== "status";
       case "goal":
         return action.op !== "get";
       default:
@@ -2586,13 +2589,50 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const ompControlNeedsIdle = (action: OrchestrationV2OmpControlInput["action"]): boolean => {
+    switch (action.type) {
+      case "loopStart":
+      case "localMemoryEdit":
+        return true;
+      case "textTools":
+        return action.op !== "status";
+      default:
+        return false;
+    }
+  };
+
+  const ompControlFullAccessRefusal = (
+    action: OrchestrationV2OmpControlInput["action"],
+  ): string | undefined => {
+    switch (action.type) {
+      case "memorySave":
+        return "Saving memory requires full access in Default mode.";
+      case "localMemoryEdit":
+        return "Editing local memory requires full access in Default mode.";
+      case "textTools":
+        return action.op === "status"
+          ? undefined
+          : "Changing text tools requires full access in Default mode.";
+      case "loopStart":
+        return action.condition === undefined
+          ? undefined
+          : "Starting a loop with a shell condition requires full access in Default mode.";
+      default:
+        return undefined;
+    }
+  };
+
   const ompControlThread = Effect.fnUntraced(function* (
     threadId: ThreadId,
     fail: (message: string) => OrchestrationV2OmpControlError,
     mutates: boolean,
+    needsIdle: boolean,
   ) {
+    const fields: ReadonlyArray<ProjectionRecordField> = needsIdle
+      ? ["providerThreads", "runs", "providerTurns"]
+      : ["providerThreads"];
     const records = yield* orchestrator
-      .getThreadRecords(threadId, ["providerThreads"])
+      .getThreadRecords(threadId, fields)
       .pipe(Effect.mapError(() => fail("The thread could not be read for Oh My Pi controls.")));
     if (records.thread.deletedAt != null) return yield* fail("This thread has been deleted.");
     if (mutates && records.thread.archivedAt != null)
@@ -2618,11 +2658,12 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const fail = (message: string) => new OrchestrationV2OmpControlError({ message });
     const mutates = ompControlMutates(input.action);
-    const initial = yield* ompControlThread(input.threadId, fail, mutates);
+    const needsIdle = ompControlNeedsIdle(input.action);
+    const initial = yield* ompControlThread(input.threadId, fail, mutates, needsIdle);
     return yield* threadDispatch.withLock(
       input.threadId,
       Effect.gen(function* () {
-        const current = yield* ompControlThread(input.threadId, fail, mutates);
+        const current = yield* ompControlThread(input.threadId, fail, mutates, needsIdle);
         if (
           current.providerThread.id !== initial.providerThread.id ||
           current.providerThread.providerInstanceId !== initial.providerThread.providerInstanceId ||
@@ -2660,12 +2701,24 @@ const make = Effect.gen(function* () {
           return yield* fail(
             "Wait for the checkpoint rollback to finish before changing Oh My Pi controls.",
           );
+        const fullAccessRefusal = ompControlFullAccessRefusal(input.action);
         if (
-          input.action.type === "memorySave" &&
+          fullAccessRefusal !== undefined &&
           (current.records.thread.runtimeMode !== "full-access" ||
             current.records.thread.interactionMode !== "default")
         )
-          return yield* fail("Saving memory requires full access in Default mode.");
+          return yield* fail(fullAccessRefusal);
+        if (needsIdle) {
+          const runs = current.records.runs ?? [];
+          const providerTurns = current.records.providerTurns ?? [];
+          if (
+            runs.some((run) => run.status === "queued" || isActiveRun(run)) ||
+            providerTurns.some((turn) => turn.status === "pending" || turn.status === "running")
+          )
+            return yield* fail(
+              "Wait for the current turn to finish before changing Oh My Pi controls.",
+            );
+        }
         const { providerThread } = current;
         const providerSessionId = providerThread.providerSessionId;
         if (providerSessionId == null)

@@ -34,10 +34,21 @@ type RunControl = (value: SentControl) => Promise<ControlOutcome>;
 
 const state = {
   ompControl: vi.fn<RunControl>(),
+  turnStart: vi.fn<(text: string) => Promise<boolean>>(async () => true),
+  turn: {
+    busy: false,
+    canStart: true,
+    error: null as string | null,
+    fullAccess: true,
+  },
   projection: null as OrchestrationV2ThreadProjection | null,
   providers: [] as ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>,
   project: { id: "project", title: "Cox", workspaceRoot: "/repo", trackedFolders: [] },
 };
+
+function turnAction(): ThreadActionTurn {
+  return { start: state.turnStart, ...state.turn };
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -64,6 +75,7 @@ import { OmpControls } from "./OmpControls";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
 import { THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
 import { OmpControlContext } from "./useOmpControl";
+import { ThreadActionTurnContext, type ThreadActionTurn } from "./useThreadActionTurn";
 
 type ControlResult = OrchestrationV2OmpControlResult;
 type ControlGoal = NonNullable<ControlResult["goal"]>;
@@ -84,6 +96,7 @@ function controlResult(overrides: Partial<ControlResult> = {}): ControlResult {
     steeringMode: "one-at-a-time",
     followUpMode: "one-at-a-time",
     interruptMode: "wait",
+    loop: null,
     goalSupported: true,
     ...overrides,
   };
@@ -116,16 +129,29 @@ function actionsSent(): ReadonlyArray<OmpControlAction> {
 }
 
 function withControl(node: ReactNode) {
-  return <OmpControlContext.Provider value={state.ompControl}>{node}</OmpControlContext.Provider>;
+  return (
+    <OmpControlContext.Provider value={state.ompControl}>
+      <ThreadActionTurnContext.Provider value={turnAction()}>
+        {node}
+      </ThreadActionTurnContext.Provider>
+    </OmpControlContext.Provider>
+  );
 }
 
 function controlScope() {
   state.ompControl.mockReset();
+  state.turnStart.mockReset();
+  state.turnStart.mockResolvedValue(true);
+  state.turn.busy = false;
+  state.turn.canStart = true;
+  state.turn.error = null;
+  state.turn.fullAccess = true;
   const preference = parseLanguagePreference(localStorage.getItem(LANGUAGE_STORAGE_KEY));
   setLanguagePreference("en");
   return {
     [Symbol.dispose]() {
       state.ompControl.mockReset();
+      state.turnStart.mockReset();
       state.projection = null;
       state.providers = [];
       setLanguagePreference(preference);
@@ -263,7 +289,14 @@ it("shows goal status and usage and sends guarded pause, resume, drop and get ac
   await expect.element(screen.getByText("Ship the release")).toBeVisible();
   await expect.element(screen.getByText(/400 \/ 1k tokens/)).toBeVisible();
   await expect.element(screen.getByText(/2m 5s elapsed/)).toBeVisible();
-  await expect.element(screen.getByText(/may continue automatically/)).toBeVisible();
+  await expect
+    .element(
+      screen.getByText(
+        "Creating or resuming a goal may continue automatically when RPC goal continuation is enabled; otherwise it takes effect on the next prompt.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Create goal" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Pause goal" })).toBeVisible();
 
@@ -683,6 +716,215 @@ it("shows delivery mode controls only when the session reports them", async () =
   await expect.element(screen.getByRole("combobox", { name: "Steering delivery" })).toBeVisible();
   expect(screen.getByRole("combobox", { name: "Follow-up delivery" }).elements()).toHaveLength(0);
   expect(screen.getByRole("combobox", { name: "Interrupt delivery" }).elements()).toHaveLength(0);
+});
+
+it("updates and clears the token budget for an existing goal with exact integers", async () => {
+  using _control = controlScope();
+  let current = controlResult({ goal: controlGoal({ tokenBudget: 1000 }) });
+  const budgetActions: Array<Extract<OmpControlAction, { readonly type: "goalBudget" }>> = [];
+  state.ompControl.mockImplementation(async (value) => {
+    const action = value.input.action;
+    if (action.type !== "goalBudget") return success(current);
+    budgetActions.push(action);
+    const goal = current.goal;
+    if (goal !== null) {
+      current = controlResult({
+        ...current,
+        goal:
+          action.tokenBudget === null
+            ? {
+                id: goal.id,
+                objective: goal.objective,
+                status: goal.status,
+                tokensUsed: goal.tokensUsed,
+                timeUsedSeconds: goal.timeUsedSeconds,
+              }
+            : { ...goal, tokenBudget: action.tokenBudget },
+      });
+    }
+    return success(current);
+  });
+  await using screen = await render(
+    withControl(<OmpControls environmentId={environmentId} threadId={threadId} />),
+  );
+  const budget = screen.getByRole("textbox", { name: "Goal token budget" });
+  await expect.element(budget).toHaveValue("1000");
+  const update = screen.getByRole("button", { name: "Update budget" });
+  const clear = screen.getByRole("button", { name: "Clear budget" });
+
+  await budget.fill("12.5");
+  await update.click();
+  await expect
+    .element(screen.getByText("Token budget must be a positive whole number."))
+    .toBeVisible();
+  expect(budgetActions).toEqual([]);
+
+  await budget.fill("2000");
+  await update.click();
+  await expect.element(screen.getByText("Token budget updated.")).toBeVisible();
+  expect(budgetActions).toEqual([{ type: "goalBudget", expectedId: "goal-1", tokenBudget: 2000 }]);
+  await expect.element(screen.getByText(/400 \/ 2k tokens/)).toBeVisible();
+
+  await budget.fill("4321");
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(budget).toHaveValue("4321");
+
+  await clear.click();
+  await expect.element(screen.getByText("Token budget cleared.")).toBeVisible();
+  expect(budgetActions[1]).toEqual({ type: "goalBudget", expectedId: "goal-1", tokenBudget: null });
+  await expect.element(screen.getByText(/400 tokens/)).toBeVisible();
+  await expect.element(budget).toHaveValue("");
+  await expect.element(clear).toBeDisabled();
+});
+
+it("keeps budget editing on budget-limited goals and surfaces stale expectedId failures", async () => {
+  using _control = controlScope();
+  const current = controlResult({
+    goal: controlGoal({ status: "budget-limited", tokenBudget: 500 }),
+  });
+  state.ompControl.mockImplementation(async (value) => {
+    const action = value.input.action;
+    if (action.type === "goalBudget") {
+      return failure("The goal changed before its budget could be updated.");
+    }
+    return success(current);
+  });
+  await using screen = await render(
+    withControl(<OmpControls environmentId={environmentId} threadId={threadId} />),
+  );
+  await expect.element(screen.getByText("Budget limited")).toBeVisible();
+  const budget = screen.getByRole("textbox", { name: "Goal token budget" });
+  await expect.element(budget).toHaveValue("500");
+  await budget.fill("750");
+  await screen.getByRole("button", { name: "Update budget" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("The goal changed before its budget could be updated.");
+  expect(state.ompControl).toHaveBeenCalledWith(
+    sent({ type: "goalBudget", expectedId: "goal-1", tokenBudget: 750 }),
+  );
+  await expect.element(budget).toHaveValue("750");
+});
+
+it("hides Guided Goal on runtimes that do not report loop control", async () => {
+  using _control = controlScope();
+  const { loop: _loop, ...oldRuntime } = controlResult();
+  state.ompControl.mockResolvedValue(success(oldRuntime));
+  await using screen = await render(
+    withControl(<OmpControls environmentId={environmentId} threadId={threadId} />),
+  );
+  await expect.element(screen.getByText("No goal is set.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Start guided goal" }).elements()).toHaveLength(0);
+  expect(screen.getByRole("textbox", { name: "Guided goal objective" }).elements()).toHaveLength(0);
+  expect(document.querySelector("[data-omp-guided-goal]")).toBeNull();
+});
+
+it("starts a Guided Goal as a native turn with an optional objective and refreshes", async () => {
+  using _control = controlScope();
+  const current = controlResult({ loop: null });
+  state.ompControl.mockResolvedValue(success(current));
+  await using screen = await render(
+    withControl(<OmpControls environmentId={environmentId} threadId={threadId} />),
+  );
+  await expect.element(screen.getByText(/spend tokens until its success criteria/)).toBeVisible();
+  const objective = screen.getByRole("textbox", { name: "Guided goal objective" });
+  const start = screen.getByRole("button", { name: "Start guided goal" });
+  await expect.element(start).toBeEnabled();
+  const baselineInspects = actionsSent().filter((action) => action.type === "inspect").length;
+  await objective.fill("Ship the release");
+  await start.click();
+  await expect.element(screen.getByText("Guided Goal started.")).toBeVisible();
+  expect(state.turnStart).toHaveBeenCalledWith("/guided-goal Ship the release");
+  expect(
+    actionsSent().some((action) => action.type === "goal" || action.type === "goalBudget"),
+  ).toBe(false);
+  await expect
+    .poll(() => actionsSent().filter((action) => action.type === "inspect").length)
+    .toBeGreaterThan(baselineInspects);
+  await expect.element(objective).toHaveValue("");
+  await start.click();
+  await expect.poll(() => state.turnStart.mock.calls.length).toBe(2);
+  expect(state.turnStart).toHaveBeenLastCalledWith("/guided-goal");
+});
+
+it("blocks Guided Goal while a loop is active", async () => {
+  using _control = controlScope();
+  state.ompControl.mockResolvedValue(
+    success(
+      controlResult({
+        loop: { state: "running", limit: { kind: "iterations", initial: 2, remaining: 1 } },
+      }),
+    ),
+  );
+  await using screen = await render(
+    withControl(<OmpControls environmentId={environmentId} threadId={threadId} />),
+  );
+  const start = screen.getByRole("button", { name: "Start guided goal" });
+  await expect.element(start).toBeDisabled();
+  await expect
+    .element(screen.getByText("Stop the active loop before starting a Guided Goal."))
+    .toBeVisible();
+  expect(state.turnStart).not.toHaveBeenCalled();
+});
+
+it("blocks Guided Goal for a blocking goal", async () => {
+  using _control = controlScope();
+  state.ompControl.mockResolvedValue(
+    success(controlResult({ loop: null, goal: controlGoal({ status: "active" }) })),
+  );
+  await using screen = await render(
+    withControl(<OmpControls environmentId={environmentId} threadId={threadId} />),
+  );
+  const start = screen.getByRole("button", { name: "Start guided goal" });
+  await expect.element(start).toBeDisabled();
+  await expect
+    .element(screen.getByText("Drop or complete the current goal before starting a Guided Goal."))
+    .toBeVisible();
+  expect(state.turnStart).not.toHaveBeenCalled();
+});
+
+it("blocks Guided Goal when a new turn cannot start and reports turn errors", async () => {
+  using _control = controlScope();
+  state.turn.canStart = false;
+  state.turn.error = "Thread is archived.";
+  state.ompControl.mockResolvedValue(success(controlResult({ loop: null })));
+  await using screen = await render(
+    withControl(<OmpControls environmentId={environmentId} threadId={threadId} />),
+  );
+  const start = screen.getByRole("button", { name: "Start guided goal" });
+  await expect.element(start).toBeDisabled();
+  await expect
+    .element(screen.getByText("A new turn cannot start in this thread right now."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("alert").first()).toHaveTextContent("Thread is archived.");
+});
+
+it("refreshes while a loop is active without overlapping requests", async () => {
+  using _control = controlScope();
+  let inspectCalls = 0;
+  const secondInspect = deferred<ControlOutcome>();
+  const running = controlResult({ loop: { state: "running" } });
+  state.ompControl.mockImplementation((value) => {
+    if (value.input.action.type !== "inspect") return Promise.resolve(success(running));
+    inspectCalls++;
+    if (inspectCalls === 1) return Promise.resolve(success(running));
+    if (inspectCalls === 2) return secondInspect.promise;
+    return Promise.resolve(success(running));
+  });
+  await using screen = await render(
+    withControl(<OmpControls environmentId={environmentId} threadId={threadId} />),
+  );
+  await expect.element(screen.getByText("No goal is set.")).toBeVisible();
+  await expect.poll(() => inspectCalls, { timeout: 2500 }).toBe(2);
+  const pause = deferred<void>();
+  setTimeout(() => pause.resolve(), 650);
+  await pause.promise;
+  expect(inspectCalls).toBe(2);
+  await act(async () => {
+    secondInspect.resolve(success(running));
+    await secondInspect.promise;
+  });
+  await expect.poll(() => inspectCalls, { timeout: 2500 }).toBeGreaterThan(2);
 });
 
 it("opens the Oh My Pi controls only when expanded on an Oh My Pi thread", async () => {

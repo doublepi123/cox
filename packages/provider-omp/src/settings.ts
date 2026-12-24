@@ -55,6 +55,8 @@ export const OMP_VERSION_GATED_SETTINGS = {
   mcpNamespaceThreshold: "19.8.6",
   magicEditMode: "19.8.6",
   persistentThinking: "19.8.6",
+  taskCapEffortAtParent: "19.8.7",
+  thinkingTitles: "19.8.9",
 } as const;
 
 export const OMP_THINKING_LEVELS = [
@@ -185,6 +187,12 @@ export const OmpSettings = makeProviderSettingsSchema(
       Schema.Int.check(Schema.isBetween({ minimum: -1, maximum: 4 })),
     ).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
     taskIsolation: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    taskCapEffortAtParent: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    thinkingTitles: Schema.optionalKey(Schema.Boolean).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     advisorEnabled: Schema.optionalKey(Schema.Boolean).pipe(

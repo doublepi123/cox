@@ -9,6 +9,7 @@ import {
   ProjectId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  type OmpControlAction,
   ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskError,
@@ -678,25 +679,59 @@ it.effect("requires orchestration operations and provider management for OMP con
         | typeof AuthOrchestrationReadScope
         | typeof AuthOrchestrationOperateScope
         | typeof AuthProvidersManageScope
+        | typeof AuthTerminalOperateScope
       >,
     ) =>
       RpcTest.makeClient(group).pipe(
         Effect.provide(Layer.mergeAll(handler, RpcAuthorization.layer(scopes))),
       );
-    const request = (
-      action:
-        | { type: "inspect" }
-        | { type: "goal"; op: "create" | "get"; objective?: string }
-        | { type: "memoryStatus" }
-        | { type: "memorySearch"; query: string }
-        | { type: "memorySave"; content: string }
-        | { type: "remove"; queue: "steering" | "followUp"; message: string },
-    ) => ({ threadId: ThreadId.make("thread:omp"), action });
+    const request = (action: OmpControlAction) => ({
+      threadId: ThreadId.make("thread:omp"),
+      action,
+    });
     const inspect = request({ type: "inspect" });
     const goalGet = request({ type: "goal", op: "get" });
     const goalCreate = request({ type: "goal", op: "create", objective: "Finish the task" });
+    const goalBudget = request({ type: "goalBudget", expectedId: "goal-1", tokenBudget: null });
     const memorySearch = request({ type: "memorySearch", query: "preferences" });
     const memorySave = request({ type: "memorySave", content: "Prefers concise replies" });
+    const localMemoryRead = request({ type: "localMemoryRead" });
+    const localMemoryEdit = request({
+      type: "localMemoryEdit",
+      revision: "rev-1",
+      index: 0,
+      content: null,
+    });
+    const textToolsStatus = request({
+      type: "textTools",
+      op: "status",
+      expectedModel: "provider/model",
+    });
+    const textToolsOn = request({
+      type: "textTools",
+      op: "on",
+      expectedModel: "provider/model",
+    });
+    const textToolsReset = request({
+      type: "textTools",
+      op: "reset",
+      expectedModel: "provider/model",
+    });
+    const loopStart = request({
+      type: "loopStart",
+      limit: { kind: "iterations", iterations: 3 },
+    });
+    const loopStartDuration = request({
+      type: "loopStart",
+      limit: { kind: "duration", seconds: 60 },
+    });
+    const loopStartCondition = request({
+      type: "loopStart",
+      limit: { kind: "iterations", iterations: 3 },
+      condition: { command: "npm test", until: true },
+    });
+    const loopPause = request({ type: "loopPause" });
+    const loopOff = request({ type: "loopOff" });
     const remove = request({ type: "remove", queue: "steering", message: "old message" });
 
     const readOnly = yield* clientFor([AuthOrchestrationReadScope]);
@@ -711,6 +746,36 @@ it.effect("requires orchestration operations and provider management for OMP con
     expect(yield* readOnly[tag](remove).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthOrchestrationOperateScope,
     });
+    expect(yield* readOnly[tag](localMemoryRead).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* readOnly[tag](localMemoryEdit).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* readOnly[tag](textToolsStatus).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* readOnly[tag](textToolsOn).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* readOnly[tag](textToolsReset).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* readOnly[tag](loopStartCondition).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* readOnly[tag](loopStart).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* readOnly[tag](goalBudget).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* readOnly[tag](loopPause).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* readOnly[tag](loopOff).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
 
     const operator = yield* clientFor([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
     expect(yield* operator[tag](remove)).toMatchObject({ goalSupported: true });
@@ -721,6 +786,26 @@ it.effect("requires orchestration operations and provider management for OMP con
     expect(yield* operator[tag](memorySave).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthProvidersManageScope,
     });
+    expect(yield* operator[tag](localMemoryRead).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* operator[tag](localMemoryEdit).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* operator[tag](textToolsStatus).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* operator[tag](textToolsOn).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* operator[tag](loopStart)).toMatchObject({ goalSupported: true });
+    expect(yield* operator[tag](loopStartDuration)).toMatchObject({ goalSupported: true });
+    expect(yield* operator[tag](loopStartCondition).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthTerminalOperateScope,
+    });
+    expect(yield* operator[tag](goalBudget)).toMatchObject({ goalSupported: true });
+    expect(yield* operator[tag](loopOff)).toMatchObject({ goalSupported: true });
+    expect(yield* operator[tag](loopPause)).toMatchObject({ goalSupported: true });
 
     const manageOnly = yield* clientFor([AuthProvidersManageScope]);
     expect(yield* manageOnly[tag](memorySearch).pipe(Effect.flip)).toMatchObject({
@@ -729,15 +814,49 @@ it.effect("requires orchestration operations and provider management for OMP con
     expect(yield* manageOnly[tag](memorySave).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthOrchestrationOperateScope,
     });
+    expect(yield* manageOnly[tag](localMemoryRead).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    expect(yield* manageOnly[tag](localMemoryEdit).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* manageOnly[tag](textToolsStatus).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    expect(yield* manageOnly[tag](textToolsOn).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* manageOnly[tag](loopStartCondition).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* manageOnly[tag](goalBudget).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+
+    const operatorWithManage = yield* clientFor([
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+      AuthProvidersManageScope,
+    ]);
+    expect(yield* operatorWithManage[tag](localMemoryRead)).toMatchObject({ goalSupported: true });
+    expect(yield* operatorWithManage[tag](localMemoryEdit)).toMatchObject({ goalSupported: true });
+    expect(yield* operatorWithManage[tag](textToolsStatus)).toMatchObject({ goalSupported: true });
+    expect(yield* operatorWithManage[tag](textToolsOn)).toMatchObject({ goalSupported: true });
+    expect(yield* operatorWithManage[tag](goalBudget)).toMatchObject({ goalSupported: true });
+    expect(yield* operatorWithManage[tag](loopStartCondition).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthTerminalOperateScope,
+    });
+    expect(yield* operatorWithManage[tag](loopStart)).toMatchObject({ goalSupported: true });
 
     const full = yield* clientFor([
       AuthOrchestrationReadScope,
       AuthOrchestrationOperateScope,
       AuthProvidersManageScope,
+      AuthTerminalOperateScope,
     ]);
-    expect(yield* full[tag](memorySearch)).toMatchObject({ goalSupported: true });
-    expect(yield* full[tag](memorySave)).toMatchObject({ goalSupported: true });
-    expect(calls).toBe(6);
+    expect(yield* full[tag](textToolsReset)).toMatchObject({ goalSupported: true });
+    expect(yield* full[tag](loopStartCondition)).toMatchObject({ goalSupported: true });
+    expect(calls).toBe(17);
   }).pipe(Effect.scoped),
 );
 

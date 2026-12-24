@@ -1,7 +1,10 @@
 import type { OmpSettings } from "../settings.ts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 
 import { OMP_MINIMUM_VERSION } from "./compatibility.ts";
@@ -14,6 +17,7 @@ import {
 export { OMP_INSTALL_SPEC, OMP_MINIMUM_VERSION, isSupportedOmpVersion } from "./compatibility.ts";
 export const OMP_VERSION = OMP_MINIMUM_VERSION;
 export const OMP_BUN_VERSION = "1.4.4";
+const CONFIG_VERSION_PROBE_TIMEOUT = Duration.seconds(4);
 
 const API_KEY_VARIABLES: Readonly<Record<string, string>> = {
   anthropic: "ANTHROPIC_API_KEY",
@@ -320,6 +324,7 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
   baseDir: string,
   instanceId: string,
   isBaseDirShared: Effect.Effect<boolean> = Effect.succeed(false),
+  version?: string | null,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -336,6 +341,26 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
     sessionDir: settings.sessionDir?.trim() || path.join(agentDir, "sessions"),
   };
   const scoped = ompEnvironment(configured, environment);
+  const needsVersion =
+    configured.thinkingTitles !== undefined || configured.taskCapEffortAtParent !== undefined;
+  const resolvedVersion =
+    version !== undefined
+      ? version
+      : needsVersion && configured.enabled
+        ? yield* Effect.gen(function* () {
+            const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+            if (Option.isNone(spawner)) return null;
+            return yield* Effect.tryPromise(() => import("./status.ts")).pipe(
+              Effect.flatMap(({ probeOmpVersion }) =>
+                probeOmpVersion(configured, environment).pipe(
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+                ),
+              ),
+              Effect.timeout(CONFIG_VERSION_PROBE_TIMEOUT),
+              Effect.orElseSucceed(() => null),
+            );
+          })
+        : null;
   yield* ensureOmpPrivateDirectory(instanceDirectory, "Oh My Pi instance directory");
   yield* fs.makeDirectory(agentDir, { recursive: true });
   const configOverlayPath = yield* acquireOmpConfigOverlay(
@@ -343,6 +368,7 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
     instanceDirectory,
     path,
     isBaseDirShared,
+    resolvedVersion,
   );
   return { settings: configured, environment: scoped, configOverlayPath };
 });

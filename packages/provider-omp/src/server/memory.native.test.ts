@@ -62,6 +62,19 @@ it.skipIf(!nativeOmpLauncher)(
           yield* fs.makeDirectory(agent, { recursive: true });
           yield* fs.makeDirectory(workspace, { recursive: true });
           yield* fs.makeDirectory(extensions, { recursive: true });
+          const scope = process.platform === "win32" ? workspace.toLowerCase() : workspace;
+          const encoded = `--${scope.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+          const memoryRoot = path.join(agent, "memories", encoded);
+          const lessonFile = path.join(memoryRoot, "learned.md");
+          const summary = "OMP_NATIVE_PRIVATE_SUMMARY project scoped";
+          const otherSummary = "OMP_NATIVE_OTHER_SCOPE_SUMMARY must not leak";
+          const otherMemoryRoot = path.join(agent, "memories", "--omp-native-other-scope--");
+          yield* fs.makeDirectory(memoryRoot, { recursive: true });
+          yield* fs.makeDirectory(otherMemoryRoot, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(otherMemoryRoot, "memory_summary.md"),
+            `${otherSummary}\n`,
+          );
           yield* fs.writeFileString(
             path.join(extensions, "pi-t3-mcp-extension.ts"),
             "export default async function coxBridge() { return {}; }",
@@ -133,6 +146,11 @@ it.skipIf(!nativeOmpLauncher)(
             const nativeThreadId = initial.sessionFile;
             assert(typeof nativeThreadId === "string" && nativeThreadId.length > 0);
             assert(nativeThreadId.startsWith(root));
+            yield* fs.writeFileString(path.join(memoryRoot, "memory_summary.md"), `${summary}\n`);
+            const transcriptBefore = yield* fs
+              .readFileString(nativeThreadId)
+              .pipe(Effect.orElseSucceed(() => ""));
+            const entriesBefore = yield* connection.request({ type: "get_entries" });
             const control = (action: OmpControlAction) =>
               connection
                 .request({
@@ -157,19 +175,85 @@ it.skipIf(!nativeOmpLauncher)(
             assert.equal(saved.memory?.stored, 1);
             assert.equal(typeof saved.memory?.message, "string");
 
-            const scope = process.platform === "win32" ? workspace.toLowerCase() : workspace;
-            const encoded = `--${scope.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
-            const lessonFile = path.join(agent, "memories", encoded, "learned.md");
             assert(lessonFile.startsWith(root));
             assert.equal(yield* fs.readFileString(lessonFile), `- ${lesson}\n`);
+
+            const firstRead = yield* control({ type: "localMemoryRead" });
+            assert(firstRead.localMemory);
+            assert(typeof firstRead.localMemory.revision === "string");
+            assert(firstRead.localMemory.revision.length > 0);
+            assert.deepEqual([...firstRead.localMemory.lessons], [lesson]);
+            assert.equal(firstRead.localMemory.summary?.trim(), summary);
+            assert(!JSON.stringify(firstRead.localMemory).includes(otherSummary));
+            assert(!firstRead.localMemory.lessons.some((value) => value.includes(summary)));
+            const firstRevision = firstRead.localMemory.revision;
+
+            const editedLesson = "OMP_NATIVE_EDITED_LESSON kept project local";
+            yield* control({
+              type: "localMemoryEdit",
+              revision: firstRevision,
+              index: 0,
+              content: editedLesson,
+            });
+            const reread = yield* control({ type: "localMemoryRead" });
+            assert(reread.localMemory);
+            assert(typeof reread.localMemory.revision === "string");
+            assert(reread.localMemory.revision.length > 0);
+            assert.notEqual(reread.localMemory.revision, firstRevision);
+            assert.deepEqual([...reread.localMemory.lessons], [editedLesson]);
+            assert.equal(reread.localMemory.summary?.trim(), summary);
+            assert.equal(yield* fs.readFileString(lessonFile), `- ${editedLesson}\n`);
+            const secondRevision = reread.localMemory.revision;
+
+            const staleLesson = "OMP_NATIVE_STALE_LESSON rejected";
+            const stale = yield* Effect.flip(
+              control({
+                type: "localMemoryEdit",
+                revision: firstRevision,
+                index: 0,
+                content: staleLesson,
+              }),
+            );
+            assert.equal(stale._tag, "PiRpcError");
+            if (stale._tag === "PiRpcError") assert(stale.message.length > 0);
+            const afterStale = yield* control({ type: "localMemoryRead" });
+            assert(afterStale.localMemory);
+            assert.equal(afterStale.localMemory.revision, secondRevision);
+            assert.deepEqual([...afterStale.localMemory.lessons], [editedLesson]);
+            assert.equal(yield* fs.readFileString(lessonFile), `- ${editedLesson}\n`);
+
+            yield* control({
+              type: "localMemoryEdit",
+              revision: secondRevision,
+              index: 0,
+              content: null,
+            });
+            const empty = yield* control({ type: "localMemoryRead" });
+            assert(empty.localMemory);
+            assert(typeof empty.localMemory.revision === "string");
+            assert.notEqual(empty.localMemory.revision, secondRevision);
+            assert.deepEqual([...empty.localMemory.lessons], []);
+            assert.equal(empty.localMemory.summary?.trim(), summary);
+            const afterDelete = yield* fs
+              .readFileString(lessonFile)
+              .pipe(Effect.orElseSucceed(() => ""));
+            assert(!afterDelete.includes(editedLesson));
+            assert(!afterDelete.includes(lesson));
 
             const transcript = yield* fs
               .readFileString(nativeThreadId)
               .pipe(Effect.orElseSucceed(() => ""));
-            assert(!transcript.includes(lesson));
+            assert.equal(transcript, transcriptBefore);
+            for (const secret of [lesson, editedLesson, staleLesson, summary, otherSummary]) {
+              assert(!transcript.includes(secret));
+            }
             assert(!transcript.includes("cox-omp-control"));
             const entries = yield* connection.request({ type: "get_entries" });
-            assert(!JSON.stringify(entries).includes(lesson));
+            assert.deepEqual(entries, entriesBefore);
+            const serializedEntries = JSON.stringify(entries);
+            for (const secret of [lesson, editedLesson, staleLesson, summary, otherSummary]) {
+              assert(!serializedEntries.includes(secret));
+            }
             assert.equal(modelRequests, 0);
           } finally {
             yield* connection.terminate;

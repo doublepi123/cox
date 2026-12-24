@@ -9,8 +9,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { stringify } from "yaml";
-import { parseOmpSelector, type OmpSettings } from "../settings.ts";
+import { OMP_VERSION_GATED_SETTINGS, parseOmpSelector, type OmpSettings } from "../settings.ts";
+import { isSupportedOmpVersion } from "./compatibility.ts";
 
 export const OMP_CONFIG_OVERLAY_DIRECTORY = "config-overlays";
 
@@ -135,7 +137,10 @@ function findRoleCycle(
   return undefined;
 }
 
-export function buildOmpConfigOverlay(settings: OmpSettings): Record<string, unknown> {
+export function buildOmpConfigOverlay(
+  settings: OmpSettings,
+  version?: string | null,
+): Record<string, unknown> {
   const overlay: Record<string, unknown> = {};
   if (settings.roleModels !== undefined) {
     overlay.modelRoles = { ...settings.roleModels };
@@ -159,6 +164,14 @@ export function buildOmpConfigOverlay(settings: OmpSettings): Record<string, unk
   }
   if (settings.taskIsolation !== undefined) {
     task.isolation = { enabled: settings.taskIsolation };
+  }
+  if (
+    settings.taskCapEffortAtParent !== undefined &&
+    version != null &&
+    isSupportedOmpVersion(version) &&
+    compareSemverVersions(version, OMP_VERSION_GATED_SETTINGS.taskCapEffortAtParent) >= 0
+  ) {
+    task.capEffortAtParent = settings.taskCapEffortAtParent;
   }
   if (settings.prewalkEnabled !== undefined) {
     task.prewalk = settings.prewalkEnabled;
@@ -219,6 +232,14 @@ export function buildOmpConfigOverlay(settings: OmpSettings): Record<string, unk
   }
   if (settings.mcpNamespaceThreshold !== undefined) {
     overlay.mcp = { namespaceThreshold: settings.mcpNamespaceThreshold };
+  }
+  if (
+    settings.thinkingTitles !== undefined &&
+    version != null &&
+    isSupportedOmpVersion(version) &&
+    compareSemverVersions(version, OMP_VERSION_GATED_SETTINGS.thinkingTitles) >= 0
+  ) {
+    overlay.thinkingTitles = settings.thinkingTitles;
   }
   overlay.computer = { enabled: false, takeover: "refuse" };
   overlay.browser = { relay: false };
@@ -323,8 +344,9 @@ export const materializeOmpConfigOverlay = Effect.fn("materializeOmpConfigOverla
   settings: OmpSettings,
   instanceDirectory: string,
   path: Path.Path,
+  version?: string | null,
 ) {
-  const overlay = buildOmpConfigOverlay(settings);
+  const overlay = buildOmpConfigOverlay(settings, version);
   if (Object.keys(overlay).length === 0) return undefined;
   const content = stringify(overlay);
   const fs = yield* FileSystem.FileSystem;
@@ -367,7 +389,7 @@ export const materializeOmpConfigOverlay = Effect.fn("materializeOmpConfigOverla
 const SNAPSHOT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SNAPSHOT_SCAN_BYTES = 1024 * 1024;
 const SNAPSHOT_HEADER =
-  /^(?:modelRoles|retry|task|advisor|modelPresets?|compaction|memory|edit|lsp|eval|mcp|computer|browser):/;
+  /^(?:modelRoles|retry|task|advisor|modelPresets?|compaction|memory|edit|lsp|eval|mcp|thinkingTitles|computer|browser):/;
 const activeSnapshots = new Map<string, number>();
 const withSnapshotLock = Semaphore.makeUnsafe(1).withPermits(1);
 
@@ -446,8 +468,9 @@ export const acquireOmpConfigOverlay = Effect.fn("acquireOmpConfigOverlay")(func
   instanceDirectory: string,
   path: Path.Path,
   isBaseDirShared: Effect.Effect<boolean>,
+  version?: string | null,
 ) {
-  const target = yield* materializeOmpConfigOverlay(settings, instanceDirectory, path);
+  const target = yield* materializeOmpConfigOverlay(settings, instanceDirectory, path, version);
   if (target !== undefined) {
     yield* Effect.acquireRelease(
       Effect.sync(() => {

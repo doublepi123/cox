@@ -10,11 +10,17 @@ import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import { OmpLocalMemory } from "./OmpLocalMemory";
 import { useOmpControl } from "./useOmpControl";
+import { useThreadActionTurn } from "./useThreadActionTurn";
 
 type MemoryStatus = NonNullable<OrchestrationV2OmpControlResult["memory"]>;
 type MemoryMetadata = Omit<MemoryStatus, "items" | "stored" | "queued">;
 type MemoryItem = NonNullable<MemoryStatus["items"]>[number];
+
+function isActiveLocalMemory(memory: MemoryMetadata | null): memory is MemoryMetadata {
+  return memory !== null && memory.active && memory.backend.trim().toLowerCase() === "local";
+}
 
 function metadataOf(memory: MemoryStatus): MemoryMetadata {
   return {
@@ -73,7 +79,9 @@ function OmpMemoryInspectorSession({
 }) {
   const { t } = useTranslation();
   const runOmpControl = useOmpControl();
+  const turn = useThreadActionTurn(environmentId, threadId);
   const [memory, setMemory] = useState<MemoryMetadata | null>(null);
+  const [localReloadKey, setLocalReloadKey] = useState(0);
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [statusPending, setStatusPending] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -193,11 +201,13 @@ function OmpMemoryInspectorSession({
       ...(next?.queued !== undefined ? { queued: next.queued } : {}),
     });
     setContent("");
+    if (isActiveLocalMemory(memory)) setLocalReloadKey((value) => value + 1);
   });
 
   const backendOff =
     memory !== null && (memory.backend.trim().toLowerCase() === "off" || !memory.active);
-  const searchable = memory !== null && !backendOff && memory.searchable;
+  const localBackend = memory !== null && !backendOff && isActiveLocalMemory(memory);
+  const searchable = memory !== null && !backendOff && memory.searchable && !localBackend;
   const writable = memory !== null && !backendOff && memory.writable;
   const searchDisabled = !searchable || searchPending || searchQuery.trim().length === 0;
   const saveDisabled = !writable || savePending || content.trim().length === 0;
@@ -263,15 +273,24 @@ function OmpMemoryInspectorSession({
           {memoryMessage}
         </p>
       ) : null}
-      {memory !== null && !backendOff && !memory.searchable ? (
+      {memory !== null && !backendOff && !memory.searchable && !localBackend ? (
         <p className="text-xs text-muted-foreground">
           {t("Search is not available for this memory backend.")}
         </p>
       ) : null}
-      {memory !== null && !backendOff && !memory.writable ? (
+      {memory !== null && !backendOff && !memory.writable && !localBackend ? (
         <p className="text-xs text-muted-foreground">
           {t("Saving is not available for this memory backend.")}
         </p>
+      ) : null}
+      {memory !== null && localBackend ? (
+        <OmpLocalMemory
+          environmentId={environmentId}
+          threadId={threadId}
+          writable={memory.writable}
+          fullAccess={turn.fullAccess}
+          reloadKey={localReloadKey}
+        />
       ) : null}
       {searchable ? (
         <form className="flex min-w-0 flex-col gap-1" onSubmit={(event) => void search(event)}>

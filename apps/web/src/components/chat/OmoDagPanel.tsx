@@ -9,15 +9,23 @@ import {
   type OmoDagRun,
 } from "@t3tools/client-runtime/state/omoDag";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import type { EnvironmentId, ServerProvider, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2Run,
+  ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
   CheckCircleIcon,
+  ChevronRightIcon,
   CircleDashedIcon,
   CircleStopIcon,
   CircleXIcon,
   ClockIcon,
+  CornerDownRightIcon,
+  CornerUpLeftIcon,
   LoaderCircleIcon,
   Maximize2Icon,
   MinusIcon,
@@ -52,6 +60,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogBackdrop, DialogClose } from "../ui/dialog";
 import { AgentTaskPrompt } from "./AgentTaskPrompt";
 import { OmoDagCompactGraph } from "./OmoDagCompactGraph";
+import { OmoDagTaskActions } from "./OmoDagTaskActions";
 import { OmoSubagentConsole } from "./OmoSubagentConsole";
 import { projectionSupportsNativeSubagentConsole } from "./nativeProviderFeatures.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -75,6 +84,8 @@ import {
   filterOmoDagRuns,
   latestOmoDagTurnId,
   omoDagRunTitle,
+  resolveOmoDagDownstreamLinks,
+  resolveOmoDagUpstreamLinks,
   scopeOmoDagRuns,
   type OmoDagScope,
 } from "./OmoDagPanel.overview.logic";
@@ -90,6 +101,10 @@ const TOOLBAR_BUTTON_CLASS =
   "inline-flex size-11 cursor-pointer sm:size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
 type GraphSelection = { readonly runId: string; readonly nodeId: string } | null;
+type OmoDagTurnOption = {
+  readonly id: string;
+  readonly ordinal: number | undefined;
+};
 type GraphViewPresentation =
   | {
       readonly kind: "panel";
@@ -124,6 +139,34 @@ const NODE_CARD_STATUS = {
   cancelled: "border-border/80 bg-muted/25",
   skipped: "border-border/70 bg-muted/20",
 } as const satisfies Record<OmoDagNodeState, string>;
+
+function omoDagTurnOptions(
+  runs: ReadonlyArray<OmoDagRun>,
+  turnRuns: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal">>,
+  currentTurnId: string | undefined,
+  selectedTurnId: string | null,
+): ReadonlyArray<OmoDagTurnOption> {
+  const ordinals = new Map<string, number>();
+  for (const run of turnRuns) ordinals.set(run.id, run.ordinal);
+  const ids = new Set<string>();
+  for (const run of runs) {
+    if (typeof run.turnId === "string" && run.turnId.length > 0) ids.add(run.turnId);
+  }
+  if (currentTurnId !== undefined) ids.add(currentTurnId);
+  if (selectedTurnId !== null) ids.add(selectedTurnId);
+  return [...ids]
+    .toSorted((left, right) => {
+      const leftOrdinal = ordinals.get(left);
+      const rightOrdinal = ordinals.get(right);
+      if (leftOrdinal !== undefined && rightOrdinal !== undefined) {
+        return rightOrdinal - leftOrdinal;
+      }
+      if (leftOrdinal !== undefined) return -1;
+      if (rightOrdinal !== undefined) return 1;
+      return left.localeCompare(right);
+    })
+    .map((id) => ({ id, ordinal: ordinals.get(id) }));
+}
 
 function selectedGraphNode(run: OmoDagRun, selection: GraphSelection): OmoDagGraphNode | undefined {
   const selected =
@@ -949,11 +992,15 @@ function GraphNodeDetails({
   node,
   environmentId,
   variant,
+  allRuns,
+  onOpenNode,
 }: {
   readonly run: OmoDagRun;
   readonly node: OmoDagGraphNode;
   readonly environmentId: EnvironmentId;
   readonly variant: "panel" | "expanded";
+  readonly allRuns: ReadonlyArray<OmoDagRun>;
+  readonly onOpenNode: (runId: string, nodeId: string) => void;
 }) {
   const { t } = useTranslation();
   const thread = useQuietThreadProjection(scopeThreadRef(environmentId, run.parentThreadId));
@@ -978,6 +1025,12 @@ function GraphNodeDetails({
         ]);
   const consoleOpen = consoleKey !== undefined && consoleKey === openedConsoleKey;
   const dependencies = nodeDependencyLabels(run, node.id);
+  const upstreamLinks = resolveOmoDagUpstreamLinks(run, allRuns).filter(
+    (link) => link.dependentNode.id === node.id,
+  );
+  const downstreamLinks = resolveOmoDagDownstreamLinks(run, allRuns).filter(
+    (link) => link.sourceNode.id === node.id,
+  );
   const fields = [
     { label: t("Attempt"), value: String(node.attempt) },
     ...(node.model === undefined ? [] : [{ label: t("Model"), value: node.model }]),
@@ -1039,6 +1092,76 @@ function GraphNodeDetails({
           ))}
         </dl>
       )}
+      {upstreamLinks.length === 0 && downstreamLinks.length === 0 ? null : (
+        <div className="mt-2 min-w-0 space-y-1.5" data-omo-dag-node-links>
+          {upstreamLinks.length === 0 ? null : (
+            <div className="min-w-0">
+              <p className="text-2xs font-medium text-muted-foreground">{t("Upstream")}</p>
+              <ul className="mt-0.5 min-w-0 space-y-0.5" aria-label={t("Upstream nodes")}>
+                {upstreamLinks.map(({ sourceRun, sourceNode }) => {
+                  const label =
+                    sourceNode.label.trim().length === 0
+                      ? t("Untitled graph node")
+                      : sourceNode.label;
+                  return (
+                    <li key={`${sourceRun.id}:${sourceNode.id}`} className="min-w-0">
+                      <button
+                        type="button"
+                        className="flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/60 bg-card/60 px-1.5 py-1 text-left text-2xs text-muted-foreground outline-none hover:border-foreground/25 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+                        aria-label={t("Open upstream node {label}", { label })}
+                        data-omo-dag-node-upstream={`${run.id}:${node.id}:${sourceRun.id}:${sourceNode.id}`}
+                        onClick={() => onOpenNode(sourceRun.id, sourceNode.id)}
+                      >
+                        <CornerUpLeftIcon aria-hidden className="size-3 shrink-0 text-primary" />
+                        <span
+                          className="min-w-0 flex-1 truncate font-medium text-foreground"
+                          title={`${omoDagRunTitle(sourceRun)} · ${label}`}
+                        >
+                          {omoDagRunTitle(sourceRun)} · {label}
+                        </span>
+                        <RunStatusPill status={sourceRun.status} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {downstreamLinks.length === 0 ? null : (
+            <div className="min-w-0">
+              <p className="text-2xs font-medium text-muted-foreground">{t("Downstream")}</p>
+              <ul className="mt-0.5 min-w-0 space-y-0.5" aria-label={t("Downstream nodes")}>
+                {downstreamLinks.map(({ dependentRun, dependentNode }) => {
+                  const label =
+                    dependentNode.label.trim().length === 0
+                      ? t("Untitled graph node")
+                      : dependentNode.label;
+                  return (
+                    <li key={`${dependentRun.id}:${dependentNode.id}`} className="min-w-0">
+                      <button
+                        type="button"
+                        className="flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/60 bg-card/60 px-1.5 py-1 text-left text-2xs text-muted-foreground outline-none hover:border-foreground/25 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+                        aria-label={t("Open downstream node {label}", { label })}
+                        data-omo-dag-node-downstream={`${run.id}:${node.id}:${dependentRun.id}:${dependentNode.id}`}
+                        onClick={() => onOpenNode(dependentRun.id, dependentNode.id)}
+                      >
+                        <CornerDownRightIcon aria-hidden className="size-3 shrink-0 text-info" />
+                        <span
+                          className="min-w-0 flex-1 truncate font-medium text-foreground"
+                          title={`${omoDagRunTitle(dependentRun)} · ${label}`}
+                        >
+                          {omoDagRunTitle(dependentRun)} · {label}
+                        </span>
+                        <RunStatusPill status={dependentRun.status} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
       {supportsConsole && node.subagentId !== undefined && node.childThreadId === undefined ? (
         <div className="mt-2">
           <Button
@@ -1065,6 +1188,9 @@ function GraphNodeDetails({
           ) : null}
         </div>
       ) : null}
+      <div className="mt-2 min-w-0">
+        <OmoDagTaskActions environmentId={environmentId} run={run} node={node} />
+      </div>
     </div>
   );
 }
@@ -1084,14 +1210,18 @@ function TruncatedGraphNotice() {
 function ExpandedGraphContent({
   run,
   environmentId,
+  allRuns,
   selectedNode,
   onSelect,
+  onOpenNode,
   onClose,
 }: {
   readonly run: OmoDagRun;
   readonly environmentId: EnvironmentId;
+  readonly allRuns: ReadonlyArray<OmoDagRun>;
   readonly selectedNode: OmoDagGraphNode | undefined;
   readonly onSelect: (nodeId: string) => void;
+  readonly onOpenNode: (runId: string, nodeId: string) => void;
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -1166,10 +1296,84 @@ function ExpandedGraphContent({
             node={selectedNode}
             environmentId={environmentId}
             variant="expanded"
+            allRuns={allRuns}
+            onOpenNode={onOpenNode}
           />
         ) : null}
       </div>
     </>
+  );
+}
+
+function OmoDagFailureQueue({
+  failures,
+  onOpen,
+}: {
+  readonly failures: ReadonlyArray<{ readonly run: OmoDagRun; readonly node: OmoDagGraphNode }>;
+  readonly onOpen: (runId: string, nodeId: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (failures.length === 0) return null;
+  return (
+    <div className="px-2.5 pb-2" data-omo-dag-failure-queue>
+      <div className="min-w-0 overflow-hidden rounded-lg border border-destructive/35 bg-destructive/5">
+        <div className="flex min-w-0 items-center gap-1.5 px-2.5 pt-2 pb-1">
+          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
+          <p className="min-w-0 flex-1 truncate text-2xs font-medium text-destructive">
+            {t("Failed tasks")}
+          </p>
+          <span className="shrink-0 rounded-full bg-destructive/10 px-1.5 py-0.5 text-3xs tabular-nums text-destructive">
+            {failures.length}
+          </span>
+        </div>
+        <ul className="min-w-0 space-y-0.5 px-1 pb-1" aria-label={t("Failed tasks")}>
+          {failures.map(({ run, node }) => {
+            const label = node.label.trim().length === 0 ? t("Untitled graph node") : node.label;
+            const message = node.lastError?.message ?? t("Failed");
+            return (
+              <li key={`${run.id}:${node.id}`} className="min-w-0">
+                <button
+                  type="button"
+                  className="flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left outline-none hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+                  aria-label={t("Open failed task {label}", { label })}
+                  data-omo-dag-failure={`${run.id}:${node.id}`}
+                  onClick={() => onOpen(run.id, node.id)}
+                >
+                  <CircleXIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className="block truncate text-xs font-medium text-foreground"
+                      title={label}
+                    >
+                      {label}
+                    </span>
+                    <span
+                      className="line-clamp-2 block text-2xs break-words text-muted-foreground [overflow-wrap:anywhere]"
+                      title={message}
+                    >
+                      {message}
+                    </span>
+                    <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-3xs text-muted-foreground">
+                      <span className="min-w-0 truncate">{omoDagRunTitle(run)}</span>
+                      <span className="shrink-0">
+                        {t("Attempt {count}", { count: node.attempt })}
+                      </span>
+                      {node.lastError === undefined ? null : (
+                        <span className="shrink-0 font-mono">{node.lastError.code}</span>
+                      )}
+                    </span>
+                  </span>
+                  <ChevronRightIcon
+                    aria-hidden
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                  />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
   );
 }
 
@@ -1179,12 +1383,14 @@ function OmoDagRunsPanel({
   threadId,
   providers,
   currentTurnId,
+  turnRuns,
 }: {
   readonly runs: ReadonlyArray<OmoDagRun>;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly currentTurnId: string | undefined;
+  readonly turnRuns: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal">>;
 }) {
   const { t } = useTranslation();
   const compactPhone = useIsCompactPhoneViewport();
@@ -1193,10 +1399,12 @@ function OmoDagRunsPanel({
   const [selection, setSelection] = useState<GraphSelection>(null);
   const [view, setView] = useState<GraphPresentation>(compactPhone ? "list" : "graph");
   const [scope, setScope] = useState<OmoDagScope>("session");
+  const [selectedHistoryTurnId, setSelectedHistoryTurnId] = useState<string | null>(null);
   const [filter, setFilter] = useState<OmoDagFilter>("all");
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const expandButtonId = useId();
+  const turnFilterId = useId();
   const [expandReturnFocusId, setExpandReturnFocusId] = useState(expandButtonId);
   const panelRef = useRef<HTMLElement>(null);
   const [compactPanel, setCompactPanel] = useState(false);
@@ -1209,8 +1417,14 @@ function OmoDagRunsPanel({
     measure();
     return observeResize(panel, measure);
   }, []);
-  const scopedRuns = scopeOmoDagRuns(runs, scope, currentTurnId);
+  const scopedRuns =
+    selectedHistoryTurnId === null
+      ? scopeOmoDagRuns(runs, scope, currentTurnId)
+      : runs.filter((candidate) => candidate.turnId === selectedHistoryTurnId);
   const visibleRuns = filterOmoDagRuns(scopedRuns, filter);
+  const turnOptions = omoDagTurnOptions(runs, turnRuns, currentTurnId, selectedHistoryTurnId);
+  const activeTurnFilterValue =
+    selectedHistoryTurnId ?? (scope === "turn" ? (currentTurnId ?? "all") : "all");
   const selectedRun =
     selectedRunId === null ? undefined : runs.find((candidate) => candidate.id === selectedRunId);
   const focusedRun = multiple ? selectedRun : runs[0];
@@ -1221,6 +1435,12 @@ function OmoDagRunsPanel({
   if (expandedRunId !== null && expandedRun === undefined) {
     setExpandedRunId(null);
   }
+  const failureRuns = showOverview ? scopedRuns : [run];
+  const failures = failureRuns.flatMap((candidate) =>
+    candidate.nodes
+      .filter((node) => node.state === "failed")
+      .map((node) => ({ run: candidate, node })),
+  );
   const provider = providers.find((candidate) => candidate.instanceId === run.providerInstanceId);
   const providerEntry = deriveProviderInstanceEntries(providers).find(
     (candidate) => candidate.instanceId === run.providerInstanceId,
@@ -1233,6 +1453,31 @@ function OmoDagRunsPanel({
     setExpandedRunId(runId);
   };
   const openRun = (runId: string, nodeId?: string) => {
+    const targetRun = runs.find((candidate) => candidate.id === runId);
+    const targetNode =
+      targetRun === undefined || nodeId === undefined
+        ? undefined
+        : targetRun.nodes.find((candidate) => candidate.id === nodeId);
+    if (targetRun !== undefined) {
+      const hiddenByTurn =
+        (selectedHistoryTurnId !== null && targetRun.turnId !== selectedHistoryTurnId) ||
+        (scope === "turn" && targetRun.turnId !== currentTurnId);
+      if (hiddenByTurn) {
+        setSelectedHistoryTurnId(null);
+        setScope("session");
+      }
+      const hiddenByFilter =
+        filter !== "all" &&
+        (targetNode !== undefined
+          ? omoDagNodeCategory(targetNode.state) !== filter
+          : filterOmoDagRuns([targetRun], filter).length === 0);
+      if (hiddenByFilter) setFilter("all");
+    }
+    if (nodeId !== undefined) {
+      setExpansion((current) =>
+        current[runId] === true ? current : { ...current, [runId]: true },
+      );
+    }
     setSelectedRunId(runId);
     if (nodeId !== undefined) setSelection({ runId, nodeId });
   };
@@ -1284,6 +1529,8 @@ function OmoDagRunsPanel({
             node={candidateSelectedNode}
             environmentId={environmentId}
             variant="panel"
+            allRuns={runs}
+            onOpenNode={openRun}
           />
         ) : null}
       </>
@@ -1297,6 +1544,52 @@ function OmoDagRunsPanel({
       data-omo-dag-panel
       actions={showOverview ? undefined : <CompletedCount run={run} />}
     >
+      {turnOptions.length > 1 ? (
+        <div
+          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 pb-2"
+          data-omo-dag-turn-filter
+        >
+          <label
+            htmlFor={turnFilterId}
+            className="shrink-0 text-2xs font-medium text-muted-foreground"
+          >
+            {t("Turn history")}
+          </label>
+          <select
+            id={turnFilterId}
+            className="h-11 min-w-0 flex-1 cursor-pointer rounded-lg border border-border/70 bg-card px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-7 sm:rounded-md sm:px-2"
+            value={activeTurnFilterValue}
+            onChange={(event) => {
+              const next = event.target.value;
+              setSelectedRunId(null);
+              setExpandedRunId(null);
+              setSelection(null);
+              if (next === "all") {
+                setSelectedHistoryTurnId(null);
+                setScope("session");
+                return;
+              }
+              if (next === currentTurnId) {
+                setSelectedHistoryTurnId(null);
+                setScope("turn");
+                return;
+              }
+              setSelectedHistoryTurnId(next);
+              setScope("session");
+            }}
+          >
+            <option value="all">{t("All turns")}</option>
+            {turnOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.ordinal === undefined
+                  ? option.id
+                  : t("Turn {ordinal}", { ordinal: option.ordinal })}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      <OmoDagFailureQueue failures={failures} onOpen={openRun} />
       {showOverview ? (
         <OmoDagSessionOverview
           allRuns={runs}
@@ -1309,6 +1602,7 @@ function OmoDagRunsPanel({
           expansion={expansion}
           onScopeChange={(nextScope) => {
             setScope(nextScope);
+            setSelectedHistoryTurnId(null);
             setSelectedRunId(null);
             setExpandedRunId(null);
           }}
@@ -1424,8 +1718,13 @@ function OmoDagRunsPanel({
                 <ExpandedGraphContent
                   run={expandedRun}
                   environmentId={environmentId}
+                  allRuns={runs}
                   selectedNode={selectedGraphNode(expandedRun, selection)}
                   onSelect={(nodeId) => setSelection({ runId: expandedRun.id, nodeId })}
+                  onOpenNode={(runId, nodeId) => {
+                    openRun(runId, nodeId);
+                    setExpandedRunId(runId);
+                  }}
                   onClose={closeExpanded}
                 />
               ) : null}
@@ -1443,7 +1742,8 @@ export function OmoDagPanel(props: {
 }) {
   const thread = useQuietThreadProjection(scopeThreadRef(props.environmentId, props.threadId));
   const providers = useEnvironmentProviders().get(props.environmentId) ?? EMPTY_PROVIDERS;
-  const currentTurnId = latestOmoDagTurnId(thread?.projection.runs ?? []);
+  const turnRuns = thread?.projection.runs ?? [];
+  const currentTurnId = latestOmoDagTurnId(turnRuns);
   const runs = deriveOmoDagRuns(thread?.projection.subagents ?? []).map((run) => {
     const provider = providers.find((candidate) => candidate.instanceId === run.providerInstanceId);
     if (!provider || provider.models.length === 0) return run;
@@ -1466,6 +1766,7 @@ export function OmoDagPanel(props: {
       threadId={props.threadId}
       providers={providers}
       currentTurnId={currentTurnId}
+      turnRuns={turnRuns}
     />
   );
 }

@@ -337,10 +337,14 @@ it does not start an agent turn.
   settings**. Automatic matching fills unset `smol`, `slow` and `judge` roles. You can turn
   it off. Explicit choices take precedence over automatic picks; a project's `.omp/config.yml`
   can override the automatic defaults. Auxiliary models can incur their own charges.
-- Choose the **Advisor** role before enabling reviews. Use role fallbacks for retries,
-  presets for reusable assignments, and the task settings for per-agent overrides,
-  concurrency, nesting and worktree isolation. Unset behavior settings inherit OMP's config.
-  Cox-managed behavior overrides apply only to OMP launched by Cox.
+- Choose the **Advisor** role before enabling reviews. Use role fallbacks for retries, presets
+  for reusable assignments, and task settings for per-agent concurrency, nesting, worktree
+  isolation and **Cap subagent effort at parent**. The cap is on by default in Oh My Pi;
+  turning it off lets subagents think at their own level and may increase reasoning costs.
+  **Thinking titles** shows live task titles instead of thinking summaries on supported Claude
+  models using the Anthropic API. Unset behavior settings inherit OMP's config; Cox writes
+  these overrides only for OMP it launches, and newer settings stay inherited without a
+  supported OMP version.
 - To sign in with OMP itself, use its terminal login flow with the same agent directory.
   An installed binary does not imply a working model. If discovery cannot list your models,
   check the agent directory, credentials, model binding and launch arguments, then refresh.
@@ -349,9 +353,10 @@ it does not start an agent turn.
 
 Use the model picker's options to choose **Inherit**, **On** or **Off** for **Advisor**,
 **Long context** and **Automatic compaction**. These choices apply to this conversation,
-not future chats. Cox shows only options it can check on your OMP version. Use 19.8.6 for
-all three, native Plan mode, local handoff, `/btw` injection and the native controls and
-session history described below.
+not future chats. Cox shows only options it can check on your OMP version; 19.8.6 adds all
+three, native Plan mode, local handoff, `/btw` injection and the native controls and session
+history below. Loop and Guided Goal require an active OMP session that reports support; text
+tools require a session that advertises the native text-tools command.
 
 - **Orchestrate** and **Workflowz** above the message box toggle independently for the next
   message. A check mark means selected. Click again to cancel. The keywords go only to OMP
@@ -381,12 +386,32 @@ session history described below.
   per-card or option notes or inline answer images. Attachments in ordinary text answers
   are sent as paths on the server, not image content.
 - **Thread details → Oh My Pi → Session controls** manages a live OMP session. Use **Refresh**
-  to see changes made outside the panel. **Not reported** means OMP hasn't confirmed a value.
-- **Goal.** Create an OMP goal with an objective and optional positive
-  token budget, or pause, resume or drop the current goal. Cox shows the status OMP reports
-  (active, paused, budget-limited, complete or dropped), tokens used and time used. By default,
-  the goal takes effect on your next prompt. If you add `rpc` to `goal.continuationModes`,
-  creating or resuming a goal can start additional model turns automatically.
+  for outside changes. **Not reported** means OMP hasn't confirmed a value.
+- **Goal.** Create an OMP goal with an objective and optional positive token budget, or pause,
+  resume or drop it. Cox shows the reported status (active, paused, budget-limited, complete or
+  dropped), tokens used and time used. For an active or budget-limited goal, change or clear its
+  budget; clearing keeps the goal without one. Budget changes use the active session's native
+  goal-budget controls and require OMP support. By default, a goal takes effect on your next
+  prompt; with `rpc` in `goal.continuationModes`, creating or resuming a goal can also start
+  additional model turns automatically.
+- **Guided Goal.** Start OMP's guided-goal interview with an optional objective as a new managed
+  turn. It can create a goal that continues automatically and spends tokens until its success
+  criteria and stop conditions are met. Guided Goal is unavailable during an active loop, when
+  an active, paused or budget-limited goal blocks managed starts, or when the thread cannot
+  start a turn.
+- **Loop.** Arm OMP's native loop for additional repeats after your first prompt (the count
+  excludes it) or a time limit in seconds. Optionally add a single-line server-side shell
+  condition to repeat until or while the command succeeds; OMP checks it after the first prompt
+  and before each repeat. Shell conditions require terminal-control permission, **Full access**
+  in **Default** mode and explicit confirmation. Arm conditioned loops only from
+  **Session controls**, even in **Full access**; typed `/loop` commands with `--until` or
+  `--while` are refused, and slash commands cannot be sent as loop prompts. Arming waits for a
+  prompt and runs no turns by itself; send a prompt from the panel or composer, or choose
+  **Start loop**.
+  **Pause loop** interrupts the current turn, and the next prompt resumes; pause is unavailable
+  while native queued steering or follow-up messages exist. **Turn off loop** stops further
+  repeats without interrupting a running turn. OMP's native prompt/compact loop mode is
+  inherited, and Cox offers no reset.
 - **Native queue.** OMP's steering and follow-up queue is shown separately from Cox's pending
   messages. In **Thread details**, remove a queued native steering or follow-up message, or
   promote a queued follow-up. A steering message cannot be removed once it is already being
@@ -396,11 +421,25 @@ session history described below.
 - **Cache and retry.** Set cache warming to **Off**, **During streaming** or **Idle**, turn
   automatic retry on or off, and abort a pending retry. Cache warming and retries may use
   extra tokens. These overrides apply to the running OMP process, not your global settings.
-- **Memory.** For a live OMP session, **Thread details** can report the memory backend's
-  status, search memories and save a memory. It shows backend-provided availability, search
-  results and stored or queued results; it is not a local file browser. Reading or searching
-  requires provider-management access. Saving also requires **Full access** and **Default**
-  mode.
+- **Text tools.** When OMP advertises the native text-tools command, **Session controls** shows
+  **Text tools** for the current model. Text-formatted tool calls can run tools and stay off
+  unless you allow them for that model. Files, web pages and images can induce such calls,
+  which OMP cannot distinguish from intended ones. **Turn on text tools** warns and requires
+  confirmation; the choice persists per model across sessions until turned off or reset. **Turn
+  off text tools** disables it for the model; **Reset saved choice** forgets it (a global OMP
+  setting can still enable calls). Status checks and changes use the current model and
+  provider-management permission; changes wait for an idle turn. Changes also require **Full
+  access** in **Default** mode and must use **Session controls**, even in **Full access**;
+  typed `/text-tools on`, `off` or `reset` commands are refused. Cox does not edit OMP's global
+  text-tool settings or bypass its per-model consent prompt.
+- **Memory.** For a live OMP session, **Thread details** reports memory backend status, searches
+  memories and saves one, showing backend availability, results and stored or queued results.
+  Reading or searching requires provider-management access; saving also requires **Full
+  access** in **Default** mode. With a **Local** backend, the memory panel lists project
+  lessons and the summary, filters them by text, and edits or deletes a lesson after
+  confirmation. Local reads require provider-management permission; edits and deletes also
+  require **Full access** in **Default** mode and an idle turn, and stale revisions are
+  refused. Other backends use status, search and save as available.
 - **Session history.** Use **Session history…** in the thread menu to view the active branch,
   switch between branch tips, restore a previous branch, edit an assistant reply into a new
   branch, continue from the last assistant reply when OMP reports continue-shortcut support,
@@ -409,9 +448,21 @@ session history described below.
   way to restore files. History changes wait for the current turn and any checkpoint rollback
   to finish, and archived threads must be unarchived first.
 - **Workpool batches.** When OMP runs an eval Workpool, Cox's workflow graph and list show
-  actual batches only from metadata OMP reports. Each batch links to its worker task and
-  console; edges reflect observed worker reuse or order, not semantic dependencies inferred
-  from task text. You can stop a worker individually from its console.
+  actual batches only from OMP metadata; each batch links to its worker task and console.
+  Same-pool edges reflect observed worker reuse or order, while cross-pool links come only
+  from explicit parent task relationships in the same session; neither infers dependencies
+  from task text. The dependency overview follows upstream and downstream links across pools,
+  shows total downstream impact and opens linked nodes. **Turn history** filters the graph by
+  turn, **Failed tasks** opens failed nodes, and running subagent counts exclude workpool
+  summaries. Stop a worker individually from its console.
+  -- **Task actions and retries.** Select a finished graph task for its diagnostic summary, copy
+  the original assignment or failure summary, open its transcript when available, and edit a
+  **New turn prompt**. Failed, completed and cancelled tasks can start a separate new turn in
+  the parent thread after you review the prompt and confirm; skipped tasks cannot. These actions
+  never retry the original worker, pool item or native task or rewind conversation history. If
+  the task is missing, truncated or contains internal workpool markup, enter it yourself;
+  prompts starting with a slash or shell command are refused, and provider or branch
+  mismatches, busy or archived threads and missing access block the action.
 
 Cox cleans up unused, verified configuration snapshots older than seven days when it next
 prepares the instance, including after a reset. It skips active snapshots and shared data

@@ -201,6 +201,11 @@ export function OmpSettingsSection({
   const modelPresetGate = ompVersionGate(ompVersion, OMP_VERSION_GATED_SETTINGS.modelPreset);
   const mcpGate = ompVersionGate(ompVersion, OMP_VERSION_GATED_SETTINGS.mcpNamespaceThreshold);
   const magicGate = ompVersionGate(ompVersion, OMP_VERSION_GATED_SETTINGS.magicEditMode);
+  const capEffortGate = ompVersionGate(
+    ompVersion,
+    OMP_VERSION_GATED_SETTINGS.taskCapEffortAtParent,
+  );
+  const thinkingTitlesGate = ompVersionGate(ompVersion, OMP_VERSION_GATED_SETTINGS.thinkingTitles);
   const inheritedDepth = inheritedOmpRecursionDepth(ompVersion);
   const defaultId = instance.modelService
     ? modelServiceDefaultRuntimeId(instance.modelService)
@@ -236,7 +241,12 @@ export function OmpSettingsSection({
         : t("Let Oh My Pi decide for unset roles");
   const subagentCount =
     Object.values(draft.agentModels).filter(Boolean).length +
-    configuredCount(draft, ["taskMaxConcurrency", "taskMaxRecursionDepth", "taskIsolation"]);
+    configuredCount(draft, [
+      "taskMaxConcurrency",
+      "taskMaxRecursionDepth",
+      "taskIsolation",
+      "taskCapEffortAtParent",
+    ]);
   const fallbackCount =
     Object.keys(draft.roleFallbacks).length +
     Object.keys(draft.modelPresets).length +
@@ -254,6 +264,7 @@ export function OmpSettingsSection({
     "evalPython",
     "evalJavaScript",
     "mcpNamespaceThreshold",
+    "thinkingTitles",
   ]);
   const setRoleSelector = (role: string, selector: string) =>
     patchDraft({ roleModels: { ...draft.roleModels, [role]: selector } });
@@ -664,6 +675,21 @@ export function OmpSettingsSection({
             />
           }
         />
+        {capEffortGate ? <OmpVersionGateNote minimum={capEffortGate} /> : null}
+        <SettingsRow
+          title={t("Cap subagent effort at parent")}
+          description={t(
+            "Keep subagents from thinking harder than the parent session. On by default; Off lets each subagent think at its own level and may increase reasoning costs.",
+          )}
+          control={
+            <OmpTriStateSelect
+              label={t("Cap subagent effort at parent")}
+              value={draft.taskCapEffortAtParent}
+              disabled={disabled || capEffortGate !== undefined}
+              onChange={(taskCapEffortAtParent) => patchDraft({ taskCapEffortAtParent })}
+            />
+          }
+        />
       </OmpGroup>
       <OmpGroup
         title={t("Fallbacks & presets")}
@@ -838,6 +864,21 @@ export function OmpSettingsSection({
         description={t("Choose editing behavior, language tools and local evaluation features.")}
         summary={summary(toolsCount)}
       >
+        {thinkingTitlesGate ? <OmpVersionGateNote minimum={thinkingTitlesGate} /> : null}
+        <SettingsRow
+          title={t("Thinking titles")}
+          description={t(
+            "Show short live titles of what the model is working on instead of thinking summaries (supported Claude models on the Anthropic API).",
+          )}
+          control={
+            <OmpTriStateSelect
+              label={t("Thinking titles")}
+              value={draft.thinkingTitles}
+              disabled={disabled || thinkingTitlesGate !== undefined}
+              onChange={(thinkingTitles) => patchDraft({ thinkingTitles })}
+            />
+          }
+        />
         <SettingsRow
           title={t("Edit mode")}
           description={t("Choose the strategy Oh My Pi uses to change files.")}

@@ -27,8 +27,10 @@ import { OmpSubagentMessages } from "./subagentExecution.ts";
 import { OmpTodoUpdates } from "./todo.ts";
 import { ompForkBeforeEntry } from "./session.ts";
 import { makeOmpControls } from "./controls.ts";
+import { makeOmpControlCommand, ompTypedPromptRefusal } from "./controlCommand.ts";
 import { createOmpExtensionControl } from "./extensionControl.ts";
 import { ompHistoryRequest } from "./history.ts";
+import { createOmpLocalMemory } from "./localMemory.ts";
 
 const decodeOmpControlAction = Schema.decodeUnknownOption(OmpControlAction);
 
@@ -51,10 +53,18 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
   const ready = yield* Deferred.make<void, PiRpcError>();
   const agents = new OmpSubagents();
   const todos = new OmpTodoUpdates();
+  const promptDispatches = new Set<string>();
+  const controlCommand = makeOmpControlCommand({
+    send: connection.send,
+    managedPrompts: () => promptDispatches,
+  });
+  const localMemory = createOmpLocalMemory(options);
   const controls = makeOmpControls({
     request: connection.request,
     send: connection.send,
     extension,
+    command: controlCommand.command,
+    localMemory,
     nativeThreadId: () =>
       typeof todos.nativeThreadId === "string" ? todos.nativeThreadId : undefined,
   });
@@ -87,6 +97,8 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
     todos.reset();
     agents.reset();
     if (options?.sessionChanged !== false) controls.reset();
+    controlCommand.reset();
+    promptDispatches.clear();
     extension.reset();
     prompts.reset();
     compactions.reset();
@@ -116,11 +128,20 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
     record: PiRpcRecord,
     deferred?: Deferred.Deferred<unknown, PiRpcError>,
   ) {
+    const refusal = ompTypedPromptRefusal(record.message);
+    if (refusal !== undefined)
+      return yield* new PiRpcError({ operation: "prompt", detail: refusal });
     const id = prompts.begin(record, deferred);
+    promptDispatches.add(id);
     stopped = false;
-    yield* connection
-      .send({ ...record, id })
-      .pipe(Effect.tapError(() => Effect.sync(() => prompts.remove(id))));
+    yield* connection.send({ ...record, id }).pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          prompts.remove(id);
+          promptDispatches.delete(id);
+        }),
+      ),
+    );
     return id;
   });
   const subagentConsole = Effect.fnUntraced(function* (value: unknown, timeoutMs: number) {
@@ -578,6 +599,13 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
     while (true) {
       const record = yield* Queue.take(connection.events);
       if (extension.observe(record)) continue;
+      if (
+        record.type === "response" &&
+        record.command === "prompt" &&
+        typeof record.id === "string"
+      )
+        promptDispatches.delete(record.id);
+      if (controlCommand.observe(record)) continue;
       const next = compactions.mayRetryOverflow(record)
         ? yield* Queue.peek(connection.events).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
@@ -643,6 +671,8 @@ export const makeOmpRpcConnection = Effect.fn("makeOmpRpcConnection")(function* 
       Effect.gen(function* () {
         const error = new PiRpcError({ operation: "events", cause });
         yield* Deferred.fail(ready, error);
+        controlCommand.reset(error);
+        promptDispatches.clear();
         prompts.reset(error);
         yield* Queue.fail(events, error);
       }),
