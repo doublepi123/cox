@@ -92,6 +92,7 @@ function withIdleOnlyClientPings(
     readonly livenessTimeoutMillis: () => number;
     readonly roundTrip: RoundTripEstimator;
     readonly onPingTimeout: () => void;
+    readonly onPingSent: () => void;
     readonly pingCohort: PingCohort;
   },
 ): Socket.Socket {
@@ -150,6 +151,7 @@ function withIdleOnlyClientPings(
 
       const sendPing = (now: bigint, due: boolean) => {
         lastPingSentNanos = now;
+        options.onPingSent();
         if (due) {
           for (const wake of pingCohort) {
             if (wake !== wakeForCoalescedPing) wake();
@@ -319,6 +321,7 @@ export interface RpcSession {
     input: ServerConfigSubscriptionInput,
   ) => ServerConfigSubscription;
   readonly ready: Effect.Effect<void, ConnectionAttemptError>;
+  readonly opened?: Effect.Effect<void, ConnectionAttemptError>;
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
@@ -548,6 +551,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
 
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
+    const openedDeferred = yield* Deferred.make<void, ConnectionTransientError>();
+    const opened = Deferred.await(openedDeferred);
     const roundTrip = makeRoundTripEstimator();
     const livenessTimeout = () =>
       livenessTimeoutMillis(
@@ -571,11 +576,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const byteWindowedRequests = new Set<string>();
     const ackedChunksByRequest = new Map<string, number>();
     const hooks = RpcClient.ConnectionHooks.of({
-      onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
+      onConnect: Deferred.succeed(connected, undefined).pipe(
+        Effect.andThen(Deferred.succeed(openedDeferred, undefined)),
+        Effect.asVoid,
+      ),
       onDisconnect: Effect.suspend(() => {
         byteWindowedRequests.clear();
         ackedChunksByRequest.clear();
-        return Deferred.fail(disconnected, socketFailure());
+        const error = socketFailure();
+        return Deferred.fail(disconnected, error).pipe(
+          Effect.andThen(Deferred.fail(openedDeferred, error)),
+          Effect.asVoid,
+        );
       }).pipe(Effect.asVoid),
     });
     // The protocol never reopens its socket, so every frame counted here came
@@ -605,6 +617,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           roundTrip,
           onPingTimeout: () => {
             pingTimedOut = true;
+          },
+          onPingSent: () => {
+            awaitingReply.openUnsafe();
           },
           pingCohort,
         });
@@ -712,8 +727,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     );
     // Building the protocol only starts the socket; this span times the
     // handshake up to the first open, without making `connect` wait for it.
-    yield* Deferred.await(connected).pipe(
-      Effect.raceFirst(Deferred.await(disconnected)),
+    yield* opened.pipe(
       Effect.withSpan("environment.websocket.open"),
       Effect.ignore,
       Effect.forkScoped,
@@ -976,12 +990,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         closingSession = true;
       }),
     );
-    const initialConfig = Effect.raceFirst(
-      Deferred.await(initialConfigDeferred),
-      Deferred.await(serverConfigExit).pipe(
-        Effect.mapError(mapRpcError),
-        Effect.flatMap(() => Effect.fail(configSubscriptionEndedError)),
-      ),
+    const initialConfig = Effect.suspend(() =>
+      Deferred.isDoneUnsafe(initialConfigDeferred)
+        ? Deferred.await(initialConfigDeferred)
+        : Effect.raceFirst(
+            Deferred.await(initialConfigDeferred),
+            Effect.raceFirst(
+              Deferred.await(serverConfigExit).pipe(
+                Effect.mapError(mapRpcError),
+                Effect.flatMap(() => Effect.fail(configSubscriptionEndedError)),
+              ),
+              Deferred.await(disconnected),
+            ),
+          ),
     ).pipe(
       Effect.filterOrElse(
         (config) => config.environment.environmentId === connection.environmentId,
@@ -1060,6 +1081,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         ),
       );
     };
+    const closed = Effect.suspend(() =>
+      Deferred.isDoneUnsafe(configSubscriptionClosed)
+        ? Deferred.await(configSubscriptionClosed)
+        : Effect.raceFirst(Deferred.await(configSubscriptionClosed), Deferred.await(disconnected)),
+    );
     const probe = initialConfig.pipe(
       Effect.flatMap(() =>
         protocolClient[WS_METHODS.serverProbe]({}).pipe(
@@ -1077,6 +1103,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       initialConfig,
       subscribeServerConfig,
       ready: initialConfig.pipe(Effect.asVoid),
+      opened,
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
@@ -1085,7 +1112,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       retransmissionTimeoutMillis: Effect.sync(roundTrip.retransmissionTimeoutMillis),
       livenessTimeoutMillis: Effect.sync(livenessTimeout),
       // The config stream also fails on disconnect, and only it can report a decode failure.
-      closed: Deferred.await(configSubscriptionClosed),
+      closed,
     } satisfies RpcSession;
   });
 

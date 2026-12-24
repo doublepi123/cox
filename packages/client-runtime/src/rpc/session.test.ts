@@ -26,6 +26,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -35,6 +36,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Socket from "effect/socket/Socket";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import * as ConnectionDriver from "../connection/driver.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
   ConnectionBlockedError,
@@ -42,6 +45,7 @@ import {
   PrimaryConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
+import * as ConnectionResolver from "../connection/resolver.ts";
 import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -259,6 +263,31 @@ const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* (
   return { factory, sockets };
 });
 
+const ENTRY: ConnectionCatalogEntry = {
+  target: TARGET,
+  profile: Option.none(),
+  enabled: true,
+};
+
+const makeDriver = Effect.fn("TestConnectionDriver.make")(function* (
+  options: RpcSession.RpcSessionOptions = {},
+  cache?: Persistence.EnvironmentCacheStore["Service"],
+) {
+  const { factory, sockets } = yield* makeFactory(options, cache);
+  const driver = yield* ConnectionDriver.make.pipe(
+    Effect.provideService(
+      ConnectionResolver.ConnectionResolver,
+      ConnectionResolver.ConnectionResolver.of({ prepare: () => Effect.succeed(PREPARED) }),
+    ),
+    Effect.provideService(RpcSession.RpcSessionFactory, factory),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die(new Error("Unexpected HTTP request"))),
+    ),
+  );
+  return { driver, sockets };
+});
+
 const awaitSocket = Effect.fn("TestRpcSessionFactory.awaitSocket")(function* (
   sockets: ReadonlyArray<TestWebSocket> & { readonly changes: Queue.Queue<void> },
   index = 0,
@@ -385,6 +414,105 @@ describe("RpcSessionFactory", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("exposes opened before ready and resolves it before initial config", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const opened = yield* Effect.forkChild(session.opened!);
+      const ready = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      expect(opened.pollUnsafe()).toBeUndefined();
+      expect(ready.pollUnsafe()).toBeUndefined();
+
+      socket.open();
+      yield* Fiber.join(opened);
+      expect(ready.pollUnsafe()).toBeUndefined();
+
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(ready);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails opened and ready when the socket closes before opening", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const opened = yield* Effect.forkChild(Effect.flip(session.opened!));
+      const ready = yield* Effect.forkChild(Effect.flip(session.ready));
+      const closed = yield* Effect.forkChild(Effect.flip(session.closed));
+      const socket = yield* awaitSocket(sockets);
+      socket.close(1006, "handshake failed");
+
+      for (const error of [
+        yield* Fiber.join(opened),
+        yield* Fiber.join(ready),
+        yield* Fiber.join(closed),
+      ]) {
+        expect(error).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail: "Test environment could not establish a WebSocket connection.",
+        });
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails opened and ready when opening the socket times out", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const opened = yield* Effect.forkChild(Effect.flip(session.opened!));
+      const ready = yield* Effect.forkChild(Effect.flip(session.ready));
+      yield* awaitSocket(sockets);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(0);
+      yield* TestClock.adjust("15 seconds");
+
+      for (const error of [yield* Fiber.join(opened), yield* Fiber.join(ready)]) {
+        expect(error).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail: "Test environment could not establish a WebSocket connection.",
+        });
+      }
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("fails readiness when the socket closes while cached config is loading", () =>
+    Effect.gen(function* () {
+      const cache = Persistence.EnvironmentCacheStore.of({
+        loadShell: () => Effect.succeedNone,
+        saveShell: () => Effect.void,
+        loadThread: () => Effect.succeedNone,
+        saveThread: () => Effect.void,
+        removeThread: () => Effect.void,
+        loadServerConfig: () => Effect.never,
+        saveServerConfig: () => Effect.void,
+        loadVcsRefs: () => Effect.succeedNone,
+        saveVcsRefs: () => Effect.void,
+        removeVcsRefs: () => Effect.void,
+        clearVcsRefs: () => Effect.void,
+        clear: () => Effect.void,
+      });
+      const { factory, sockets } = yield* makeFactory({}, cache);
+      const session = yield* factory.connect(PREPARED);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* session.opened!;
+      const ready = yield* Effect.forkChild(Effect.flip(session.ready));
+      const closed = yield* Effect.forkChild(Effect.flip(session.closed));
+      socket.close(1012, "service restart");
+
+      for (const error of [yield* Fiber.join(ready), yield* Fiber.join(closed)]) {
+        expect(error).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail: "Test environment disconnected.",
+        });
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("owns one scoped websocket attempt and exposes readiness and closure", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();
@@ -481,6 +609,31 @@ describe("RpcSessionFactory", () => {
       socket.serverMessage(encodeJson({ _tag: "Pong" }));
       expect(yield* session.awaitingReply).toBe(false);
     }),
+  );
+
+  it.effect("wakes awaitRequest for an idle Ping and clears once the Pong arrives", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const ready = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(ready);
+      yield* TestClock.adjust(0);
+
+      const awaited = yield* Effect.forkChild(session.awaitRequest!);
+      expect(awaited.pollUnsafe()).toBeUndefined();
+      expect(yield* session.awaitingReply).toBe(false);
+
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(awaited);
+      expect(yield* session.awaitingReply).toBe(true);
+      expect(socket.sent.filter((frame) => frame === '{"_tag":"Ping"}')).toHaveLength(1);
+
+      socket.serverMessage(encodeJson({ _tag: "Pong" }));
+      expect(yield* session.awaitingReply).toBe(false);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("closes the websocket when the session scope is released", () =>
@@ -2737,5 +2890,118 @@ describe("RpcSessionFactory", () => {
         });
         yield* Fiber.interrupt(subscriber);
       }),
+  );
+});
+
+describe("ConnectionDriver", () => {
+  it.effect("waits for the WebSocket handshake before reporting synchronizing", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { driver, sockets } = yield* makeDriver();
+        const progress: string[] = [];
+        const synchronized = yield* Deferred.make<void>();
+        const connect = yield* Effect.forkChild(
+          driver.connect(ENTRY, (update) => {
+            progress.push(update.stage);
+            return update.stage === "synchronizing"
+              ? Deferred.succeed(synchronized, undefined).pipe(Effect.asVoid)
+              : Effect.void;
+          }),
+        );
+        const socket = yield* awaitSocket(sockets);
+        expect(progress).toEqual(["preparing", "opening"]);
+        expect(connect.pollUnsafe()).toBeUndefined();
+
+        socket.open();
+        yield* Deferred.await(synchronized);
+        expect(progress).toEqual(["preparing", "opening", "synchronizing"]);
+        expect(connect.pollUnsafe()).toBeUndefined();
+
+        yield* completeInitialConfig(socket);
+        const lease = yield* Fiber.join(connect);
+        expect(lease.session.opened).toBeDefined();
+      }),
+    ),
+  );
+
+  it.effect("fails before synchronizing when the handshake fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { driver, sockets } = yield* makeDriver();
+        const progress: string[] = [];
+        const connect = yield* Effect.forkChild(
+          Effect.exit(
+            driver.connect(ENTRY, (update) =>
+              Effect.sync(() => {
+                progress.push(update.stage);
+              }),
+            ),
+          ),
+        );
+        const socket = yield* awaitSocket(sockets);
+        socket.close(1006, "handshake failed");
+
+        const exit = yield* Fiber.join(connect);
+        expect(progress).toEqual(["preparing", "opening"]);
+        expect(exit).toMatchObject({
+          _tag: "Failure",
+          cause: {
+            reasons: [
+              {
+                _tag: "Fail",
+                error: {
+                  _tag: "ConnectionTransientError",
+                  reason: "transport",
+                  detail: "Test environment could not establish a WebSocket connection.",
+                },
+              },
+            ],
+          },
+        });
+      }),
+    ),
+  );
+
+  it.effect("fails after synchronizing when the config wait loses the socket", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { driver, sockets } = yield* makeDriver();
+        const progress: string[] = [];
+        const synchronized = yield* Deferred.make<void>();
+        const connect = yield* Effect.forkChild(
+          Effect.exit(
+            driver.connect(ENTRY, (update) => {
+              progress.push(update.stage);
+              return update.stage === "synchronizing"
+                ? Deferred.succeed(synchronized, undefined).pipe(Effect.asVoid)
+                : Effect.void;
+            }),
+          ),
+        );
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* Deferred.await(synchronized);
+        yield* awaitRequest(socket);
+        socket.close(1012, "service restart");
+
+        const exit = yield* Fiber.join(connect);
+        expect(progress).toEqual(["preparing", "opening", "synchronizing"]);
+        expect(exit).toMatchObject({
+          _tag: "Failure",
+          cause: {
+            reasons: [
+              {
+                _tag: "Fail",
+                error: {
+                  _tag: "ConnectionTransientError",
+                  reason: "transport",
+                  detail: "Test environment disconnected.",
+                },
+              },
+            ],
+          },
+        });
+      }),
+    ),
   );
 });

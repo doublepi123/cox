@@ -14,18 +14,23 @@ Background timer throttling is not treated as a dead server. Ping timeouts are
 armed only after a Ping is actually sent; if a throttled timer wakes with an
 outstanding Ping, that Ping gets one fresh bounded reply window during the same
 silence instead of timing out the socket. Overlapping wake events do not
-endlessly postpone the timeout. When the supervisor's foreground liveness check
-runs late for the same reason, it performs an active check instead of
-immediately dropping the socket.
+endlessly postpone the timeout. A sent idle Ping also feeds the
+unanswered-request check, so silence with an outstanding request starts the
+quick probe before the default 15-second hard liveness deadline, which remains
+unchanged. When the supervisor's foreground liveness check runs late for the
+same reason, it performs an active check instead of immediately dropping the
+socket.
 
 Browser focus, visibility and page-restoration events are coalesced within 500 ms.
 After 30 seconds in the background, a restored page requests the long-resume
 probe instead of the ordinary foreground probe. Browser freeze/resume and
-persisted page restoration also select that path. Visible network changes,
-including supported Wi-Fi/cellular change events, request a quick health check.
-A healthy session is retained; a stalled setup can be cancelled and replaced,
-while an in-progress snapshot synchronization is not restarted for duplicate
-network notices.
+persisted page restoration also select that path. A mobile short foreground
+return selects the existing `application-active-probe` path. Visible network
+changes, including supported Wi-Fi/cellular change events, request a quick
+health check; quality-only changes within the same network type are filtered
+out. A healthy session is retained; a stalled setup can be cancelled and
+replaced, while an in-progress snapshot synchronization is not restarted for
+duplicate network notices.
 
 Each session estimates its round trip from Ping replies and health-check probes
 (RFC 6298 smoothing). Foreground probes start at 3 seconds and long-resume probes
@@ -45,8 +50,16 @@ Replacement readiness means the initial server configuration is synchronized; a
 ready replacement takes over without the session on screen reading as
 disconnected. While a replacement is pending, the old session stays connected
 until it is ready, unless the transport really fails, the user disconnects, or
-the bounded probe or setup deadline expires. A failed replacement after that
-deadline recovers promptly instead of waiting for the old socket.
+the bounded probe or setup deadline expires. A pending dial adopted after a
+probe timeout keeps its opening deadline measured from the actual dial start, so
+opening stays bounded to 15 seconds in total including time before adoption,
+while a connection that has actually opened and reached snapshot synchronization
+keeps its synchronization budget. During a stalled probe, an explicit retry or a
+real network return or network-type change restarts a stale opening on the new
+path promptly instead of waiting on the old dial, coalescing duplicate signals;
+a healthy session or a replacement already synchronizing its snapshot is not
+torn down by network churn. A failed replacement after that deadline recovers
+promptly instead of waiting for the old socket.
 
 The ordinary descriptor, connection setup and snapshot synchronization budgets
 remain unchanged. Shortening retry backoff does not make an unavailable server

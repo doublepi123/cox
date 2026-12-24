@@ -87,6 +87,9 @@ export const make = Effect.gen(function* () {
     const prepared = yield* resolver.prepare(entry);
     yield* reportProgress({ stage: "opening", prepared });
     const session = yield* sessions.connect(prepared);
+    if (session.opened !== undefined) {
+      yield* session.opened;
+    }
     yield* reportProgress({ stage: "synchronizing", prepared });
     yield* session.ready;
     return { prepared, session } satisfies EnvironmentConnectionLease;

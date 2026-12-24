@@ -18,6 +18,8 @@ export interface ComposerBannerStackItem {
   readonly variant: ComposerBannerVariant;
   readonly group?: ComposerBannerGroup;
   readonly icon: ReactNode;
+  readonly hidden?: boolean;
+  readonly muted?: boolean;
   readonly title: ReactNode;
   readonly description?: ReactNode;
   readonly children?: ReactNode;
@@ -46,7 +48,7 @@ export function ComposerBannerStack({
   readonly detached?: boolean;
 }) {
   const ordered = GROUPS.flatMap((group) =>
-    items.filter((item) => (item.group ?? "attention") === group),
+    items.filter((item) => !item.hidden && (item.group ?? "attention") === group),
   );
   if (detached) {
     return ordered.map((item) => (
@@ -67,17 +69,19 @@ const SUBPIXEL_ROUNDING = 0.001;
 export function NoticeText({
   children,
   className,
+  details,
   detailsLabel,
 }: {
   readonly children: ReactNode;
   readonly className: string;
+  readonly details?: ReactNode;
   readonly detailsLabel: string;
 }) {
   const { t: translateUi } = useTranslation();
   const textRef = useRef<HTMLSpanElement>(null);
   const detailsRef = useRef<HTMLButtonElement>(null);
   const [detailsAtWidth, setDetailsAtWidth] = useState<number | null>(null);
-  const showDetails = detailsAtWidth !== null;
+  const showDetails = detailsAtWidth !== null || details !== undefined;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures text overflow in the DOM via ResizeObserver and MutationObserver to show the details button
   useLayoutEffect(() => {
@@ -161,7 +165,7 @@ export function NoticeText({
             side="top"
             presentation="banner"
           >
-            <ComposerBanner.Scroll>{children}</ComposerBanner.Scroll>
+            <ComposerBanner.Scroll>{details ?? children}</ComposerBanner.Scroll>
           </PopoverPopup>
         </Popover>
       ) : null}
@@ -176,10 +180,13 @@ function NoticeCard({
   readonly item: ComposerBannerStackItem;
   readonly detached?: boolean;
 }) {
+  const muted = item.muted === true;
   return (
     <ComposerBanner.Root
-      role={item.variant === "error" || item.variant === "warning" ? "alert" : undefined}
-      variant={item.variant}
+      role={
+        !muted && (item.variant === "error" || item.variant === "warning") ? "alert" : undefined
+      }
+      variant={muted ? "default" : item.variant}
       detached={detached}
       density="comfortable"
       width={item.width ?? (item.row ? "content" : "fill")}

@@ -43,6 +43,16 @@ function currentNetworkStatus(): "unknown" | "offline" | "online" {
   return navigator.onLine ? "online" : "offline";
 }
 
+function connectionPhysicalType(connection: EventTarget): string | undefined {
+  const type = (connection as EventTarget & { readonly type?: unknown }).type;
+  if (typeof type !== "string") return undefined;
+  const normalized = type.trim().toLowerCase();
+  if (normalized === "" || normalized === "unknown" || normalized === "other") {
+    return undefined;
+  }
+  return normalized;
+}
+
 const layerConnectivity = Connectivity.layer({
   status: Effect.sync(currentNetworkStatus),
   changes: Stream.callback((queue) =>
@@ -66,26 +76,62 @@ const layerConnectivity = Connectivity.layer({
 export function subscribeToApplicationWakeups(
   onWakeup: (reason: Wakeups.ConnectionWakeup) => void,
 ): () => void {
+  const deviceType = currentClientMetadata().deviceType;
+  const mobileOrTablet = deviceType === "mobile" || deviceType === "tablet";
   let hiddenAt = document.visibilityState === "hidden" ? Date.now() : undefined;
+  let resumedWhileHidden = false;
   let lastWakeupAt = -Infinity;
   let lastWakeupWasLong = false;
   let lastNetworkWakeupAt = -Infinity;
   let networkChangedWhileHidden = false;
+  let networkWakeupTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearNetworkWakeupTimer = () => {
+    if (networkWakeupTimer !== undefined) {
+      clearTimeout(networkWakeupTimer);
+      networkWakeupTimer = undefined;
+    }
+  };
+  const deliverNetworkWakeup = () => {
+    networkChangedWhileHidden = false;
+    lastNetworkWakeupAt = Date.now();
+    onWakeup("network-changed");
+  };
+  const scheduleNetworkWakeup = () => {
+    if (networkWakeupTimer !== undefined) return;
+    const delay = Math.max(0, 500 - (Date.now() - lastNetworkWakeupAt));
+    networkWakeupTimer = setTimeout(() => {
+      networkWakeupTimer = undefined;
+      if (document.visibilityState !== "visible") {
+        networkChangedWhileHidden = true;
+        return;
+      }
+      deliverNetworkWakeup();
+    }, delay);
+  };
   const listener = (event: Event) => {
-    if (
-      document.visibilityState !== "visible" ||
-      event.type === "pagehide" ||
-      event.type === "freeze"
-    ) {
+    if (event.type === "freeze") {
+      hiddenAt ??= Date.now();
+      resumedWhileHidden = false;
+      return;
+    }
+    if (event.type === "pagehide") {
       hiddenAt ??= Date.now();
       return;
     }
+    if (document.visibilityState !== "visible") {
+      hiddenAt ??= Date.now();
+      if (event.type === "resume") resumedWhileHidden = true;
+      return;
+    }
     const now = Date.now();
+    const backgroundReturn = hiddenAt !== undefined || resumedWhileHidden;
     const longResume =
       (hiddenAt !== undefined && now - hiddenAt >= 30_000) ||
       (event.type === "pageshow" && "persisted" in event && event.persisted === true) ||
-      event.type === "resume";
+      event.type === "resume" ||
+      resumedWhileHidden;
     hiddenAt = undefined;
+    resumedWhileHidden = false;
     if (
       now - lastWakeupAt < 500 &&
       !networkChangedWhileHidden &&
@@ -98,7 +144,9 @@ export function subscribeToApplicationWakeups(
       ? "application-active-long"
       : networkChangedWhileHidden
         ? "network-changed"
-        : "application-active";
+        : mobileOrTablet && backgroundReturn
+          ? "application-active-probe"
+          : "application-active";
     networkChangedWhileHidden = false;
     onWakeup(reason);
   };
@@ -108,16 +156,30 @@ export function subscribeToApplicationWakeups(
       return;
     }
     const now = Date.now();
-    if (now - lastNetworkWakeupAt < 500) return;
-    lastNetworkWakeupAt = now;
-    networkChangedWhileHidden = false;
+    if (now - lastNetworkWakeupAt < 500) {
+      scheduleNetworkWakeup();
+      return;
+    }
+    clearNetworkWakeupTimer();
+    deliverNetworkWakeup();
+  };
+  const retryNow = () => {
+    clearNetworkWakeupTimer();
     onWakeup("network-changed");
   };
-  const retryNow = () => onWakeup("network-changed");
   const connection =
     "connection" in navigator && navigator.connection instanceof EventTarget
       ? navigator.connection
       : undefined;
+  let connectionType = connection ? connectionPhysicalType(connection) : undefined;
+  const connectionChanged = () => {
+    if (connection) {
+      const nextType = connectionPhysicalType(connection);
+      if (connectionType !== undefined && nextType === connectionType) return;
+      connectionType = nextType;
+    }
+    networkChanged();
+  };
   document.addEventListener("visibilitychange", listener);
   document.addEventListener("freeze", listener);
   document.addEventListener("resume", listener);
@@ -129,8 +191,9 @@ export function subscribeToApplicationWakeups(
   window.addEventListener("pagehide", listener);
   window.addEventListener("online", networkChanged);
   window.addEventListener(RECONNECT_EVENT, retryNow);
-  connection?.addEventListener("change", networkChanged);
+  connection?.addEventListener("change", connectionChanged);
   return () => {
+    clearNetworkWakeupTimer();
     document.removeEventListener("visibilitychange", listener);
     document.removeEventListener("freeze", listener);
     unsubscribeResume?.();
@@ -140,7 +203,7 @@ export function subscribeToApplicationWakeups(
     window.removeEventListener("pagehide", listener);
     window.removeEventListener("online", networkChanged);
     window.removeEventListener(RECONNECT_EVENT, retryNow);
-    connection?.removeEventListener("change", networkChanged);
+    connection?.removeEventListener("change", connectionChanged);
   };
 }
 

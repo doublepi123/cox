@@ -1798,6 +1798,7 @@ describe("EnvironmentSupervisor", () => {
         (state) => state.phase === "connecting",
       );
       expect(reconnecting.attempt).toBe(1);
+      expect(reconnecting.generation).toBe(2);
       expect(reconnecting.lastFailure).toBeNull();
       expect(Option.isNone(yield* SubscriptionRef.get(supervisor.session))).toBe(true);
 
@@ -1898,6 +1899,439 @@ describe("EnvironmentSupervisor", () => {
       expect(yield* Ref.get(harness.prepareCount)).toBe(3);
       expect(yield* Ref.get(harness.sessionCount)).toBe(2);
       expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("bounds an adopted replacement's opening to 15 seconds from its dial start", () =>
+    Effect.gen(function* () {
+      const replacementStarted = yield* Deferred.make<void>();
+      const stopped = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt === 2
+            ? Deferred.succeed(replacementStarted, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(Ref.update(stopped, (count) => count + 1)),
+              )
+            : Effect.succeed(PREPARED_CONNECTION),
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      const original = yield* SubscriptionRef.get(supervisor.session);
+      yield* harness.wake("application-active-long");
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(replacementStarted);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+      yield* TestClock.adjust("14999 millis");
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 1,
+      });
+      expect(yield* SubscriptionRef.get(supervisor.session)).toBe(original);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+      expect(yield* Ref.get(stopped)).toBe(0);
+
+      yield* TestClock.adjust("1 millis");
+      yield* Effect.yieldNow;
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "backoff" && state.attempt === 1,
+      );
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(stopped)).toBe(1);
+
+      yield* TestClock.adjust("1999 millis");
+      expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("backoff");
+      yield* TestClock.adjust("1 millis");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2 && state.attempt === 2,
+      );
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("bounds a pending replacement's opening to 15 seconds from its dial start", () =>
+    Effect.gen(function* () {
+      const replacementStarted = yield* Deferred.make<void>();
+      const stopped = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt === 2
+            ? Deferred.succeed(replacementStarted, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(Ref.update(stopped, (count) => count + 1)),
+              )
+            : Effect.succeed(PREPARED_CONNECTION),
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      const original = yield* SubscriptionRef.get(supervisor.session);
+      yield* harness.wake("application-active-long");
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(replacementStarted);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 1,
+      });
+      expect(yield* SubscriptionRef.get(supervisor.session)).toBe(original);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+      expect(yield* Ref.get(stopped)).toBe(0);
+
+      yield* TestClock.adjust("13999 millis");
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 1,
+      });
+      expect(yield* SubscriptionRef.get(supervisor.session)).toBe(original);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+      expect(yield* Ref.get(stopped)).toBe(0);
+
+      yield* TestClock.adjust("1 millis");
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(stopped)).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+
+      yield* TestClock.adjust("5 seconds");
+      yield* Effect.yieldNow;
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 2,
+      });
+      expect(yield* SubscriptionRef.get(supervisor.session)).not.toBe(original);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps a synchronizing replacement's snapshot budget and ignores network churn", () =>
+    Effect.gen(function* () {
+      const readyStarted = yield* Deferred.make<void>();
+      const allowReady = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        ready: (attempt) =>
+          attempt === 1
+            ? Effect.void
+            : Deferred.succeed(readyStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(allowReady)),
+              ),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-long");
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(readyStarted);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+
+      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("15 seconds");
+      const synchronizing = yield* awaitState(
+        supervisor.state,
+        (state) =>
+          state.phase === "connecting" && state.generation === 2 && state.stage === "synchronizing",
+      );
+      expect(synchronizing.attempt).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+
+      yield* TestClock.adjust("30 seconds");
+      yield* harness.setNetworkStatus("offline");
+      yield* harness.setNetworkStatus("online");
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("1 millis");
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connecting",
+        generation: 2,
+        stage: "synchronizing",
+        attempt: 1,
+      });
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+
+      yield* Deferred.succeed(allowReady, undefined);
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2 && state.attempt === 1,
+      );
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each([
+    ["pending", "retry"],
+    ["pending", "network-return"],
+    ["pending", "network-change"],
+    ["failed", "retry"],
+    ["failed", "network-return"],
+    ["failed", "network-change"],
+  ] as const)("restarts a %s replacement on %s during a stalled probe", ([mode, signal]) =>
+    Effect.gen(function* () {
+      const secondStarted = yield* Deferred.make<void>();
+      const secondSettled = yield* Deferred.make<void>();
+      const thirdStarted = yield* Deferred.make<void>();
+      const allowThird = yield* Deferred.make<void>();
+      const stopped = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        prepare: (attempt) => {
+          if (attempt === 1) return Effect.succeed(PREPARED_CONNECTION);
+          if (attempt === 2) {
+            const second =
+              mode === "failed"
+                ? Deferred.succeed(secondStarted, undefined).pipe(
+                    Effect.andThen(Effect.fail(transient("Replacement failed."))),
+                  )
+                : Deferred.succeed(secondStarted, undefined).pipe(Effect.andThen(Effect.never));
+            return second.pipe(
+              Effect.ensuring(
+                Ref.update(stopped, (count) => count + 1).pipe(
+                  Effect.andThen(Deferred.succeed(secondSettled, undefined)),
+                ),
+              ),
+            );
+          }
+          return Deferred.succeed(thirdStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(allowThird)),
+            Effect.as(PREPARED_CONNECTION),
+          );
+        },
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-long");
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(secondStarted);
+      if (mode === "failed") yield* Deferred.await(secondSettled);
+      yield* Effect.yieldNow;
+
+      switch (signal) {
+        case "retry":
+          yield* supervisor.retryNow;
+          break;
+        case "network-return":
+          yield* harness.setNetworkStatus("offline");
+          yield* harness.setNetworkStatus("online");
+          break;
+        case "network-change":
+          yield* harness.wake("network-changed");
+          break;
+      }
+      yield* Deferred.await(thirdStarted);
+      yield* Deferred.await(secondSettled);
+      expect(yield* Ref.get(stopped)).toBe(1);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+
+      yield* Deferred.succeed(allowThird, undefined);
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2 && state.attempt === 1,
+      );
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("coalesces duplicate retry and network restarts during a stalled probe", () =>
+    Effect.gen(function* () {
+      const secondStarted = yield* Deferred.make<void>();
+      const thirdStarted = yield* Deferred.make<void>();
+      const allowThird = yield* Deferred.make<void>();
+      const stopped = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        prepare: (attempt) => {
+          if (attempt === 1) return Effect.succeed(PREPARED_CONNECTION);
+          if (attempt === 2)
+            return Deferred.succeed(secondStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Ref.update(stopped, (count) => count + 1)),
+            );
+          return Deferred.succeed(thirdStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(allowThird)),
+            Effect.as(PREPARED_CONNECTION),
+          );
+        },
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-long");
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(secondStarted);
+
+      yield* supervisor.retryNow;
+      yield* harness.wake("network-changed");
+      yield* harness.setNetworkStatus("offline");
+      yield* harness.setNetworkStatus("online");
+      yield* Deferred.await(thirdStarted);
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+      expect(yield* Ref.get(stopped)).toBe(1);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+      yield* Deferred.succeed(allowThird, undefined);
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2 && state.attempt === 1,
+      );
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps the live session when its probe answers after a restarted replacement opens",
+    () =>
+      Effect.gen(function* () {
+        const reply = yield* Deferred.make<void>();
+        const secondStarted = yield* Deferred.make<void>();
+        const secondStopped = yield* Deferred.make<void>();
+        const thirdStarted = yield* Deferred.make<void>();
+        const thirdReady = yield* Deferred.make<void>();
+        const thirdHeld = yield* Deferred.make<void>();
+        const thirdStopped = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          prepare: (attempt) => {
+            if (attempt === 1) return Effect.succeed(PREPARED_CONNECTION);
+            if (attempt === 2)
+              return Deferred.succeed(secondStarted, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(Deferred.succeed(secondStopped, undefined)),
+              );
+            return Deferred.succeed(thirdStarted, undefined).pipe(Effect.as(PREPARED_CONNECTION));
+          },
+          ready: (attempt) =>
+            attempt === 2
+              ? Deferred.succeed(thirdReady, undefined).pipe(
+                  Effect.andThen(Deferred.await(thirdHeld)),
+                )
+              : Effect.void,
+          probe: (attempt) => (attempt === 1 ? Deferred.await(reply) : Effect.void),
+          release: (attempt) =>
+            attempt === 2 ? Deferred.succeed(thirdStopped, undefined) : Effect.void,
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        const original = yield* SubscriptionRef.get(supervisor.session);
+        yield* harness.wake("application-active-long");
+        yield* TestClock.adjust("500 millis");
+        yield* Deferred.await(secondStarted);
+        yield* supervisor.retryNow;
+        yield* Deferred.await(thirdStarted);
+        yield* Deferred.await(secondStopped);
+        yield* Deferred.await(thirdReady);
+        expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+        expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+          phase: "connected",
+          generation: 1,
+          lastFailure: null,
+        });
+        expect(yield* SubscriptionRef.get(supervisor.session)).toBe(original);
+
+        yield* Deferred.succeed(reply, undefined);
+        yield* Deferred.await(thirdStopped);
+        expect(yield* SubscriptionRef.get(supervisor.session)).toBe(original);
+        expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+          phase: "connected",
+          generation: 1,
+          lastFailure: null,
+        });
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps the live session when a frame arrives after a restarted replacement", () =>
+    Effect.gen(function* () {
+      const frames = yield* Ref.make(0);
+      const secondStarted = yield* Deferred.make<void>();
+      const secondStopped = yield* Deferred.make<void>();
+      const thirdStarted = yield* Deferred.make<void>();
+      const thirdStopped = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        prepare: (attempt) => {
+          if (attempt === 1) return Effect.succeed(PREPARED_CONNECTION);
+          if (attempt === 2)
+            return Deferred.succeed(secondStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Deferred.succeed(secondStopped, undefined)),
+            );
+          return Deferred.succeed(thirdStarted, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.ensuring(Deferred.succeed(thirdStopped, undefined)),
+          );
+        },
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        inboundFrames: Ref.get(frames),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-probe");
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(secondStarted);
+      yield* supervisor.retryNow;
+      yield* Deferred.await(thirdStarted);
+      yield* Deferred.await(secondStopped);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+
+      yield* Ref.update(frames, (count) => count + 1);
+      yield* TestClock.adjust("100 millis");
+      yield* Deferred.await(thirdStopped);
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 1,
+        lastFailure: null,
+      });
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

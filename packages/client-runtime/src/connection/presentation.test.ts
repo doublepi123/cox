@@ -20,6 +20,19 @@ it.each([
     localEnvironmentMcpUrl({ entry: { ...entry, target: { ...entry.target, httpBaseUrl } } }),
   ).toBe(expected);
 });
+it("keeps retry available after a lost session resets the attempt counter", () => {
+  const firstAttempt = {
+    ...AVAILABLE_CONNECTION_STATE,
+    desired: true,
+    phase: "connecting" as const,
+    attempt: 1,
+  };
+  expect(presentConnectionState({ ...firstAttempt, generation: 1 }).phase).toBe("connecting");
+  expect(presentConnectionState({ ...firstAttempt, generation: 2 })).toMatchObject({
+    phase: "reconnecting",
+    error: null,
+  });
+});
 it("presents local connection status", () => {
   expect(presentConnectionState({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }).phase).toBe(
     "connected",
