@@ -77,7 +77,7 @@ export async function verifyMobileWorkflows(workflowsDir: string): Promise<void>
         }
         continue;
       }
-      const runner = jobName === "android-lite" ? "ubuntu-24.04" : "macos-15";
+      const runner = jobName === "android-lite" ? "ubuntu-24.04" : "macos-26";
       if (job.get("runs-on") !== runner) failures.push(`${jobName} must run on ${runner}`);
       const required =
         jobName === "android-lite"
