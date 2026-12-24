@@ -63,6 +63,7 @@ export function NativeSideQuestionPanel(props: {
   readonly onRetry: () => void;
   readonly onSendToMain: (text: string) => Promise<boolean>;
   readonly onClose: () => void;
+  readonly reserveTitlebarControls: boolean;
 }) {
   const { t } = useTranslation();
   const [followUp, setFollowUp] = useState("");
@@ -105,12 +106,20 @@ export function NativeSideQuestionPanel(props: {
       aria-label={t("Side questions")}
       className="flex h-full min-h-0 w-[min(24rem,100vw)] max-w-full shrink-0 flex-col border-l border-border bg-background"
     >
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+      <div
+        data-side-question-header
+        className={cn(
+          "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 border-b border-border pl-3",
+          props.reserveTitlebarControls
+            ? "pr-[calc(var(--workspace-controls-right)_+_3_*_var(--workspace-titlebar-control-size)_+_1rem)] in-data-compact-phone:pr-[calc(var(--workspace-controls-right)_+_var(--workspace-titlebar-control-size)_+_0.5rem)] in-data-compact-phone:pl-[var(--workspace-titlebar-content-left,calc(var(--workspace-controls-left)_+_var(--workspace-titlebar-control-size)_+_var(--workspace-titlebar-control-gap)))]"
+            : "pr-1",
+        )}
+      >
         <span className="min-w-0 flex-1 truncate text-xs font-medium">{t("Side questions")}</span>
         {activeLatest !== null ? <StatusBadge status={activeLatest.status} /> : null}
         <Button
           variant="ghost"
-          size="icon-xs"
+          size="sidebar-trigger"
           aria-label={t("Close side questions")}
           onClick={props.onClose}
         >

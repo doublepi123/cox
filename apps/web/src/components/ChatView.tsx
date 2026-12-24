@@ -4973,6 +4973,7 @@ export default function ChatView(props: ChatViewProps) {
           onRetry={nativeSideQuestions.retry}
           onSendToMain={sendNativeSideQuestionToMainStable}
           onClose={nativeSideQuestions.close}
+          reserveTitlebarControls={!inlineRightPanelOwnsTitleBar}
         />
       ) : null}
 
