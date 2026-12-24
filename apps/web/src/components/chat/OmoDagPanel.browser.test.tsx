@@ -350,6 +350,158 @@ function polishGraph(attempt: number): OrchestrationV2WorkflowGraph {
   });
 }
 
+const writeAmplificationObjective =
+  "Quantitative modeling of write amplification vs read depth in LSM-tree storage engines";
+
+function writeAmplificationGraph({
+  retryState = "completed",
+  extraFailure = false,
+  status = "failed",
+}: {
+  readonly retryState?: OrchestrationV2WorkflowGraph["nodes"][number]["state"];
+  readonly extraFailure?: boolean;
+  readonly status?: OrchestrationV2WorkflowGraph["status"];
+} = {}): OrchestrationV2WorkflowGraph {
+  const nodes: Array<OrchestrationV2WorkflowGraph["nodes"][number]> = [
+    {
+      id: "lens-1",
+      label: "LENS 1: Inventory write-amplification mechanisms",
+      prompt: "Inventory write-amplification mechanisms",
+      state: "completed",
+      attempt: 1,
+      taskId: "lens-1-worker",
+      model: lunaSlug,
+      startedAt: 1_100,
+      completedAt: 2_000,
+      progress: "Mechanisms catalogued",
+    },
+    {
+      id: "lens-2",
+      label: `LENS 2: ${writeAmplificationObjective}`,
+      prompt: writeAmplificationObjective,
+      state: "failed",
+      attempt: 1,
+      taskId: "lens-2-worker",
+      model: solSlug,
+      startedAt: 1_200,
+      completedAt: 3_000,
+      progress: "LENS 2 attempt stopped",
+      lastError: {
+        code: "assistant_error",
+        message: `assistant_error: ${writeAmplificationObjective} failed`,
+      },
+    },
+    {
+      id: "lens-3",
+      label: "LENS 3: Compare compaction-strategy tradeoffs",
+      prompt: "Compare compaction-strategy tradeoffs",
+      state: "completed",
+      attempt: 1,
+      taskId: "lens-3-worker",
+      model: lunaSlug,
+      startedAt: 1_300,
+      completedAt: 2_500,
+      progress: "Compaction tradeoffs compared",
+    },
+  ];
+  if (extraFailure) {
+    nodes.push({
+      id: "lens-4",
+      label: "LENS 4: Validate benchmark harness",
+      prompt: "Validate benchmark harness",
+      state: "failed",
+      attempt: 1,
+      taskId: "lens-4-worker",
+      model: solSlug,
+      startedAt: 1_400,
+      completedAt: 2_800,
+      progress: "Harness failed",
+      lastError: {
+        code: "worker_failed",
+        message: "Benchmark harness exited with status 2",
+      },
+    });
+  }
+  nodes.push({
+    id: "lens-2-retry",
+    label: `LENS 2 (Retry): ${writeAmplificationObjective}`,
+    prompt: writeAmplificationObjective,
+    state: retryState,
+    attempt: 2,
+    taskId: "lens-2-worker",
+    model: lunaSlug,
+    startedAt: 4_000,
+    ...(retryState === "completed" ? { completedAt: 5_000 } : {}),
+  });
+  return ompGraph({
+    runId: "write-amplification",
+    name: "Write amplification review",
+    status,
+    createdAt: 1_000,
+    updatedAt: 6_000,
+    nodes,
+    edges: [{ from: "lens-1", to: "lens-3" }],
+    waves: [
+      {
+        index: 0,
+        nodeIds: ["lens-1", "lens-2", "lens-3", ...(extraFailure ? ["lens-4"] : [])],
+      },
+      { index: 1, nodeIds: ["lens-2-retry"] },
+    ],
+    criticalPath: ["lens-1", "lens-3"],
+  });
+}
+
+function writeAmplificationSubagents(
+  value: OrchestrationV2WorkflowGraph,
+  {
+    retryStatus = "completed",
+    extraFailure = false,
+  }: {
+    readonly retryStatus?: OrchestrationV2Subagent["status"];
+    readonly extraFailure?: boolean;
+  } = {},
+): ReadonlyArray<OrchestrationV2Subagent> {
+  return [
+    ompCoordinator(value),
+    ompTask("lens-1-worker", {
+      status: "completed",
+      result: "Write-amplification mechanisms catalogued",
+      model: lunaSlug,
+    }),
+    ompTask("lens-2-worker", {
+      status: "failed",
+      result: "assistant_error: LENS 2 attempt failed",
+      model: solSlug,
+    }),
+    ompTask("lens-2-worker", {
+      id: NodeId.make("omp-native-lens-2-worker-current"),
+      status: retryStatus,
+      ...(retryStatus === "completed" ? { result: "Quantitative model delivered" } : {}),
+      model: lunaSlug,
+      progress:
+        retryStatus === "completed"
+          ? "Quantified write amplification tradeoffs"
+          : "Re-running quantitative model",
+      updatedAt: DateTime.makeUnsafe("2026-11-01T00:05:00Z"),
+    }),
+    ompTask("lens-3-worker", {
+      status: "completed",
+      result: "Compaction strategies compared",
+      model: lunaSlug,
+    }),
+    ...(extraFailure
+      ? [
+          ompTask("lens-4-worker", {
+            status: "failed",
+            result: "Benchmark harness exited with status 2",
+            model: solSlug,
+          }),
+        ]
+      : []),
+  ];
+}
+
 function poolGraph({
   runId,
   name = runId,
@@ -2199,4 +2351,123 @@ it("queues failed tasks with error and attempt, jumps to the node, and filters h
 
   await turnFilter.selectOptions("all");
   expect(screen.container.querySelectorAll("[data-omo-dag-run]")).toHaveLength(2);
+});
+
+it("coalesces a later successful OMP Lens 2 retry without a stale failure alert", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  state.providers = [ompProvider];
+  const lensGraph = writeAmplificationGraph();
+  state.subagents = writeAmplificationSubagents(lensGraph);
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Dependency graph" })).toBeVisible();
+  expect(screen.container.querySelector("[data-omo-dag-failure-queue]")).toBeNull();
+  const nodes = Array.from(screen.container.querySelectorAll("[data-omo-dag-node]"));
+  expect(nodes).toHaveLength(3);
+  expect(nodes.map((node) => node.getAttribute("data-omo-dag-node")).toSorted()).toEqual([
+    "lens-1",
+    "lens-2-retry",
+    "lens-3",
+  ]);
+  expect(screen.container.querySelectorAll("[data-omo-dag-edge]")).toHaveLength(1);
+  expect(nodes.map((node) => node.getAttribute("data-state"))).toEqual([
+    "completed",
+    "completed",
+    "completed",
+  ]);
+  const retryNode = screen.container.querySelector('[data-omo-dag-node="lens-2-retry"]');
+  expect(retryNode?.textContent).toContain(`LENS 2: ${writeAmplificationObjective}`);
+  expect(retryNode?.textContent).not.toContain("(Retry)");
+  expect(screen.container.querySelector('[data-omo-dag-node="lens-2"]')).toBeNull();
+  expect(screen.container.textContent).not.toContain("assistant_error");
+  expect(screen.container.textContent).not.toContain("Failed");
+  await expect.element(screen.getByLabelText("3 of 3 graph nodes completed")).toBeVisible();
+
+  await screen
+    .getByRole("button", { name: `Select graph node LENS 2: ${writeAmplificationObjective}` })
+    .click();
+  const details = screen.container.querySelector("[data-omo-dag-details]");
+  expect(details?.textContent).toContain("Completed");
+  expect(details?.textContent).toContain("Quantified write amplification tradeoffs");
+  expect(details?.textContent).not.toContain("assistant_error");
+  await screen.getByRole("button", { name: "Open workflow subagent" }).click();
+  await expect
+    .element(screen.getByTestId("workflow-subagent-console"))
+    .toHaveTextContent("omp-native-lens-2-worker-current");
+});
+
+it("keeps an unrelated OMP failure when the successful Lens 2 retry is coalesced", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  state.providers = [ompProvider];
+  const lensGraph = writeAmplificationGraph({ extraFailure: true });
+  state.subagents = writeAmplificationSubagents(lensGraph, { extraFailure: true });
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Dependency graph" })).toBeVisible();
+  const queue = screen.container.querySelector("[data-omo-dag-failure-queue]");
+  expect(queue).not.toBeNull();
+  expect(queue?.querySelectorAll("[data-omo-dag-failure]")).toHaveLength(1);
+  expect(queue?.textContent).toContain("LENS 4: Validate benchmark harness");
+  expect(queue?.textContent).toContain("worker_failed");
+  expect(queue?.textContent).toContain("Benchmark harness exited with status 2");
+  expect(queue?.textContent).not.toContain("LENS 2");
+  expect(queue?.textContent).not.toContain("assistant_error");
+  expect(screen.container.textContent).not.toContain("assistant_error");
+  expect(screen.container.querySelectorAll("[data-omo-dag-node]")).toHaveLength(4);
+  expect(screen.container.querySelector('[data-omo-dag-node="lens-2"]')).toBeNull();
+  expect(
+    screen.container
+      .querySelector('[data-omo-dag-node="lens-2-retry"]')
+      ?.getAttribute("data-state"),
+  ).toBe("completed");
+  expect(
+    screen.container.querySelector('[data-omo-dag-node="lens-4"]')?.getAttribute("data-state"),
+  ).toBe("failed");
+  await expect.element(screen.getByLabelText("3 of 4 graph nodes completed")).toBeVisible();
+
+  await screen
+    .getByRole("button", { name: "Open failed task LENS 4: Validate benchmark harness" })
+    .click();
+  expect(screen.container.querySelector("[data-omo-dag-details]")?.textContent).toContain(
+    "Benchmark harness exited with status 2",
+  );
+});
+
+it("keeps the failed Lens 2 alert while its retry has not succeeded", async () => {
+  using _language = languageScope();
+  await using _viewport = await viewportScope(1280);
+  state.providers = [ompProvider];
+  const lensGraph = writeAmplificationGraph({ retryState: "running", status: "running" });
+  state.subagents = writeAmplificationSubagents(lensGraph, { retryStatus: "running" });
+  await using screen = await render(
+    <OmoDagPanel environmentId={environmentId} threadId={threadId} />,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Dependency graph" })).toBeVisible();
+  const queue = screen.container.querySelector("[data-omo-dag-failure-queue]");
+  expect(queue).not.toBeNull();
+  expect(queue?.querySelectorAll("[data-omo-dag-failure]")).toHaveLength(1);
+  expect(queue?.textContent).toContain(`LENS 2: ${writeAmplificationObjective}`);
+  expect(queue?.textContent).toContain("assistant_error");
+  expect(screen.container.querySelectorAll("[data-omo-dag-node]")).toHaveLength(4);
+  expect(
+    screen.container.querySelector('[data-omo-dag-node="lens-2"]')?.getAttribute("data-state"),
+  ).toBe("failed");
+  const retryNode = screen.container.querySelector('[data-omo-dag-node="lens-2-retry"]');
+  expect(retryNode?.getAttribute("data-state")).toBe("running");
+  expect(retryNode?.textContent).toContain(`LENS 2 (Retry): ${writeAmplificationObjective}`);
+  await expect.element(screen.getByLabelText("2 of 4 graph nodes completed")).toBeVisible();
+  await expect
+    .element(
+      screen.getByRole("button", {
+        name: `Open failed task LENS 2: ${writeAmplificationObjective}`,
+      }),
+    )
+    .toBeVisible();
 });

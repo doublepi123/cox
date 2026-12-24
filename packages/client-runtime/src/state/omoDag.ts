@@ -95,8 +95,9 @@ function nativeTaskKey(
 function nativeGraphKey(
   subagent: Pick<OmoDagProjectionSubagent, "driver" | "providerInstanceId" | "threadId">,
   graph: OmoDagGraph,
+  runId = graph.runId,
 ): string {
-  return `${subagent.driver}\0${subagent.providerInstanceId}\0${subagent.threadId}\0${graph.parentSessionId}\0${graph.runId}`;
+  return `${subagent.driver}\0${subagent.providerInstanceId}\0${subagent.threadId}\0${graph.parentSessionId}\0${runId}`;
 }
 
 function updatedAtMillis(subagent: Pick<OmoDagProjectionSubagent, "updatedAt">): number {
@@ -229,6 +230,117 @@ function durationMsFor(snapshot: OmoDagSnapshot): number | undefined {
   return undefined;
 }
 
+const RETRY_TITLE_MARKER = /[（(]\s*(?:retry|重试)\s*[)）]/iu;
+
+function normalizedTitleKey(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(/\s*:\s*/gu, ":")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function retryTitleKey(label: string): string | undefined {
+  const match = RETRY_TITLE_MARKER.exec(label);
+  if (match === null) return undefined;
+  const before = label.slice(0, match.index);
+  const after = label.slice(match.index + match[0].length);
+  if (RETRY_TITLE_MARKER.test(after)) return undefined;
+  let cleanLabel: string;
+  if (/^\s*$/u.test(after)) cleanLabel = before.trimEnd();
+  else if (/^\s*[:：]/u.test(after)) cleanLabel = `${before.trimEnd()}${after.trimStart()}`;
+  else return undefined;
+  if (cleanLabel.trim().length === 0) return undefined;
+  return normalizedTitleKey(cleanLabel);
+}
+
+function retryContradictsTimestamps(
+  retry: Pick<OmoDagGraphNode, "startedAt" | "completedAt">,
+  prior: Pick<OmoDagGraphNode, "startedAt" | "completedAt">,
+): boolean {
+  const firstRetry = Math.min(retry.startedAt ?? Infinity, retry.completedAt ?? Infinity);
+  const lastPrior = Math.max(prior.startedAt ?? -Infinity, prior.completedAt ?? -Infinity);
+  return firstRetry < lastPrior;
+}
+
+function projectOmpRetries(
+  graph: OmoDagGraph,
+  graphKey: string,
+  upstreamReferences: ReadonlySet<string>,
+): OmoDagGraph {
+  const retries = new Map<
+    string,
+    Array<{ readonly index: number; readonly node: OmoDagGraphNode }>
+  >();
+  const originals = new Map<
+    string,
+    Array<{ readonly index: number; readonly node: OmoDagGraphNode }>
+  >();
+  for (const [index, node] of graph.nodes.entries()) {
+    const retryKey = retryTitleKey(node.label);
+    const key = retryKey ?? normalizedTitleKey(node.label);
+    const target = retryKey === undefined ? originals : retries;
+    const matches = target.get(key);
+    if (matches === undefined) target.set(key, [{ index, node }]);
+    else matches.push({ index, node });
+  }
+  if (retries.size === 0) return graph;
+  const referencedIds = new Set<string>();
+  for (const edge of graph.edges) {
+    referencedIds.add(edge.from);
+    referencedIds.add(edge.to);
+  }
+  for (const id of graph.criticalPath ?? []) referencedIds.add(id);
+  const droppedIds = new Set<string>();
+  const cleanLabels = new Map<string, string>();
+  for (const [key, entries] of retries) {
+    const completed = entries.filter((entry) => entry.node.state === "completed");
+    if (completed.length !== 1) continue;
+    const success = completed[0]!;
+    const originalsForKey = originals.get(key) ?? [];
+    if (originalsForKey.length !== 1) continue;
+    const original = originalsForKey[0]!;
+    if (original.index >= success.index || original.node.state !== "failed") continue;
+    const priorRetries = entries.filter((entry) => entry.index < success.index);
+    if (priorRetries.some((entry) => entry.node.state !== "failed" || entry.index < original.index))
+      continue;
+    const superseded = [original, ...priorRetries];
+    if (
+      superseded.some(
+        (entry) =>
+          entry.node.upstreamTask !== undefined ||
+          referencedIds.has(entry.node.id) ||
+          upstreamReferences.has(`${graphKey}\0${entry.node.id}`) ||
+          retryContradictsTimestamps(success.node, entry.node),
+      )
+    )
+      continue;
+    for (const entry of superseded) droppedIds.add(entry.node.id);
+    cleanLabels.set(success.node.id, original.node.label);
+  }
+  if (droppedIds.size === 0) return graph;
+  const nodes = graph.nodes
+    .filter((node) => !droppedIds.has(node.id))
+    .map((node) => {
+      const label = cleanLabels.get(node.id);
+      return label === undefined ? node : { ...node, label };
+    });
+  const waves = graph.waves
+    .map((wave) => {
+      const nodeIds = wave.nodeIds.filter((id) => !droppedIds.has(id));
+      return nodeIds.length === wave.nodeIds.length ? wave : { ...wave, nodeIds };
+    })
+    .filter((wave) => wave.nodeIds.length > 0);
+  const status =
+    graph.status === "failed" &&
+    nodes.length > 0 &&
+    nodes.every((node) => node.state === "completed")
+      ? "completed"
+      : graph.status;
+  return { ...graph, status, nodes, waves };
+}
+
 export function omoDagNodeCategory(state: OmoDagNodeState): Exclude<OmoDagFilter, "all"> {
   switch (state) {
     case "running":
@@ -309,9 +421,36 @@ export function deriveOmoDagRuns(
     }
   }
 
-  return [...snapshots.values()]
+  const selectedSnapshots = [...snapshots.values()];
+  let upstreamReferences: Set<string> | undefined;
+  return selectedSnapshots
     .map(({ coordinator: subagent, graph }): OmoDagRun => {
-      const nodes = graph.nodes.map((node) => {
+      let projectedGraph = graph;
+      if (
+        subagent.driver === "omp" &&
+        graph.nodes.length > 1 &&
+        graph.nodes.some((node) => node.state === "failed") &&
+        graph.nodes.some((node) => RETRY_TITLE_MARKER.test(node.label))
+      ) {
+        if (upstreamReferences === undefined) {
+          upstreamReferences = new Set<string>();
+          for (const { coordinator: selectedSubagent, graph: selectedGraph } of selectedSnapshots) {
+            for (const node of selectedGraph.nodes) {
+              const upstream = node.upstreamTask;
+              if (upstream !== undefined)
+                upstreamReferences.add(
+                  `${nativeGraphKey(selectedSubagent, selectedGraph, upstream.runId)}\0${upstream.nodeId}`,
+                );
+            }
+          }
+        }
+        projectedGraph = projectOmpRetries(
+          graph,
+          nativeGraphKey(subagent, graph),
+          upstreamReferences,
+        );
+      }
+      const nodes = projectedGraph.nodes.map((node) => {
         const match =
           node.taskId === undefined
             ? undefined
@@ -344,11 +483,11 @@ export function deriveOmoDagRuns(
             : {}),
         };
       });
-      const snapshot = { coordinator: subagent, graph };
+      const snapshot = { coordinator: subagent, graph: projectedGraph };
       const displayTitle = displayTitleFor(snapshot);
       const durationMs = durationMsFor(snapshot);
       return {
-        ...graph,
+        ...projectedGraph,
         id: `${subagent.id}:${graph.runId}`,
         coordinatorId: subagent.id,
         parentThreadId: subagent.threadId,

@@ -1124,3 +1124,386 @@ describe("OMO dependency graph projection", () => {
     },
   );
 });
+
+describe("OMP retry sibling projection", () => {
+  type DagNode = OmoDagGraph["nodes"][number];
+  type Counts = Record<
+    "total" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "skipped",
+    number
+  >;
+  const counts = (o: Partial<Counts>): Counts => ({
+    total: 0,
+    running: 0,
+    waiting: 0,
+    completed: 0,
+    failed: 0,
+    cancelled: 0,
+    skipped: 0,
+    ...o,
+  });
+  const node = (id: string, label: string, o: Partial<DagNode> = {}): DagNode => ({
+    id,
+    label,
+    prompt: "",
+    state: "completed",
+    attempt: 1,
+    ...o,
+  });
+  const failedGraph = (nodes: DagNode[], o: Partial<OmoDagGraph> = {}) =>
+    graph({ status: "failed", nodes, edges: [], waves: [], ...o });
+  const ompSubagent = (o: Partial<OmoDagProjectionSubagent> = {}) =>
+    subagent({ driver: ompDriver, providerInstanceId: ompProviderInstanceId, ...o });
+  const ompCoordinator = (raw: OmoDagGraph, o: Partial<OmoDagProjectionSubagent> = {}) =>
+    ompSubagent({ workflow: { phases: [], agents: [], graph: raw }, ...o });
+
+  it("coalesces a completed OMP retry without mutating raw data", () => {
+    const title = "LENS 2: Quantitative modeling of write amplification vs read amplification";
+    const retryTitle =
+      "LENS 2 (Retry): Quantitative modeling of write amplification vs read amplification";
+    const raw = failedGraph(
+      [
+        node("lens-1", "LENS 1: Background"),
+        node("lens-2", title, {
+          state: "failed",
+          taskId: "old-task",
+          lastError: { code: "node_failed", message: "Old failure" },
+          startedAt: 100,
+          completedAt: 200,
+        }),
+        node("lens-2-retry", retryTitle, {
+          attempt: 2,
+          taskId: "new-task",
+          startedAt: 300,
+          completedAt: 400,
+        }),
+        node("lens-3", "LENS 3: Discussion"),
+      ],
+      {
+        name: "LENS run",
+        waves: [
+          { index: 0, nodeIds: ["lens-1", "lens-2"] },
+          { index: 1, nodeIds: ["lens-2-retry", "lens-3"] },
+        ],
+      },
+    );
+    const rawBefore = structuredClone(raw);
+    const runs = deriveOmoDagRuns([
+      ompCoordinator(raw),
+      ompSubagent({
+        id: NodeId.make("new-worker"),
+        nativeTaskRef: nativeRef("new-task", ompDriver),
+        status: "completed",
+        model: "omp/new",
+      }),
+    ]);
+    expect(runs).toHaveLength(1);
+    const [run] = runs;
+    expect(run).toMatchObject({ status: "completed", edges: [] });
+    expect(run?.nodes).toMatchObject([
+      { id: "lens-1" },
+      {
+        id: "lens-2-retry",
+        label: title,
+        state: "completed",
+        taskId: "new-task",
+        subagentId: "new-worker",
+        subagentStatus: "completed",
+        model: "omp/new",
+      },
+      { id: "lens-3" },
+    ]);
+    expect(run?.nodes[1]?.lastError).toBeUndefined();
+    expect(run?.waves).toEqual([
+      { index: 0, nodeIds: ["lens-1"] },
+      { index: 1, nodeIds: ["lens-2-retry", "lens-3"] },
+    ]);
+    expect(omoDagCounts(runs)).toEqual(counts({ total: 3, completed: 3 }));
+    expect(raw).toEqual(rawBefore);
+  });
+
+  it.each([
+    ["LENS 2 (Retry): Quantitative model", "LENS 2: Quantitative model"],
+    ["LENS 2（Retry）: Quantitative model", "LENS 2: Quantitative model"],
+    ["LENS 2 (重试): Quantitative model", "LENS 2: Quantitative model"],
+    ["LENS 2（重试）：Quantitative model", "LENS 2：Quantitative model"],
+    ["Build docs (Retry)", "Build docs"],
+    ["Build  docs（重试）", "Build docs"],
+  ] as const)("coalesces explicit OMP retry title %s", (retry, clean) => {
+    const raw = failedGraph([
+      node("original", clean, { state: "failed" }),
+      node("retry", retry, { attempt: 2 }),
+    ]);
+    const [run] = deriveOmoDagRuns([ompCoordinator(raw)]);
+    expect(run?.status).toBe("completed");
+    expect(run?.nodes).toMatchObject([{ id: "retry", label: clean, state: "completed" }]);
+    expect(omoDagCounts(run ? [run] : [])).toEqual(counts({ total: 1, completed: 1 }));
+  });
+
+  it.each([
+    ["an unparenthesized marker", "Build API", "Build API Retry"],
+    ["a marker not at the end or before a colon", "Build API", "Build (Retry) API"],
+    ["a prefix-shaped retry title", "Build API", "Build (Retry)"],
+    ["a different remainder", "Build API", "Build API v2 (Retry)"],
+    ["merely repeated labels", "Build", "Build"],
+  ] as const)("does not coalesce %s", (_reason, originalLabel, retryLabel) => {
+    const raw = failedGraph([
+      node("original", originalLabel, { state: "failed" }),
+      node("retry", retryLabel, { attempt: 2 }),
+    ]);
+    const [run] = deriveOmoDagRuns([ompCoordinator(raw)]);
+    expect(run?.status).toBe("failed");
+    expect(run?.nodes.map((n) => [n.id, n.label, n.state])).toEqual([
+      ["original", originalLabel, "failed"],
+      ["retry", retryLabel, "completed"],
+    ]);
+    expect(omoDagCounts(run ? [run] : [])).toEqual(counts({ total: 2, completed: 1, failed: 1 }));
+  });
+
+  it("leaves a completed retry untouched when the original is ambiguous", () => {
+    const raw = failedGraph([
+      node("original-a", "Build", { state: "failed" }),
+      node("original-b", "Build", { state: "failed" }),
+      node("retry", "Build (Retry)", { attempt: 2 }),
+    ]);
+    const [run] = deriveOmoDagRuns([ompCoordinator(raw)]);
+    expect(run?.status).toBe("failed");
+    expect(run?.nodes.map((n) => [n.id, n.label, n.state])).toEqual([
+      ["original-a", "Build", "failed"],
+      ["original-b", "Build", "failed"],
+      ["retry", "Build (Retry)", "completed"],
+    ]);
+    expect(omoDagCounts(run ? [run] : [])).toEqual(counts({ total: 3, completed: 1, failed: 2 }));
+  });
+
+  const orderCases: ReadonlyArray<[string, DagNode[]]> = [
+    [
+      "ordered before the original",
+      [
+        node("retry", "Build (Retry)", { attempt: 2 }),
+        node("original", "Build", { state: "failed" }),
+      ],
+    ],
+    [
+      "timestamped before the original",
+      [
+        node("original", "Build", { state: "failed", startedAt: 200, completedAt: 300 }),
+        node("retry", "Build (Retry)", { attempt: 2, startedAt: 100, completedAt: 150 }),
+      ],
+    ],
+  ];
+  it.each(orderCases)("does not coalesce a retry %s", (_reason, nodes) => {
+    const raw = failedGraph(nodes);
+    const [run] = deriveOmoDagRuns([ompCoordinator(raw)]);
+    expect(run?.status).toBe("failed");
+    expect(run?.nodes.map((n) => [n.id, n.label, n.state])).toEqual(
+      raw.nodes.map((n) => [n.id, n.label, n.state]),
+    );
+    expect(omoDagCounts(run ? [run] : [])).toEqual(counts({ total: 2, completed: 1, failed: 1 }));
+  });
+
+  it.each([
+    ["pending", { total: 2, waiting: 1, failed: 1 }],
+    ["running", { total: 2, running: 1, failed: 1 }],
+    ["cancelled", { total: 2, cancelled: 1, failed: 1 }],
+    ["failed", { total: 2, failed: 2 }],
+  ] as const)("keeps a %s retry uncoalesced", (state, expected) => {
+    const raw = failedGraph([
+      node("original", "Deploy", { state: "failed" }),
+      node("retry", "Deploy (Retry)", { state, attempt: 2 }),
+    ]);
+    const [run] = deriveOmoDagRuns([ompCoordinator(raw)]);
+    expect(run?.status).toBe("failed");
+    expect(run?.nodes.map((n) => [n.id, n.state])).toEqual([
+      ["original", "failed"],
+      ["retry", state],
+    ]);
+    expect(omoDagCounts(run ? [run] : [])).toEqual(counts(expected));
+  });
+
+  it("coalesces a chain into the newest completed retry", () => {
+    const raw = failedGraph(
+      [
+        node("build-1", "Build package", { state: "failed", startedAt: 100, completedAt: 200 }),
+        node("build-2", "Build package (Retry)", {
+          state: "failed",
+          attempt: 2,
+          startedAt: 300,
+          completedAt: 400,
+        }),
+        node("build-3", "Build package (Retry)", {
+          attempt: 3,
+          taskId: "build-3",
+          startedAt: 500,
+          completedAt: 600,
+        }),
+      ],
+      {
+        waves: [
+          { index: 0, nodeIds: ["build-1"] },
+          { index: 1, nodeIds: ["build-2"] },
+          { index: 2, nodeIds: ["build-3"] },
+        ],
+      },
+    );
+    const [run] = deriveOmoDagRuns([
+      ompCoordinator(raw),
+      ompSubagent({
+        id: NodeId.make("newest"),
+        nativeTaskRef: nativeRef("build-3", ompDriver),
+        status: "completed",
+        model: "omp/newest",
+      }),
+    ]);
+    expect(run).toMatchObject({ status: "completed" });
+    expect(run?.nodes).toMatchObject([
+      {
+        id: "build-3",
+        label: "Build package",
+        attempt: 3,
+        taskId: "build-3",
+        subagentId: "newest",
+        model: "omp/newest",
+      },
+    ]);
+    expect(run?.waves).toEqual([{ index: 2, nodeIds: ["build-3"] }]);
+    expect(omoDagCounts(run ? [run] : [])).toEqual(counts({ total: 1, completed: 1 }));
+  });
+
+  it("preserves unrelated failures and keeps the failed run status", () => {
+    const raw = failedGraph([
+      node("analyze", "Analyze logs", { state: "failed" }),
+      node("analyze-retry", "Analyze logs (Retry)", { attempt: 2 }),
+      node("publish", "Publish report", {
+        state: "failed",
+        taskId: "publish-task",
+        lastError: { code: "publish_failed", message: "Publish failed" },
+      }),
+    ]);
+    const [run] = deriveOmoDagRuns([ompCoordinator(raw)]);
+    expect(run?.status).toBe("failed");
+    expect(run?.nodes.map((n) => [n.id, n.label, n.state])).toEqual([
+      ["analyze-retry", "Analyze logs", "completed"],
+      ["publish", "Publish report", "failed"],
+    ]);
+    expect(run?.nodes[1]).toMatchObject({
+      taskId: "publish-task",
+      lastError: { code: "publish_failed", message: "Publish failed" },
+    });
+    expect(omoDagCounts(run ? [run] : [])).toEqual(counts({ total: 2, completed: 1, failed: 1 }));
+  });
+
+  it.each(["edge", "criticalPath", "upstreamTask"] as const)(
+    "keeps a referenced failed original for %s",
+    (reference) => {
+      const raw = failedGraph(
+        [
+          node("build", "Build", {
+            state: "failed",
+            taskId: "build-task",
+            lastError: { code: "node_failed", message: "Build failed" },
+          }),
+          node("build-retry", "Build (Retry)", { attempt: 2 }),
+          node("verify", "Verify"),
+        ],
+        {
+          edges: reference === "edge" ? [{ from: "build", to: "verify" }] : [],
+          waves: [
+            { index: 0, nodeIds: ["build", "build-retry"] },
+            { index: 1, nodeIds: ["verify"] },
+          ],
+          ...(reference === "criticalPath" ? { criticalPath: ["build"] } : {}),
+        },
+      );
+      const dependent = failedGraph(
+        [
+          node("consume", "Consume", {
+            state: "running",
+            upstreamTask: { runId: "run-1", nodeId: "build" },
+          }),
+        ],
+        { runId: "dependent-run", status: "running" },
+      );
+      const runs = deriveOmoDagRuns([
+        ompCoordinator(raw),
+        ...(reference === "upstreamTask"
+          ? [ompCoordinator(dependent, { id: NodeId.make("dependent") })]
+          : []),
+      ]);
+      const dependencyRun = runs.find((run) => run.id === "coordinator:run-1");
+      expect(dependencyRun).toMatchObject({
+        status: "failed",
+        edges: raw.edges,
+        nodes: [
+          {
+            id: "build",
+            state: "failed",
+            taskId: "build-task",
+            lastError: { code: "node_failed", message: "Build failed" },
+          },
+          { id: "build-retry", label: "Build (Retry)" },
+          { id: "verify" },
+        ],
+      });
+      expect(dependencyRun?.criticalPath).toEqual(raw.criticalPath);
+      expect(omoDagCounts(dependencyRun ? [dependencyRun] : [])).toEqual(
+        counts({ total: 3, completed: 2, failed: 1 }),
+      );
+      if (reference === "upstreamTask") {
+        const dependentRun = runs.find((run) => run.id === "dependent:dependent-run");
+        expect(dependentRun?.nodes[0]?.upstreamTask).toEqual({ runId: "run-1", nodeId: "build" });
+      }
+    },
+  );
+
+  it("leaves OMO retries unchanged and isolates OMP retries by provider scope", () => {
+    const omoGraph = failedGraph([
+      node("build", "Build", { state: "failed", taskId: "original-task" }),
+      node("build-retry", "Build (Retry)", { attempt: 2, taskId: "retry-task" }),
+    ]);
+    const ompRaw = failedGraph([
+      node("build", "Build", { state: "failed", taskId: "original-task" }),
+      node("build-retry", "Build (Retry)", { attempt: 2, taskId: "retry-task" }),
+    ]);
+    const omoBefore = structuredClone(omoGraph);
+    const runs = deriveOmoDagRuns([
+      ompCoordinator(ompRaw),
+      subagent({
+        id: NodeId.make("omo-coordinator"),
+        workflow: { phases: [], agents: [], graph: omoGraph },
+      }),
+      ompSubagent({
+        id: NodeId.make("wrong-instance"),
+        providerInstanceId: ProviderInstanceId.make("omp-other"),
+        nativeTaskRef: nativeRef("retry-task", ompDriver),
+        status: "completed",
+        model: "omp/wrong",
+      }),
+      subagent({
+        id: NodeId.make("omo-worker"),
+        nativeTaskRef: nativeRef("retry-task"),
+        status: "completed",
+        model: "omo/wrong",
+      }),
+      ompSubagent({
+        id: NodeId.make("omp-worker"),
+        nativeTaskRef: nativeRef("retry-task", ompDriver),
+        status: "completed",
+        model: "omp/right",
+      }),
+    ]);
+    const omp = runs.find((run) => run.id === "coordinator:run-1");
+    expect(omp).toMatchObject({
+      status: "completed",
+      nodes: [{ id: "build-retry", label: "Build", taskId: "retry-task", model: "omp/right" }],
+    });
+    expect(omp?.nodes[0]?.subagentId).toBe("omp-worker");
+    const omo = runs.find((run) => run.id === "omo-coordinator:run-1");
+    expect(omo?.status).toBe("failed");
+    expect(omo?.nodes.map((n) => [n.id, n.label, n.state])).toEqual([
+      ["build", "Build", "failed"],
+      ["build-retry", "Build (Retry)", "completed"],
+    ]);
+    expect(omoGraph).toEqual(omoBefore);
+    expect(runs).toHaveLength(2);
+  });
+});
