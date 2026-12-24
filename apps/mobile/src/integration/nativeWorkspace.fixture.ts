@@ -11,6 +11,7 @@ export const native = (() => {
   const locationListeners = new Set<LocationListener>();
   let requestHandler: ((request: ProfileUrlRequest) => Promise<ProfileUrlResponse>) | undefined;
   let gatewaySignInHandler: ((request: GatewaySignInRequest) => Promise<void>) | undefined;
+  let openWorkspaceHandler: ((profile: unknown) => Promise<void>) | undefined;
   const calls = {
     savePassword: new Array<unknown>(),
     unlockAndAutofillPassword: new Array<unknown>(),
@@ -42,6 +43,7 @@ export const native = (() => {
     openReleaseHandler = undefined;
     requestHandler = undefined;
     gatewaySignInHandler = undefined;
+    openWorkspaceHandler = undefined;
     locationListeners.clear();
   };
   const setUpdateHandlers = (handlers: {
@@ -74,9 +76,11 @@ export const native = (() => {
   const setHandlers = (handlers: {
     readonly requestProfileUrl?: (request: ProfileUrlRequest) => Promise<ProfileUrlResponse>;
     readonly signInToGateway?: (request: GatewaySignInRequest) => Promise<void>;
+    readonly openWorkspace?: (profile: unknown) => Promise<void>;
   }) => {
     requestHandler = handlers.requestProfileUrl;
     gatewaySignInHandler = handlers.signInToGateway;
+    openWorkspaceHandler = handlers.openWorkspace;
   };
   const emitLocation = (profileId: string, path: string) => {
     for (const listener of locationListeners) listener({ profileId, path });
@@ -112,7 +116,7 @@ export const native = (() => {
     },
     openWorkspace: (profile: unknown) => {
       calls.openWorkspace.push(profile);
-      return Promise.resolve();
+      return openWorkspaceHandler ? openWorkspaceHandler(profile) : Promise.resolve();
     },
     closeWorkspace: () => Promise.resolve(),
     forgetProfile: (profile: unknown) => {

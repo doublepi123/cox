@@ -37,6 +37,7 @@ export interface SavedServerProfile {
 
 export interface ConnectionSnapshot {
   readonly profiles: readonly SavedServerProfile[];
+  readonly lastOpenedProfileId: string | null;
 }
 
 export interface ServerDraft {
@@ -147,8 +148,37 @@ function decodeProfile(value: unknown): SavedServerProfile {
   };
 }
 
+function latestConnectedProfileId(profiles: readonly SavedServerProfile[]): string | null {
+  let latest: { readonly id: string; readonly time: number } | null = null;
+  let tied = false;
+  for (const profile of profiles) {
+    if (profile.lastConnectedAt === null) continue;
+    const time = Date.parse(profile.lastConnectedAt);
+    if (Number.isNaN(time)) continue;
+    if (latest === null || time > latest.time) {
+      latest = { id: profile.id, time };
+      tied = false;
+    } else if (time === latest.time) {
+      tied = true;
+    }
+  }
+  return tied ? null : (latest?.id ?? null);
+}
+
+function decodeLastOpenedProfileId(
+  value: Record<string, unknown>,
+  profiles: readonly SavedServerProfile[],
+): string | null {
+  if (!Object.prototype.hasOwnProperty.call(value, "lastOpenedProfileId")) {
+    return latestConnectedProfileId(profiles);
+  }
+  const marker = value.lastOpenedProfileId;
+  if (typeof marker !== "string") return null;
+  return profiles.some((profile) => profile.id === marker) ? marker : null;
+}
+
 function decodeSnapshot(raw: string | null): ConnectionSnapshot {
-  if (raw === null) return { profiles: [] };
+  if (raw === null) return { profiles: [], lastOpenedProfileId: null };
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -165,7 +195,10 @@ function decodeSnapshot(raw: string | null): ConnectionSnapshot {
   const profiles = value.profiles.map(decodeProfile);
   if (new Set(profiles.map((profile) => profile.id)).size !== profiles.length)
     throw new ConnectionStoreError("invalid_storage", "Duplicate saved server identifiers.");
-  return { profiles };
+  return {
+    profiles,
+    lastOpenedProfileId: decodeLastOpenedProfileId(value, profiles),
+  };
 }
 
 export class ConnectionStore {
@@ -279,15 +312,21 @@ export class ConnectionStore {
     if (existing && existing.origin !== profile.origin) {
       await this.safeCleanupProfile({ id: existing.id, origin: existing.origin });
     }
+    const lastOpenedProfileId =
+      existing &&
+      existing.origin !== profile.origin &&
+      this.snapshot.lastOpenedProfileId === existing.id
+        ? null
+        : this.snapshot.lastOpenedProfileId;
     const profiles = existing
       ? this.snapshot.profiles.map((candidate) =>
           candidate.id === existing.id ? profile : candidate,
         )
       : [...this.snapshot.profiles, profile];
     if (existing?.hasSavedPassword && !draft.savePasswordInVault) {
-      await this.commitAfterVaultDeletion(existing.id, profiles);
+      await this.commitAfterVaultDeletion(existing.id, profiles, lastOpenedProfileId);
     } else {
-      this.commit(profiles);
+      this.commit(profiles, lastOpenedProfileId);
     }
     return profile;
   }
@@ -363,6 +402,12 @@ export class ConnectionStore {
     if (destination !== fromIndex) this.commit(profiles);
   }
 
+  rememberOpenedProfile(id: string): void {
+    if (this.snapshot.lastOpenedProfileId === id) return;
+    if (!this.snapshot.profiles.some((profile) => profile.id === id)) return;
+    this.commit(this.snapshot.profiles, id);
+  }
+
   rememberThreadPath(id: string, path: string): void {
     if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return;
     const existing = this.snapshot.profiles.find((profile) => profile.id === id);
@@ -378,21 +423,29 @@ export class ConnectionStore {
     const profile = this.snapshot.profiles.find((candidate) => candidate.id === id);
     if (!profile) return;
     const profiles = this.snapshot.profiles.filter((candidate) => candidate.id !== id);
+    const lastOpenedProfileId =
+      this.snapshot.lastOpenedProfileId === id ? null : this.snapshot.lastOpenedProfileId;
     if (profile.hasSavedPassword) {
-      await this.commitAfterVaultDeletion(id, profiles);
+      await this.commitAfterVaultDeletion(id, profiles, lastOpenedProfileId);
     } else {
-      this.commit(profiles);
+      this.commit(profiles, lastOpenedProfileId);
     }
   }
 
   private async commitAfterVaultDeletion(
     id: string,
     profiles: readonly SavedServerProfile[],
+    lastOpenedProfileId: string | null,
   ): Promise<void> {
     const previousRaw = this.storage.getItem(CONNECTION_STORAGE_KEY);
     const previousSnapshot = this.snapshot;
+    const nextLastOpenedProfileId = this.validLastOpenedProfileId(profiles, lastOpenedProfileId);
     const write = this.storage.setItem.bind(this.storage);
-    const stored: StoredConnections = { version: 1, profiles };
+    const stored: StoredConnections = {
+      version: 1,
+      profiles,
+      lastOpenedProfileId: nextLastOpenedProfileId,
+    };
     write(CONNECTION_STORAGE_KEY, JSON.stringify(stored));
     try {
       await this.vault.deletePassword(id);
@@ -401,7 +454,7 @@ export class ConnectionStore {
       this.snapshot = previousSnapshot;
       throw error;
     }
-    this.snapshot = { profiles };
+    this.snapshot = { profiles, lastOpenedProfileId: nextLastOpenedProfileId };
     for (const listener of this.listeners) listener();
   }
 
@@ -434,10 +487,28 @@ export class ConnectionStore {
     };
   }
 
-  private commit(profiles: readonly SavedServerProfile[]): void {
+  private validLastOpenedProfileId(
+    profiles: readonly SavedServerProfile[],
+    lastOpenedProfileId: string | null,
+  ): string | null {
+    return lastOpenedProfileId !== null &&
+      profiles.some((profile) => profile.id === lastOpenedProfileId)
+      ? lastOpenedProfileId
+      : null;
+  }
+
+  private commit(
+    profiles: readonly SavedServerProfile[],
+    lastOpenedProfileId: string | null = this.snapshot.lastOpenedProfileId,
+  ): void {
     const previous = this.snapshot;
-    this.snapshot = { profiles };
-    const stored: StoredConnections = { version: 1, profiles };
+    const nextLastOpenedProfileId = this.validLastOpenedProfileId(profiles, lastOpenedProfileId);
+    this.snapshot = { profiles, lastOpenedProfileId: nextLastOpenedProfileId };
+    const stored: StoredConnections = {
+      version: 1,
+      profiles,
+      lastOpenedProfileId: nextLastOpenedProfileId,
+    };
     try {
       this.storage.setItem(CONNECTION_STORAGE_KEY, JSON.stringify(stored));
     } catch (error) {

@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -56,21 +57,56 @@ function admissionFetcher(): typeof fetch {
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 
-function renderApp(store: ConnectionStore) {
+function renderApp(store: ConnectionStore, options: { readonly strict?: boolean } = {}) {
   container = document.createElement("div");
   document.body.append(container);
   const mountedRoot = createRoot(container);
   root = mountedRoot;
-  flushSync(() => mountedRoot.render(<App store={store} />));
+  const app = <App store={store} />;
+  flushSync(() => mountedRoot.render(options.strict ? <StrictMode>{app}</StrictMode> : app));
 }
 
-function createStore(): ConnectionStore {
+function unmountApp() {
+  flushSync(() => root?.unmount());
+  container?.remove();
+  root = undefined;
+  container = undefined;
+}
+
+function createStore(options: { readonly now?: () => string } = {}): ConnectionStore {
   const ids = [SERVER_A_ID, SERVER_B_ID];
   return new ConnectionStore({
     storage: localStorage,
     fetcher: admissionFetcher(),
-    now: () => "2026-11-15T12:00:00.000Z",
+    now: options.now ?? (() => "2026-11-15T12:00:00.000Z"),
     newId: () => ids.shift() ?? SERVER_B_ID,
+  });
+}
+
+function readStoredConnections(): Record<string, unknown> {
+  return JSON.parse(localStorage.getItem(CONNECTION_STORAGE_KEY) ?? "{}") as Record<
+    string,
+    unknown
+  >;
+}
+
+async function seedWorkstation(store: ConnectionStore) {
+  return store.saveServer({
+    label: "Workstation",
+    origin: "https://workstation.example.com",
+    allowInsecureHttp: false,
+    savePasswordInVault: true,
+    password: "secret-vault-a",
+  });
+}
+
+async function seedLanBox(store: ConnectionStore) {
+  return store.saveServer({
+    label: "LAN Box",
+    origin: "http://192.0.2.20:3773",
+    allowInsecureHttp: true,
+    savePasswordInVault: true,
+    password: "secret-vault-b",
   });
 }
 
@@ -123,10 +159,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  flushSync(() => root?.unmount());
-  container?.remove();
-  root = undefined;
-  container = undefined;
+  unmountApp();
 });
 
 describe("launcher to workspace integration", () => {
@@ -432,5 +465,222 @@ describe("launcher to workspace integration", () => {
         lastThreadPath: "/env-cf/thread-99",
       }),
     );
+  });
+
+  it("restores the last opened profile with credentials and thread path", async () => {
+    const seed = createStore();
+    await seedWorkstation(seed);
+    const lanBox = await seedLanBox(seed);
+    seed.rememberOpenedProfile(lanBox.id);
+    seed.rememberThreadPath(lanBox.id, "/env-b/thread-7");
+    native.reset();
+
+    renderApp(createStore());
+    await expect.element(page.getByRole("status")).toHaveTextContent(t("connectionReady"));
+    expect(native.calls.unlockAndAutofillPassword).toEqual([
+      {
+        profileId: SERVER_B_ID,
+        canonicalOrigin: "http://192.0.2.20:3773",
+        allowInsecureHttp: true,
+      },
+    ]);
+    expect(native.calls.openWorkspace).toEqual([
+      {
+        profileId: SERVER_B_ID,
+        origin: "http://192.0.2.20:3773",
+        allowInsecureHttp: true,
+        lastThreadPath: "/env-b/thread-7",
+        label: "LAN Box",
+        serverCount: 2,
+        gatewayLogin: false,
+      },
+    ]);
+  });
+
+  it("reuses gateway auth on auto-open", async () => {
+    const seed = createStore();
+    const workstation = await seedWorkstation(seed);
+    seed.rememberOpenedProfile(workstation.id);
+    seed.rememberThreadPath(workstation.id, "/env-a/thread-5");
+    native.reset();
+
+    let authed = false;
+    native.setHandlers({
+      requestProfileUrl: async ({ origin, url }) => {
+        if (!authed) {
+          return {
+            status: 302,
+            headers: {
+              location: "https://broad-sun-37d6.cloudflareaccess.com/cdn-cgi/access/login/cox",
+            },
+            body: "",
+          };
+        }
+        if (url === `${origin}/.well-known/t3/environment`) {
+          return {
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              environmentId: ENVIRONMENT_A,
+              label: "Test Cox",
+              serverVersion: "9.9.9",
+            }),
+          };
+        }
+        return {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ auth: { loginMode: "password" } }),
+        };
+      },
+      signInToGateway: async () => {
+        authed = true;
+      },
+    });
+    const fresh = new ConnectionStore({
+      storage: localStorage,
+      now: () => "2026-11-15T12:00:00.000Z",
+    });
+    renderApp(fresh);
+    await expect.element(page.getByRole("status")).toHaveTextContent(t("connectionReady"));
+    expect(native.calls.signInToGateway).toEqual([
+      { profileId: SERVER_A_ID, origin: "https://workstation.example.com" },
+    ]);
+    expect(native.calls.unlockAndAutofillPassword).toEqual([
+      {
+        profileId: SERVER_A_ID,
+        canonicalOrigin: "https://workstation.example.com",
+        allowInsecureHttp: false,
+      },
+    ]);
+    expect(native.calls.openWorkspace).toEqual([
+      {
+        profileId: SERVER_A_ID,
+        origin: "https://workstation.example.com",
+        allowInsecureHttp: false,
+        lastThreadPath: "/env-a/thread-5",
+        label: "Workstation",
+        serverCount: 1,
+        gatewayLogin: false,
+      },
+    ]);
+  });
+
+  it("auto-opens once under StrictMode", async () => {
+    const seed = createStore();
+    const workstation = await seedWorkstation(seed);
+    seed.rememberOpenedProfile(workstation.id);
+    native.reset();
+
+    let release = () => {};
+    native.setHandlers({
+      openWorkspace: () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    });
+    renderApp(createStore(), { strict: true });
+    await expect.poll(() => native.calls.openWorkspace.length).toBe(1);
+    await expect.poll(() => native.calls.unlockAndAutofillPassword.length).toBe(1);
+    release();
+    await expect.element(page.getByRole("status")).toHaveTextContent(t("connectionReady"));
+    expect(native.calls.openWorkspace).toHaveLength(1);
+    expect(native.calls.unlockAndAutofillPassword).toHaveLength(1);
+  });
+
+  it("keeps the launcher usable after auto-open fails and switches manually", async () => {
+    const seed = createStore();
+    const workstation = await seedWorkstation(seed);
+    await seedLanBox(seed);
+    seed.rememberOpenedProfile(workstation.id);
+    native.reset();
+    environments.set("https://workstation.example.com", "33333333-cccc-4333-8333-333333333333");
+
+    const fresh = createStore();
+    renderApp(fresh);
+    await expect
+      .element(page.getByTestId("connection-error"))
+      .toHaveTextContent(t("identityMismatch"));
+    expect(native.calls.openWorkspace).toHaveLength(0);
+    expect(native.calls.unlockAndAutofillPassword).toHaveLength(0);
+
+    await expect
+      .element(serverRow("LAN Box").getByRole("button", { name: t("connect") }))
+      .toBeEnabled();
+    await serverRow("LAN Box")
+      .getByRole("button", { name: t("connect") })
+      .click();
+    await expect.element(page.getByRole("status")).toHaveTextContent(t("connectionReady"));
+    expect(native.calls.openWorkspace).toEqual([
+      {
+        profileId: SERVER_B_ID,
+        origin: "http://192.0.2.20:3773",
+        allowInsecureHttp: true,
+        lastThreadPath: null,
+        label: "LAN Box",
+        serverCount: 2,
+        gatewayLogin: false,
+      },
+    ]);
+    expect(native.calls.unlockAndAutofillPassword).toEqual([
+      {
+        profileId: SERVER_B_ID,
+        canonicalOrigin: "http://192.0.2.20:3773",
+        allowInsecureHttp: true,
+      },
+    ]);
+    expect(fresh.getSnapshot().lastOpenedProfileId).toBe(SERVER_B_ID);
+    expect(readStoredConnections().lastOpenedProfileId).toBe(SERVER_B_ID);
+  });
+
+  it("keeps the prior selection while native open is pending or rejected", async () => {
+    const store = createStore();
+    await seedWorkstation(store);
+    const lanBox = await seedLanBox(store);
+    store.rememberOpenedProfile(lanBox.id);
+    native.reset();
+
+    let rejectOpen: (error: Error) => void = () => {};
+    native.setHandlers({
+      openWorkspace: () => {
+        if (native.calls.openWorkspace.length === 1) return Promise.resolve();
+        return new Promise<void>((_resolve, reject) => {
+          rejectOpen = reject;
+        });
+      },
+    });
+    renderApp(store);
+    await expect.element(page.getByRole("status")).toHaveTextContent(t("connectionReady"));
+    expect(native.calls.openWorkspace).toHaveLength(1);
+
+    await serverRow("Workstation")
+      .getByRole("button", { name: t("connect") })
+      .click();
+    await expect.poll(() => native.calls.openWorkspace.length).toBe(2);
+    expect(store.getSnapshot().lastOpenedProfileId).toBe(SERVER_B_ID);
+    expect(readStoredConnections().lastOpenedProfileId).toBe(SERVER_B_ID);
+
+    rejectOpen(new Error("Native handoff rejected"));
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Native handoff rejected");
+    expect(store.getSnapshot().lastOpenedProfileId).toBe(SERVER_B_ID);
+    expect(readStoredConnections().lastOpenedProfileId).toBe(SERVER_B_ID);
+  });
+
+  it("does not auto-open or fall back when the last choice was cleared", async () => {
+    const seed = createStore();
+    const workstation = await seedWorkstation(seed);
+    await seedLanBox(seed);
+    await seed.connect(workstation.id);
+    expect(seed.getSnapshot().lastOpenedProfileId).toBeNull();
+    native.reset();
+
+    const fresh = createStore();
+    renderApp(fresh);
+    await expect
+      .element(serverRow("LAN Box").getByRole("button", { name: t("connect") }))
+      .toBeEnabled();
+    expect(fresh.getSnapshot().lastOpenedProfileId).toBeNull();
+    expect(native.calls.openWorkspace).toHaveLength(0);
+    expect(native.calls.unlockAndAutofillPassword).toHaveLength(0);
   });
 });

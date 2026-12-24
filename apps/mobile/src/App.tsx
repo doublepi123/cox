@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { RemoteGatewayRequiredError } from "@t3tools/shared/remoteServerAdmission";
 import { ServerEditorSheet } from "./components/ServerEditorSheet";
 import { ServerList } from "./components/ServerList";
@@ -47,10 +47,14 @@ interface AppProps {
 
 export function App({ store }: AppProps) {
   const { profiles } = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const [autoRestoreId] = useState<string | null>(() =>
+    hasNativeWorkspace() ? store.getSnapshot().lastOpenedProfileId : null,
+  );
   const [locale, setLocale] = useState<Locale>(readInitialLocale);
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
   const [sheet, setSheet] = useState<ActiveSheet>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(autoRestoreId);
+  const connectingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [undo, setUndo] = useState<{
@@ -205,6 +209,7 @@ export function App({ store }: AppProps) {
       serverCount: store.getSnapshot().profiles.length,
       gatewayLogin,
     });
+    if (hasNativeWorkspace()) store.rememberOpenedProfile(profile.id);
     setNotice(t("connectionReady"));
   };
 
@@ -215,21 +220,44 @@ export function App({ store }: AppProps) {
     await openSavedProfile(saved.id);
   };
 
-  const connect = async (id: string) => {
+  const runConnection = async (id: string) => {
     const started = performance.now();
     performance.mark("cox-mobile-connect:start");
-    setBusyId(id);
-    setError(null);
-    setNotice(null);
     try {
       await openSavedProfile(id);
       performance.measure("cox-mobile-connect", { start: started });
     } catch (caught) {
       setError(formatConnectionError(caught, t));
     } finally {
+      connectingRef.current = false;
       setBusyId(null);
     }
   };
+
+  const connect = async (id: string) => {
+    if (connectingRef.current) return;
+    connectingRef.current = true;
+    setBusyId(id);
+    setError(null);
+    setNotice(null);
+    await runConnection(id);
+  };
+
+  const restoreConnection = useEffectEvent((id: string) => {
+    connectingRef.current = true;
+    return runConnection(id);
+  });
+
+  useEffect(() => {
+    if (autoRestoreId === null) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void restoreConnection(autoRestoreId);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [autoRestoreId]);
 
   const move = (id: string, index: number) => {
     try {
@@ -267,6 +295,7 @@ export function App({ store }: AppProps) {
           <button
             type="button"
             className="button button-primary"
+            disabled={busyId !== null}
             onClick={() => setSheet({ kind: "editor", profile: null, origin: "https://" })}
           >
             {t("addServer")}

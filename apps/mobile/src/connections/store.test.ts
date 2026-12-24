@@ -6,6 +6,7 @@ import {
   CONNECTION_STORAGE_KEY,
   ConnectionStore,
   type ConnectionStorage,
+  type SavedServerProfile,
   type ServerDraft,
 } from "./store";
 
@@ -14,6 +15,8 @@ const IDS = [
   "22222222-2222-4222-8222-222222222222",
   "33333333-3333-4333-8333-333333333333",
 ] as const;
+
+const STALE_ID = "44444444-4444-4444-8444-444444444444";
 
 function deferred() {
   let resolve: () => void = () => {
@@ -86,6 +89,25 @@ function draft(origin: string, overrides: Partial<ServerDraft> = {}): ServerDraf
   };
 }
 
+function storedProfile(
+  id: string,
+  origin: string,
+  lastConnectedAt: string | null,
+): SavedServerProfile {
+  return {
+    id,
+    label: "Workstation",
+    origin,
+    allowInsecureHttp: false,
+    pinnedEnvironmentId: "env-mobile-a",
+    lastServerVersion: "1.2.3",
+    hasSavedPassword: false,
+    lastThreadPath: null,
+    lastConnectedAt,
+    healthStatus: lastConnectedAt ? "verified" : "unverified",
+  };
+}
+
 describe("mobile connection store", () => {
   it("persists inspected metadata without the password after native vault saving", async () => {
     const storage = new MemoryStorage();
@@ -125,7 +147,7 @@ describe("mobile connection store", () => {
     });
     expect(storage.getItem(CONNECTION_STORAGE_KEY)).not.toContain("secret-test-password");
     expect(storage.getItem(CONNECTION_STORAGE_KEY)).toBe(
-      JSON.stringify({ version: 1, profiles: [profile] }),
+      JSON.stringify({ version: 1, profiles: [profile], lastOpenedProfileId: null }),
     );
   });
 
@@ -312,7 +334,7 @@ describe("mobile connection store", () => {
     await store.forget(saved.id);
 
     expect(storage.getItem(CONNECTION_STORAGE_KEY)).toBe(
-      JSON.stringify({ version: 1, profiles: [] }),
+      JSON.stringify({ version: 1, profiles: [], lastOpenedProfileId: null }),
     );
     expect(store.getSnapshot().profiles).toEqual([]);
     expect(deletePassword).toHaveBeenCalledTimes(2);
@@ -510,5 +532,256 @@ describe("mobile connection store", () => {
       ),
     ).rejects.toBeInstanceOf(VaultError);
     expect(store.getSnapshot().profiles).toEqual([]);
+  });
+
+  it("persists the last opened profile across reloads", async () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    const store = createStore(storage, fetcher);
+    const first = await store.saveServer(draft("https://one.example.com"));
+    const second = await store.saveServer(draft("https://two.example.com"));
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+
+    store.rememberOpenedProfile(second.id);
+
+    expect(store.getSnapshot().lastOpenedProfileId).toBe(second.id);
+    expect(JSON.parse(storage.getItem(CONNECTION_STORAGE_KEY) ?? "{}")).toEqual({
+      version: 1,
+      profiles: [first, second],
+      lastOpenedProfileId: second.id,
+    });
+    expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBe(second.id);
+
+    store.rememberOpenedProfile(first.id);
+
+    expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBe(first.id);
+  });
+
+  it("ignores unknown or malformed remembered profile ids", async () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    const store = createStore(storage, fetcher);
+    await store.saveServer(draft("https://one.example.com"));
+    const previousRaw = storage.getItem(CONNECTION_STORAGE_KEY);
+
+    store.rememberOpenedProfile(STALE_ID);
+    store.rememberOpenedProfile("not-a-profile");
+
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+    expect(storage.getItem(CONNECTION_STORAGE_KEY)).toBe(previousRaw);
+  });
+
+  it("derives a legacy last opened profile from the latest valid connection", () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    storage.setItem(
+      CONNECTION_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        profiles: [
+          storedProfile(IDS[0], "https://one.example.com", "2026-11-14T12:00:00.000Z"),
+          storedProfile(IDS[1], "https://two.example.com", "not-a-date"),
+          storedProfile(IDS[2], "https://three.example.com", "2026-11-15T12:00:00.000Z"),
+        ],
+      }),
+    );
+
+    expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBe(IDS[2]);
+  });
+
+  it("does not guess a legacy profile when connection times tie or are invalid", () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    storage.setItem(
+      CONNECTION_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        profiles: [
+          storedProfile(IDS[0], "https://one.example.com", "2026-11-15T12:00:00.000Z"),
+          storedProfile(IDS[1], "https://two.example.com", "2026-11-15T12:00:00.000Z"),
+          storedProfile(IDS[2], "https://three.example.com", null),
+        ],
+      }),
+    );
+    expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBeNull();
+
+    storage.setItem(
+      CONNECTION_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        profiles: [
+          storedProfile(IDS[0], "https://one.example.com", "not-a-date"),
+          storedProfile(IDS[1], "https://two.example.com", null),
+        ],
+      }),
+    );
+    expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBeNull();
+  });
+
+  it("never falls back for an explicit null, stale, or invalid stored marker", () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    const connected = storedProfile(IDS[0], "https://one.example.com", "2026-11-15T12:00:00.000Z");
+
+    for (const marker of [null, STALE_ID, 42]) {
+      storage.setItem(
+        CONNECTION_STORAGE_KEY,
+        JSON.stringify({ version: 1, profiles: [connected], lastOpenedProfileId: marker }),
+      );
+      expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBeNull();
+    }
+  });
+
+  it("does not mark a profile opened on save, connect, or failed preflight", async () => {
+    const storage = new MemoryStorage();
+    let currentEnvironment = "env-mobile-a";
+    const { fetcher } = admissionFetcher(() => currentEnvironment);
+    const store = createStore(storage, fetcher);
+    const first = await store.saveServer(draft("https://one.example.com"));
+    const second = await store.saveServer(draft("https://two.example.com"));
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+
+    await store.connect(second.id);
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+
+    store.rememberOpenedProfile(first.id);
+    currentEnvironment = "env-mobile-b";
+    await expect(store.connect(second.id)).rejects.toBeInstanceOf(RemoteEnvironmentMismatchError);
+
+    expect(store.getSnapshot().lastOpenedProfileId).toBe(first.id);
+    expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBe(first.id);
+  });
+
+  it("preserves the last opened profile across reorder, history, health, and same-origin edits", async () => {
+    const storage = new MemoryStorage();
+    let currentEnvironment = "env-mobile-a";
+    const { fetcher } = admissionFetcher(() => currentEnvironment);
+    const store = createStore(storage, fetcher);
+    await store.saveServer(draft("https://one.example.com"));
+    const second = await store.saveServer(draft("https://two.example.com"));
+    store.rememberOpenedProfile(second.id);
+
+    store.move(second.id, 0);
+    store.rememberThreadPath(second.id, "/env-mobile-a/thread-42");
+    await store.connect(second.id);
+    currentEnvironment = "env-mobile-b";
+    await expect(store.connect(second.id)).rejects.toBeInstanceOf(RemoteEnvironmentMismatchError);
+    currentEnvironment = "env-mobile-a";
+    await store.saveServer(draft("https://two.example.com", { id: second.id, label: "Renamed" }));
+
+    expect(store.getSnapshot().lastOpenedProfileId).toBe(second.id);
+    expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBe(second.id);
+  });
+
+  it("clears the last opened profile when forgetting it or changing its origin", async () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    const store = createStore(storage, fetcher);
+    const first = await store.saveServer(draft("https://one.example.com"));
+    const second = await store.saveServer(draft("https://two.example.com"));
+    store.rememberOpenedProfile(first.id);
+
+    await store.forget(second.id);
+    expect(store.getSnapshot().lastOpenedProfileId).toBe(first.id);
+
+    await store.forget(first.id);
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+    expect(JSON.parse(storage.getItem(CONNECTION_STORAGE_KEY) ?? "{}")).toEqual({
+      version: 1,
+      profiles: [],
+      lastOpenedProfileId: null,
+    });
+
+    const third = await store.saveServer(draft("https://three.example.com"));
+    store.rememberOpenedProfile(third.id);
+    await store.saveServer(draft("https://four.example.com", { id: third.id }));
+
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+    const reloaded = createStore(storage, fetcher);
+    expect(reloaded.getSnapshot().lastOpenedProfileId).toBeNull();
+    expect(reloaded.getSnapshot().profiles[0]?.origin).toBe("https://four.example.com");
+  });
+
+  it("rolls back a remembered profile when persistence fails", async () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    const store = createStore(storage, fetcher);
+    const saved = await store.saveServer(draft("https://cox.example.com"));
+    const previousRaw = storage.getItem(CONNECTION_STORAGE_KEY);
+    vi.spyOn(storage, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Storage write refused", "QuotaExceededError");
+    });
+
+    expect(() => store.rememberOpenedProfile(saved.id)).toThrow("Storage write refused");
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+    expect(storage.getItem(CONNECTION_STORAGE_KEY)).toBe(previousRaw);
+  });
+
+  it("clears the last opened profile after vault-backed forget and rolls back on failure", async () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    const deletePassword = vi
+      .fn<BiometricVault["deletePassword"]>()
+      .mockRejectedValueOnce(new VaultError("unavailable"))
+      .mockResolvedValueOnce(undefined);
+    const store = createStore(storage, fetcher, {
+      savePassword: vi.fn().mockResolvedValue(undefined),
+      unlockAndAutofillPassword: vi.fn(),
+      deletePassword,
+    });
+    const saved = await store.saveServer(
+      draft("https://cox.example.com", { savePasswordInVault: true, password: "secret" }),
+    );
+    store.rememberOpenedProfile(saved.id);
+    const previousRaw = storage.getItem(CONNECTION_STORAGE_KEY);
+
+    await expect(store.forget(saved.id)).rejects.toBeInstanceOf(VaultError);
+    expect(store.getSnapshot().lastOpenedProfileId).toBe(saved.id);
+    expect(storage.getItem(CONNECTION_STORAGE_KEY)).toBe(previousRaw);
+
+    await store.forget(saved.id);
+
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+    expect(JSON.parse(storage.getItem(CONNECTION_STORAGE_KEY) ?? "{}")).toEqual({
+      version: 1,
+      profiles: [],
+      lastOpenedProfileId: null,
+    });
+  });
+
+  it("clears the last opened profile after a vault-backed origin change and rolls back on failure", async () => {
+    const storage = new MemoryStorage();
+    const { fetcher } = admissionFetcher();
+    const deletePassword = vi
+      .fn<BiometricVault["deletePassword"]>()
+      .mockRejectedValueOnce(new VaultError("unavailable"))
+      .mockResolvedValueOnce(undefined);
+    const store = createStore(storage, fetcher, {
+      savePassword: vi.fn().mockResolvedValue(undefined),
+      unlockAndAutofillPassword: vi.fn(),
+      deletePassword,
+    });
+    const saved = await store.saveServer(
+      draft("https://one.example.com", { savePasswordInVault: true, password: "secret" }),
+    );
+    store.rememberOpenedProfile(saved.id);
+    const previousRaw = storage.getItem(CONNECTION_STORAGE_KEY);
+
+    await expect(
+      store.saveServer(
+        draft("https://two.example.com", { id: saved.id, savePasswordInVault: false }),
+      ),
+    ).rejects.toBeInstanceOf(VaultError);
+    expect(store.getSnapshot().lastOpenedProfileId).toBe(saved.id);
+    expect(store.getSnapshot().profiles[0]?.origin).toBe("https://one.example.com");
+    expect(storage.getItem(CONNECTION_STORAGE_KEY)).toBe(previousRaw);
+
+    const changed = await store.saveServer(
+      draft("https://two.example.com", { id: saved.id, savePasswordInVault: false }),
+    );
+
+    expect(changed.origin).toBe("https://two.example.com");
+    expect(store.getSnapshot().lastOpenedProfileId).toBeNull();
+    expect(createStore(storage, fetcher).getSnapshot().lastOpenedProfileId).toBeNull();
   });
 });
