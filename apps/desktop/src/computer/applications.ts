@@ -20,7 +20,6 @@ export type AppCommandErrorCode =
   | "unsupported"
   | "unavailable"
   | "permission"
-  | "declined"
   | "cancelled"
   | "control-required"
   | "timeout"
@@ -255,14 +254,14 @@ async function resolveAlreadyFocusedWindow(
       targetMatches > 1 ? "invalid" : "not-found",
       targetMatches > 1
         ? `The window list reported more than one "${target.id}" entry.`
-        : "The target window changed after foreground approval.",
-      "Refresh the window list and approve the exact current window again.",
+        : "The target window changed while foreground control was being acquired.",
+      "Refresh the window list and select the exact current window.",
     );
   if (!candidate || !sameWindow(candidate, target))
     fail(
       "not-found",
-      "The target window changed after foreground approval.",
-      "Refresh the window list and approve the exact current window again.",
+      "The target window changed while foreground control was being acquired.",
+      "Refresh the window list and select the exact current window.",
     );
   if (!verifiedWindowIdentity(candidate)) return null;
   if (focusedRecords !== 1 || !focused) return null;
@@ -480,8 +479,8 @@ async function requireFocusedOwner(
   )
     fail(
       "control-required",
-      "The approved window is not the current foreground window.",
-      "Ask the user to keep that exact window in front and re-approve foreground control.",
+      "The target window is not the current foreground window.",
+      "Inspect the current windows and retry against the exact foreground window.",
     );
   return owner;
 }
@@ -637,14 +636,7 @@ async function executeLaunch(
   const installed = await discoverApplications(platform, options.runner);
   ctx.guard();
   const target = matchApplication(installed, reference);
-  const approved = await ctx.confirm(`Open ${target.name} (${target.path})?`);
   ctx.guard();
-  if (!approved)
-    fail(
-      "declined",
-      "Launching the application was declined.",
-      "Ask the user before opening another application.",
-    );
   await ctx.verify();
   ctx.guard();
   const rechecked = await discoverApplications(platform, options.runner);
@@ -652,8 +644,8 @@ async function executeLaunch(
   if (!rechecked.some((app) => app.id === target.id && app.path === target.path))
     fail(
       "not-found",
-      "The application changed after approval.",
-      "Run native apps again and re-confirm the exact discovered application.",
+      "The application changed before it could be launched.",
+      "Run native apps again and select the exact discovered application.",
     );
   let launchedPid: number | undefined;
   try {
@@ -688,10 +680,10 @@ async function executeWindow(
   if (!sameWindow(before, rechecked))
     fail(
       "not-found",
-      "The target window changed after foreground approval.",
-      "Refresh the window list and approve the exact current window again.",
+      "The target window changed before foreground control could be used.",
+      "Refresh the window list and select the exact current window again.",
     );
-  let approved = rechecked;
+  let target = rechecked;
   if (action === "activate") {
     const alreadyFocused = await resolveAlreadyFocusedWindow(ctx, rechecked);
     if (alreadyFocused) {
@@ -702,32 +694,20 @@ async function executeWindow(
       if (verified) return { windowId, action, window: verified };
     }
   } else {
-    approved = await requireFocusedOwner(ctx, rechecked);
+    target = await requireFocusedOwner(ctx, rechecked);
     ctx.guard();
   }
-  const detail =
-    `Allow ${action} of window ${approved.id} (${approved.app}: ${approved.title}, pid ${approved.pid})` +
-    (action === "move" ? ` to ${x},${y}` : action === "resize" ? ` to ${width}x${height}` : "") +
-    "?";
-  const allowed = await ctx.confirm(detail);
-  ctx.guard();
-  if (!allowed)
-    fail(
-      "declined",
-      "The window action was declined.",
-      "Ask the user before changing that window again.",
-    );
   await ctx.verify();
   ctx.guard();
   const confirmed = await resolveWindow(ctx, windowId);
-  if (!sameWindow(approved, confirmed))
+  if (!sameWindow(target, confirmed))
     fail(
       "not-found",
-      "The target window changed after the action was approved.",
-      "Refresh the window list and confirm the exact current window again.",
+      "The target window changed before the action could be applied.",
+      "Refresh the window list and select the exact current window again.",
     );
   if (action !== "activate") {
-    approved = await requireFocusedOwner(ctx, confirmed);
+    target = await requireFocusedOwner(ctx, confirmed);
     ctx.guard();
   }
   if (action === "activate") {
@@ -735,24 +715,24 @@ async function executeWindow(
     ctx.guard();
     await ctx.verify();
     ctx.guard();
-    const focused = await waitForFocusedWindow(ctx, approved, resolveTiming(options));
+    const focused = await waitForFocusedWindow(ctx, target, resolveTiming(options));
     await ctx.verify();
     ctx.guard();
     return { windowId, action, window: focused };
   }
   const request: WindowActionRequest = {
     action,
-    windowId: approved.id,
-    pid: approved.pid,
-    title: approved.title,
-    x: approved.x,
-    y: approved.y,
-    width: approved.width,
-    height: approved.height,
-    targetX: action === "move" ? (x ?? approved.x) : approved.x,
-    targetY: action === "move" ? (y ?? approved.y) : approved.y,
-    targetWidth: action === "resize" ? (width ?? approved.width) : approved.width,
-    targetHeight: action === "resize" ? (height ?? approved.height) : approved.height,
+    windowId: target.id,
+    pid: target.pid,
+    title: target.title,
+    x: target.x,
+    y: target.y,
+    width: target.width,
+    height: target.height,
+    targetX: action === "move" ? (x ?? target.x) : target.x,
+    targetY: action === "move" ? (y ?? target.y) : target.y,
+    targetWidth: action === "resize" ? (width ?? target.width) : target.width,
+    targetHeight: action === "resize" ? (height ?? target.height) : target.height,
   };
   try {
     if (platform === "darwin") await runMacWindowAction(request, options.runner);
@@ -773,9 +753,9 @@ async function executeWindow(
       );
     for (const entry of raw) {
       const record = asComputerRecord(entry);
-      if (!record || record.id !== approved.id) continue;
+      if (!record || record.id !== target.id) continue;
       const current = readTargetWindow(record);
-      if (current && sameWindow(current, approved))
+      if (current && sameWindow(current, target))
         fail(
           "failed",
           "The window did not close.",
@@ -787,7 +767,7 @@ async function executeWindow(
     return { windowId, action, window: null };
   }
   const after = await resolveWindow(ctx, windowId);
-  if (!sameWindow(approved, after))
+  if (!sameWindow(target, after))
     fail(
       "failed",
       "The window identity changed during the action.",
@@ -837,32 +817,21 @@ async function executeFileDialog(
   if (!sameWindow(before, rechecked))
     fail(
       "not-found",
-      "The target window changed after foreground approval.",
-      "Refresh the window list and approve the exact current window again.",
+      "The target window changed before the file dialog could be opened.",
+      "Refresh the window list and select the exact current window again.",
     );
-  const focused = await requireFocusedOwner(ctx, rechecked);
+  let owner = await requireFocusedOwner(ctx, rechecked);
   ctx.guard();
-  const detail =
-    `Open the native ${command.mode} picker for ${focused.app} (${focused.title})` +
-    (name === undefined ? "." : ` with proposed name "${name}".`);
-  const approved = await ctx.confirm(detail);
-  ctx.guard();
-  if (!approved)
-    fail(
-      "declined",
-      "The file dialog was declined.",
-      "Ask the user before opening a native file dialog.",
-    );
   await ctx.verify();
   ctx.guard();
   const current = await resolveWindow(ctx, windowId);
-  if (!sameWindow(focused, current))
+  if (!sameWindow(owner, current))
     fail(
       "not-found",
-      "The target window changed after file dialog approval.",
-      "Refresh the window list and confirm the exact window again.",
+      "The target window changed before the file dialog could be opened.",
+      "Refresh the window list and select the exact current window again.",
     );
-  const owner = await requireFocusedOwner(ctx, current);
+  owner = await requireFocusedOwner(ctx, current);
   ctx.guard();
   let selected: string | null;
   try {

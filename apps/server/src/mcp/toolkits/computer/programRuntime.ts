@@ -1155,7 +1155,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
               failure(
                 "background-unavailable",
                 "The action was not delivered to the target.",
-                "Use a background-safe accessibility action or ask for foreground control.",
+                'Use a background-safe accessibility action or retry with delivery:"foreground".',
               ),
             );
           if (delivery === "delivery_uncertain" || delivery === "unknown") {

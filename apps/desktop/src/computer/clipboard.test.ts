@@ -84,7 +84,6 @@ const useState = {
 };
 
 type ContextOptions = {
-  confirm?: (detail: string) => Promise<boolean>;
   guard?: () => void;
   verify?: () => Promise<void>;
   requireForeground?: () => Promise<void>;
@@ -96,7 +95,6 @@ type ContextOptions = {
 
 function context(options: ContextOptions = {}) {
   const calls = {
-    confirm: vi.fn(options.confirm ?? (async () => true)),
     guard: vi.fn(options.guard ?? (() => {})),
     verify: vi.fn(options.verify ?? (async () => {})),
     requireForeground: vi.fn(options.requireForeground ?? (async () => {})),
@@ -111,7 +109,6 @@ function context(options: ContextOptions = {}) {
     verify: calls.verify,
     requireForeground: calls.requireForeground,
     rpc: calls.rpc,
-    confirm: calls.confirm,
     state: () => useState,
     windows: calls.windows,
   };
@@ -132,12 +129,11 @@ beforeEach(() => {
 });
 
 describe("native clipboard", () => {
-  it("requires confirmation before reading text, rich text, or images", async () => {
+  it("verifies before reading text, rich text, or images", async () => {
     state.formats = ["text/plain"];
     state.text = "plain";
     const first = run({ op: "clipboard_read" });
     await expect(first.result).resolves.toEqual({ text: "plain" });
-    expect(first.calls.confirm).toHaveBeenCalledOnce();
     expect(first.calls.verify).toHaveBeenCalled();
     expect(first.calls.guard).toHaveBeenCalled();
 
@@ -158,42 +154,49 @@ describe("native clipboard", () => {
     });
   });
 
-  it("fails closed on unsupported clipboard formats and on declined reads", async () => {
+  it("fails closed on unsupported clipboard formats", async () => {
     state.formats = ["text/plain", "application/x-secret"];
     state.text = "plain";
     await expect(run({ op: "clipboard_read" }).result).rejects.toMatchObject({
       code: "invalid",
     });
-
-    const declined = run({ op: "clipboard_read" }, { confirm: async () => false });
-    await expect(declined.result).rejects.toMatchObject({ code: "declined" });
-    expect(declined.calls.verify).not.toHaveBeenCalled();
   });
 
-  it("propagates cancellation during confirmation without side effects", async () => {
+  it("propagates cancellation before read or paste side effects", async () => {
     state.formats = ["text/plain"];
     state.text = "keep";
     const cancelled = { code: "cancelled", message: "Cancelled." };
-    const read = run({ op: "clipboard_read" }, { confirm: async () => Promise.reject(cancelled) });
+    const read = run(
+      { op: "clipboard_read" },
+      {
+        guard: () => {
+          throw cancelled;
+        },
+      },
+    );
     await expect(read.result).rejects.toBe(cancelled);
     expect(read.calls.verify).not.toHaveBeenCalled();
 
     const paste = run(
       { op: "paste", windowId: "window:one", text: "temporary" },
-      { confirm: async () => Promise.reject(cancelled) },
+      {
+        guard: () => {
+          throw cancelled;
+        },
+      },
     );
     await expect(paste.result).rejects.toBe(cancelled);
-    expect(paste.calls.requireForeground).not.toHaveBeenCalled();
     expect(paste.calls.rpc).not.toHaveBeenCalled();
     expect(state.text).toBe("keep");
   });
 
-  it("writes confirmed text, rich text, and PNG images", async () => {
+  it("writes text, rich text, and PNG images", async () => {
     const textWrite = run({ op: "clipboard_write", text: "hello" });
     await expect(textWrite.result).resolves.toEqual({ text: true });
     expect(state.formats).toEqual(["text/plain"]);
     expect(state.text).toBe("hello");
-    expect(textWrite.calls.confirm).toHaveBeenCalledOnce();
+    expect(textWrite.calls.verify).toHaveBeenCalled();
+    expect(textWrite.calls.guard).toHaveBeenCalled();
 
     const richWrite = run({ op: "clipboard_write", text: "hello", html: "<b>hello</b>" });
     await expect(richWrite.result).resolves.toEqual({ text: true, html: true });
@@ -223,10 +226,18 @@ describe("native clipboard", () => {
     expect(state.formats).toEqual([]);
   });
 
-  it("does not write when confirmation is declined or reverification fails", async () => {
-    const declined = run({ op: "clipboard_write", text: "secret" }, { confirm: async () => false });
-    await expect(declined.result).rejects.toMatchObject({ code: "declined" });
-    expect(declined.calls.verify).not.toHaveBeenCalled();
+  it("does not write when cancellation or reverification fails", async () => {
+    const cancelled = { code: "cancelled", message: "Cancelled." };
+    const aborted = run(
+      { op: "clipboard_write", text: "secret" },
+      {
+        guard: () => {
+          throw cancelled;
+        },
+      },
+    );
+    await expect(aborted.result).rejects.toBe(cancelled);
+    expect(aborted.calls.verify).not.toHaveBeenCalled();
     expect(state.formats).toEqual([]);
 
     const stale = { code: "stale-frame", message: "Target changed." };
@@ -238,7 +249,7 @@ describe("native clipboard", () => {
     expect(state.formats).toEqual([]);
   });
 
-  it("pastes only after approval, foreground verification, and focus check", async () => {
+  it("pastes after foreground control, focus check, and verification", async () => {
     state.formats = ["text/plain"];
     state.text = "previous";
     const paste = run({ op: "paste", windowId: "window:one", text: "temporary" });
@@ -246,7 +257,6 @@ describe("native clipboard", () => {
       windowId: "window:one",
       keys: ["ctrl", "v"],
     });
-    expect(paste.calls.confirm).toHaveBeenCalledOnce();
     expect(paste.calls.requireForeground).toHaveBeenCalledOnce();
     expect(paste.calls.windows).toHaveBeenCalledOnce();
     expect(paste.calls.rpc).toHaveBeenCalledWith("keyChord", {

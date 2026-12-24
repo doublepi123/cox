@@ -141,15 +141,7 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
 if (process.argv.includes("--cox-computer-overlay=true")) {
   contextBridge.exposeInMainWorld("coxComputerOverlay", {
     action: (
-      action:
-        | "stop"
-        | "resume"
-        | "settings"
-        | "dismiss"
-        | "revoke"
-        | "pause"
-        | "takeover"
-        | "continue",
+      action: "stop" | "resume" | "settings" | "dismiss" | "pause" | "takeover" | "continue",
     ) => ipcRenderer.invoke("cox:computer-overlay-action", action),
     navigate: (path: string) => ipcRenderer.invoke("cox:computer-overlay-navigate", path),
     collapse: (collapsed: boolean) =>

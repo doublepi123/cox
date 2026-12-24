@@ -3971,10 +3971,8 @@ export const en = {
   "Restarting…": "Restarting…",
   Reclaim: "Reclaim",
   "Computer control": "Computer control",
-  "Allow Cox to see the screen and control this Mac with a compatible agent.":
-    "Allow Cox to see the screen and control this Mac with a compatible agent.",
-  "Allow Cox to see the screen and control this Windows PC with a compatible agent.":
-    "Allow Cox to see the screen and control this Windows PC with a compatible agent.",
+  "Agents can view the screen, control apps, and use the clipboard without further Cox confirmation.":
+    "Agents can view the screen, control apps, and use the clipboard without further Cox confirmation.",
   "Ready to use computer control": "Ready to use computer control",
   "Enabled, waiting for permission": "Enabled, waiting for permission",
   "Enabled, waiting for setup": "Enabled, waiting for setup",
@@ -8679,14 +8677,6 @@ export const en = {
   "I reviewed the uncertain steps": "I reviewed the uncertain steps",
   "Resume reference: {id}": "Resume reference: {id}",
   "No computer control activity yet.": "No computer control activity yet.",
-  "App access": "App access",
-  "No app access granted for this thread.": "No app access granted for this thread.",
-  "PID {pid}": "PID {pid}",
-  "Observe only": "Observe only",
-  "Ask each time": "Ask each time",
-  "Session access": "Session access",
-  "One-time access": "One-time access",
-  "Task access": "Task access",
   "You are in control": "You are in control",
   "Reading status": "Reading status",
   "Listing windows": "Listing windows",
@@ -8701,7 +8691,6 @@ export const en = {
   "Filling the form": "Filling the form",
   "Form filling interrupted": "Form filling interrupted",
   "Running computer workflow": "Running computer workflow",
-  "Open Cox to approve app access": "Open Cox to approve app access",
   "Computer workflow interrupted": "Computer workflow interrupted",
   "The previous computer control task was abandoned. Replan the remaining work from the current desktop state without repeating completed steps.":
     "The previous computer control task was abandoned. Replan the remaining work from the current desktop state without repeating completed steps.",

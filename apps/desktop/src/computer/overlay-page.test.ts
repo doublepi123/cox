@@ -7,7 +7,6 @@ const actionNames = [
   "takeover",
   "continue",
   "stop",
-  "revoke",
   "resume",
   "settings",
   "dismiss",
@@ -196,14 +195,13 @@ const base: ComputerOverlayState = {
   state: "operating",
 };
 const activeCompact = new Set(["pause", "takeover", "stop"]);
-const footer = ["revoke", "dismiss"];
+const footer = ["dismiss"];
 const labels = {
   en: {
     pause: "Pause",
     takeover: "Take over",
     continue: "Continue",
     stop: "Stop",
-    revoke: "Revoke access",
     resume: "Resume",
     settings: "Settings",
     dismiss: "Dismiss",
@@ -213,7 +211,6 @@ const labels = {
     takeover: "接管操作",
     continue: "继续",
     stop: "停止",
-    revoke: "撤销授权",
     resume: "恢复",
     settings: "打开设置",
     dismiss: "关闭",
@@ -250,17 +247,9 @@ describe("computer overlay page", () => {
       point: { x: 2, y: -1, kind: "<img src=x>" },
       bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.5 },
       activities: [{ step: "click", state: "completed", at: 1 }],
-      grants: [{ pid: 1, processStart: 2, app: "<App>", access: "session" }],
       receipt: { status: "partial<", completed: 2, total: 5, uncertain: true, resumeId: "r<1" },
     });
-    for (const raw of [
-      "</script><script>alert(1)",
-      "<Script>",
-      "<img src=x>",
-      "<App>",
-      "r<1",
-      '/env"x',
-    ])
+    for (const raw of ["</script><script>alert(1)", "<Script>", "<img src=x>", "r<1", '/env"x'])
       expect(html).not.toContain(raw);
     for (const escaped of [
       "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
@@ -370,7 +359,6 @@ describe("computer overlay page", () => {
       { state: "operating", step: "waiting-answer", mode: "active" },
       { state: "operating", step: "waiting-user", mode: "active" },
       { state: "waiting-user", mode: "active" },
-      { state: "waiting-confirmation", mode: "active" },
     ];
     for (const value of waitingCases) {
       const waiting = check(value, ["takeover", "stop"], ["takeover", "stop", ...footer]);
@@ -380,11 +368,13 @@ describe("computer overlay page", () => {
       taken.button("continue")?.click();
       expect(taken.actions).toEqual(["continue"]);
     }
-    for (const state of ["waiting-user", "waiting-confirmation"] as const) {
-      const pausedWaiting = check({ state, mode: "paused" }, ["continue", "takeover", "stop"]);
-      expect(pausedWaiting.button("pause")?.hidden).toBe(true);
-      expect(pausedWaiting.button("continue")?.hidden).toBe(false);
-    }
+    const pausedWaiting = check({ state: "waiting-user", mode: "paused" }, [
+      "continue",
+      "takeover",
+      "stop",
+    ]);
+    expect(pausedWaiting.button("pause")?.hidden).toBe(true);
+    expect(pausedWaiting.button("continue")?.hidden).toBe(false);
     check({ state: "stopped" }, ["resume", "dismiss"], ["resume", ...footer]);
     check({ mode: "stopped" }, ["resume", "dismiss"], ["resume", ...footer]);
     const failed = check(
@@ -396,7 +386,6 @@ describe("computer overlay page", () => {
     const completed = check({ state: "completed" }, ["dismiss"], ["stop", ...footer]);
     expect(completed.visibleActions().has("dismiss")).toBe(true);
     expect(completed.button("stop")?.hidden).toBe(false);
-    expect(completed.button("revoke")?.hidden).toBe(false);
   });
 
   it("preserves expansion through updates, navigates the latest thread and recovers after dismissal", () => {
@@ -474,7 +463,6 @@ describe("computer overlay page", () => {
         { step: "click", state: "completed", at: 1 },
         { step: "screenshot", state: "executing-tool", at: 2 },
       ],
-      grants: [{ pid: 1, processStart: 2, app: "Mail", access: "session" }],
       receipt: { status: "done", completed: 2, total: 3, uncertain: true, resumeId: "r1" },
     });
     expect(content.hidden).toBe(true);
@@ -502,7 +490,6 @@ describe("computer overlay page", () => {
       "bounds",
       "pointer",
       "activities-section",
-      "grants-section",
       "receipt",
     ])
       expect(overlay.element(id).hidden).toBe(false);
@@ -527,9 +514,6 @@ describe("computer overlay page", () => {
       "Clicking · Completed",
       "Capturing window · Executing tool",
     ]);
-    expect(overlay.element("grants").children.map((child) => child.textContent)).toEqual([
-      "Mail · This conversation",
-    ]);
     expect(overlay.element("receipt").textContent).toBe(
       "Receipt · done · 2/3 · Some results uncertain · Resume ID: r1",
     );
@@ -551,7 +535,6 @@ describe("computer overlay page", () => {
       "bounds",
       "pointer",
       "activities-section",
-      "grants-section",
       "receipt",
     ])
       expect(overlay.element(id).hidden).toBe(true);
@@ -610,7 +593,6 @@ describe("computer overlay page", () => {
       owner: "",
       image: "",
       activities: [],
-      grants: [],
       foreground: false,
     };
     const blank = loadOverlay(createComputerOverlayPage("en", blankState));
@@ -633,7 +615,6 @@ describe("computer overlay page", () => {
       "bounds",
       "pointer",
       "activities-section",
-      "grants-section",
       "receipt",
     ])
       expect(blank.element(id).hidden).toBe(true);
@@ -654,7 +635,6 @@ describe("computer overlay page", () => {
       title: long,
       windowId: long,
       activities: [{ step: long, state: "completed", at: 1 }],
-      grants: [{ pid: 1, processStart: 2, app: long, access: "session" }],
       receipt: { status: long, completed: 1, total: 2, uncertain: true, resumeId: long },
     };
     const overlay = loadOverlay(createComputerOverlayPage("en", longState));
@@ -667,10 +647,7 @@ describe("computer overlay page", () => {
       overlay.element("agent").hidden,
       overlay.visibleActions(),
     ]).toEqual(["/env/thread", `Owner: ${long}`, true, activeCompact]);
-    expect([
-      overlay.element("activities").children[0]!.textContent,
-      overlay.element("grants").children[0]!.textContent,
-    ]).toEqual([`${long} · Completed`, `${long} · This conversation`]);
+    expect(overlay.element("activities").children[0]!.textContent).toBe(`${long} · Completed`);
     expect(overlay.element("receipt").textContent).toContain(long);
   });
 
@@ -684,7 +661,7 @@ describe("computer overlay page", () => {
     );
     expect([waiting.element("state").dataset.state, waiting.element("state").textContent]).toEqual([
       "waiting-user",
-      "等待你回答或批准",
+      "等待你回答",
     ]);
     expect(waiting.visibleActions()).toEqual(new Set(["takeover", "stop"]));
     expect(waiting.button("continue")?.hidden).toBe(true);
@@ -721,7 +698,7 @@ describe("computer overlay page", () => {
         mode: "active",
       }),
     );
-    expect(englishWaiting.element("state").textContent).toBe("Waiting for your answer or approval");
+    expect(englishWaiting.element("state").textContent).toBe("Waiting for your answer");
     expect(englishWaiting.visibleActions()).toEqual(new Set(["takeover", "stop"]));
     expect(englishWaiting.button("continue")?.hidden).toBe(true);
 

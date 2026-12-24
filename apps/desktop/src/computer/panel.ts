@@ -13,7 +13,6 @@ export const COMPUTER_OVERLAY_COLLAPSED_HEIGHT = 56;
 const OVERLAY_MARGIN = 18;
 
 export type ComputerPanelActivity = ComputerPanelSnapshot["activities"][number];
-export type ComputerPanelGrant = ComputerPanelSnapshot["grants"][number];
 export type ComputerPanelMode = ComputerPanelSnapshot["mode"];
 export type ComputerControlGateMode = "active" | "paused" | "user" | "stopped";
 
@@ -29,28 +28,17 @@ const PANEL_ACTIONS: Record<string, true> = {
   resume: true,
   stop: true,
   abandon: true,
-  revoke: true,
-  observe: true,
-  ask: true,
 };
-const PROCESS_ACTIONS: Record<string, true> = { revoke: true, observe: true, ask: true };
 export const COMPUTER_OVERLAY_ACTIONS = [
   "pause",
   "takeover",
   "continue",
   "resume",
   "stop",
-  "revoke",
   "settings",
   "dismiss",
 ] as const;
 export type ComputerOverlayAction = (typeof COMPUTER_OVERLAY_ACTIONS)[number];
-
-const isProcessId = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 0xffffffff;
-
-const isProcessStart = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0;
 
 const wallClock = () => Math.round(performance.timeOrigin + performance.now());
 
@@ -63,12 +51,7 @@ export function parseComputerPanelAction(value: unknown): ComputerPanelAction | 
     return undefined;
   const kind = value.kind;
   if (typeof kind !== "string" || PANEL_ACTIONS[kind] !== true) return undefined;
-  if (PROCESS_ACTIONS[kind] !== true)
-    return { kind: kind as "pause" | "takeover" | "resume" | "stop" | "abandon" };
-  const pid = "pid" in value ? value.pid : undefined;
-  const processStart = "processStart" in value ? value.processStart : undefined;
-  if (!isProcessId(pid) || !isProcessStart(processStart)) return undefined;
-  return { kind: kind as "revoke" | "observe" | "ask", pid, processStart };
+  return { kind: kind as ComputerPanelAction["kind"] };
 }
 
 export function parseComputerOverlayAction(value: unknown): ComputerOverlayAction | undefined {
@@ -164,7 +147,6 @@ export class ComputerPanelHistory {
 export function buildComputerPanelSnapshot(input: {
   readonly threadId: string;
   readonly activities?: readonly ComputerPanelActivity[];
-  readonly grants?: readonly ComputerPanelGrant[];
   readonly partial?: Partial<ComputerPanelSnapshot>;
   readonly gate?: ComputerControlGateMode;
   readonly stopped?: boolean;
@@ -184,14 +166,12 @@ export function buildComputerPanelSnapshot(input: {
   const activities = [...(input.activities ?? partial.activities ?? [])].slice(
     -COMPUTER_ACTIVITY_LIMIT,
   );
-  const grants = [...(input.grants ?? partial.grants ?? [])];
   const icon = input.icon ?? partial.icon;
   return {
     threadId: input.threadId,
     mode,
     owner,
     activities,
-    grants,
     foreground: stopped ? false : (partial.foreground ?? false),
     ...(partial.windowId !== undefined ? { windowId: partial.windowId } : {}),
     ...(partial.app !== undefined ? { app: partial.app } : {}),

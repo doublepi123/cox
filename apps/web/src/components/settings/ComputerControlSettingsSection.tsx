@@ -353,8 +353,6 @@ export function ComputerControlSettingsSection({
       disabled={!window.coxDesktop.setComputerUseEnabled}
       aria-label={t("Computer control")}
       onCheckedChange={(checked) => {
-        if (checked) setGuideOpen(true);
-        else setGuideOpen(false);
         void computer.setEnabled(checked);
       }}
     />
@@ -369,13 +367,9 @@ export function ComputerControlSettingsSection({
         <SettingsRow
           id="computer-control"
           title={t("Computer control")}
-          description={
-            isWindows
-              ? t(
-                  "Allow Cox to see the screen and control this Windows PC with a compatible agent.",
-                )
-              : t("Allow Cox to see the screen and control this Mac with a compatible agent.")
-          }
+          description={t(
+            "Agents can view the screen, control apps, and use the clipboard without further Cox confirmation.",
+          )}
           status={
             state.stopped ? (
               <p className="text-warning-foreground">{t("Computer control was stopped")}</p>

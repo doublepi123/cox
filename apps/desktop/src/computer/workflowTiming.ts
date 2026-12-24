@@ -43,7 +43,6 @@ export interface DirectComputerWorkflowTiming {
   readonly elapsedMs: number;
   readonly queueMs: number;
   readonly executionMs: number;
-  readonly approvalMs: number;
   readonly idleWaitMs: number;
   readonly toolCalls: number;
   readonly toolMs: number;
@@ -56,7 +55,6 @@ export interface ComputerWorkflowTiming {
   startExecution(): void;
   tool<A>(run: () => A | Promise<A>): Promise<A>;
   user<A>(run: () => A | Promise<A>): Promise<A>;
-  approval<A>(run: () => A | Promise<A>): Promise<A>;
   idle<A>(run: () => A | Promise<A>): Promise<A>;
   finish(verifiedInsertedImages?: number): DirectComputerWorkflowTiming;
 }
@@ -70,21 +68,16 @@ export function makeWorkflowTiming(
   let toolCalls = 0;
   let toolMs = 0;
   let userWaitMs = 0;
-  let approvalMs = 0;
   let idleWaitMs = 0;
   const since = (start: number) => Math.max(0, now() - start);
-  const wait = async <A>(
-    kind: "approval" | "idle" | "user",
-    run: () => A | Promise<A>,
-  ): Promise<A> => {
+  const wait = async <A>(kind: "idle" | "user", run: () => A | Promise<A>): Promise<A> => {
     const start = now();
     try {
       return await run();
     } finally {
       const elapsed = since(start);
       userWaitMs += elapsed;
-      if (kind === "approval") approvalMs += elapsed;
-      else if (kind === "idle") idleWaitMs += elapsed;
+      if (kind === "idle") idleWaitMs += elapsed;
     }
   };
   return {
@@ -105,9 +98,6 @@ export function makeWorkflowTiming(
     async user<A>(run: () => A | Promise<A>): Promise<A> {
       return wait("user", run);
     },
-    async approval<A>(run: () => A | Promise<A>): Promise<A> {
-      return wait("approval", run);
-    },
     async idle<A>(run: () => A | Promise<A>): Promise<A> {
       return wait("idle", run);
     },
@@ -117,7 +107,6 @@ export function makeWorkflowTiming(
         elapsedMs: Math.round(elapsedMs),
         queueMs: Math.round(queueMs),
         executionMs: Math.round(Math.max(0, elapsedMs - queueMs - userWaitMs)),
-        approvalMs: Math.round(approvalMs),
         idleWaitMs: Math.round(idleWaitMs),
         toolCalls,
         toolMs: Math.round(toolMs),

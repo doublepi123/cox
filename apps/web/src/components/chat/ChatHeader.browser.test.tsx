@@ -461,7 +461,6 @@ it("opens the computer panel from the header status and keeps settings accessibl
     mode: "active",
     owner: "Cox agent",
     activities: [],
-    grants: [],
     foreground: false,
   };
   const getComputerPanel = vi.fn(async () => snapshot);

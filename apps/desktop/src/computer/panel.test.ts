@@ -23,39 +23,38 @@ describe("computer panel validation", () => {
     expect(isComputerPanelThreadId(7)).toBe(false);
   });
 
-  it("parses simple and process-scoped panel actions", () => {
-    expect(parseComputerPanelAction({ kind: "pause" })).toEqual({ kind: "pause" });
-    expect(parseComputerPanelAction({ kind: "revoke", pid: 42, processStart: 1_700 })).toEqual({
-      kind: "revoke",
-      pid: 42,
-      processStart: 1_700,
-    });
-    expect(parseComputerPanelAction({ kind: "observe", pid: 42, processStart: 9 })).toEqual({
-      kind: "observe",
-      pid: 42,
-      processStart: 9,
-    });
-    expect(parseComputerPanelAction({ kind: "ask", pid: 42, processStart: 9 })).toEqual({
-      kind: "ask",
-      pid: 42,
-      processStart: 9,
-    });
-    expect(parseComputerPanelAction({ kind: "other" })).toBeUndefined();
-    expect(parseComputerPanelAction(null)).toBeUndefined();
-    expect(parseComputerPanelAction({ kind: "revoke", pid: 42 })).toBeUndefined();
-    expect(parseComputerPanelAction({ kind: "revoke", pid: 0, processStart: 9 })).toBeUndefined();
-    expect(parseComputerPanelAction({ kind: "revoke", pid: 4.2, processStart: 9 })).toBeUndefined();
+  it("parses known panel actions and rejects malformed or removed ones", () => {
+    for (const kind of ["pause", "takeover", "resume", "stop", "abandon"] as const) {
+      expect(parseComputerPanelAction({ kind })).toEqual({ kind });
+    }
     expect(
-      parseComputerPanelAction({ kind: "revoke", pid: 42, processStart: Number.NaN }),
+      parseComputerPanelAction({ kind: "revoke", pid: 42, processStart: 1_700 }),
     ).toBeUndefined();
+    expect(parseComputerPanelAction({ kind: "observe", pid: 42, processStart: 9 })).toBeUndefined();
+    expect(parseComputerPanelAction({ kind: "ask", pid: 42, processStart: 9 })).toBeUndefined();
+    expect(parseComputerPanelAction({ kind: "other" })).toBeUndefined();
+    expect(parseComputerPanelAction({ kind: 1 })).toBeUndefined();
+    expect(parseComputerPanelAction({})).toBeUndefined();
+    expect(parseComputerPanelAction(null)).toBeUndefined();
+    expect(parseComputerPanelAction([])).toBeUndefined();
   });
 
   it("parses only known overlay actions", () => {
-    for (const action of ["pause", "takeover", "continue", "resume", "stop", "revoke"]) {
+    for (const action of [
+      "pause",
+      "takeover",
+      "continue",
+      "resume",
+      "stop",
+      "settings",
+      "dismiss",
+    ]) {
       expect(parseComputerOverlayAction(action)).toBe(action);
     }
+    expect(parseComputerOverlayAction("revoke")).toBeUndefined();
     expect(parseComputerOverlayAction("explode")).toBeUndefined();
     expect(parseComputerOverlayAction(1)).toBeUndefined();
+    expect(parseComputerOverlayAction(null)).toBeUndefined();
   });
 });
 
@@ -127,14 +126,12 @@ describe("computer panel snapshot", () => {
       buildComputerPanelSnapshot({
         threadId: "thread-a",
         activities: [{ step: "click", state: "operating", at: 1 }],
-        grants: [{ pid: 7, processStart: 8, app: "Editor", access: "session" }],
       }),
     ).toEqual({
       threadId: "thread-a",
       mode: "active",
       owner: null,
       activities: [{ step: "click", state: "operating", at: 1 }],
-      grants: [{ pid: 7, processStart: 8, app: "Editor", access: "session" }],
       foreground: false,
     });
   });

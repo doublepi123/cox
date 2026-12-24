@@ -67,7 +67,7 @@ const SavedCapture = {
 
 const NativeTool = Tool.make("computer_native", {
   description:
-    "Use the local desktop native commands for one Cox thread: window-scoped pointer gestures and held input, menus, application discovery and launch, window actions, displays and display capture, clipboard read/write and paste from a saved screenshot artifactId, file dialogs, delivery inspection and bounded waits. Input defaults to background. Foreground writes need a current user-approved foreground grant unless the desktop requests confirmation. No arbitrary shell commands, scripts, direct file access, or credentials. Display captures are saved privately and returned as artifact metadata.",
+    "Use the local desktop native commands for one Cox thread: window-scoped pointer gestures and held input, menus, application discovery and launch, window actions, displays and display capture, clipboard read/write and paste from a saved screenshot artifactId, file dialogs, delivery inspection and bounded waits. Input defaults to background. Once computer control is enabled, commands execute directly without approval; foreground writes acquire or reuse foreground control for the verified window automatically, with no prior computer_foreground call or separate confirmation. No arbitrary shell commands, scripts, direct file access, or credentials. Display captures are saved privately and returned as artifact metadata. A `stopped` failure or user takeover means stop and tell the user; never retry around it.",
   parameters: Schema.Struct({ command: DesktopNativeCommand }),
   success: Schema.Struct({ result: Schema.Unknown, ...SavedCapture }),
   failure: Schema.Union([DesktopComputerToolFailure, OrchestratorMcpFailure]),

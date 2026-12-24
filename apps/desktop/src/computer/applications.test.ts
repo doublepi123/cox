@@ -67,7 +67,6 @@ function createCtx(
   options: {
     platform?: NodeJS.Platform;
     windows?: () => Promise<unknown[]>;
-    confirm?: boolean;
     rpc?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
   } = {},
 ) {
@@ -77,7 +76,6 @@ function createCtx(
     verify: 0,
     requireForeground: 0,
     windows: 0,
-    confirm: [] as string[],
     rpc: [] as Array<{ method: string; params: Record<string, unknown> }>,
   };
   const windows = options.windows ?? (async () => [windowRecord()]);
@@ -100,11 +98,6 @@ function createCtx(
       calls.rpc.push({ method, params });
       events.push(`rpc:${method}`);
       return options.rpc ? options.rpc(method, params) : null;
-    },
-    confirm: async (detail: string) => {
-      calls.confirm.push(detail);
-      events.push(`confirm:${detail}`);
-      return options.confirm ?? true;
     },
     state: () => state,
     windows: async () => {
@@ -205,17 +198,16 @@ describe("application discovery", () => {
 describe("application launch", () => {
   it("refuses an application that was not discovered", async () => {
     const { runner, calls } = createRunner(() => macApps);
-    const { ctx, calls: ctxCalls } = createCtx();
+    const { ctx } = createCtx();
     await expect(
       executeAppCommand({ op: "launch", app: "NotInstalled" }, ctx, { runner }),
     ).rejects.toMatchObject({
       code: "not-found",
     });
-    expect(ctxCalls.confirm).toHaveLength(0);
     expect(calls).toHaveLength(1);
   });
 
-  it("launches only the confirmed discovered app path and waits for its window", async () => {
+  it("launches the discovered app path and waits for its window", async () => {
     const { runner, calls } = createRunner((file, args) => {
       if (file === "/usr/bin/open") return {};
       if (args[1] === "JavaScript") return macApps;
@@ -233,24 +225,10 @@ describe("application launch", () => {
       },
       window: { id: "win-1", pid: 4242 },
     });
-    expect(ctxCalls.confirm).toEqual(["Open TextEdit (/System/Applications/TextEdit.app)?"]);
     const openCall = calls.find((call) => call.file === "/usr/bin/open");
     expect(openCall?.args).toEqual(["-a", "/System/Applications/TextEdit.app"]);
     expect(events).toContain("verify");
     expect(ctxCalls.verify).toBeGreaterThan(0);
-  });
-
-  it("does not launch when confirmation is declined", async () => {
-    const { runner, calls } = createRunner((_file, args) =>
-      args[1] === "JavaScript" ? macApps : {},
-    );
-    const { ctx } = createCtx({ confirm: false });
-    await expect(
-      executeAppCommand({ op: "launch", app: "TextEdit" }, ctx, { runner }),
-    ).rejects.toMatchObject({
-      code: "declined",
-    });
-    expect(calls.some((call) => call.file === "/usr/bin/open")).toBe(false);
   });
 
   it("launches a discovered Windows executable by exact path and reports its pid", async () => {
@@ -307,7 +285,7 @@ describe("application launch", () => {
     const { runner, calls } = createRunner((file) =>
       file === "/usr/bin/open" ? {} : duplicateApps,
     );
-    const { ctx, calls: ctxCalls } = createCtx({
+    const { ctx } = createCtx({
       windows: async () => [windowRecord({ app: "Editor" })],
     });
     const result = await executeAppCommand({ op: "launch", app: "com.example.EditorB" }, ctx, {
@@ -316,14 +294,13 @@ describe("application launch", () => {
     expect(result).toMatchObject({
       app: { id: "com.example.EditorB", path: "/Applications/EditorB.app" },
     });
-    expect(ctxCalls.confirm[0]).toContain("/Applications/EditorB.app");
     expect(calls.find((call) => call.file === "/usr/bin/open")?.args).toEqual([
       "-a",
       "/Applications/EditorB.app",
     ]);
   });
 
-  it("rejects an ambiguous application name and an application that changes after approval", async () => {
+  it("rejects an ambiguous application name and an application that changes before launch", async () => {
     const duplicateApps = JSON.stringify([
       { id: "com.example.EditorA", name: "Editor", path: "/Applications/EditorA.app" },
       { id: "com.example.EditorB", name: "Editor", path: "/Applications/EditorB.app" },
@@ -335,7 +312,6 @@ describe("application launch", () => {
         runner: ambiguous.runner,
       }),
     ).rejects.toMatchObject({ code: "invalid" });
-    expect(ambiguousCtx.calls.confirm).toHaveLength(0);
     expect(ambiguous.calls.some((call) => call.file === "/usr/bin/open")).toBe(false);
 
     let discoveries = 0;
@@ -362,7 +338,7 @@ describe("application launch", () => {
 });
 
 describe("window actions", () => {
-  it("moves a verified focused window after foreground approval with data passed through env", async () => {
+  it("moves a verified focused window after foreground control is acquired with data passed through env", async () => {
     let moved = false;
     const { runner, calls } = createRunner((_file, _args, options) => {
       if (options.env.COX_WINDOW_ACTION === "move") moved = true;
@@ -397,11 +373,10 @@ describe("window actions", () => {
     expect(call.options.env.COX_WINDOW_TARGET_X).toBe("1234");
     expect(call.options.env.COX_WINDOW_TARGET_Y).toBe("2345");
     expect(events.indexOf("foreground")).toBeLessThan(events.length);
-    expect(ctxCalls.confirm).toHaveLength(1);
-    expect(ctxCalls.confirm[0]).toContain("Allow move of window win-1");
+    expect(ctxCalls.requireForeground).toBeGreaterThan(0);
   });
 
-  it("rejects a window whose identity changes after approval without running a script", async () => {
+  it("rejects a window whose identity changes before the action without running a script", async () => {
     let count = 0;
     const { runner, calls } = createRunner(() => "ok");
     const { ctx } = createCtx({
@@ -422,21 +397,12 @@ describe("window actions", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("requires the approved window to be the foreground owner", async () => {
+  it("requires the target window to be the foreground owner", async () => {
     const { runner, calls } = createRunner(() => "ok");
     const { ctx } = createCtx({ windows: async () => [windowRecord({ focused: false })] });
     await expect(
       executeAppCommand({ op: "window", windowId: "win-1", action: "minimize" }, ctx, { runner }),
     ).rejects.toMatchObject({ code: "control-required" });
-    expect(calls).toHaveLength(0);
-  });
-
-  it("does not perform a window action when confirmation is declined", async () => {
-    const { runner, calls } = createRunner(() => "ok");
-    const { ctx } = createCtx({ confirm: false });
-    await expect(
-      executeAppCommand({ op: "window", windowId: "win-1", action: "minimize" }, ctx, { runner }),
-    ).rejects.toMatchObject({ code: "declined" });
     expect(calls).toHaveLength(0);
   });
 
@@ -456,12 +422,11 @@ describe("window actions", () => {
     expect(ctxCalls.requireForeground).toBeGreaterThan(0);
     expect(ctxCalls.guard).toBeGreaterThan(0);
     expect(ctxCalls.verify).toBeGreaterThan(1);
-    expect(ctxCalls.confirm).toHaveLength(0);
     expect(ctxCalls.rpc).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });
 
-  it("separately confirms activation of a nonfocused window via raiseWindow and verifies focus", async () => {
+  it("raises a nonfocused window via raiseWindow and verifies focus", async () => {
     const { runner, calls } = createRunner(() => "unexpected");
     let raised = false;
     const { ctx, calls: ctxCalls } = createCtx({
@@ -477,7 +442,6 @@ describe("window actions", () => {
       { runner },
     );
     expect(result).toMatchObject({ action: "activate", window: { id: "win-1", focused: true } });
-    expect(ctxCalls.confirm).toHaveLength(1);
     expect(ctxCalls.rpc).toEqual([{ method: "raiseWindow", params: { windowId: "win-1" } }]);
     expect(ctxCalls.requireForeground).toBeGreaterThan(0);
     expect(calls).toHaveLength(0);
@@ -507,7 +471,6 @@ describe("window actions", () => {
       action: "activate",
       window: { id: "win-1", focused: true },
     });
-    expect(unverified.calls.confirm).toHaveLength(1);
     expect(unverified.calls.rpc).toEqual([
       { method: "raiseWindow", params: { windowId: "win-1" } },
     ]);
@@ -534,7 +497,6 @@ describe("window actions", () => {
       action: "activate",
       window: { id: "win-1", focused: true },
     });
-    expect(mismatched.calls.confirm).toHaveLength(1);
     expect(mismatched.calls.rpc).toEqual([
       { method: "raiseWindow", params: { windowId: "win-1" } },
     ]);
@@ -545,12 +507,11 @@ describe("window actions", () => {
         runner,
       }),
     ).rejects.toMatchObject({ code: "invalid" });
-    expect(duplicate.calls.confirm).toHaveLength(0);
     expect(duplicate.calls.rpc).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });
 
-  it("confirms and raises when focused ownership is ambiguous", async () => {
+  it("raises when focused ownership is ambiguous", async () => {
     const { runner, calls } = createRunner(() => "unexpected");
     let raised = false;
     const { ctx, calls: ctxCalls } = createCtx({
@@ -567,7 +528,6 @@ describe("window actions", () => {
       { runner },
     );
     expect(result).toMatchObject({ action: "activate", window: { id: "win-1", focused: true } });
-    expect(ctxCalls.confirm).toHaveLength(1);
     expect(ctxCalls.rpc).toEqual([{ method: "raiseWindow", params: { windowId: "win-1" } }]);
     expect(calls).toHaveLength(0);
   });
@@ -590,12 +550,11 @@ describe("window actions", () => {
     await expect(
       executeAppCommand({ op: "window", windowId: "win-1", action: "activate" }, ctx, { runner }),
     ).rejects.toMatchObject({ code: "not-found" });
-    expect(ctxCalls.confirm).toHaveLength(0);
     expect(ctxCalls.rpc).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });
 
-  it("rechecks focus and identity after approval and before the window action", async () => {
+  it("rechecks focus and identity before the window action", async () => {
     const other = windowRecord({ id: "win-2", focused: true });
     let focusCalls = 0;
     const focusRunner = createRunner(() => "ok");
@@ -724,8 +683,6 @@ describe("window actions", () => {
     );
     expect(result).toEqual({ windowId: "win-1", action: "close", window: null });
     expect(calls[0]!.options.env.COX_WINDOW_ACTION).toBe("close");
-    expect(ctxCalls.confirm).toHaveLength(1);
-    expect(ctxCalls.confirm[0]).toContain("Allow close of window win-1");
     expect(ctxCalls.verify).toBeGreaterThan(0);
   });
 
@@ -786,7 +743,7 @@ describe("window actions", () => {
 });
 
 describe("file dialogs", () => {
-  it("opens the native picker only after confirmation and passes the approved name through env", async () => {
+  it("opens the native picker and passes the proposed name through env", async () => {
     const { runner, calls } = createRunner(() => "/tmp/report.txt\n");
     const { ctx, calls: ctxCalls } = createCtx();
     const result = await executeAppCommand(
@@ -796,7 +753,6 @@ describe("file dialogs", () => {
     );
     expect(result).toEqual({ cancelled: false, path: "/tmp/report.txt" });
     expect(ctxCalls.requireForeground).toBeGreaterThan(0);
-    expect(ctxCalls.confirm[0]).toContain('"report.txt"');
     const call = calls[0]!;
     expect(call.file).toBe("/usr/bin/osascript");
     expect(call.args.join("\n")).not.toContain("report.txt");
@@ -857,14 +813,22 @@ describe("file dialogs", () => {
     expect(swappedPick).toBe(1);
   });
 
-  it("declines without opening the picker or accepting unsafe names", async () => {
+  it("rejects a focus change or unsafe name without opening the picker", async () => {
     const { runner, calls } = createRunner(() => "/tmp/never\n");
-    const declined = createCtx({ confirm: false });
+    let reads = 0;
+    const staleFocus = createCtx({
+      windows: async () => {
+        reads += 1;
+        return reads >= 5
+          ? [windowRecord({ focused: false }), windowRecord({ id: "win-2", focused: true })]
+          : [windowRecord()];
+      },
+    });
     await expect(
-      executeAppCommand({ op: "file_dialog", windowId: "win-1", mode: "open" }, declined.ctx, {
+      executeAppCommand({ op: "file_dialog", windowId: "win-1", mode: "open" }, staleFocus.ctx, {
         runner,
       }),
-    ).rejects.toMatchObject({ code: "declined" });
+    ).rejects.toMatchObject({ code: "control-required" });
     expect(calls).toHaveLength(0);
     const unsafe = createCtx();
     await expect(
@@ -877,7 +841,7 @@ describe("file dialogs", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("attaches a Windows picker to the verified approved window", async () => {
+  it("attaches a Windows picker to the verified window", async () => {
     const { runner, calls } = createRunner(() => "C:\\Users\\me\\file.txt\r\n");
     const { ctx } = createCtx({ platform: "win32" });
     const result = await executeAppCommand(

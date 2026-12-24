@@ -55,7 +55,6 @@ function createContext(
     state?: DesktopComputerUseState;
     windows?: () => Promise<unknown[]>;
     rpc?: RpcHandler;
-    confirm?: (detail: string) => Promise<boolean>;
     guard?: () => void;
     verify?: () => Promise<void>;
     requireForeground?: () => Promise<void>;
@@ -95,13 +94,6 @@ function createContext(
       events.push(`rpc:${method}`);
       return (options.rpc ?? rpcDefault)(method, params);
     }),
-    confirm: vi.fn(
-      options.confirm ??
-        (async (detail: string) => {
-          events.push(`confirm:${detail}`);
-          return true;
-        }),
-    ),
     state: () => state,
     windows: vi.fn(
       options.windows ??
@@ -187,7 +179,7 @@ describe("native gestures", () => {
     });
   });
 
-  it("requires a prior foreground grant and refuses unproven background input", async () => {
+  it("acquires foreground control on demand and refuses unproven background input", async () => {
     const refused = { code: "control-required", message: "Foreground required." };
     const foreground = createContext({
       requireForeground: async () => Promise.reject(refused),
@@ -296,7 +288,7 @@ describe("native menus, displays and capture", () => {
     expect(invalid.calls).toHaveLength(0);
   });
 
-  it("lists displays and captures a display only after explicit consent and verification", async () => {
+  it("lists displays and captures a display after verification", async () => {
     const displays = [{ id: "2", name: "Main", x: 0, y: 0, width: 1920, height: 1080 }];
     const listing = createContext({
       rpc: async (method) => (method === "displays" ? displays : null),
@@ -305,45 +297,37 @@ describe("native menus, displays and capture", () => {
     expect(listing.calls).toEqual([{ method: "displays", params: {} }]);
 
     const capture = { mimeType: "image/png", data: "png", width: 100, height: 80, frameId: "f2" };
-    const approved = createContext({
+    const captured = createContext({
       rpc: async (method) => (method === "capture" ? capture : null),
     });
-    await expect(run(approved.ctx, { op: "display_capture", displayId: "2" })).resolves.toEqual(
+    await expect(run(captured.ctx, { op: "display_capture", displayId: "2" })).resolves.toEqual(
       capture,
     );
-    expect(approved.ctx.confirm).toHaveBeenCalledOnce();
-    expect(approved.events.indexOf("rpc:capture")).toBeGreaterThan(
-      approved.events.findIndex((entry) => entry.startsWith("confirm:")),
+    expect(captured.events.indexOf("rpc:capture")).toBeGreaterThan(
+      captured.events.indexOf("verify"),
     );
-    expect(approved.events.indexOf("rpc:capture")).toBeGreaterThan(
-      approved.events.indexOf("verify"),
-    );
-    expect(approved.calls.find((call) => call.method === "capture")?.params).toEqual({
+    expect(captured.calls.find((call) => call.method === "capture")?.params).toEqual({
       target: "display:2",
     });
-    expect(approved.ctx.verify).toHaveBeenCalledTimes(2);
-
-    const declined = createContext({ confirm: async () => false });
-    await expect(
-      run(declined.ctx, { op: "display_capture", displayId: "2" }),
-    ).rejects.toMatchObject({ code: "declined" });
-    expect(declined.ctx.verify).not.toHaveBeenCalled();
-    expect(callMethods(declined.calls)).not.toContain("capture");
+    expect(captured.ctx.verify).toHaveBeenCalledTimes(2);
 
     const cancelled = { code: "cancelled", message: "Cancelled." };
-    const aborted = createContext({ confirm: async () => Promise.reject(cancelled) });
+    const aborted = createContext({
+      guard: () => {
+        throw cancelled;
+      },
+    });
     await expect(run(aborted.ctx, { op: "display_capture", displayId: "2" })).rejects.toBe(
       cancelled,
     );
     expect(aborted.ctx.verify).not.toHaveBeenCalled();
     expect(callMethods(aborted.calls)).not.toContain("capture");
 
-    const stale = { code: "cancelled", message: "Cancelled after approval." };
+    const stale = { code: "cancelled", message: "Cancelled before capture." };
     const reverified = createContext({ verify: async () => Promise.reject(stale) });
     await expect(run(reverified.ctx, { op: "display_capture", displayId: "2" })).rejects.toBe(
       stale,
     );
-    expect(reverified.ctx.confirm).toHaveBeenCalledOnce();
     expect(callMethods(reverified.calls)).not.toContain("capture");
   });
 

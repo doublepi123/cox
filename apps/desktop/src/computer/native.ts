@@ -15,7 +15,6 @@ export interface NativeContext {
   verify(): Promise<void>;
   requireForeground(): Promise<void>;
   rpc(method: string, params: Record<string, unknown>): Promise<unknown>;
-  confirm(detail: string): Promise<boolean>;
   state(): DesktopComputerUseState;
   windows(): Promise<unknown[]>;
 }
@@ -227,7 +226,7 @@ async function requireProvenBackground(
     fail(
       "background-unavailable",
       denial,
-      'Use delivery:"foreground" only after the user approves foreground control, or use an accessibility action.',
+      'Use delivery:"foreground" to control this window directly, or use an accessibility action.',
     );
 }
 
@@ -388,14 +387,6 @@ async function executeDisplayCapture(
 ): Promise<unknown> {
   const displayId = validateDisplayId(command.displayId);
   ctx.guard();
-  const approved = await ctx.confirm(`Allow capturing display ${displayId}?`);
-  ctx.guard();
-  if (!approved)
-    fail(
-      "declined",
-      "Capturing the display was declined.",
-      "Ask the user before capturing a display.",
-    );
   await ctx.verify();
   ctx.guard();
   const result = await ctx.rpc("capture", { target: `display:${displayId}` });

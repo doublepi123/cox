@@ -54,7 +54,7 @@ it.each([
   const writes = vi.fn();
   const options: Parameters<typeof executeComputerWorkflow>[1] = {
     guard: () => {},
-    authorize: async () => {},
+    prepareTarget: async () => {},
     failure: (error) => error as ReturnType<typeof options.failure>,
     progress: () => {},
     wait: async () => {},
@@ -115,7 +115,7 @@ it.each([true, false])("never dispatches a checkbox toggle twice (applied=%s)", 
   const requireForeground = vi.fn(async () => {});
   const options: Parameters<typeof executeComputerWorkflow>[1] = {
     guard: () => {},
-    authorize: async () => {},
+    prepareTarget: async () => {},
     requireForeground,
     failure: (error) => error as ReturnType<typeof options.failure>,
     progress: () => {},

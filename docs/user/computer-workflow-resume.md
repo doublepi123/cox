@@ -1,17 +1,17 @@
 # Continue a stopped or interrupted computer workflow
 
-Use the thread's **Computer control** panel or the floating overlay to see whether the agent is `Active`, `Paused`, `You are in control`, or `Stopped`. The panel also shows the current app and window, live preview, recent activity, task receipt, and app access.
+Use the thread's **Computer control** panel or the floating overlay to see whether the agent is `Active`, `Paused`, `You are in control`, or `Stopped`. The panel also shows the current app and window, live preview, recent activity and task receipt.
 
-- **Pause** holds the agent and cancels pending prompts for that thread. Choose **Resume** to continue.
+- **Pause** holds the agent and further computer input for that thread until you choose **Resume**.
 - **Take over** gives you control, releases foreground control, and stops the agent with `You are in control`. Hand control back with **Resume** before the agent continues.
-- **Stop** stops computer control across the Cox Desktop connection and clears window and foreground grants. Use **Resume** in the panel when a task receipt is offered, or in **Settings → Tools → Computer control**; this re-enables future operations and does not run the workflow itself.
-- **Abandon and replan** revokes the thread's app and Chrome access, abandons its workflow checkpoint, and adds a replanning prompt to the composer.
+- **Stop** stops computer control across the Cox Desktop connection and releases active window and foreground control. Use **Resume** in the panel when a task receipt is offered, or in **Settings → Tools → Computer control**; this re-enables future operations and does not run the workflow itself.
+- **Abandon and replan** disconnects the thread's Linked Chrome access, abandons its workflow checkpoint, and adds a replanning prompt to the composer.
 
 ## Resume a desktop workflow
 
 Each task receipt shows completed steps and identifies uncertain steps. It contains no control labels, input values, or screenshots. Use `computer_workflow_status` in the same conversation to retrieve it if the original tool response did not arrive. If the receipt marks uncertain steps, review the desktop and check **I reviewed the uncertain steps** before resuming.
 
-Ask the agent to resume the interrupted workflow. Cox asks you to confirm that specific continuation. The agent must use `computer_workflow` with the returned `resume_token`, the same window and process identity, the same delivery mode, and the original ordered steps. A background workflow cannot become foreground on resume. A foreground workflow still needs an explicit foreground grant; a desktop **Stop** clears any earlier grant.
+Ask the agent to resume the interrupted workflow. The agent must use `computer_workflow` with the returned `resume_token`, the same window and process identity, the same delivery mode, and the original ordered steps. A background workflow cannot become foreground on resume. A foreground workflow resumes with foreground engine control for the verified target; a desktop **Stop** releases earlier foreground control.
 
 Cox does not rerun the verified prefix. Before continuing, it checks that the latest completed persistent write still matches, unless the interrupted step itself targets that value. If the interrupted step might already have changed the app, Cox first checks the expected result in the same target with fresh accessibility data. If it can verify the result, the receipt marks the step recovered and continues. If the result is missing or ambiguous, Cox stops without sending that operation again. Inspect the app yourself rather than starting the same batch over. A previous receipt's verified steps describe what was observed then, not later changes made while you had control.
 

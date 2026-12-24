@@ -43,7 +43,6 @@ export const DesktopComputerOperationState = Schema.Literals([
   "operating",
   "waiting-model",
   "waiting-user",
-  "waiting-confirmation",
   "completed",
   "failed",
   "stopped",
@@ -392,13 +391,9 @@ export const DesktopComputerAvailability = Schema.Struct({
 });
 export type DesktopComputerAvailability = typeof DesktopComputerAvailability.Type;
 
-export type ComputerPanelAction =
-  | { readonly kind: "pause" | "takeover" | "resume" | "stop" | "abandon" }
-  | {
-      readonly kind: "revoke" | "observe" | "ask";
-      readonly pid: number;
-      readonly processStart: number;
-    };
+export type ComputerPanelAction = {
+  readonly kind: "pause" | "takeover" | "resume" | "stop" | "abandon";
+};
 
 export type ComputerPanelSnapshot = {
   readonly threadId: string;
@@ -408,12 +403,6 @@ export type ComputerPanelSnapshot = {
     readonly step: string;
     readonly state: string;
     readonly at: number;
-  }>;
-  readonly grants: ReadonlyArray<{
-    readonly pid: number;
-    readonly processStart: number;
-    readonly app: string;
-    readonly access: "observe" | "session" | "once" | "task";
   }>;
   readonly windowId?: string;
   readonly app?: string;

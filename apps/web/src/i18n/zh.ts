@@ -7832,10 +7832,8 @@ export const zh = {
   "Restarting…": "正在重启…",
   Reclaim: "回收",
   "Computer control": "电脑操控",
-  "Allow Cox to see the screen and control this Mac with a compatible agent.":
-    "允许 Cox 使用兼容的 Agent 查看屏幕并操控这台 Mac。",
-  "Allow Cox to see the screen and control this Windows PC with a compatible agent.":
-    "允许 Cox 使用兼容的 Agent 查看屏幕并操控这台 Windows 电脑。",
+  "Agents can view the screen, control apps, and use the clipboard without further Cox confirmation.":
+    "Agent 可以查看屏幕、操控应用并使用剪贴板，无需再次在 Cox 中确认。",
   "Ready to use computer control": "可以使用电脑操控",
   "Enabled, waiting for permission": "已启用，待授权",
   "Enabled, waiting for setup": "已启用，待完成设置",
@@ -8353,14 +8351,6 @@ export const zh = {
   "I reviewed the uncertain steps": "我已检查不确定的步骤",
   "Resume reference: {id}": "恢复标识：{id}",
   "No computer control activity yet.": "尚无电脑控制活动。",
-  "App access": "应用访问权限",
-  "No app access granted for this thread.": "此会话尚未授予应用访问权限。",
-  "PID {pid}": "PID {pid}",
-  "Observe only": "仅观察",
-  "Ask each time": "每次询问",
-  "Session access": "会话访问",
-  "One-time access": "单次访问",
-  "Task access": "任务访问",
   "You are in control": "由你控制",
   "Reading status": "读取状态",
   "Listing windows": "查看窗口",
@@ -8375,7 +8365,6 @@ export const zh = {
   "Filling the form": "填写表单",
   "Form filling interrupted": "表单填写中断",
   "Running computer workflow": "运行电脑流程",
-  "Open Cox to approve app access": "打开 Cox 以确认应用权限",
   "Computer workflow interrupted": "电脑流程中断",
   "The previous computer control task was abandoned. Replan the remaining work from the current desktop state without repeating completed steps.":
     "之前的电脑控制任务已被放弃。请根据当前桌面状态重新规划剩余工作，不要重复已完成的步骤。",

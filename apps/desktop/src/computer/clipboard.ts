@@ -371,20 +371,6 @@ export function createClipboardAdapter(electron: ClipboardDependency): Clipboard
   };
 }
 
-async function approved(ctx: NativeContext, detail: string): Promise<void> {
-  ctx.guard();
-  const accepted = await ctx.confirm(detail);
-  if (!accepted)
-    fail(
-      "declined",
-      "The clipboard action was not approved.",
-      "Ask the user to approve the clipboard action before trying again.",
-    );
-  ctx.guard();
-  await ctx.verify();
-  ctx.guard();
-}
-
 function contentFromCommand(
   electron: ClipboardDependency,
   command: Extract<DesktopNativeCommand, { op: "clipboard_write" | "paste" }>,
@@ -417,7 +403,6 @@ async function paste(
   adapter: ClipboardAdapter,
 ): Promise<unknown> {
   const content = adapter.contentFromCommand(command, ctx);
-  await approved(ctx, `Allow pasting into window ${command.windowId}?`);
   const previous = adapter.snapshot();
   await ctx.requireForeground();
   ctx.guard();
@@ -426,7 +411,7 @@ async function paste(
     fail(
       "control-required",
       "The target window is no longer in the foreground.",
-      "Bring the target window forward and approve foreground control before pasting.",
+      "Bring the target window to the foreground before pasting.",
     );
   ctx.guard();
   await ctx.verify();
@@ -467,7 +452,9 @@ export async function executeClipboard(
   try {
     if (command.op === "clipboard_read") {
       const adapter = createClipboardAdapter(dependency ?? (await loadElectron()));
-      await approved(ctx, "Allow reading the system clipboard?");
+      ctx.guard();
+      await ctx.verify();
+      ctx.guard();
       const current = adapter.snapshot();
       if (current.image)
         return {
@@ -481,9 +468,9 @@ export async function executeClipboard(
     if (command.op === "clipboard_write") {
       const adapter = createClipboardAdapter(dependency ?? (await loadElectron()));
       const content = adapter.contentFromCommand(command, ctx);
-      await approved(ctx, "Allow replacing the system clipboard?");
       ctx.guard();
       await ctx.verify();
+      ctx.guard();
       adapter.write(content);
       ctx.guard();
       return {

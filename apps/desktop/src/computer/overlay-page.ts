@@ -15,29 +15,19 @@ type OverlayVisualState =
   | "executing-tool"
   | "waiting-model"
   | "waiting-user"
-  | "waiting-confirmation"
   | "completed"
   | "failed"
   | "stopped";
 
 type OverlayMode = "active" | "paused" | "user" | "stopped";
 
-type OverlayAction =
-  | "pause"
-  | "takeover"
-  | "continue"
-  | "stop"
-  | "revoke"
-  | "resume"
-  | "settings"
-  | "dismiss";
+type OverlayAction = "pause" | "takeover" | "continue" | "stop" | "resume" | "settings" | "dismiss";
 
 const actionNames: readonly OverlayAction[] = [
   "pause",
   "takeover",
   "continue",
   "stop",
-  "revoke",
   "resume",
   "settings",
   "dismiss",
@@ -50,7 +40,6 @@ type OverlayLabelKey =
   | "takeover"
   | "continue"
   | "stop"
-  | "revoke"
   | "resume"
   | "settings"
   | "collapse"
@@ -61,7 +50,6 @@ type OverlayLabelKey =
   | "owner"
   | "target"
   | "activity"
-  | "grants"
   | "receipt"
   | "uncertain"
   | "resumeId"
@@ -135,20 +123,14 @@ function visibleActions(
   mode: OverlayMode,
   step: string,
 ): readonly OverlayAction[] {
-  if (state === "stopped" || mode === "stopped") return ["resume", "revoke", "dismiss"];
-  if (state === "failed") return ["settings", "stop", "revoke", "dismiss"];
-  if (state === "completed") return ["stop", "revoke", "dismiss"];
-  if (mode === "paused") return ["continue", "takeover", "stop", "revoke", "dismiss"];
-  if (mode === "user") return ["continue", "stop", "revoke", "dismiss"];
-  if (
-    state === "waiting-confirmation" ||
-    state === "waiting-user" ||
-    step === "waiting-answer" ||
-    step === "waiting-user" ||
-    step === "open-cox-to-approve"
-  )
-    return ["takeover", "stop", "revoke", "dismiss"];
-  return ["pause", "takeover", "stop", "revoke", "dismiss"];
+  if (state === "stopped" || mode === "stopped") return ["resume", "dismiss"];
+  if (state === "failed") return ["settings", "stop", "dismiss"];
+  if (state === "completed") return ["stop", "dismiss"];
+  if (mode === "paused") return ["continue", "takeover", "stop", "dismiss"];
+  if (mode === "user") return ["continue", "stop", "dismiss"];
+  if (state === "waiting-user" || step === "waiting-answer" || step === "waiting-user")
+    return ["takeover", "stop", "dismiss"];
+  return ["pause", "takeover", "stop", "dismiss"];
 }
 
 function isTerminal(state: OverlayVisualState, mode: OverlayMode) {
@@ -169,8 +151,6 @@ function stateLabelFor(
 type OverlayShortLabelKey =
   | "paused"
   | "inControl"
-  | "waitingConfirmation"
-  | "openCox"
   | "waitingAnswer"
   | "waitingUser"
   | "workflow"
@@ -189,10 +169,6 @@ function headlineFor(
   if (state === "completed") return labels.completed;
   if (mode === "paused") return short.paused || stateLabelFor(state, step, labels);
   if (mode === "user") return short.inControl;
-  if (state === "waiting-confirmation" || step === "open-cox-to-approve")
-    return step === "open-cox-to-approve"
-      ? short.openCox || labels["waiting-confirmation"]
-      : short.waitingConfirmation || labels["waiting-confirmation"];
   if (step === "waiting-answer") return short.waitingAnswer || labels["waiting-answer"];
   if (step === "waiting-user" || state === "waiting-user")
     return short.waitingUser || labels["waiting-user"];
@@ -223,8 +199,7 @@ export function createComputerOverlayPage(
         "executing-tool": "正在执行工具",
         "waiting-model": "等待模型",
         "waiting-user": "等待你暂停操作",
-        "waiting-answer": "等待你回答或批准",
-        "waiting-confirmation": "等待确认",
+        "waiting-answer": "等待你回答",
         completed: "已完成",
         failed: "失败",
         stopped: "已停止",
@@ -232,7 +207,6 @@ export function createComputerOverlayPage(
         takeover: "接管操作",
         continue: "继续",
         stop: "停止",
-        revoke: "撤销授权",
         resume: "恢复",
         settings: "打开设置",
         collapse: "收起",
@@ -243,7 +217,6 @@ export function createComputerOverlayPage(
         owner: "控制者",
         target: "目标窗口",
         activity: "最近操作",
-        grants: "应用权限",
         receipt: "结果",
         uncertain: "部分结果不确定",
         resumeId: "恢复项",
@@ -253,8 +226,7 @@ export function createComputerOverlayPage(
         "executing-tool": "Executing tool",
         "waiting-model": "Waiting for model",
         "waiting-user": "Waiting for you to pause",
-        "waiting-answer": "Waiting for your answer or approval",
-        "waiting-confirmation": "Waiting for confirmation",
+        "waiting-answer": "Waiting for your answer",
         completed: "Completed",
         failed: "Failed",
         stopped: "Stopped",
@@ -262,7 +234,6 @@ export function createComputerOverlayPage(
         takeover: "Take over",
         continue: "Continue",
         stop: "Stop",
-        revoke: "Revoke access",
         resume: "Resume",
         settings: "Settings",
         collapse: "Collapse",
@@ -273,7 +244,6 @@ export function createComputerOverlayPage(
         owner: "Owner",
         target: "Target window",
         activity: "Recent activity",
-        grants: "App access",
         receipt: "Receipt",
         uncertain: "Some results uncertain",
         resumeId: "Resume ID",
@@ -283,8 +253,6 @@ export function createComputerOverlayPage(
     ? {
         paused: "已暂停",
         inControl: "你正在操作",
-        waitingConfirmation: "等待确认",
-        openCox: "打开 Cox 确认",
         waitingAnswer: "等待你的回答",
         waitingUser: "等待你操作",
         workflow: "流程",
@@ -293,8 +261,6 @@ export function createComputerOverlayPage(
     : {
         paused: "Paused",
         inControl: "You're in control",
-        waitingConfirmation: "Confirm to continue",
-        openCox: "Open Cox to approve",
         waitingAnswer: "Waiting for answer",
         waitingUser: "Waiting for you",
         workflow: "Workflow",
@@ -315,7 +281,6 @@ export function createComputerOverlayPage(
         fillForm: "填写表单",
         "form-blocked": "表单填写中断",
         workflow: "运行电脑流程",
-        "open-cox-to-approve": "打开 Cox 以确认应用权限",
         "workflow-blocked": "电脑流程中断",
       }
     : {
@@ -332,15 +297,11 @@ export function createComputerOverlayPage(
         fillForm: "Filling the form",
         "form-blocked": "Form filling interrupted",
         workflow: "Running computer workflow",
-        "open-cox-to-approve": "Open Cox to approve app access",
         "workflow-blocked": "Computer workflow interrupted",
       };
   const modeLabels: Record<OverlayMode, string> = zh
     ? { active: "运行中", paused: "已暂停", user: "你正在操作", stopped: "已停止" }
     : { active: "Active", paused: "Paused", user: "You are in control", stopped: "Stopped" };
-  const accessLabels: Record<string, string> = zh
-    ? { observe: "观察", session: "本次对话", once: "一次", task: "此任务" }
-    : { observe: "Observe", session: "This conversation", once: "Once", task: "This task" };
   const stateText = stateLabelFor(state, initialStep, labels);
   const headline = headlineFor(state, mode, initialStep, labels, shortLabels, steps);
   const visible = visibleActions(state, mode, initialStep);
@@ -351,7 +312,6 @@ export function createComputerOverlayPage(
     takeover: labels.takeover,
     continue: labels.continue,
     stop: labels.stop,
-    revoke: labels.revoke,
     resume: labels.resume,
     settings: labels.settings,
     dismiss: labels.dismiss,
@@ -366,9 +326,6 @@ export function createComputerOverlayPage(
     resume: icon('<path d="M19 12a7 7 0 1 1-2.2-5.1"/><path d="M19 5v5h-5"/>'),
     settings: icon(
       '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M4.9 7.2l1.7 1M17.4 15.8l1.7 1M4.9 16.8l1.7-1M17.4 8.2l1.7-1"/>',
-    ),
-    revoke: icon(
-      '<path d="M12 3.5 19 6v5.2c0 4.2-2.9 7.4-7 9.3-4.1-1.9-7-5.1-7-9.3V6z"/><path d="m9.5 9.5 5 5m0-5-5 5"/>',
     ),
     dismiss: icon('<path d="m7 7 10 10M17 7 7 17"/>'),
   };
@@ -386,13 +343,11 @@ export function createComputerOverlayPage(
   const footerVisible = expanded || terminal;
   const actionButton = (action: OverlayAction) => {
     const show =
-      action === "revoke"
-        ? expanded && visible.includes(action)
-        : action === "stop"
-          ? visible.includes(action) && (expanded || !terminal)
-          : action === "dismiss"
-            ? footerVisible && visible.includes(action)
-            : visible.includes(action);
+      action === "stop"
+        ? visible.includes(action) && (expanded || !terminal)
+        : action === "dismiss"
+          ? footerVisible && visible.includes(action)
+          : visible.includes(action);
     const slot = slotFor[action];
     const label = escapeHtml(actionLabels[action]);
     return `<button type="button" class="icon-button" id="act-${action}" data-action="${action}"${slot ? ` data-slot="${slot}"` : ""} aria-label="${label}" title="${label}"${show ? "" : " hidden"}>${actionIcons[action]}</button>`;
@@ -406,7 +361,7 @@ export function createComputerOverlayPage(
     "stop",
   ];
   const primaryActions = primaryActionNames.map(actionButton).join("");
-  const footerActions = (["revoke", "dismiss"] as const).map(actionButton).join("");
+  const footerActions = actionButton("dismiss");
   const compactTerminalInitial = terminal && !expanded;
   const targetApp = cleanText(value.app);
   const targetWindow = cleanText(value.windowId);
@@ -457,13 +412,6 @@ export function createComputerOverlayPage(
   const activityItems = activities
     .map((item) => `<li>${escapeHtml(activityText(item))}</li>`)
     .join("");
-  const grantText = (grant: { app: string; access: string }) => {
-    const app = cleanText(grant.app);
-    const access = cleanText(grant.access);
-    return [app, accessLabels[access] ?? access].filter(Boolean).join(" · ");
-  };
-  const grants = (value.grants ?? []).filter((grant) => grantText(grant).length > 0);
-  const grantItems = grants.map((grant) => `<li>${escapeHtml(grantText(grant))}</li>`).join("");
   const receipt = value.receipt;
   const receiptText = (() => {
     if (!receipt) return "";
@@ -485,7 +433,6 @@ export function createComputerOverlayPage(
   const target = `<div class="target" id="target"${targetVisible ? "" : " hidden"}>${targetIcon ? `<img class="target-icon" id="target-icon" alt="" src="${escapeHtml(targetIcon)}">` : `<img class="target-icon" id="target-icon" alt="" hidden>`}<div class="target-copy"><span id="target-app"${targetApp ? "" : " hidden"}>${escapeHtml(targetApp)}</span><span id="target-title"${targetTitle ? "" : " hidden"}>${escapeHtml(targetTitle)}</span></div></div>`;
   const previewMarkup = `<div class="preview" id="preview"${hasImage ? "" : " hidden"}>${image}<div class="bounds" id="bounds"${boundsAttr}></div><div class="pointer" id="pointer"${pointerAttr}><span class="pointer-kind" id="pointer-kind"${pointerKindVisible ? "" : " hidden"}>${pointerKindVisible ? escapeHtml(pointerKind) : ""}</span></div></div>`;
   const activitiesMarkup = `<div class="section" id="activities-section"${activities.length ? "" : " hidden"}><div class="section-title">${escapeHtml(labels.activity)}</div><ul id="activities">${activityItems}</ul></div>`;
-  const grantsMarkup = `<div class="section" id="grants-section"${grants.length ? "" : " hidden"}><div class="section-title">${escapeHtml(labels.grants)}</div><ul id="grants">${grantItems}</ul></div>`;
   const receiptMarkup = `<div class="receipt" id="receipt"${receiptText ? "" : " hidden"}>${escapeHtml(receiptText)}</div>`;
   const factsMarkup = `<div class="facts"><span id="agent"${agentText && !agentDuplicate ? "" : " hidden"}>${escapeHtml(agentText)}</span><span id="owner"${owner ? "" : " hidden"}>${owner ? `${escapeHtml(labels.owner)}: ${escapeHtml(owner)}` : ""}</span><span id="mode" data-mode="${escapeHtml(mode)}"${modeVisible ? "" : " hidden"}>${modeVisible ? escapeHtml(modeLabels[mode]) : ""}</span><span id="foreground"${value.foreground === true ? "" : " hidden"}>${escapeHtml(labels.foreground)}</span></div>`;
   const threadButton = `<button type="button" class="thread" id="thread" data-path="${escapeHtml(threadPath)}"${threadText ? ` title="${escapeHtml(threadText)}"` : " hidden"}>${escapeHtml(threadText)}</button>`;
@@ -498,7 +445,6 @@ export function createComputerOverlayPage(
   const H = ${scriptJson(shortLabels)};
   const S = ${scriptJson(steps)};
   const M = ${scriptJson(modeLabels)};
-  const A = ${scriptJson(accessLabels)};
   const actionNames = ${scriptJson(actionNames)};
   const get = (id) => document.getElementById(id);
   const panel = get("panel");
@@ -518,8 +464,6 @@ export function createComputerOverlayPage(
   const targetTitle = get("target-title");
   const activitiesSection = get("activities-section");
   const activitiesEl = get("activities");
-  const grantsSection = get("grants-section");
-  const grantsEl = get("grants");
   const receiptEl = get("receipt");
   const preview = get("preview");
   const boundsEl = get("bounds");
@@ -555,8 +499,6 @@ export function createComputerOverlayPage(
   const targetTitleNode = single(targetTitle);
   const activitiesSectionNode = single(activitiesSection);
   const activitiesNode = single(activitiesEl);
-  const grantsSectionNode = single(grantsSection);
-  const grantsNode = single(grantsEl);
   const receiptNode = single(receiptEl);
   const previewNode = single(preview);
   const boundsNode = single(boundsEl);
@@ -618,7 +560,6 @@ export function createComputerOverlayPage(
       const button = actions[name];
       if (!button) continue;
       let show = visible.indexOf(name) >= 0;
-      if (name === "revoke") show = show && expanded;
       if (name === "stop") show = show && (expanded || !terminal);
       if (name === "dismiss") show = show && (expanded || terminal);
       if (button.hidden !== !show) button.hidden = !show;
@@ -708,19 +649,6 @@ export function createComputerOverlayPage(
     activitiesEl.replaceChildren();
     for (const text of list) activitiesEl.appendChild(listItem(text));
   };
-  const setGrants = (items) => {
-    if (!grantsEl || !grantsSection) return;
-    const list = Array.isArray(items)
-      ? items.map((grant) => {
-          const app = grant && typeof grant.app === "string" ? clean(grant.app) : "";
-          const access = grant && typeof grant.access === "string" ? clean(grant.access) : "";
-          return joinParts([app, A[access] || access]);
-        }).filter(Boolean)
-      : [];
-    grantsSectionNode.hidden(list.length === 0);
-    grantsEl.replaceChildren();
-    for (const text of list) grantsEl.appendChild(listItem(text));
-  };
   const setReceipt = (receipt) => {
     if (!receipt || typeof receipt !== "object") {
       receiptNode.hidden(true);
@@ -805,7 +733,6 @@ export function createComputerOverlayPage(
     setMeta(value, currentMode);
     setTarget(value);
     setActivities(value.activities);
-    setGrants(value.grants);
     setReceipt(value.receipt);
     setPreview(typeof value.image === "string" ? value.image : "", value.bounds, value.point);
     layout();
@@ -895,8 +822,7 @@ main#panel {
 .status-icon { width: 16px; height: 16px; display: block; }
 #panel[data-state="executing-tool"] .lead { color: var(--ok); }
 #panel[data-state="waiting-model"] .lead,
-#panel[data-state="waiting-user"] .lead,
-#panel[data-state="waiting-confirmation"] .lead { color: var(--warn); }
+#panel[data-state="waiting-user"] .lead { color: var(--warn); }
 #panel[data-state="completed"] .lead { color: var(--ok); }
 #panel[data-mode="paused"] .lead,
 #panel[data-mode="user"] .lead { color: var(--warn); }
@@ -1133,5 +1059,5 @@ main#panel {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }`;
-  return `<!doctype html><html lang="${zh ? "zh" : "en"}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><title>${escapeHtml(labels.title)}</title><style>${css}</style><main id="panel" data-collapsed="${expanded ? "false" : "true"}" data-terminal="${terminal ? "true" : "false"}" data-state="${escapeHtml(state)}" data-mode="${escapeHtml(mode)}"><header class="bar"><span class="lead" aria-hidden="true">${statusIcon}</span>${summary}<div class="actions" id="actions">${primaryActions}</div><div class="compact-slot" id="compact-slot"${compactTerminalInitial ? "" : " hidden"}>${compactTerminalInitial ? footerActionsMarkup : ""}</div><button type="button" class="icon-button" id="collapse" aria-controls="content" aria-label="${expanded ? escapeHtml(labels.collapse) : escapeHtml(labels.expand)}" title="${expanded ? escapeHtml(labels.collapse) : escapeHtml(labels.expand)}" aria-expanded="${expanded ? "true" : "false"}">${collapseIcon}</button></header><div id="content"${expanded ? "" : " hidden"}><div class="details" id="details">${previewMarkup}${target}${factsMarkup}${activitiesMarkup}${grantsMarkup}${receiptMarkup}${compactTerminalInitial ? "" : footerActionsMarkup}</div></div></main><script>${script}</script></html>`;
+  return `<!doctype html><html lang="${zh ? "zh" : "en"}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><title>${escapeHtml(labels.title)}</title><style>${css}</style><main id="panel" data-collapsed="${expanded ? "false" : "true"}" data-terminal="${terminal ? "true" : "false"}" data-state="${escapeHtml(state)}" data-mode="${escapeHtml(mode)}"><header class="bar"><span class="lead" aria-hidden="true">${statusIcon}</span>${summary}<div class="actions" id="actions">${primaryActions}</div><div class="compact-slot" id="compact-slot"${compactTerminalInitial ? "" : " hidden"}>${compactTerminalInitial ? footerActionsMarkup : ""}</div><button type="button" class="icon-button" id="collapse" aria-controls="content" aria-label="${expanded ? escapeHtml(labels.collapse) : escapeHtml(labels.expand)}" title="${expanded ? escapeHtml(labels.collapse) : escapeHtml(labels.expand)}" aria-expanded="${expanded ? "true" : "false"}">${collapseIcon}</button></header><div id="content"${expanded ? "" : " hidden"}><div class="details" id="details">${previewMarkup}${target}${factsMarkup}${activitiesMarkup}${receiptMarkup}${compactTerminalInitial ? "" : footerActionsMarkup}</div></div></main><script>${script}</script></html>`;
 }

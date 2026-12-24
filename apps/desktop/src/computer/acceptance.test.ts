@@ -28,7 +28,8 @@ function engineEvents(client: EngineClient, method: string) {
     waiters.clear();
   });
   return async (expected: number) => {
-    while (count < expected) {
+    for (;;) {
+      if (count >= expected) return;
       const { promise, resolve } = Promise.withResolvers<void>();
       waiters.add(resolve);
       await promise;
@@ -141,8 +142,6 @@ describe("computer acceptance edges", () => {
     ]);
     const executor = new ComputerExecutor(client, "resume", {
       state: () => readyState,
-      authorizeTarget: async () => true,
-      confirmForeground: async () => true,
       showOperation: () => {},
       refreshState: async () => readyState,
       platform: "linux",
@@ -283,8 +282,6 @@ describe("computer acceptance edges", () => {
     try {
       const executor = new ComputerExecutor(first.client, first.resumeToken, {
         state: () => readyState,
-        authorizeTarget: async () => true,
-        confirmForeground: async () => true,
         showOperation: () => {},
         refreshState: async () => readyState,
         platform: "linux",
@@ -322,8 +319,6 @@ describe("computer acceptance edges", () => {
       secondClient = second.client;
       const reconnected = new ComputerExecutor(second.client, second.resumeToken, {
         state: () => readyState,
-        authorizeTarget: async () => true,
-        confirmForeground: async () => true,
         showOperation: () => {},
         refreshState: async () => readyState,
         platform: "linux",
@@ -345,6 +340,89 @@ describe("computer acceptance edges", () => {
     } finally {
       await first.client.close();
       await secondClient?.close();
+    }
+  });
+
+  it("suppresses foreground input when paused while rechecking the grant target", async () => {
+    const client = new EngineClient(process.execPath, [
+      await engineSource(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const window = {
+        id: "w",
+        app: "Fixture",
+        title: "Doc",
+        pid: 10,
+        identity: { windowNumber: "w", pid: 10, processStart: 123 },
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 600,
+        focused: true,
+      };
+      const methods = [];
+      const held = [];
+      let windowsCalls = 0;
+      const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      rl.on("line", (line) => {
+        const m = JSON.parse(line);
+        if (m.id === undefined) return;
+        if (m.method === "test.methods") return write(m.id, methods);
+        if (m.method === "test.releaseWindows") {
+          const release = held.splice(0);
+          for (const resolve of release) resolve();
+          return write(m.id, null);
+        }
+        methods.push(m.method);
+        if (m.method === "windows") {
+          windowsCalls += 1;
+          if (windowsCalls === 5) {
+            held.push(() => write(m.id, [window]));
+            process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "test.windowsHeld" }) + "\\n");
+            return;
+          }
+          return write(m.id, [window]);
+        }
+        if (m.method === "control.grant" || m.method === "raiseWindow" || m.method === "typeText")
+          return write(m.id, { method: m.method, params: m.params });
+        write(m.id, null);
+      });
+    `),
+    ]);
+    const windowsHeld = engineEvents(client, "test.windowsHeld");
+    const executor = new ComputerExecutor(client, "resume", {
+      state: () => readyState,
+      showOperation: () => {},
+      refreshState: async () => readyState,
+      platform: "linux",
+    });
+    const foreground = executor
+      .execute({
+        threadId: "t",
+        threadTitle: "Thread",
+        agent: "Agent",
+        action: { kind: "type", windowId: "w", text: "blocked", delivery: "foreground" },
+      })
+      .then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+    try {
+      await windowsHeld(1);
+      await executor.controlPanel("t", { kind: "pause" });
+      const paused = await client.request<string[]>("test.methods");
+      expect(paused).not.toContain("control.grant");
+      expect(paused).not.toContain("raiseWindow");
+      expect(paused).not.toContain("typeText");
+      await client.request("test.releaseWindows");
+      const outcome = await foreground;
+      expect(outcome).toMatchObject({ ok: false, error: { code: "user-intervened" } });
+      await executor.controlPanel("t", { kind: "resume" });
+      const methods = await client.request<string[]>("test.methods");
+      expect(methods).not.toContain("control.grant");
+      expect(methods).not.toContain("raiseWindow");
+      expect(methods).not.toContain("typeText");
+    } finally {
+      await client.close();
     }
   });
 

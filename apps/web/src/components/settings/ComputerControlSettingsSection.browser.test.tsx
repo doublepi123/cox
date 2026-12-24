@@ -64,13 +64,23 @@ function computerBridge(initial: DesktopComputerUseState, platform: "darwin" | "
 }
 
 describe("computer control settings", () => {
-  it("enables computer control and opens each permission pane from the guide", async () => {
+  it("enables computer control without opening setup and opens each permission pane from Set up", async () => {
     using _language = englishLanguage();
     const { bridge } = computerBridge(computerState());
     using _bridge = stubGlobal("coxDesktop", bridge);
     await using screen = await render(<ComputerControlSettingsSection />);
+    await expect
+      .element(
+        screen.getByText(
+          "Agents can view the screen, control apps, and use the clipboard without further Cox confirmation.",
+          { exact: true },
+        ),
+      )
+      .toBeVisible();
     await screen.getByRole("switch", { name: "Computer control" }).click();
     expect(bridge.setComputerUseEnabled).toHaveBeenCalledWith(true);
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Set up permissions", exact: true }).click();
     await expect
       .element(page.getByRole("dialog", { name: "Set up computer control" }))
       .toBeVisible();
@@ -109,6 +119,8 @@ describe("computer control settings", () => {
     using _bridge = stubGlobal("coxDesktop", bridge);
     await using screen = await render(<ComputerControlSettingsSection />);
     await screen.getByRole("switch", { name: "Computer control" }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Set up computer control", exact: true }).click();
     await expect
       .element(page.getByRole("dialog", { name: "Set up computer control" }))
       .toBeVisible();
@@ -169,6 +181,8 @@ describe("computer control settings", () => {
     using _bridge = stubGlobal("coxDesktop", bridge);
     await using screen = await render(<ComputerControlSettingsSection />);
     await screen.getByRole("switch", { name: "Computer control" }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Set up permissions", exact: true }).click();
     await page.getByRole("button", { name: "Set up later", exact: true }).click();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect

@@ -216,7 +216,7 @@ export async function executeComputerWorkflow(
   options: {
     guard(): void;
     rpc(method: string, params: unknown, timeoutMs?: number): Promise<unknown>;
-    authorize(target: DesktopComputerWorkflowIdentity): Promise<void>;
+    prepareTarget(target: DesktopComputerWorkflowIdentity): Promise<void>;
     requireForeground?(): Promise<void>;
     textWriteMayFocus?: boolean;
     failure(error: unknown): Failure;
@@ -404,7 +404,7 @@ export async function executeComputerWorkflow(
       return stop(
         "background-unavailable",
         "This action could take focus and is not allowed in a background workflow.",
-        "Use an already-approved foreground workflow only if the user wants to give up focus.",
+        "Use an explicit foreground workflow only if the user wants to give up focus.",
       );
     await verifyTarget();
     const latest = asComputerRecord(await step("ax.node", { ref: node.ref }));
@@ -495,7 +495,7 @@ export async function executeComputerWorkflow(
         stop("invalid", "Provide trimmed, non-empty exact accessibility labels and roles.");
     }
     const target = await verifyTarget();
-    await options.authorize(target);
+    await options.prepareTarget(target);
     await verifyTarget();
     if (options.checkpoint && completed > 0 && completed < total) {
       const previous = action.steps

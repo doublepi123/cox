@@ -84,7 +84,7 @@ function fixture() {
     guard: () => {
       if (state.active) throw { code: "user-intervened", message: "User took over" };
     },
-    authorize: vi.fn(async () => {}),
+    prepareTarget: vi.fn(async () => {}),
     requireForeground: vi.fn(async () => {}),
     rpc,
     wait: async (ms) => {
@@ -122,7 +122,7 @@ describe("bounded computer workflow", () => {
     );
     expect(result).toEqual({ status: "completed", completed: 6, remaining: 0 });
     expect(nodes.slice(0, 3).map(({ value }) => value)).toEqual(["local model", "1", "Dark"]);
-    expect(options.authorize).toHaveBeenCalledOnce();
+    expect(options.prepareTarget).toHaveBeenCalledOnce();
     expect(options.requireForeground).toHaveBeenCalledTimes(3);
     expect(options.progress).toHaveBeenLastCalledWith(6, 6);
     expect(
@@ -135,10 +135,10 @@ describe("bounded computer workflow", () => {
     ]);
   });
 
-  it("stops before writes on identity reuse or approval refusal", async () => {
+  it("stops before writes on identity reuse or target preparation cancellation", async () => {
     const { options, rpc, state } = fixture();
     const action = workflow([{ kind: "set_text", title: "Model", from: "", value: "next" }]);
-    options.authorize = async () => {
+    options.prepareTarget = async () => {
       state.processStart += 1;
     };
     expect(await executeComputerWorkflow(action, options)).toMatchObject({
@@ -147,13 +147,13 @@ describe("bounded computer workflow", () => {
       failure: { code: "stale-ref" },
     });
     state.processStart = identity.processStart;
-    options.authorize = async () => {
-      throw { code: "declined", message: "No" };
+    options.prepareTarget = async () => {
+      throw { code: "cancelled", message: "Cancelled" };
     };
     expect(await executeComputerWorkflow(action, options)).toMatchObject({
       status: "blocked",
       completed: 0,
-      failure: { code: "declined" },
+      failure: { code: "cancelled" },
     });
     expect(rpc.mock.calls.every(([method]) => method === "windows")).toBe(true);
   });
@@ -361,7 +361,7 @@ describe("bounded computer workflow", () => {
     ).toMatchObject({ status: "completed", completed: 1 });
   });
 
-  it("never auto-promotes background checkbox, popup or menu writes and verifies opt-in grant", async () => {
+  it("never auto-promotes background checkbox, popup or menu writes and propagates foreground acquisition failure", async () => {
     const { options, rpc } = fixture();
     const steps: Workflow["steps"] = [
       { kind: "set_checkbox", title: "Enabled", checked: true },
@@ -375,7 +375,7 @@ describe("bounded computer workflow", () => {
       });
     expect(options.requireForeground).not.toHaveBeenCalled();
     options.requireForeground = async () => {
-      throw { code: "background-unavailable", message: "No current grant" };
+      throw { code: "background-unavailable", message: "Foreground control unavailable" };
     };
     expect(
       await executeComputerWorkflow(workflow([steps[0]!], "foreground"), options),
@@ -430,7 +430,7 @@ describe("bounded computer workflow", () => {
         return result.map((window) => ({ ...(window as Record<string, unknown>), title }));
       return result;
     };
-    options.authorize = async () => {
+    options.prepareTarget = async () => {
       title = "Other — Saving...";
     };
     expect(

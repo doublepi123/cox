@@ -27,7 +27,6 @@ function baseSnapshot(overrides: Partial<ComputerPanelSnapshot> = {}): ComputerP
     mode: "active",
     owner: "Cox agent",
     activities: [{ step: "click", state: "running", at: 1_700_000_000_000 }],
-    grants: [{ pid: 42, processStart: 7_001, app: "Calculator", access: "session" }],
     windowId: "win-1",
     app: "Calculator",
     title: "Calculator main window",
@@ -40,7 +39,7 @@ function baseSnapshot(overrides: Partial<ComputerPanelSnapshot> = {}): ComputerP
   };
 }
 
-it("shows the live preview, pointer, highlight, activity and grants while shown", async () => {
+it("shows the live preview, pointer, highlight and activity while shown", async () => {
   using _language = englishLanguage();
   const getComputerPanel = vi.fn(async () => baseSnapshot());
   using _bridge = stubGlobal("coxDesktop", {
@@ -72,7 +71,6 @@ it("shows the live preview, pointer, highlight, activity and grants while shown"
   expect(highlight?.style.width).toBe("50%");
   await expect.element(page.getByText("Clicking")).toBeVisible();
   await expect.element(page.getByText("Calculator", { exact: true }).first()).toBeVisible();
-  await expect.element(page.getByText("Session access")).toBeVisible();
   await expect.element(page.getByText("Target window is in the foreground")).toBeVisible();
   expect(getComputerPanel).toHaveBeenCalledWith("panel-thread", true);
 });
@@ -180,12 +178,11 @@ it("runs controls and requires review before resuming an uncertain receipt", asy
   await expect.element(page.getByText("Stopped")).toBeVisible();
 });
 
-it("restricts and revokes scoped app grants", async () => {
+it("shows no app access section or approval actions", async () => {
   using _language = englishLanguage();
-  const controlComputerPanel = vi.fn(async () => {});
   using _bridge = stubGlobal("coxDesktop", {
     getComputerPanel: vi.fn(async () => baseSnapshot()),
-    controlComputerPanel,
+    controlComputerPanel: vi.fn(async () => {}),
   });
   await using _screen = await render(
     <ComputerPanel
@@ -196,34 +193,17 @@ it("restricts and revokes scoped app grants", async () => {
       onOpenSettings={() => {}}
     />,
   );
-  await page.getByRole("button", { name: "Observe only" }).click();
-  await vi.waitFor(() =>
-    expect(controlComputerPanel).toHaveBeenCalledWith("panel-thread", {
-      kind: "observe",
-      pid: 42,
-      processStart: 7_001,
-    }),
-  );
-  const ask = page.getByRole("button", { name: "Ask each time" });
-  await expect.element(ask).toBeEnabled();
-  await ask.click();
-  await vi.waitFor(() =>
-    expect(controlComputerPanel).toHaveBeenCalledWith("panel-thread", {
-      kind: "ask",
-      pid: 42,
-      processStart: 7_001,
-    }),
-  );
-  const revoke = page.getByRole("button", { name: "Revoke" });
-  await expect.element(revoke).toBeEnabled();
-  await revoke.click();
-  await vi.waitFor(() =>
-    expect(controlComputerPanel).toHaveBeenCalledWith("panel-thread", {
-      kind: "revoke",
-      pid: 42,
-      processStart: 7_001,
-    }),
-  );
+  const dialog = page.getByRole("dialog", { name: "Computer control" });
+  await expect.element(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Take over" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Resume" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Abandon and replan" })).toBeVisible();
+  expect(dialog.getByText("App access").query()).toBeNull();
+  expect(dialog.getByText("Observe only").query()).toBeNull();
+  expect(dialog.getByText("Ask each time").query()).toBeNull();
+  expect(dialog.getByText("Revoke").query()).toBeNull();
+  expect(document.querySelector("[data-computer-grant]")).toBeNull();
 });
 
 it("abandons and drafts a replan prompt in the composer without sending", async () => {

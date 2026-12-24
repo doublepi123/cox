@@ -28,13 +28,6 @@ const MODE_LABELS = {
   stopped: "Stopped",
 } as const;
 
-const ACCESS_LABELS = {
-  observe: "Observe only",
-  session: "Session access",
-  once: "One-time access",
-  task: "Task access",
-} as const;
-
 const ACTIVITY_STEP_LABELS: Record<string, string> = {
   status: "Reading status",
   windows: "Listing windows",
@@ -49,7 +42,6 @@ const ACTIVITY_STEP_LABELS: Record<string, string> = {
   fillForm: "Filling the form",
   "form-blocked": "Form filling interrupted",
   workflow: "Running computer workflow",
-  "open-cox-to-approve": "Open Cox to approve app access",
   "workflow-blocked": "Computer workflow interrupted",
 };
 
@@ -480,88 +472,6 @@ function ThreadComputerPanel({
                       );
                     })}
                   </ol>
-                )}
-              </section>
-
-              <section aria-label={t("App access")} className="space-y-2">
-                <h3 className="font-medium">{t("App access")}</h3>
-                {snapshot.grants.length === 0 ? (
-                  <p className="text-muted-foreground">
-                    {t("No app access granted for this thread.")}
-                  </p>
-                ) : (
-                  <ul className="space-y-2">
-                    {snapshot.grants.map((grant) => {
-                      const grantKey = `${grant.pid}:${grant.processStart}`;
-                      return (
-                        <li
-                          key={grantKey}
-                          className="space-y-1 rounded-md border p-2"
-                          data-computer-grant={grantKey}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="min-w-0 truncate font-medium">{grant.app}</span>
-                            <Badge size="control" variant="secondary">
-                              {t(ACCESS_LABELS[grant.access])}
-                            </Badge>
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            {t("PID {pid}", { pid: grant.pid })}
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              size="compact"
-                              variant={grant.access === "observe" ? "secondary" : "outline"}
-                              aria-pressed={grant.access === "observe"}
-                              disabled={busy}
-                              onClick={() =>
-                                void runControl(
-                                  {
-                                    kind: "observe",
-                                    pid: grant.pid,
-                                    processStart: grant.processStart,
-                                  },
-                                  `observe:${grantKey}`,
-                                )
-                              }
-                            >
-                              {t("Observe only")}
-                            </Button>
-                            <Button
-                              size="compact"
-                              variant="outline"
-                              disabled={busy}
-                              onClick={() =>
-                                void runControl(
-                                  { kind: "ask", pid: grant.pid, processStart: grant.processStart },
-                                  `ask:${grantKey}`,
-                                )
-                              }
-                            >
-                              {t("Ask each time")}
-                            </Button>
-                            <Button
-                              size="compact"
-                              variant="ghost-destructive"
-                              disabled={busy}
-                              onClick={() =>
-                                void runControl(
-                                  {
-                                    kind: "revoke",
-                                    pid: grant.pid,
-                                    processStart: grant.processStart,
-                                  },
-                                  `revoke:${grantKey}`,
-                                )
-                              }
-                            >
-                              {t("Revoke")}
-                            </Button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
                 )}
               </section>
             </>

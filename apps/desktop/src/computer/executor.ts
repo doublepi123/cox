@@ -77,28 +77,9 @@ type ForegroundWindow = {
   windowId: string;
   identity?: DesktopComputerWorkflowIdentity;
 };
-type ForegroundConsent = {
-  threadId: string;
-  windowId: string;
-  identity: DesktopComputerWorkflowIdentity;
-  reason: string;
-  execution: ActiveExecution;
-  approved: boolean;
-  revoked: boolean;
-};
 
 export type ComputerExecutorOptions = {
   state(): DesktopComputerUseState;
-  confirmForeground(input: {
-    agent: string;
-    threadTitle: string;
-    windowId: string;
-    reason: string;
-    app?: string;
-    title?: string;
-    signal?: AbortSignal;
-  }): Promise<boolean>;
-  confirmNative?(detail: string, signal?: AbortSignal): Promise<boolean>;
   showOperation(input: {
     threadId: string;
     threadTitle: string;
@@ -117,16 +98,6 @@ export type ComputerExecutorOptions = {
     image: NonNullable<ReturnType<typeof captureImage>>,
     region: DesktopComputerRegion,
   ): string | undefined;
-  authorizeTarget?(
-    input: ComputerCaller &
-      DesktopComputerWorkflowIdentity & {
-        windowId: string;
-        resumeWorkflow?: true;
-        write?: boolean;
-        signal?: AbortSignal;
-        foreground?: { reason: string; approved: () => void };
-      },
-  ): Promise<boolean>;
   now?(): number;
 };
 
@@ -192,7 +163,7 @@ const ELEVATED_TARGET_RECOVERY =
 const readOnly = new Set(["status", "windows", "screenshot", "zoom", "uiTree"]);
 const PERMISSION_RECOVERY = "Open Cox Settings → Tools → Computer control";
 const FOREGROUND_RECOVERY =
-  'Use a suitable background accessibility action, or stop. Only switch to delivery:"foreground" after the user agrees.';
+  'Use a suitable background accessibility action, or stop. Only switch to delivery:"foreground" when foreground input is needed.';
 const AX_WINDOW_MISSING = /accessibility window for native window .* was not found/;
 
 type ComputerFailure = Pick<DesktopComputerError, "code" | "message" | "missing" | "recovery">;
@@ -201,10 +172,9 @@ type ActiveExecution = {
   readonly budget: ComputerExecutionBudget;
   readonly timing: ComputerWorkflowTiming;
   readonly controller: AbortController;
-  readonly signal: AbortSignal | undefined;
   readonly kind: DesktopComputerAction["kind"];
   panelEpoch: number;
-  foreground?: ForegroundConsent | undefined;
+  foregroundGranted: boolean;
   revalidate?: () => Promise<void>;
   reason(): unknown;
 };
@@ -316,8 +286,7 @@ const ENGINE_FAILURES: Partial<Record<number, Pick<ComputerFailure, "code" | "re
   },
   [-32022]: {
     code: "control-required",
-    recovery:
-      'Retry with delivery:"foreground" so Cox can ask the user for foreground control again.',
+    recovery: 'Retry with delivery:"foreground" to raise the target window for foreground input.',
   },
   [-32023]: {
     code: "capture-failed",
@@ -412,7 +381,6 @@ export class ComputerExecutor {
   private panelTargets = new Map<string, AuthorizedWindow>();
   private panelWindows = new Map<string, PanelWindow>();
   private panelFocus = new Map<string, PanelFocus>();
-  private promptControllers = new Map<string, Set<AbortController>>();
   private resumeToken: string;
   private client: EngineClient;
   private options: ComputerExecutorOptions;
@@ -440,7 +408,6 @@ export class ComputerExecutor {
     this.elementWindows.clear();
     void this.client.request("control.revoke", {}).catch(() => undefined);
     for (const threadId of threads) {
-      this.cancelPrompts(threadId, { code: "cancelled", message: "Computer control is stopped." });
       this.cancelThread(threadId, {
         code: "stopped",
         message: "Computer control is stopped.",
@@ -471,7 +438,6 @@ export class ComputerExecutor {
     this.scheduler.cancelThread(threadId, error);
     this.client.cancel(threadId);
     this.activeCancels.get(threadId)?.(error);
-    this.cancelPrompts(threadId, { code: "cancelled", message: "Thread action was cancelled." });
     this.forgetWindowTargets(threadId);
     void this.releaseForeground(threadId);
     this.wakePanelWaiters();
@@ -481,7 +447,6 @@ export class ComputerExecutor {
     if (state === "waiting-model" || state === "waiting-user") return;
     this.forgetWindowTargets(threadId);
     await this.releaseForeground(threadId);
-    this.cancelPrompts(threadId, { code: "cancelled", message: "Thread action finished." });
     this.wakePanelWaiters();
   }
   private cancelForegroundAttempt(threadId: string) {
@@ -496,7 +461,6 @@ export class ComputerExecutor {
       this.foregroundOwner = undefined;
   }
   private async releaseForeground(threadId: string) {
-    this.revokeForegroundConsents(threadId);
     this.cancelForegroundAttempt(threadId);
     if (this.foregroundOwner?.threadId !== threadId) return;
     this.foregroundOwner = undefined;
@@ -573,48 +537,10 @@ export class ComputerExecutor {
   private wakePanelWaiters() {
     for (const wake of this.panelWaiters) wake();
   }
-  private cancelPrompts(threadId: string, reason: unknown) {
-    this.revokeForegroundConsents(threadId);
-    const controllers = this.promptControllers.get(threadId);
-    if (!controllers) return;
-    this.promptControllers.delete(threadId);
-    for (const controller of controllers) if (!controller.signal.aborted) controller.abort(reason);
-  }
   private panelBlocked() {
     return this.stopped || this.panelMode === "stopped" || this.panelMode === "user";
   }
-  private async withPrompt<A>(
-    threadId: string,
-    outer: AbortSignal | undefined,
-    run: (signal: AbortSignal) => Promise<A>,
-  ): Promise<A> {
-    const controller = new AbortController();
-    const onAbort = () => controller.abort(outer?.reason);
-    if (outer?.aborted) controller.abort(outer.reason);
-    else outer?.addEventListener("abort", onAbort, { once: true });
-    const set = this.promptControllers.get(threadId) ?? new Set<AbortController>();
-    set.add(controller);
-    this.promptControllers.set(threadId, set);
-    const cancelled = new Promise<never>((_, reject) => {
-      const abort = () => reject(abortReason(controller.signal));
-      if (controller.signal.aborted) abort();
-      else controller.signal.addEventListener("abort", abort, { once: true });
-    });
-    const invocation = Promise.resolve().then(() => {
-      if (controller.signal.aborted) throw abortReason(controller.signal);
-      return run(controller.signal);
-    });
-    try {
-      return await Promise.race([invocation, cancelled]);
-    } finally {
-      set.delete(controller);
-      if (set.size === 0 && this.promptControllers.get(threadId) === set)
-        this.promptControllers.delete(threadId);
-      outer?.removeEventListener("abort", onAbort);
-      if (!controller.signal.aborted) controller.abort();
-    }
-  }
-  private async waitPanelActive(threadId: string, context?: ActiveExecution): Promise<void> {
+  private async waitPanelActive(context?: ActiveExecution): Promise<void> {
     for (;;) {
       if (this.stopped)
         throw {
@@ -755,7 +681,6 @@ export class ComputerExecutor {
     };
   }
   private async releasePanelForeground(threadId: string) {
-    this.revokeForegroundConsents(threadId);
     this.cancelForegroundAttempt(threadId);
     if (this.foregroundOwner?.threadId === threadId) this.foregroundOwner = undefined;
     this.foregroundWindows.delete(threadId);
@@ -832,52 +757,6 @@ export class ComputerExecutor {
     }
     return true;
   }
-  private discardForegroundConsent(consent: ForegroundConsent | undefined) {
-    if (!consent) return;
-    consent.revoked = true;
-    const active = this.executions.get(consent.threadId);
-    if (active === consent.execution && active.foreground === consent)
-      active.foreground = undefined;
-  }
-  private revokeForegroundConsents(threadId: string) {
-    const active = this.executions.get(threadId);
-    if (active?.foreground) this.discardForegroundConsent(active.foreground);
-  }
-  private recordForegroundApproval(consent: ForegroundConsent) {
-    if (consent.revoked) return;
-    const active = this.executions.get(consent.threadId);
-    if (!active || active !== consent.execution || active.foreground !== consent) return;
-    if (this.stopped || this.panelBlocked()) return;
-    if (active.controller.signal.aborted || active.signal?.aborted) return;
-    consent.approved = true;
-  }
-  private consumeForegroundConsent(
-    threadId: string,
-    windowId: string,
-    reason: string,
-    identity: DesktopComputerWorkflowIdentity | undefined,
-  ) {
-    const active = this.executions.get(threadId);
-    const consent = active?.foreground;
-    if (!active || !consent) return undefined;
-    const matches =
-      !consent.revoked &&
-      consent.approved &&
-      !this.stopped &&
-      !this.panelBlocked() &&
-      !active.controller.signal.aborted &&
-      !active.signal?.aborted &&
-      identity !== undefined &&
-      consent.windowId === windowId &&
-      consent.reason === reason &&
-      sameComputerTarget(consent.identity, identity);
-    active.foreground = undefined;
-    if (!matches) {
-      consent.revoked = true;
-      return undefined;
-    }
-    return consent;
-  }
   private explicitForeground(action: DesktopComputerAction) {
     if (action.kind === "foreground") return { windowId: action.windowId, reason: action.reason };
     if (
@@ -892,6 +771,9 @@ export class ComputerExecutor {
         reason: `The agent asked to ${action.kind === "press" ? "press keys" : action.kind} in the foreground because background input cannot reach this window.`,
       };
     return undefined;
+  }
+  panelIdentity(threadId: string): DesktopComputerWorkflowIdentity | undefined {
+    return this.panelTargets.get(threadId)?.identity;
   }
   async panel(threadId: string, preview: boolean): Promise<Partial<ComputerPanelSnapshot>> {
     const token = this.bumpPanelRevision(threadId);
@@ -965,21 +847,11 @@ export class ComputerExecutor {
   }
   async controlPanel(threadId: string, action: ComputerPanelAction): Promise<void> {
     this.bumpPanelRevision(threadId);
-    const target = this.panelTargets.get(threadId);
-    const matches =
-      target !== undefined &&
-      "pid" in action &&
-      target.identity.pid === action.pid &&
-      target.identity.processStart === action.processStart;
     switch (action.kind) {
       case "pause": {
         if (this.panelMode === "stopped") return;
         this.panelMode = "paused";
         this.panelEpoch += 1;
-        this.cancelPrompts(threadId, {
-          code: "cancelled",
-          message: "The user paused computer control.",
-        });
         await this.releasePanelForeground(threadId);
         return;
       }
@@ -987,10 +859,6 @@ export class ComputerExecutor {
         this.panelMode = "user";
         this.panelEpoch += 1;
         this.panelOwners.delete(threadId);
-        this.cancelPrompts(threadId, {
-          code: "cancelled",
-          message: "The user took control of the computer.",
-        });
         this.activeCancels.get(threadId)?.({
           code: "user-intervened",
           message: "The user took control of the computer.",
@@ -1009,10 +877,6 @@ export class ComputerExecutor {
       case "stop": {
         this.panelMode = "stopped";
         this.panelEpoch += 1;
-        this.cancelPrompts(threadId, {
-          code: "cancelled",
-          message: "Computer control was stopped.",
-        });
         this.activeCancels.get(threadId)?.({
           code: "stopped",
           message: "Computer control was stopped.",
@@ -1037,54 +901,10 @@ export class ComputerExecutor {
         this.wakePanelWaiters();
         return;
       }
-      case "revoke": {
-        this.panelEpoch += 1;
-        this.cancelPrompts(threadId, {
-          code: "cancelled",
-          message: "Computer access was revoked.",
-        });
-        if (matches) {
-          this.approvedWindows.delete(target!.windowId);
-          this.panelTargets.delete(threadId);
-          this.panelFocus.delete(threadId);
-          this.panelOwners.delete(threadId);
-        }
-        this.activeCancels.get(threadId)?.({
-          code: "cancelled",
-          message: "Computer access was revoked.",
-        });
-        await this.releasePanelForeground(threadId);
-        this.wakePanelWaiters();
-        return;
-      }
-      case "observe":
-      case "ask": {
-        this.panelEpoch += 1;
-        if (action.kind === "ask" && matches) {
-          this.approvedWindows.delete(target!.windowId);
-          this.cancelPrompts(threadId, {
-            code: "cancelled",
-            message: "Computer access changed.",
-          });
-        }
-        if (matches) await this.releasePanelForeground(threadId);
-        this.wakePanelWaiters();
-        return;
-      }
     }
   }
   private now() {
     return this.options.now?.() ?? performance.now();
-  }
-  private async approvalWait<A>(threadId: string, run: () => Promise<A>): Promise<A> {
-    const context = this.executions.get(threadId);
-    if (!context) return run();
-    context.budget.pause();
-    try {
-      return await context.timing.approval(run);
-    } finally {
-      context.budget.resume();
-    }
   }
   private async idleWait<A>(threadId: string, run: () => Promise<A>): Promise<A> {
     const context = this.executions.get(threadId);
@@ -1140,7 +960,7 @@ export class ComputerExecutor {
     if (!context)
       return this.client.request<T>(method, params, timeoutMs, threadId, cancelOnTimeout);
     for (;;) {
-      await this.waitPanelActive(threadId, context);
+      await this.waitPanelActive(context);
       if (context.controller.signal.aborted) throw context.reason();
       if (context.budget.remainingMs() <= 0) throw this.timeoutFailure();
       const epoch = this.panelEpoch;
@@ -1266,98 +1086,22 @@ export class ComputerExecutor {
         recovery: "Retry after it finishes.",
       };
   }
-  private async approveTarget(
+  private async bindTarget(
     caller: ComputerCaller,
     windowId: string,
     identity: DesktopComputerWorkflowIdentity,
-    options: { resumeWorkflow?: true; write?: boolean; foregroundReason?: string } = {},
+    guard: () => void,
   ) {
-    if (!this.options.authorizeTarget) return;
-    if (options.foregroundReason !== undefined) this.assertForegroundAvailable(caller.threadId);
+    const target = { windowId, identity, threadId: caller.threadId };
+    await this.verifyAuthorizedWindow(target, guard);
     await this.dropStaleForeground(caller.threadId, windowId, identity);
-    let consent: ForegroundConsent | undefined;
-    if (options.foregroundReason !== undefined) {
-      const active = this.executions.get(caller.threadId);
-      const reusable = await this.foregroundReusable(caller.threadId, windowId, identity);
-      if (
-        !reusable &&
-        active &&
-        !this.stopped &&
-        !this.panelBlocked() &&
-        !active.controller.signal.aborted &&
-        !active.signal?.aborted
-      ) {
-        consent = {
-          threadId: caller.threadId,
-          windowId,
-          identity,
-          reason: options.foregroundReason,
-          execution: active,
-          approved: false,
-          revoked: false,
-        };
-        this.discardForegroundConsent(active.foreground);
-        active.foreground = consent;
-      }
-    }
-    const signal = this.executions.get(caller.threadId)?.signal;
-    let allowed: boolean;
-    try {
-      allowed = await this.approvalWait(caller.threadId, () =>
-        this.withPrompt(caller.threadId, signal, (promptSignal) =>
-          this.options.authorizeTarget!({
-            ...caller,
-            ...identity,
-            windowId,
-            ...(options.resumeWorkflow ? { resumeWorkflow: options.resumeWorkflow } : {}),
-            ...(options.write === undefined ? {} : { write: options.write }),
-            ...(consent
-              ? {
-                  foreground: {
-                    reason: consent.reason,
-                    approved: () => this.recordForegroundApproval(consent!),
-                  },
-                }
-              : {}),
-            signal: promptSignal,
-          }),
-        ),
-      );
-    } catch (error) {
-      this.discardForegroundConsent(consent);
-      throw error;
-    }
-    const context = this.executions.get(caller.threadId);
-    if (this.stopped) {
-      this.discardForegroundConsent(consent);
-      throw { code: "stopped", message: "Computer control is stopped." };
-    }
-    if (context?.controller.signal.aborted) {
-      this.discardForegroundConsent(consent);
-      throw context.reason();
-    }
-    if (this.panelMode === "stopped") {
-      this.discardForegroundConsent(consent);
-      throw { code: "stopped", message: "Computer control is stopped for this thread." };
-    }
-    if (!allowed) {
-      this.discardForegroundConsent(consent);
-      throw {
-        code: "declined",
-        message: "The user did not authorize computer access to this target. Nothing was sent.",
-      };
-    }
-    if (this.panelTargets.get(caller.threadId)?.windowId !== windowId)
-      this.panelFocus.delete(caller.threadId);
-    this.panelTargets.set(caller.threadId, { windowId, threadId: caller.threadId, identity });
-    this.bumpPanelRevision(caller.threadId);
+    return this.recordApproved(caller.threadId, windowId, identity);
   }
   private async authorizeAction(
     caller: ComputerCaller,
     action: DesktopComputerAction,
     guard: () => void,
   ): Promise<AuthorizedWindow | undefined> {
-    if (!this.options.authorizeTarget) return undefined;
     if (
       action.kind === "status" ||
       action.kind === "workflowStatus" ||
@@ -1382,24 +1126,13 @@ export class ComputerExecutor {
       const identity = await this.currentTarget(caller.threadId, windowId);
       if (!identity)
         throw { code: "not-found", message: "Cox could not identify the selected window." };
-      const target = { windowId, identity, threadId: caller.threadId };
-      await this.approveTarget(caller, windowId, identity, { write: true });
-      await this.verifyAuthorizedWindow(target, guard);
-      return this.recordApproved(caller.threadId, windowId, identity);
+      return this.bindTarget(caller, windowId, identity, guard);
     }
     const windowId = action.kind === "element" ? known!.windowId : action.windowId;
     const identity = known?.identity ?? (await this.currentTarget(caller.threadId, windowId));
     if (!identity)
       throw { code: "stale-ref", message: "Cox could not identify the selected window." };
-    const target = { windowId, identity, threadId: caller.threadId };
-    if (known) await this.verifyAuthorizedWindow(target, guard);
-    const explicit = this.explicitForeground(action);
-    await this.approveTarget(caller, windowId, identity, {
-      write: !readOnly.has(action.kind),
-      ...(explicit && explicit.windowId === windowId ? { foregroundReason: explicit.reason } : {}),
-    });
-    await this.verifyAuthorizedWindow(target, guard);
-    return this.recordApproved(caller.threadId, windowId, identity);
+    return this.bindTarget(caller, windowId, identity, guard);
   }
   execute(
     request: {
@@ -1448,7 +1181,6 @@ export class ComputerExecutor {
       cancelError = error;
       this.cancelForegroundAttempt(request.threadId);
       controller.abort(error);
-      this.cancelPrompts(request.threadId, error);
       ticket?.cancel(error);
       if (started) {
         this.client.cancel(request.threadId);
@@ -1473,16 +1205,15 @@ export class ComputerExecutor {
         budget,
         timing,
         controller,
-        signal,
         kind: request.action.kind,
         panelEpoch: this.panelEpoch,
+        foregroundGranted: false,
         reason: currentError,
       };
       this.executions.set(request.threadId, active);
       this.activeCancels.set(request.threadId, cancel);
       this.panelOwners.set(request.threadId, request.agent);
       const cleanupRun = () => {
-        if (active.foreground) this.discardForegroundConsent(active.foreground);
         if (this.activeCancels.get(request.threadId) === cancel)
           this.activeCancels.delete(request.threadId);
         if (this.executions.get(request.threadId) === active)
@@ -1528,13 +1259,7 @@ export class ComputerExecutor {
         step: request.action.kind,
       });
       const checkLive = () => {
-        if (
-          this.stopped &&
-          (!readOnlyAction ||
-            (this.options.authorizeTarget &&
-              request.action.kind !== "status" &&
-              request.action.kind !== "windows"))
-        )
+        if (this.stopped && request.action.kind !== "status" && request.action.kind !== "windows")
           throw { code: "stopped", message: "Computer control is stopped." };
         if (cancelled) throw currentError();
         if (budget.remainingMs() <= 0) throw this.timeoutFailure();
@@ -1542,19 +1267,11 @@ export class ComputerExecutor {
       const revalidateTarget = async (
         windowId: string,
         identity: DesktopComputerWorkflowIdentity,
-        write: boolean,
       ) => {
-        const target = { windowId, identity, threadId: request.threadId };
-        await this.verifyAuthorizedWindow(target, checkLive);
-        await this.approveTarget(request, windowId, identity, {
-          resumeWorkflow: true,
-          write,
-        });
-        await this.verifyAuthorizedWindow(target, checkLive);
-        this.recordApproved(request.threadId, windowId, identity);
+        await this.bindTarget(request, windowId, identity, checkLive);
       };
       try {
-        await this.waitPanelActive(request.threadId, active);
+        await this.waitPanelActive(active);
         checkLive();
         const safeMacWrite =
           backgroundInput.has(request.action.kind) &&
@@ -1567,42 +1284,44 @@ export class ComputerExecutor {
             action,
             action.resumeToken,
           );
-          let approved = false;
+          let targetPrepared = false;
           const guard = () => {
             checkLive();
             if (!this.options.state().ready)
               throw { code: "permission", message: "Computer control is no longer ready." };
-            if (approved && (this.options.userIdleMs?.() ?? Infinity) < USER_PAUSE_MS)
+            if (targetPrepared && (this.options.userIdleMs?.() ?? Infinity) < USER_PAUSE_MS)
               throw {
                 code: "user-intervened",
                 message:
                   "The user is active. No further workflow steps were attempted. Nothing further was sent.",
               };
           };
-          active.revalidate = () => revalidateTarget(action.windowId, action.identity, true);
+          active.revalidate = () => revalidateTarget(action.windowId, action.identity);
           const result = await executeComputerWorkflow(action, {
             guard,
             requireForeground: async () => {
-              await this.verifyForegroundTarget(request.threadId, action.windowId, action.identity);
+              const target = {
+                windowId: action.windowId,
+                identity: action.identity,
+                threadId: request.threadId,
+              };
+              await this.verifyAuthorizedWindow(target, guard);
+              await this.grantForeground(
+                request,
+                action.windowId,
+                "The workflow requires foreground input.",
+                async () => {
+                  await this.verifyAuthorizedWindow(target, guard);
+                  guard();
+                },
+                action.identity,
+              );
               guard();
             },
             checkpoint: session.checkpoint,
             textWriteMayFocus: (this.options.platform ?? process.platform) === "win32",
-            authorize: async (identity) => {
-              if (!this.options.authorizeTarget)
-                throw {
-                  code: "unavailable",
-                  message: "The workflow requires window-scoped approval.",
-                };
-              await this.approveTarget(
-                request,
-                action.windowId,
-                identity,
-                action.resumeToken === undefined
-                  ? { write: true }
-                  : { resumeWorkflow: true, write: true },
-              );
-              this.recordApproved(request.threadId, action.windowId, identity);
+            prepareTarget: async (identity) => {
+              await this.bindTarget(request, action.windowId, identity, guard);
               await this.holdForUserPause(request, () => cancelled, {
                 code:
                   action.delivery === "foreground" ? "user-intervened" : "background-unavailable",
@@ -1610,7 +1329,7 @@ export class ComputerExecutor {
                   action.delivery === "foreground" ? "foreground workflow input" : "workflow input",
               });
               checkLive();
-              approved = true;
+              targetPrepared = true;
             },
             wait: (ms) => this.waitMs(request.threadId, ms),
             rpc: (method, params, timeoutMs) =>
@@ -1660,7 +1379,7 @@ export class ComputerExecutor {
             };
           const target = await this.authorizeAction(request, request.action, checkLive);
           if (target) {
-            active.revalidate = () => revalidateTarget(target.windowId, target.identity, true);
+            active.revalidate = () => revalidateTarget(target.windowId, target.identity);
           }
           await this.holdForUserPause(request, () => cancelled, {
             code: "background-unavailable",
@@ -1703,22 +1422,21 @@ export class ComputerExecutor {
         } else {
           const target = await this.authorizeAction(request, request.action, checkLive);
           if (target) {
-            active.revalidate = () => revalidateTarget(target.windowId, target.identity, true);
+            active.revalidate = () => revalidateTarget(target.windowId, target.identity);
           }
           const action = request.action;
           if (backgroundInput.has(action.kind) && !safeMacWrite) {
             const foregroundDelivery =
-              (action.kind === "click" ||
+              ((action.kind === "click" ||
                 action.kind === "type" ||
                 action.kind === "press" ||
                 action.kind === "scroll") &&
-              this.delivery(action.delivery) === "foreground";
+                this.delivery(action.delivery) === "foreground") ||
+              (action.kind === "element" && action.delivery === "foreground");
             if (!foregroundDelivery) {
-              const foregroundElement =
-                action.kind === "element" && action.delivery === "foreground";
               await this.holdForUserPause(request, () => cancelled, {
-                code: foregroundElement ? "user-intervened" : "background-unavailable",
-                subject: foregroundElement ? "foreground element input" : "background input",
+                code: "background-unavailable",
+                subject: "background input",
               });
             }
           }
@@ -1859,17 +1577,15 @@ export class ComputerExecutor {
   async preview(windowId: string) {
     const frame = this.frames.get(windowId);
     if (!frame || frame.width === 0 || frame.height === 0) return undefined;
-    if (this.options.authorizeTarget) {
-      const target = this.approvedWindows.get(windowId);
-      if (
-        this.stopped ||
-        !target ||
-        !sameComputerTarget(await this.currentTarget(target.threadId, windowId), target.identity) ||
-        this.approvedWindows.get(windowId) !== target ||
-        this.stopped
-      )
-        return undefined;
-    }
+    const target = this.approvedWindows.get(windowId);
+    if (
+      this.stopped ||
+      !target ||
+      !sameComputerTarget(await this.currentTarget(target.threadId, windowId), target.identity) ||
+      this.approvedWindows.get(windowId) !== target ||
+      this.stopped
+    )
+      return undefined;
     const result = await this.client.request("captureRegion", {
       target: windowId,
       region: { x: 0, y: 0, width: frame.width, height: frame.height },
@@ -1984,9 +1700,9 @@ export class ComputerExecutor {
   ) {
     const denied = {
       code: "control-required",
-      message: "A current user-approved foreground grant for the active window is required.",
+      message: "A current foreground grant for the active window is required.",
       recovery:
-        "Do not raise the window again automatically. Ask the user to select or approve the intended window.",
+        "Do not raise the window again automatically. Inspect the current state before retrying.",
     };
     const grant = this.foregroundGrant(threadId, windowId);
     if (!grant || !this.foregroundGrantMatches(threadId, windowId, identity)) {
@@ -2077,63 +1793,6 @@ export class ComputerExecutor {
       (window) => window?.id === target.windowId || window?.pid === target.identity.pid,
     );
   }
-  private async requireNativeForeground(
-    threadId: string,
-    windowId: string,
-    identity: DesktopComputerWorkflowIdentity | undefined,
-    guard: () => void,
-  ): Promise<void> {
-    guard();
-    const grant = this.foregroundGrant(threadId, windowId);
-    const matches =
-      grant !== undefined &&
-      (identity === undefined ||
-        (grant.identity !== undefined && sameComputerTarget(grant.identity, identity)));
-    if (!matches) {
-      if (grant) await this.releaseForegroundWindow(threadId, windowId);
-      throw {
-        code: "control-required",
-        message: "A current user-approved foreground grant for the target window is required.",
-        recovery:
-          "Ask the user to approve foreground control for this exact window before retrying.",
-      };
-    }
-    guard();
-  }
-  private async confirmNativeAction(
-    threadId: string,
-    detail: string,
-    guard: () => void,
-  ): Promise<boolean> {
-    guard();
-    const confirm = this.options.confirmNative;
-    if (!confirm) return false;
-    const context = this.executions.get(threadId);
-    const answer = await this.approvalWait(threadId, () =>
-      this.withPrompt(threadId, context?.signal, (promptSignal) => {
-        const { promise, resolve, reject } = Promise.withResolvers<boolean>();
-        const abort = () => reject(abortReason(promptSignal));
-        if (promptSignal.aborted) abort();
-        else promptSignal.addEventListener("abort", abort, { once: true });
-        Promise.resolve()
-          .then(() => confirm(detail, promptSignal))
-          .then(
-            (value) => {
-              promptSignal.removeEventListener("abort", abort);
-              if (promptSignal.aborted) reject(abortReason(promptSignal));
-              else resolve(value);
-            },
-            (error: unknown) => {
-              promptSignal.removeEventListener("abort", abort);
-              reject(promptSignal.aborted ? abortReason(promptSignal) : error);
-            },
-          );
-        return promise;
-      }),
-    );
-    guard();
-    return answer === true;
-  }
   private async runNative(
     request: { threadId: string; threadTitle: string; agent: string },
     action: Extract<DesktopComputerAction, { kind: "native" }>,
@@ -2167,17 +1826,23 @@ export class ComputerExecutor {
           throw {
             code: "control-required",
             message: "Foreground control requires a window-scoped native command.",
-            recovery: "Use a window-scoped native command or ask the user.",
+            recovery: "Use a window-scoped native command.",
           };
-        await this.requireNativeForeground(
-          request.threadId,
+        const nativeVerify = async () => {
+          await verify();
+          nativeGuard();
+        };
+        await this.grantForeground(
+          request,
           windowId,
+          "The native command requires foreground control.",
+          nativeVerify,
           authorized?.identity,
-          nativeGuard,
         );
+        if (authorized)
+          await this.verifyForegroundTarget(request.threadId, windowId, authorized.identity);
       },
       rpc: (method, params) => this.rpc(request.threadId, method, params),
-      confirm: (detail) => this.confirmNativeAction(request.threadId, detail, nativeGuard),
       state: () => this.options.state(),
       windows: async () => {
         nativeGuard();
@@ -2194,19 +1859,8 @@ export class ComputerExecutor {
     nativeGuard();
     return executeNative(command, context);
   }
-  private async elementRole(threadId: string, ref: string) {
-    const known = this.roles.get(ref);
-    if (known !== undefined) return known;
-    if (this.options.authorizeTarget) return null;
-    const node = await this.request<unknown>(threadId, "ax.node", { ref }, 20_000, false).catch(
-      () => null,
-    );
-    return typeof node === "object" &&
-      node !== null &&
-      "role" in node &&
-      typeof node.role === "string"
-      ? node.role
-      : null;
+  private elementRole(ref: string) {
+    return this.roles.get(ref) ?? null;
   }
   private rememberRoles(nodes: unknown) {
     if (!Array.isArray(nodes)) return;
@@ -2260,8 +1914,7 @@ export class ComputerExecutor {
       return this.perform(request, target, verify, guard);
     const started = performance.now();
     const keyWindowBefore = await this.keyWindow(request.threadId);
-    const role =
-      action.kind === "element" ? await this.elementRole(request.threadId, action.ref) : undefined;
+    const role = action.kind === "element" ? this.elementRole(action.ref) : undefined;
     const delivery =
       action.kind === "click" ||
       action.kind === "type" ||
@@ -2305,10 +1958,72 @@ export class ComputerExecutor {
     identity?: DesktopComputerWorkflowIdentity,
   ) {
     this.assertForegroundAvailable(request.threadId);
+    const context = this.executions.get(request.threadId);
+    const epoch = this.panelEpoch;
+    const liveGuard = (
+      changed = "Computer control changed, so the foreground input was held back. Nothing was sent.",
+    ) => {
+      if (this.stopped) throw { code: "stopped", message: "Computer control is stopped." };
+      if (context?.controller.signal.aborted) throw context.reason();
+      if (this.panelMode === "stopped")
+        throw { code: "stopped", message: "Computer control is stopped for this thread." };
+      if (this.panelMode === "paused")
+        throw {
+          code: "user-intervened",
+          message:
+            "The user paused computer control, so Cox held back the foreground input. Nothing was sent.",
+          recovery: "Inspect the current state before retrying.",
+        };
+      if (this.panelMode === "user")
+        throw {
+          code: "user-intervened",
+          message: "The user has taken control of the computer.",
+        };
+      if (this.panelEpoch !== epoch)
+        throw {
+          code: "user-intervened",
+          message: changed,
+          recovery: "Inspect the current state before retrying.",
+        };
+    };
+    const exactActive = async () =>
+      identity === undefined ||
+      (await this.foregroundFocused(request.threadId, windowId, identity));
+    liveGuard();
     if (await this.foregroundReusable(request.threadId, windowId, identity)) {
+      liveGuard();
+      await this.holdForUserPause(request, () => context?.controller.signal.aborted ?? false, {
+        code: "user-intervened",
+        subject: "foreground input",
+      });
+      liveGuard(
+        "Computer control changed while Cox waited, so the foreground input was held back. Nothing was sent.",
+      );
       await verify();
+      liveGuard(
+        "The target window or foreground grant changed while Cox waited, so the foreground input was held back. Nothing was sent.",
+      );
+      if (!(await this.foregroundReusable(request.threadId, windowId, identity)))
+        throw {
+          code: "user-intervened",
+          message:
+            "The target window or foreground grant changed while Cox waited, so the foreground input was held back. Nothing was sent.",
+          recovery: "Inspect the current state before retrying.",
+        };
+      liveGuard(
+        "The target window or foreground grant changed while Cox waited, so the foreground input was held back. Nothing was sent.",
+      );
+      if (context) context.foregroundGranted = true;
       return { windowId, foreground: true, raised: false };
     }
+    liveGuard();
+    if (context?.foregroundGranted)
+      throw {
+        code: "control-required",
+        message:
+          "The target window is no longer the active foreground target. Cox did not raise it again during this action.",
+        recovery: "Inspect the current state before retrying.",
+      };
     const reserved = this.foregroundOwner === undefined;
     const owner = this.foregroundOwner ?? { threadId: request.threadId };
     if (reserved) this.foregroundOwner = owner;
@@ -2316,65 +2031,18 @@ export class ComputerExecutor {
     this.foregroundAttempt = attempt;
     let attempted = false;
     try {
-      const consent = this.consumeForegroundConsent(request.threadId, windowId, reason, identity);
-      let allowed = consent !== undefined;
-      if (!consent) {
-        this.options.showOperation({
-          threadId: request.threadId,
-          threadTitle: request.threadTitle,
-          agent: request.agent,
-          state: "waiting-confirmation",
-          step: reason,
-        });
-        const signal = this.executions.get(request.threadId)?.signal;
-        allowed = await this.approvalWait(request.threadId, () =>
-          this.withPrompt(request.threadId, signal, (promptSignal) =>
-            this.options.confirmForeground({
-              agent: request.agent,
-              threadTitle: request.threadTitle,
-              windowId,
-              reason,
-              ...(identity ? { app: identity.app, title: identity.title } : {}),
-              signal: promptSignal,
-            }),
-          ),
-        );
-      }
-      const context = this.executions.get(request.threadId);
-      const liveGuard = () => {
-        if (this.stopped) throw { code: "stopped", message: "Computer control is stopped." };
-        if (context?.controller.signal.aborted) throw context.reason();
-        if (this.panelMode === "stopped")
-          throw { code: "stopped", message: "Computer control is stopped for this thread." };
-        if (this.panelMode === "user")
-          throw {
-            code: "user-intervened",
-            message: "The user has taken control of the computer.",
-          };
-      };
       liveGuard();
-      if (!allowed)
-        throw {
-          code: "declined",
-          message: "Foreground control was declined. No foreground input was sent.",
-          recovery:
-            "Do not continue in the foreground; use a background accessibility action instead.",
-        };
       await verify();
-      const epoch = this.panelEpoch;
+      liveGuard();
       await this.holdForUserPause(request, () => context?.controller.signal.aborted ?? false, {
         code: "user-intervened",
         subject: "foreground input",
       });
-      liveGuard();
-      if (consent?.revoked || this.panelEpoch !== epoch)
-        throw {
-          code: "user-intervened",
-          message:
-            "Computer control changed while Cox waited, so the foreground approval was not used. Nothing was sent.",
-          recovery: "Inspect the current state before retrying.",
-        };
+      liveGuard(
+        "Computer control changed while Cox waited, so the foreground grant was not used. Nothing was sent.",
+      );
       await verify();
+      liveGuard();
       this.options.showOperation({
         threadId: request.threadId,
         threadTitle: request.threadTitle,
@@ -2388,9 +2056,28 @@ export class ComputerExecutor {
       });
       attempted = true;
       await verify();
+      liveGuard(
+        "Computer control changed before the foreground window was raised. Nothing was sent.",
+      );
       const handback = await this.captureForegroundHandback(request.threadId, windowId, identity);
+      liveGuard(
+        "Computer control changed before the foreground window was raised. Nothing was sent.",
+      );
       const result = await this.rpc(request.threadId, "raiseWindow", { windowId });
       await verify();
+      liveGuard(
+        "Computer control changed after the foreground window was raised. Nothing was sent.",
+      );
+      if (!(await exactActive()))
+        throw {
+          code: "control-required",
+          message:
+            "The target window did not become the exact active window. Cox did not send foreground input.",
+          recovery: "Inspect the current state before retrying.",
+        };
+      liveGuard(
+        "Computer control changed after the foreground window was raised. Nothing was sent.",
+      );
       let granted = this.foregroundWindows.get(request.threadId);
       if (!granted) {
         granted = new Map<string, ForegroundWindow>();
@@ -2413,12 +2100,16 @@ export class ComputerExecutor {
             : handback,
         );
       }
+      if (context) context.foregroundGranted = true;
       return result;
     } catch (error) {
-      if (attempted) this.foregroundHandbacks.delete(request.threadId);
-      const revoked = attempted && this.foregroundWindows.delete(request.threadId);
-      if (revoked) await this.client.request("control.revoke", {}).catch(() => undefined);
-      if (this.foregroundOwner === owner && (reserved || revoked)) this.foregroundOwner = undefined;
+      if (attempted) {
+        this.foregroundHandbacks.delete(request.threadId);
+        this.foregroundWindows.delete(request.threadId);
+        await this.client.request("control.revoke", {}).catch(() => undefined);
+      }
+      if (this.foregroundOwner === owner && (reserved || attempted))
+        this.foregroundOwner = undefined;
       throw error;
     } finally {
       if (this.foregroundAttempt === attempt) this.foregroundAttempt = undefined;
@@ -2431,44 +2122,23 @@ export class ComputerExecutor {
     authorized?: AuthorizedWindow,
   ) {
     const delivery = this.delivery(action.delivery);
-    if (
-      delivery === "background" &&
-      this.options.authorizeTarget &&
-      (this.options.platform ?? process.platform) === "darwin"
-    )
+    if (delivery === "background" && (this.options.platform ?? process.platform) === "darwin")
       throw {
         code: "background-unavailable",
         message: "This macOS input path can borrow keyboard focus, so Cox did not send it.",
         recovery:
-          "Use a background accessibility value write or a linked browser, or ask for foreground control.",
+          'Use a background accessibility value write or a linked browser, or use delivery:"foreground".',
       };
     const explicit = this.explicitForeground(action);
     if (delivery === "foreground" && explicit) {
-      if (await this.foregroundReusable(request.threadId, action.windowId, authorized?.identity)) {
-        await this.holdForUserPause(
-          request,
-          () => this.executions.get(request.threadId)?.controller.signal.aborted ?? false,
-          { code: "user-intervened", subject: "foreground input" },
-        );
-        await verify();
-        if (
-          !(await this.foregroundReusable(request.threadId, action.windowId, authorized?.identity))
-        )
-          throw {
-            code: "user-intervened",
-            message:
-              "The target window or foreground grant changed while Cox waited, so the foreground input was held back. Nothing was sent.",
-            recovery: "Inspect the current state before retrying.",
-          };
-      } else {
-        await this.grantForeground(
-          request,
-          action.windowId,
-          explicit.reason,
-          verify,
-          authorized?.identity,
-        );
-      }
+      await this.grantForeground(
+        request,
+        action.windowId,
+        explicit.reason,
+        verify,
+        authorized?.identity,
+      );
+      await verify();
     }
     return delivery;
   }
@@ -2748,28 +2418,28 @@ export class ComputerExecutor {
             action.action === "press" ||
             (action.action === "setValue" && (!ordinaryText || platform === "win32")) ||
             (mac && (action.action === "click" || action.action === "typeText"));
-          const prior =
-            authorized &&
-            this.foregroundGrantMatches(request.threadId, authorized.windowId, authorized.identity);
-          if (requiresForeground && (action.delivery !== "foreground" || !prior))
+          if (requiresForeground && action.delivery !== "foreground")
             throw {
               code: "background-unavailable",
               message:
                 "This element input can move focus or activate the app, so Cox did not send it.",
               recovery:
-                "Use an ordinary background text value write, or obtain foreground control and explicitly request it.",
+                "Use an ordinary background text value write, or request foreground delivery.",
             };
-          if (action.delivery === "foreground" && !prior)
-            throw {
-              code: "control-required",
-              message: "A current user-approved foreground grant is required.",
-            };
-          if (action.delivery === "foreground")
+          if (action.delivery === "foreground") {
+            await this.grantForeground(
+              request,
+              authorized.windowId,
+              "The element action requires foreground control.",
+              verify,
+              authorized.identity,
+            );
             await this.verifyForegroundTarget(
               request.threadId,
               authorized.windowId,
               authorized.identity,
             );
+          }
           await verify();
           if (
             platform === "darwin" &&
@@ -2792,7 +2462,7 @@ export class ComputerExecutor {
           if (!authorized)
             throw {
               code: "control-required",
-              message: "Exact window approval is required to focus an element.",
+              message: "Exact window verification is required to focus an element.",
             };
           return this.rpc(request.threadId, "ax.focus", { ref: action.ref });
         }
