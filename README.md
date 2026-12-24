@@ -330,6 +330,12 @@ Cox uses Oh My Pi's native RPC interface for streaming, tools, approvals and ses
 continuation. Installing or refreshing the provider only checks runtime and model metadata;
 it does not start an agent turn.
 
+When Cox launches Oh My Pi, it skips unrelated built-in model catalogs. A bound instance
+uses Cox by default, even if the server shell has credentials for other providers. Explicit
+provider and model choices still apply. Independent instances also discover providers from
+`models.yml`, native logins and provider environment variables. Refresh the provider after
+changing credentials. These limits apply to catalog discovery, not to network access by tools.
+
 #### Choose models and defaults
 
 - For a bound instance, open **Oh My Pi behavior → Configure with OMP recommendations**.

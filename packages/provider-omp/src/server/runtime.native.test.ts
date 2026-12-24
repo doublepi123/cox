@@ -35,6 +35,7 @@ import {
   nativeOmpLauncher,
   ompNativeEnvironment,
 } from "./ompNativeTestkit.ts";
+import { prepareOmpConfiguration } from "./configuration.ts";
 import { checkOmpProviderStatus } from "./status.ts";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { isSupportedOmpVersion } from "./compatibility.ts";
@@ -209,7 +210,13 @@ it.skipIf(!nativeOmpLauncher)(
             launchArgs:
               "--no-extensions --no-skills --no-rules --no-context-files --no-title --no-lsp --no-pty --no-judge --no-spotlight --no-prewalk --tools read,write,todo,task,ask",
           };
-          const inventory = yield* checkOmpProviderStatus(config, environment, workspace);
+          const prepared = yield* prepareOmpConfiguration(
+            config,
+            environment,
+            temporary,
+            instanceId,
+          );
+          const inventory = yield* checkOmpProviderStatus(prepared, workspace);
           assert(
             inventory?.installed &&
               inventory.models.some((model) => model.slug === "fixture/fixture"),
@@ -220,8 +227,7 @@ it.skipIf(!nativeOmpLauncher)(
           const wrongBinary = process.env.COX_OMP_BUN_PATH || "git";
           for (const binaryPath of [path.join(temporary, "missing-omp"), wrongBinary]) {
             const unavailable = yield* checkOmpProviderStatus(
-              { ...config, binaryPath },
-              environment,
+              { ...prepared, settings: { ...prepared.settings, binaryPath } },
               workspace,
             );
             assert.equal(unavailable?.status, "error");

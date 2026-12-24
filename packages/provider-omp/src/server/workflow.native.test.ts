@@ -40,6 +40,7 @@ import {
   ompNativeEnvironment,
   probeOmpVersion,
 } from "./ompNativeTestkit.ts";
+import { prepareOmpConfiguration } from "./configuration.ts";
 import { checkOmpProviderStatus } from "./status.ts";
 
 const ModelRequest = Schema.Struct({
@@ -225,7 +226,13 @@ it.skipIf(!nativeOmpLauncher)(
             launchArgs:
               "--no-extensions --no-skills --no-rules --no-context-files --no-title --no-lsp --no-pty --no-judge --no-spotlight --no-prewalk --tools eval",
           };
-          const inventory = yield* checkOmpProviderStatus(config, environment, workspace);
+          const prepared = yield* prepareOmpConfiguration(
+            config,
+            environment,
+            temporary,
+            instanceId,
+          );
+          const inventory = yield* checkOmpProviderStatus(prepared, workspace);
           assert(
             inventory?.installed &&
               inventory.models.some((model) => model.slug === "fixture/fixture"),

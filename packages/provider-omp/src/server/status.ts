@@ -42,7 +42,7 @@ import {
 import { configuredOmpLaunchArgs, ompEnvironment, OMP_VERSION } from "./configuration.ts";
 import { supportsOmpPlanMode } from "./compatibility.ts";
 import { buildOmpLaunch } from "./extension.ts";
-import { makeOmpRpcConnection } from "./runtime.ts";
+import type { makeOmpRpcConnection } from "./runtime.ts";
 import { ompSessionDescriptors } from "./sessionOptions.ts";
 
 const OMP_PRESENTATION = {
@@ -192,27 +192,32 @@ export function parseOmpDiscoveredModels(
   return Result.succeed(parsed);
 }
 
+type OmpDiscoveryLaunch = {
+  readonly settings: OmpSettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly configOverlayPath: string;
+  readonly connect: typeof makeOmpRpcConnection;
+};
+
 const makeOmpDiscoveryConnection = Effect.fnUntraced(function* (
-  ompSettings: OmpSettings,
-  environment: NodeJS.ProcessEnv,
+  prepared: OmpDiscoveryLaunch,
   launchArgs: ReadonlyArray<string>,
   cwd?: string,
-  configOverlayPath?: string,
 ) {
   const launch = buildOmpLaunch({
     launchArgs,
-    environment,
+    environment: prepared.environment,
     mcpSession: undefined,
     extensionPath: undefined,
     ephemeral: true,
     shortLived: true,
-    ...(configOverlayPath === undefined ? {} : { configOverlayPath }),
+    configOverlayPath: prepared.configOverlayPath,
   });
-  const connection = yield* makeOmpRpcConnection({
-    command: ompSettings.binaryPath || "omp",
+  const connection = yield* prepared.connect({
+    command: prepared.settings.binaryPath || "omp",
     args: launch.args,
     cwd,
-    env: ompEnvironment(ompSettings, launch.env),
+    env: ompEnvironment(prepared.settings, launch.env),
   });
   yield* Stream.fromQueue(connection.events).pipe(
     Stream.runDrain,
@@ -223,19 +228,11 @@ const makeOmpDiscoveryConnection = Effect.fnUntraced(function* (
 });
 
 const discoverOmpViaRpc = Effect.fn("OmpProviderStatus.discoverOmpViaRpc")(function* (
-  ompSettings: OmpSettings,
-  environment: NodeJS.ProcessEnv,
+  prepared: OmpDiscoveryLaunch,
   launchArgs: ReadonlyArray<string>,
   cwd?: string,
-  configOverlayPath?: string,
 ) {
-  const connection = yield* makeOmpDiscoveryConnection(
-    ompSettings,
-    environment,
-    launchArgs,
-    cwd,
-    configOverlayPath,
-  );
+  const connection = yield* makeOmpDiscoveryConnection(prepared, launchArgs, cwd);
   const stateData = yield* connection.request({ type: "get_state" });
   const modelsData = yield* connection.request({ type: "get_available_models" });
   const commandsData = yield* connection
@@ -272,23 +269,12 @@ const discoverOmpViaRpc = Effect.fn("OmpProviderStatus.discoverOmpViaRpc")(funct
 }, Effect.scoped);
 
 export const discoverOmpCommandsForCwd = Effect.fn("discoverOmpCommandsForCwd")(
-  function* (
-    ompSettings: OmpSettings,
-    environment: NodeJS.ProcessEnv,
-    cwd: string,
-    configOverlayPath?: string,
-  ) {
-    const launchArgs = configuredOmpLaunchArgs(ompSettings);
+  function* (prepared: OmpDiscoveryLaunch, cwd: string) {
+    const launchArgs = configuredOmpLaunchArgs(prepared.settings);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
     }
-    const connection = yield* makeOmpDiscoveryConnection(
-      ompSettings,
-      environment,
-      launchArgs.args,
-      cwd,
-      configOverlayPath,
-    );
+    const connection = yield* makeOmpDiscoveryConnection(prepared, launchArgs.args, cwd);
     const commandsData = yield* connection.request({ type: "get_available_commands" });
     const { slashCommands, skills } = parseOmpDiscoveredCommands(commandsData);
     return { slashCommands: withOmpBuiltinSlashCommands(slashCommands), skills };
@@ -364,11 +350,10 @@ export const buildInitialOmpProviderSnapshot = Effect.fn(
 });
 
 export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(function* (
-  ompSettings: OmpSettings,
-  environment: NodeJS.ProcessEnv = process.env,
+  prepared: OmpDiscoveryLaunch,
   cwd?: string,
-  configOverlayPath?: string,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const { settings: ompSettings, environment } = prepared;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = ompModelsFromSettings(ompSettings.customModels);
   const notInstalled = (message: string) =>
@@ -498,13 +483,10 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     });
   }
 
-  const discoveryExit = yield* discoverOmpViaRpc(
-    ompSettings,
-    environment,
-    resolvedLaunchArgs.args,
-    cwd,
-    configOverlayPath,
-  ).pipe(Effect.timeoutOption(OMP_RPC_DISCOVERY_TIMEOUT_MS), Effect.exit);
+  const discoveryExit = yield* discoverOmpViaRpc(prepared, resolvedLaunchArgs.args, cwd).pipe(
+    Effect.timeoutOption(OMP_RPC_DISCOVERY_TIMEOUT_MS),
+    Effect.exit,
+  );
   if (Exit.isFailure(discoveryExit)) {
     yield* Effect.logWarning("Oh My Pi RPC discovery failed.", {
       errorTag: causeErrorTag(discoveryExit.cause),

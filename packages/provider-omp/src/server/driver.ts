@@ -38,7 +38,6 @@ import {
 } from "./status.ts";
 import { buildOmpLaunch } from "./extension.ts";
 import { makeOmpInstallation } from "./installation.ts";
-import { makeOmpRpcConnection } from "./runtime.ts";
 import { ompUsageReader } from "./usage.ts";
 
 const decodeOmpSettings = Schema.decodeSync(OmpSettings);
@@ -121,12 +120,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, Path.Path> = {
         haveSettingsChanged: haveProviderSnapshotSettingsChanged,
         initialSnapshot: (settings) =>
           buildInitialOmpProviderSnapshot(settings.provider).pipe(Effect.map(stamp)),
-        checkProvider: checkOmpProviderStatus(
-          config,
-          environment,
-          host.paths.cwd,
-          prepared.configOverlayPath,
-        ).pipe(
+        checkProvider: checkOmpProviderStatus(prepared, host.paths.cwd).pipe(
           Effect.map(stamp),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
@@ -189,13 +183,11 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, Path.Path> = {
       const buildLaunch: typeof buildOmpLaunch = (launchInput) =>
         buildOmpLaunch({
           ...launchInput,
-          ...(prepared.configOverlayPath === undefined
-            ? {}
-            : { configOverlayPath: prepared.configOverlayPath }),
+          configOverlayPath: prepared.configOverlayPath,
         });
       const textGeneration = yield* makePiTextGeneration(config, environment, {
         label: "Oh My Pi",
-        connect: makeOmpRpcConnection,
+        connect: prepared.connect,
         buildLaunch,
       });
 
@@ -212,12 +204,7 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, Path.Path> = {
             ? snapshot.getSnapshot
             : Effect.all([
                 snapshot.getSnapshot,
-                discoverOmpCommandsForCwd(
-                  config,
-                  environment,
-                  workspaceCwd,
-                  prepared.configOverlayPath,
-                ).pipe(
+                discoverOmpCommandsForCwd(prepared, workspaceCwd).pipe(
                   Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                   Effect.mapError(
                     (cause) =>

@@ -29,7 +29,7 @@ import { buildOmpLaunch, materializeOmpExtension } from "./extension.ts";
 import { applyOmpSelectionOptions } from "./fastMode.ts";
 import { OMP_NATIVE_STATUS_PREFIX, readOmpNativeStatus } from "./nativeStatus.ts";
 import { applyOmpRuntimePolicy, ompPlanRuntime } from "./plan.ts";
-import { makeOmpRpcConnection } from "./runtime.ts";
+import type { makeOmpRpcConnection } from "./runtime.ts";
 import { ompSelectionTransition, ompSessionLaunchArgs } from "./sessionOptions.ts";
 import { probeOmpVersion } from "./status.ts";
 import { ompTodoSnapshot } from "./todo.ts";
@@ -123,14 +123,12 @@ export const createOmpAdapterV2 = (
       Effect.map((version) => supportsOmpTodoUpdated(version)),
     );
     const connect: typeof makeOmpRpcConnection = (spawnOptions) =>
-      makeOmpRpcConnection(spawnOptions, { btwInjectSupported, todoUpdatedSupported });
+      configured.connect(spawnOptions, { btwInjectSupported, todoUpdatedSupported });
     const onCommandsUpdated = options.onCommandsUpdated;
     const buildLaunch: typeof buildOmpLaunch = (launchInput) =>
       buildOmpLaunch({
         ...launchInput,
-        ...(configured.configOverlayPath === undefined
-          ? {}
-          : { configOverlayPath: configured.configOverlayPath }),
+        configOverlayPath: configured.configOverlayPath,
       });
     return yield* makePiAdapterV2({
       instanceId: input.instanceId,

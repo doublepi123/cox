@@ -6,10 +6,14 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { PiRpcError } from "@t3tools/provider-pi/server";
 
 import { OMP_MINIMUM_VERSION } from "./compatibility.ts";
+import { ompDisabledProviders } from "./discovery.ts";
+import { makeOmpRpcConnection } from "./runtime.ts";
 import {
   acquireOmpConfigOverlay,
+  acquireOmpDiscoveryOverlay,
   ensureOmpPrivateDirectory,
   validateOmpConfigSettings,
 } from "./overlay.ts";
@@ -370,5 +374,23 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
     isBaseDirShared,
     resolvedVersion,
   );
-  return { settings: configured, environment: scoped, configOverlayPath };
+  const connect: typeof makeOmpRpcConnection = (options, runtime) =>
+    Effect.gen(function* () {
+      const disabled = yield* ompDisabledProviders(configured, agentDir, path, options);
+      return yield* acquireOmpDiscoveryOverlay(disabled, instanceDirectory, path);
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.mapError(
+        (cause) =>
+          new PiRpcError({
+            operation: "launch",
+            cause,
+            detail: "Could not prepare Oh My Pi model discovery settings.",
+          }),
+      ),
+      Effect.flatMap((file) =>
+        makeOmpRpcConnection({ ...options, args: [...options.args, "--config", file] }, runtime),
+      ),
+    );
+  return { settings: configured, environment: scoped, configOverlayPath, connect };
 });

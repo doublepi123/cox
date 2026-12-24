@@ -40,6 +40,7 @@ import {
   nativeOmpLauncher,
   ompNativeEnvironment,
 } from "./ompNativeTestkit.ts";
+import { prepareOmpConfiguration } from "./configuration.ts";
 import { checkOmpProviderStatus } from "./status.ts";
 
 it.skipIf(!nativeOmpLauncher)(
@@ -159,7 +160,13 @@ it.skipIf(!nativeOmpLauncher)(
               JSON.stringify(historyProbe),
             ].join(" "),
           };
-          const inventory = yield* checkOmpProviderStatus(config, environment, workspace);
+          const prepared = yield* prepareOmpConfiguration(
+            config,
+            environment,
+            temporary,
+            instanceId,
+          );
+          const inventory = yield* checkOmpProviderStatus(prepared, workspace);
           assert(
             inventory?.installed &&
               inventory.models.some((model) => model.slug === "fixture/fixture"),

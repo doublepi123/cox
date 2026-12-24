@@ -346,8 +346,14 @@ export const materializeOmpConfigOverlay = Effect.fn("materializeOmpConfigOverla
   path: Path.Path,
   version?: string | null,
 ) {
-  const overlay = buildOmpConfigOverlay(settings, version);
-  if (Object.keys(overlay).length === 0) return undefined;
+  return yield* writeOverlay(buildOmpConfigOverlay(settings, version), instanceDirectory, path);
+});
+
+const writeOverlay = Effect.fnUntraced(function* (
+  overlay: Record<string, unknown>,
+  instanceDirectory: string,
+  path: Path.Path,
+) {
   const content = stringify(overlay);
   const fs = yield* FileSystem.FileSystem;
   const directory = path.resolve(instanceDirectory, OMP_CONFIG_OVERLAY_DIRECTORY);
@@ -389,7 +395,7 @@ export const materializeOmpConfigOverlay = Effect.fn("materializeOmpConfigOverla
 const SNAPSHOT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SNAPSHOT_SCAN_BYTES = 1024 * 1024;
 const SNAPSHOT_HEADER =
-  /^(?:modelRoles|retry|task|advisor|modelPresets?|compaction|memory|edit|lsp|eval|mcp|thinkingTitles|computer|browser):/;
+  /^(?:modelRoles|retry|task|advisor|modelPresets?|compaction|memory|edit|lsp|eval|mcp|thinkingTitles|computer|browser|disabledProviders):/;
 const activeSnapshots = new Map<string, number>();
 const withSnapshotLock = Semaphore.makeUnsafe(1).withPermits(1);
 
@@ -471,19 +477,30 @@ export const acquireOmpConfigOverlay = Effect.fn("acquireOmpConfigOverlay")(func
   version?: string | null,
 ) {
   const target = yield* materializeOmpConfigOverlay(settings, instanceDirectory, path, version);
-  if (target !== undefined) {
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        activeSnapshots.set(target, (activeSnapshots.get(target) ?? 0) + 1);
-      }),
-      () =>
-        Effect.sync(() => {
-          const remaining = activeSnapshots.get(target)! - 1;
-          if (remaining === 0) activeSnapshots.delete(target);
-          else activeSnapshots.set(target, remaining);
-        }),
-    );
-  }
+  yield* leaseSnapshot(target);
   yield* collectStaleSnapshots(instanceDirectory, path, isBaseDirShared).pipe(Effect.ignore);
+  return target;
+}, withSnapshotLock);
+
+const leaseSnapshot = (target: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      activeSnapshots.set(target, (activeSnapshots.get(target) ?? 0) + 1);
+    }),
+    () =>
+      Effect.sync(() => {
+        const remaining = activeSnapshots.get(target)! - 1;
+        if (remaining === 0) activeSnapshots.delete(target);
+        else activeSnapshots.set(target, remaining);
+      }),
+  );
+
+export const acquireOmpDiscoveryOverlay = Effect.fn("acquireOmpDiscoveryOverlay")(function* (
+  disabledProviders: readonly unknown[],
+  instanceDirectory: string,
+  path: Path.Path,
+) {
+  const target = yield* writeOverlay({ disabledProviders }, instanceDirectory, path);
+  yield* leaseSnapshot(target);
   return target;
 }, withSnapshotLock);
