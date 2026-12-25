@@ -380,15 +380,16 @@ export const CodexDriver: ProviderDriver<
       ),
     );
 
+    const resolveProbeSettings = resolveBinaryPath.pipe(
+      Effect.map((binaryPath) => ({ ...effectiveConfig, binaryPath })),
+    );
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          resolveBinaryPath.pipe(
-            Effect.flatMap((binaryPath) =>
-              checkCodexProviderStatus({ ...effectiveConfig, binaryPath }, undefined, processEnv),
-            ),
+          resolveProbeSettings.pipe(
+            Effect.flatMap((settings) => checkCodexProviderStatus(settings, undefined, processEnv)),
           ),
           currentCatalog,
           (draft, catalog) => stampSnapshot(applyCodexModelCatalog(draft, catalog)),
@@ -402,11 +403,12 @@ export const CodexDriver: ProviderDriver<
     const codexHelper = yield* makeCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
-    const checkUsageLimits = probeCodexUsageLimits({
-      helper: codexHelper,
-      codexSettings: effectiveConfig,
-      environment: processEnv,
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const checkUsageLimits = resolveProbeSettings.pipe(
+      Effect.flatMap((codexSettings) =>
+        probeCodexUsageLimits({ helper: codexHelper, codexSettings, environment: processEnv }),
+      ),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodexSettings>>({
       resolveMaintenance,

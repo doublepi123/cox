@@ -80,6 +80,18 @@ rl.on("line", (line) => {
     write({ id, error: { code: -32000, message: "usage unavailable" } });
     return;
   }
+  if (method === "account/rateLimits/read" && script.rateLimits) {
+    write({
+      id,
+      result: {
+        rateLimits: script.rateLimits,
+        rateLimitsByLimitId: null,
+        rateLimitResetCredits: null,
+        accountId: null,
+      },
+    });
+    return;
+  }
   if (method === "account/rateLimitResetCredit/consume" && script.resetCreditOutcome) {
     write({ id, result: { outcome: script.resetCreditOutcome } });
     return;

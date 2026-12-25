@@ -680,6 +680,61 @@ it.layer(layerTest)("CodexDriver", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "refreshes limits with managed Codex when codex is missing from PATH",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const installation = yield* CodexInstallation.CodexInstallation;
+        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "cox-codex-usage-" });
+        const managedDirectory = NodePath.join(homePath, "tools", "codex");
+        const executablePath = NodePath.join(managedDirectory, "bin", "codex");
+        yield* fs.makeDirectory(NodePath.dirname(executablePath), { recursive: true });
+        const peer = NodePath.join(import.meta.dirname, "../testFixtures/codexCollabMockPeer.mjs");
+        yield* fs.writeFileString(
+          executablePath,
+          `#!/bin/sh\nexec "${process.execPath}" "${peer}"\n`,
+        );
+        yield* fs.chmod(executablePath, 0o755);
+        const script = NodePath.join(homePath, "script.json");
+        yield* fs.writeFileString(script, "{}");
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-usage"),
+          displayName: "Codex",
+          enabled: true,
+          environment: [
+            { name: "PATH", value: homePath, sensitive: false },
+            { name: "T3_CODEX_COLLAB_SCRIPT", value: script, sensitive: false },
+          ],
+          config: { ...CodexDriver.defaultConfig(), homePath },
+        }).pipe(
+          Effect.provideService(CodexInstallation.CodexInstallation, {
+            ...installation,
+            managedDirectory,
+            resolve: () =>
+              Effect.succeed({
+                executablePath,
+                source: "managed",
+                version: "0.180.0",
+                managedVersionDirectory: managedDirectory,
+              }),
+          }),
+        );
+        const initial = yield* instance.snapshot.refresh;
+        expect(initial.usageLimits?.unavailable?.reason).toBe("unsupported");
+        yield* fs.writeFileString(
+          script,
+          JSON.stringify({
+            account: { type: "chatgpt", email: "test@example.com", planType: "pro" },
+            rateLimits: { primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 2e9 } },
+          }),
+        );
+        yield* instance.snapshot.refreshUsage?.() ?? Effect.die("Missing usage refresh");
+        const refreshed = yield* instance.snapshot.getSnapshot;
+        expect(refreshed.usageLimits).toMatchObject({ windows: [{ usedPercent: 42 }] });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
