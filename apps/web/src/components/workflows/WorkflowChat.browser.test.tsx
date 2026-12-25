@@ -138,13 +138,13 @@ describe("WorkflowChat", () => {
       },
     });
     await expect.element(app.screen.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Propose workflow" })).toBeVisible();
     await expect.poll(() => threadCalls(calls).length).toBe(1);
     expect(threadCalls(calls)[0]).toEqual({ action: "thread", threadId });
 
     const chatElement = document.querySelector<HTMLElement>("[data-workflow-chat]");
     expect(chatElement).not.toBeNull();
     const chat = page.elementLocator(chatElement!);
+    expect(chat.getByRole("button", { name: "Propose workflow" }).query()).toBeNull();
     await userEvent.click(chat.getByRole("button", { name: "Workflows", exact: true }));
     const library = page.getByRole("dialog", { name: "Workflow library" });
     await expect.element(library).toBeVisible();
@@ -205,9 +205,13 @@ describe("WorkflowChat", () => {
 
   it("keeps the workflow chat read-only without chat operate permission", async () => {
     const threadId = "thread-read-only";
+    const thread = chatThread(threadId, [
+      { id: `${threadId}-u-1`, role: "user", text: proposalUserRequest },
+      { id: `${threadId}-a-1`, role: "assistant", text: sourceAssistantText },
+    ]);
     const calls: WorkflowStudioInput[] = [];
     await using app = await openWorkflowApp({
-      threads: [threadWithHistory(threadId, 1)],
+      threads: [thread],
       route: threadRoute(threadId),
       permissions: [AuthOrchestrationReadScope, AuthTerminalOperateScope],
       studio: (input) => {
@@ -216,9 +220,7 @@ describe("WorkflowChat", () => {
       },
     });
     await expect.element(app.screen.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
-    const propose = page.getByRole("button", { name: "Propose workflow" });
-    await expect.element(propose).toBeVisible();
-    await userEvent.click(propose);
+    await userEvent.click(page.getByRole("button", { name: "Revise in chat" }));
     await expect
       .element(page.getByRole("textbox", { name: "Describe the workflow you need" }))
       .toBeVisible();
@@ -227,44 +229,6 @@ describe("WorkflowChat", () => {
       .element(page.getByText("Open a saved chat to ask the agent for a workflow."))
       .toBeVisible();
     expect(dispatchedMessages()).toEqual([]);
-  });
-
-  it("sends a context-rich proposal prompt in this thread without starting anything", async () => {
-    const threadId = "thread-context";
-    const calls: WorkflowStudioInput[] = [];
-    await using app = await openWorkflowApp({
-      threads: [threadWithHistory(threadId, 1)],
-      route: threadRoute(threadId),
-      studio: (input) => {
-        calls.push(input);
-        return input.action === "thread" ? { runs: [] } : {};
-      },
-    });
-    await expect.element(app.screen.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
-    const propose = page.getByRole("button", { name: "Propose workflow" });
-    await expect.element(propose).toBeVisible();
-    await userEvent.click(propose);
-    await userEvent.fill(
-      page.getByRole("textbox", { name: "Describe the workflow you need" }),
-      "Review releases every weekday.",
-    );
-    await userEvent.fill(page.getByRole("textbox", { name: "Workflow file" }), "release-check.ts");
-    await userEvent.click(page.getByRole("button", { name: "Send request" }));
-    await expect.poll(() => dispatchedMessages().length).toBe(1);
-    const command = dispatchedMessages()[0]!;
-    const prompt = String(command.text ?? "");
-    expect(command.threadId).toBe(threadId);
-    expect(prompt).toContain("Review releases every weekday.");
-    expect(prompt).toContain("Project: /workspace/render");
-    expect(prompt).toContain(`Project id: ${PROJECT_ID}`);
-    expect(prompt).toContain("Target file: release-check.ts");
-    expect(prompt).toContain("cox-workflow");
-    expect(prompt).toContain("cox-run");
-    expect(calls.filter((call) => call.action !== "thread")).toEqual([]);
-    await expect
-      .element(page.getByRole("textbox", { name: "Describe the workflow you need" }))
-      .not.toBeInTheDocument();
   });
 
   it("keeps a proposal reviewable and editable in chat with its project and destination", async () => {
@@ -329,8 +293,11 @@ describe("WorkflowChat", () => {
       .toHaveValue("release-check.ts");
     await userEvent.click(page.getByRole("button", { name: "Send request" }));
     await expect.poll(() => dispatchedMessages().length).toBe(1);
-    const prompt = String(dispatchedMessages()[0]?.text ?? "");
+    const command = dispatchedMessages()[0]!;
+    expect(command.threadId).toBe(threadId);
+    const prompt = String(command.text ?? "");
     expect(prompt).toContain("Project: /workspace/render");
+    expect(prompt).toContain(`Project id: ${PROJECT_ID}`);
     expect(prompt).toContain("Target file: release-check.ts");
     expect(prompt).toContain("Current workflow source to revise:");
     expect(prompt).toContain("Run the check daily and add a summary step.");
@@ -510,7 +477,7 @@ describe("WorkflowChat", () => {
           return input.action === "thread" ? { runs: [] } : {};
         },
       });
-      await expect.element(page.getByRole("button", { name: "Propose workflow" })).toBeVisible();
+      await expect.poll(() => document.querySelector("[data-workflow-chat]")).not.toBeNull();
       await expect
         .element(page.getByRole("group", { name: "Workflow proposal release-check" }))
         .not.toBeInTheDocument();
@@ -535,7 +502,7 @@ describe("WorkflowChat", () => {
         return input.action === "thread" ? { runs: [] } : {};
       },
     });
-    await expect.element(page.getByRole("button", { name: "Propose workflow" })).toBeVisible();
+    await expect.poll(() => document.querySelector("[data-workflow-chat]")).not.toBeNull();
     await expect
       .element(page.getByRole("group", { name: "Workflow proposal release-check" }))
       .not.toBeInTheDocument();

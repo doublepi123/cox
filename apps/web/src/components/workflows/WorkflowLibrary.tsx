@@ -366,7 +366,7 @@ export function WorkflowLibrary({
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogPopup width="4xl" clipped>
         <div className="flex h-[min(88dvh,48rem)] max-h-[min(88dvh,48rem)] min-h-0 flex-col max-sm:h-[88dvh] max-sm:max-h-[88dvh]">
-          <header className="flex shrink-0 flex-col gap-3 border-b px-4 py-3 pe-12 sm:flex-row sm:items-start sm:px-5 sm:py-4">
+          <header className="flex shrink-0 flex-col gap-3 border-b py-3 ps-4 pe-12 sm:flex-row sm:items-start sm:py-4 sm:ps-5">
             <div className="min-w-0 flex-1">
               <DialogTitle withIcon>
                 <BookOpenIcon aria-hidden className="me-2 size-4 text-muted-foreground" />

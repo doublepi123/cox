@@ -9802,7 +9802,6 @@ export const en = {
   "Project workflow files": "Project workflow files",
   "Project workflows are read-only here": "Project workflows are read-only here",
   "Project {id}": "Project {id}",
-  "Propose workflow": "Propose workflow",
   "Provider or agent": "Provider or agent",
   "Queued · next in line": "Queued · next in line",
   "Queued · {count} ahead": "Queued · {count} ahead",

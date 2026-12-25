@@ -22,7 +22,6 @@ import { Textarea } from "../ui/textarea";
 import { useWorkflowStudio } from "./useWorkflowStudio";
 import {
   buildWorkflowChatPrompt,
-  extractWorkflowPlanContext,
   parseLatestWorkflowProposals,
   parseWorkflowInputJson,
   persistProposalDecisions,
@@ -67,7 +66,7 @@ interface PromptDraft {
   readonly file: string;
   readonly projectId?: string | undefined;
   readonly projectPath?: string | undefined;
-  readonly existingSource?: string | undefined;
+  readonly existingSource: string;
   readonly existingWorkflowName?: string | undefined;
 }
 
@@ -504,10 +503,6 @@ function WorkflowChatContent({
     }),
     [projectId, projectPath],
   );
-  const context = useMemo(
-    () => (enabled ? extractWorkflowPlanContext(messages, fallbackContext) : fallbackContext),
-    [enabled, fallbackContext, messages],
-  );
   const proposals = useMemo(
     () => (enabled ? parseLatestWorkflowProposals(messages, fallbackContext) : EMPTY_PROPOSALS),
     [enabled, fallbackContext, messages],
@@ -524,11 +519,6 @@ function WorkflowChatContent({
     });
   };
 
-  const openPrompt = (draft: PromptDraft) => {
-    setPromptError(null);
-    setPromptDraft(draft);
-  };
-
   const proposalProjectId = (proposal: {
     readonly projectId?: string | undefined;
     readonly projectPath?: string | undefined;
@@ -543,7 +533,8 @@ function WorkflowChatContent({
 
   const openRevision = (proposal: WorkflowSourceProposal, request: string) => {
     const revisionProjectId = proposalProjectId(proposal);
-    openPrompt({
+    setPromptError(null);
+    setPromptDraft({
       request,
       file: proposal.file,
       ...(revisionProjectId === undefined ? {} : { projectId: revisionProjectId }),
@@ -595,7 +586,7 @@ function WorkflowChatContent({
       projectId: promptDraft.projectId ?? null,
       projectPath: promptDraft.projectPath ?? null,
       file: file === "" ? null : file,
-      existingSource: promptDraft.existingSource ?? null,
+      existingSource: promptDraft.existingSource,
       existingWorkflowName: promptDraft.existingWorkflowName ?? null,
     });
     setSending(true);
@@ -715,9 +706,8 @@ function WorkflowChatContent({
                       ? gt("Project {id}", { id: promptDraft.projectId })
                       : gt("Global workflows")),
                 })}
-                {promptDraft.existingSource === undefined
-                  ? ""
-                  : ` · ${gt("Revising the existing workflow source")}`}
+                {" · "}
+                {gt("Revising the existing workflow source")}
               </p>
               <p className="text-[11px] text-muted-foreground">
                 {gt(
@@ -765,32 +755,10 @@ function WorkflowChatContent({
           </div>
         )}
 
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <div className="flex">
           <Button type="button" size="xs" variant="glass" onClick={() => setLibraryOpen(true)}>
             <WorkflowIcon aria-hidden />
             <span>{gt("Workflows")}</span>
-          </Button>
-          <Button
-            type="button"
-            size="xs"
-            variant="glass"
-            aria-expanded={promptDraft !== null}
-            onClick={() => {
-              if (promptDraft !== null) {
-                setPromptDraft(null);
-                setPromptError(null);
-                return;
-              }
-              openPrompt({
-                request: "",
-                file: context.file ?? "",
-                ...(context.projectId === undefined ? {} : { projectId: context.projectId }),
-                ...(context.projectPath === undefined ? {} : { projectPath: context.projectPath }),
-              });
-            }}
-          >
-            <SparklesIcon aria-hidden />
-            <span>{gt("Propose workflow")}</span>
           </Button>
         </div>
         {threadId === null ? null : (

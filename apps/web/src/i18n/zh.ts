@@ -9440,7 +9440,6 @@ export const zh = {
   "Project workflow files": "项目工作流文件",
   "Project workflows are read-only here": "项目工作流在此处为只读",
   "Project {id}": "项目 {id}",
-  "Propose workflow": "提议工作流",
   "Provider or agent": "提供商或智能体",
   "Queued · next in line": "排队中 · 下一个执行",
   "Queued · {count} ahead": "排队中 · 前面还有 {count} 项",

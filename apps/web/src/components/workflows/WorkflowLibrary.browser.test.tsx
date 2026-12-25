@@ -206,7 +206,13 @@ describe("WorkflowLibrary", () => {
     });
     const dialog = await openLibrary();
 
-    await userEvent.click(dialog.getByRole("button", { name: "Search workflow runs" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Projects", exact: true }).first());
+    const searchButton = dialog.getByRole("button", { name: "Search workflow runs" });
+    const closeButton = dialog.getByRole("button", { name: "Close", exact: true });
+    expect(searchButton.element().getBoundingClientRect().right).toBeLessThan(
+      closeButton.element().getBoundingClientRect().left,
+    );
+    await userEvent.click(searchButton);
     const search = page.getByRole("searchbox", { name: "Search all workflow runs" });
     await userEvent.fill(search, "deep");
     await userEvent.click(page.getByRole("button", { name: "Search", exact: true }));
