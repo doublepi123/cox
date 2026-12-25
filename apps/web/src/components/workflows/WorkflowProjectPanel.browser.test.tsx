@@ -258,29 +258,57 @@ describe("WorkflowProjectPanel", () => {
     void app;
   });
 
-  it("reports stale activation failures without starting the workflow", async () => {
+  it("recovers after a stale activation failure", async () => {
     const calls: Array<WorkflowStudioInput> = [];
+    let activated = false;
+    let trustAttempts = 0;
     await using app = await openWorkflowApp({
       projects: [project("p1", "Alpha")],
       studio: (input) => {
         calls.push(input);
-        if (input.action === "project") return { files: [releaseFile()] };
+        if (input.action === "project") {
+          return { files: [releaseFile({ trusted: activated })] };
+        }
         if (input.action === "trust") {
-          throw new Error("release.ts changed since it was reviewed.");
+          trustAttempts += 1;
+          if (trustAttempts === 1) {
+            throw new Error("release.ts changed since it was reviewed.");
+          }
+          activated = true;
+          return { files: [releaseFile({ trusted: true })] };
         }
         if (input.action === "catalog") return { entries: [entry()] };
         return {};
       },
     });
     await openProjects();
+    const catalogBaseline = catalogCalls(calls).length;
 
     await userEvent.click(page.getByRole("button", { name: /release\.ts/ }));
     await userEvent.click(page.getByRole("button", { name: "Run", exact: true }));
-    await expect.element(page.getByText("release.ts changed since it was reviewed.")).toBeVisible();
+    const failure = page.getByText("release.ts changed since it was reviewed.", { exact: true });
+    await expect.element(failure).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: /release\.ts/ }))
       .toMatchTextContent(/Not loaded/);
     expect(trustCalls(calls)).toHaveLength(1);
+    expect(catalogCalls(calls)).toHaveLength(catalogBaseline);
+    expect(startCalls(calls)).toHaveLength(0);
+    const runButton = page.getByRole("button", { name: "Run", exact: true });
+    await expect.element(runButton).toBeEnabled();
+
+    await userEvent.click(runButton);
+    await expect.poll(() => trustCalls(calls).length).toBe(2);
+    const launcher = page.getByRole("dialog", { name: "Run release" });
+    await expect.element(launcher).toBeVisible();
+    await expect.element(launcher.getByText("Version 2", { exact: true })).toBeVisible();
+    await expect.element(failure).not.toBeInTheDocument();
+    await userEvent.click(launcher.getByRole("button", { name: "Cancel", exact: true }));
+    await expect.element(launcher).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: /release\.ts/ }))
+      .toMatchTextContent(/In library/);
+    expect(catalogCalls(calls)).toHaveLength(catalogBaseline + 1);
     expect(startCalls(calls)).toHaveLength(0);
     void app;
   });

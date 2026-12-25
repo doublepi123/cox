@@ -225,6 +225,16 @@ export function WorkflowProjectPanel({
     setBusyState(null);
   };
 
+  const runAction = (action: BusyAction, task: () => Promise<void>) => {
+    void task()
+      .catch((cause: unknown) => {
+        if (isCurrentAction(action)) setActionError(messageOf(cause));
+      })
+      .finally(() => {
+        endAction(action);
+      });
+  };
+
   const showFiles = (projectId: string, nextFiles: ReadonlyArray<WorkflowProjectFile>) => {
     setLoaded((current) =>
       current.projectId === projectId ? { ...current, files: nextFiles, error: null } : current,
@@ -269,11 +279,11 @@ export function WorkflowProjectPanel({
     setAuthoring({ projectId: activeProjectId, file: file.file, source: file.source });
   };
 
-  const removeFromLibrary = async (file: WorkflowProjectFile) => {
+  const removeFromLibrary = (file: WorkflowProjectFile) => {
     const action = beginAction("remove", file.file);
     if (action === null) return;
     const { projectId } = action;
-    try {
+    runAction(action, async () => {
       const confirmed = await (requestConfirmDialog(
         gt(
           "Remove {file} from the library? This turns off automatic triggers and keeps the file in your project.",
@@ -304,19 +314,15 @@ export function WorkflowProjectPanel({
         );
       }
       onChanged();
-    } catch (cause: unknown) {
-      if (isCurrentAction(action)) setActionError(messageOf(cause));
-    } finally {
-      endAction(action);
-    }
+    });
   };
 
-  const runFile = async (file: WorkflowProjectFile) => {
+  const runFile = (file: WorkflowProjectFile) => {
     if (file.problem !== undefined) return;
     const action = beginAction("run", file.file);
     if (action === null) return;
     const { projectId } = action;
-    try {
+    runAction(action, async () => {
       const activated = await call({
         action: "trust",
         projectId,
@@ -365,11 +371,7 @@ export function WorkflowProjectPanel({
             left.fingerprint.localeCompare(right.fingerprint),
         ),
       });
-    } catch (cause: unknown) {
-      if (isCurrentAction(action)) setActionError(messageOf(cause));
-    } finally {
-      endAction(action);
-    }
+    });
   };
 
   if (authoring !== null) {
