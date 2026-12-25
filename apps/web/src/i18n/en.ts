@@ -9586,12 +9586,12 @@ export const en = {
   "A workflow ties agents, code, schedules and questions to you into one run that survives restarts.":
     "A workflow ties agents, code, schedules and questions to you into one run that survives restarts.",
   "About to wake": "About to wake",
-  "Add a project to this environment, then review and trust the workflow files in its .cox/workflows folder.":
-    "Add a project to this environment, then review and trust the workflow files in its .cox/workflows folder.",
+  "Add a project to this environment to use files in its .cox/workflows folder.":
+    "Add a project to this environment to use files in its .cox/workflows folder.",
   "Add a project to this server before starting a drafting chat.":
     "Add a project to this server before starting a drafting chat.",
-  "Add workflow files under .cox/workflows in this project, then review and trust each version here.":
-    "Add workflow files under .cox/workflows in this project, then review and trust each version here.",
+  "Add workflow files under .cox/workflows in this project, then choose Run here.":
+    "Add workflow files under .cox/workflows in this project, then choose Run here.",
   "Add workflow source before saving.": "Add workflow source before saving.",
   "Add {label}": "Add {label}",
   "Agent activity": "Agent activity",
@@ -9600,8 +9600,8 @@ export const en = {
   Attempts: "Attempts",
   "Attempts: {count}": "Attempts: {count}",
   "Authoring mode": "Authoring mode",
-  "Automatic triggers are separate. A trusted project workflow only runs when you start it; turn automatic triggers on for this exact version in the workflow library.":
-    "Automatic triggers are separate. A trusted project workflow only runs when you start it; turn automatic triggers on for this exact version in the workflow library.",
+  "Automatic triggers are separate. Enable them for this version in the workflow library.":
+    "Automatic triggers are separate. Enable them for this version in the workflow library.",
   "Automatic triggers can only be changed on the latest version (v{version}).":
     "Automatic triggers can only be changed on the latest version (v{version}).",
   "Back to files": "Back to files",
@@ -9615,6 +9615,7 @@ export const en = {
   "Choose a project for the drafting chat.": "Choose a project for the drafting chat.",
   "Choose a project so templates include its checkout as the default project.":
     "Choose a project so templates include its checkout as the default project.",
+  "Choose a workflow to run": "Choose a workflow to run",
   "Choose an agent and model first.": "Choose an agent and model first.",
   "Choose one of the allowed values.": "Choose one of the allowed values.",
   "Choose true or false.": "Choose true or false.",
@@ -9644,8 +9645,8 @@ export const en = {
   "Create with agent": "Create with agent",
   "Current operation": "Current operation",
   "Current operation unavailable": "Current operation unavailable",
-  "Describe a workflow to an agent, or approve a project workflow in the Projects section.":
-    "Describe a workflow to an agent, or approve a project workflow in the Projects section.",
+  "Describe a workflow to an agent, or run a project workflow in the Projects section.":
+    "Describe a workflow to an agent, or run a project workflow in the Projects section.",
   "Describe a workflow to an agent, start from a template, or review and save source you trust.":
     "Describe a workflow to an agent, start from a template, or review and save source you trust.",
   "Describe the plan or the changes you want to make.":
@@ -9691,6 +9692,7 @@ export const en = {
   "Has a problem": "Has a problem",
   Helpers: "Helpers",
   "Hide details for {row}": "Hide details for {row}",
+  "In library": "In library",
   "Input JSON": "Input JSON",
   "Input format": "Input format",
   Inputs: "Inputs",
@@ -9758,9 +9760,10 @@ export const en = {
     "No workflow file named {file} was found in this project.",
   "No workflow matches that filter.": "No workflow matches that filter.",
   "No workflow selected.": "No workflow selected.",
+  "No workflow was found in this project file.": "No workflow was found in this project file.",
   "None set.": "None set.",
   "None — this workflow has no triggers.": "None — this workflow has no triggers.",
-  "Not trusted": "Not trusted",
+  "Not loaded": "Not loaded",
   "Now: {step}": "Now: {step}",
   "On a schedule": "On a schedule",
   "On a webhook": "On a webhook",
@@ -9794,7 +9797,6 @@ export const en = {
     "The complete report appears in this chat either way. Opting in starts an additional agent turn when the run finishes, which may incur model cost.",
   "Preview source": "Preview source",
   "Project context: {project}": "Project context: {project}",
-  "Project draft": "Project draft",
   "Project snapshot": "Project snapshot",
   "Project workflow": "Project workflow",
   "Project workflow files": "Project workflow files",
@@ -9810,6 +9812,9 @@ export const en = {
   "Refresh project workflows": "Refresh project workflows",
   Refuse: "Refuse",
   "Reload from project": "Reload from project",
+  "Remove from library": "Remove from library",
+  "Remove {file} from the library? This turns off automatic triggers and keeps the file in your project.":
+    "Remove {file} from the library? This turns off automatic triggers and keeps the file in your project.",
   "Remove {label} {index}": "Remove {label} {index}",
   Results: "Results",
   "Review & edit": "Review & edit",
@@ -9817,9 +9822,6 @@ export const en = {
   "Review every new pull request and report its risk with a focused list of files.":
     "Review every new pull request and report its risk with a focused list of files.",
   "Revise in chat": "Revise in chat",
-  "Revoke trust": "Revoke trust",
-  "Revoke trust for {file}? Runs will stop starting from this project version, and its approved snapshot will be removed once nothing is using it.":
-    "Revoke trust for {file}? Runs will stop starting from this project version, and its approved snapshot will be removed once nothing is using it.",
   "Row details": "Row details",
   "Row {number}": "Row {number}",
   "Run again": "Run again",
@@ -9834,18 +9836,19 @@ export const en = {
   "Run {name} automatically": "Run {name} automatically",
   "Running in background": "Running in background",
   "Runs started here pin version {version}.": "Runs started here pin version {version}.",
-  "Save project draft": "Save project draft",
   "Save workflow": "Save workflow",
-  "Save {file} to this project's .cox/workflows folder? Workflow files run with full Node privileges on the server once approved. Only save source you trust.":
-    "Save {file} to this project's .cox/workflows folder? Workflow files run with full Node privileges on the server once approved. Only save source you trust.",
   "Save {file}? Workflow files run with full Node privileges on the server. Only save source you trust.":
     "Save {file}? Workflow files run with full Node privileges on the server. Only save source you trust.",
   "Saved in the server's workflows folder": "Saved in the server's workflows folder",
   "Saved under .cox/workflows in the project": "Saved under .cox/workflows in the project",
   "Saved workflows": "Saved workflows",
   "Saved.": "Saved.",
-  "Saves under .cox/workflows in this project. Approve it in the project panel to activate it; approved snapshots run with full Node privileges.":
-    "Saves under .cox/workflows in this project. Approve it in the project panel to activate it; approved snapshots run with full Node privileges.",
+  "Saving loads this file and its helpers with full Node privileges on the server. Review the code before saving.":
+    "Saving loads this file and its helpers with full Node privileges on the server. Review the code before saving.",
+  "Saving or choosing Run loads this file and its helpers as Node.js code on the Cox server with access to files, credentials and the network. Review the code first.":
+    "Saving or choosing Run loads this file and its helpers as Node.js code on the Cox server with access to files, credentials and the network. Review the code first.",
+  "Saving to .cox/workflows adds this workflow to the library immediately. Automatic triggers stay separate.":
+    "Saving to .cox/workflows adds this workflow to the library immediately. Automatic triggers stay separate.",
   "Saving writes this file to the server's workflows folder. Workflow files execute with full Node privileges on the server; review the source before saving and only save code you trust.":
     "Saving writes this file to the server's workflows folder. Workflow files execute with full Node privileges on the server; review the source before saving and only save code you trust.",
   "Scheduled report": "Scheduled report",
@@ -9904,6 +9907,8 @@ export const en = {
     "The current source in {file} is included in the chat for the agent to edit.",
   "The exact version this run started from.": "The exact version this run started from.",
   "The previous run could not be read.": "The previous run could not be read.",
+  "The project workflow was not added to the library.":
+    "The project workflow was not added to the library.",
   "The server did not return a new run.": "The server did not return a new run.",
   "The server did not return a snapshot for this run.":
     "The server did not return a snapshot for this run.",
@@ -9920,9 +9925,9 @@ export const en = {
     "This agent has no models available. Choose another provider or model.",
   "This field is not allowed.": "This field is not allowed.",
   "This field is required.": "This field is required.",
-  "This file cannot be trusted yet": "This file cannot be trusted yet",
-  "This file is an immutable snapshot of an approved project workflow. Edit the project draft through the workflow library instead.":
-    "This file is an immutable snapshot of an approved project workflow. Edit the project draft through the workflow library instead.",
+  "This file cannot run yet": "This file cannot run yet",
+  "This file is a read-only snapshot. Edit the project workflow in the workflow library instead.":
+    "This file is a read-only snapshot. Edit the project workflow in the workflow library instead.",
   "This object takes no fields.": "This object takes no fields.",
   "This run ended without a result.": "This run ended without a result.",
   "This run has no result yet.": "This run has no result yet.",
@@ -9932,8 +9937,6 @@ export const en = {
   "This workflow declares no phases.": "This workflow declares no phases.",
   "This workflow has not run yet.": "This workflow has not run yet.",
   "This workflow imports no helper files.": "This workflow imports no helper files.",
-  "This workflow is an approved snapshot from a project. Edit its draft and review it in the project panel; the global file is immutable.":
-    "This workflow is an approved snapshot from a project. Edit its draft and review it in the project panel; the global file is immutable.",
   "This workflow is no longer available on this server.":
     "This workflow is no longer available on this server.",
   "This workflow takes a complex input, so it is edited as JSON.":
@@ -9951,10 +9954,6 @@ export const en = {
   "Triggers are on for this version.": "Triggers are on for this version.",
   "Triggers off": "Triggers off",
   "Triggers:": "Triggers:",
-  Trust: "Trust",
-  Trusted: "Trusted",
-  "Trusting approves this exact version. Workflows run as Node.js code on the Cox server with access to this machine’s files and network, so only trust source you have reviewed.":
-    "Trusting approves this exact version. Workflows run as Node.js code on the Cox server with access to this machine’s files and network, so only trust source you have reviewed.",
   "Try turning workflows on again.": "Try turning workflows on again.",
   "Turn off automatic triggers for {name}? Triggers will stop starting runs until you turn them on again. You can still run it by hand.":
     "Turn off automatic triggers for {name}? Triggers will stop starting runs until you turn them on again. You can still run it by hand.",
@@ -9986,8 +9985,6 @@ export const en = {
   "Why, in a sentence.": "Why, in a sentence.",
   "Workflow details": "Workflow details",
   "Workflow file": "Workflow file",
-  "Workflow files in a project run with full Node privileges once approved. Review the source before saving and only save code you trust.":
-    "Workflow files in a project run with full Node privileges once approved. Review the source before saving and only save code you trust.",
   "Workflow input (JSON)": "Workflow input (JSON)",
   "Workflow input JSON": "Workflow input JSON",
   "Workflow library": "Workflow library",
@@ -10026,8 +10023,8 @@ export const en = {
   "You do not have permission to stop this run.": "You do not have permission to stop this run.",
   "You don’t have permission to read this run’s script and logs on this environment. Ask for terminal access on the server.":
     "You don’t have permission to read this run’s script and logs on this environment. Ask for terminal access on the server.",
-  "You don’t have permission to review or trust project workflows on this environment. Ask for terminal access on the server.":
-    "You don’t have permission to review or trust project workflows on this environment. Ask for terminal access on the server.",
+  "You don’t have permission to manage project workflows on this environment. Ask for terminal access on the server.":
+    "You don’t have permission to manage project workflows on this environment. Ask for terminal access on the server.",
   "You don’t have permission to view or manage workflows on this environment. Ask for terminal access on the server.":
     "You don’t have permission to view or manage workflows on this environment. Ask for terminal access on the server.",
   "```cox-workflow ... ```": "```cox-workflow ... ```",
@@ -10056,8 +10053,9 @@ export const en = {
   "{done} of {total}": "{done} of {total}",
   "{done} of {total} done": "{done} of {total} done",
   "{done} of {total} steps finished": "{done} of {total} steps finished",
+  "{loaded} of {total} in library": "{loaded} of {total} in library",
+  "{name} v{version}": "{name} v{version}",
   "{phase} progress": "{phase} progress",
-  "{trusted} of {total} trusted": "{trusted} of {total} trusted",
   "Run usage": "Run usage",
   "{reported} of {total} agents reported": "{reported} of {total} agents reported",
   "Step usage": "Step usage",
@@ -10098,8 +10096,6 @@ export const en = {
     "Could not read the server's workflows folder before saving. Try again in a moment.",
   "Save {file} to {path}? Workflow files run with full Node privileges on the server. Only save source you trust.":
     "Save {file} to {path}? Workflow files run with full Node privileges on the server. Only save source you trust.",
-  "Save {file} to {path}? Workflow files run with full Node privileges on the server once approved. Only save source you trust.":
-    "Save {file} to {path}? Workflow files run with full Node privileges on the server once approved. Only save source you trust.",
   "Replace your draft with the version on disk at {path}? Your unsaved changes will be lost.":
     "Replace your draft with the version on disk at {path}? Your unsaved changes will be lost.",
   "Chat project": "Chat project",

@@ -9229,12 +9229,12 @@ export const zh = {
   "A workflow ties agents, code, schedules and questions to you into one run that survives restarts.":
     "工作流串联智能体、代码、计划和人工问答，组成一次可在重启后继续的运行。",
   "About to wake": "即将唤醒",
-  "Add a project to this environment, then review and trust the workflow files in its .cox/workflows folder.":
-    "请先为此环境添加项目，然后审查并信任其 .cox/workflows 文件夹中的工作流文件。",
+  "Add a project to this environment to use files in its .cox/workflows folder.":
+    "请先为此环境添加项目，以使用其 .cox/workflows 文件夹中的文件。",
   "Add a project to this server before starting a drafting chat.":
     "开始起草对话前，请先在此服务器上添加项目。",
-  "Add workflow files under .cox/workflows in this project, then review and trust each version here.":
-    "在此项目的 .cox/workflows 下添加工作流文件，然后在此审查并信任每个版本。",
+  "Add workflow files under .cox/workflows in this project, then choose Run here.":
+    "在此项目的 .cox/workflows 下添加工作流文件，然后在此处选择“运行”。",
   "Add workflow source before saving.": "保存前请添加工作流源代码。",
   "Add {label}": "添加 {label}",
   "Agent activity": "智能体活动",
@@ -9243,8 +9243,8 @@ export const zh = {
   Attempts: "尝试次数",
   "Attempts: {count}": "尝试次数：{count}",
   "Authoring mode": "编写模式",
-  "Automatic triggers are separate. A trusted project workflow only runs when you start it; turn automatic triggers on for this exact version in the workflow library.":
-    "自动触发是单独设置的。已信任的项目工作流只有在你启动时才会运行；请在工作流库中为此确切版本开启自动触发。",
+  "Automatic triggers are separate. Enable them for this version in the workflow library.":
+    "自动触发是单独设置的。请在工作流库中为此版本启用。",
   "Automatic triggers can only be changed on the latest version (v{version}).":
     "自动触发器只能在最新版本（v{version}）上更改。",
   "Back to files": "返回文件列表",
@@ -9258,6 +9258,7 @@ export const zh = {
   "Choose a project for the drafting chat.": "为起草对话选择项目。",
   "Choose a project so templates include its checkout as the default project.":
     "选择项目，让模板将其检出目录作为默认项目。",
+  "Choose a workflow to run": "选择要运行的工作流",
   "Choose an agent and model first.": "请先选择智能体和模型。",
   "Choose one of the allowed values.": "请选择允许的值之一。",
   "Choose true or false.": "请选择 true 或 false。",
@@ -9287,8 +9288,8 @@ export const zh = {
   "Create with agent": "使用智能体创建",
   "Current operation": "当前操作",
   "Current operation unavailable": "当前操作不可用",
-  "Describe a workflow to an agent, or approve a project workflow in the Projects section.":
-    "向智能体描述工作流，或在“项目”部分批准项目工作流。",
+  "Describe a workflow to an agent, or run a project workflow in the Projects section.":
+    "向智能体描述工作流，或在“项目”部分运行项目工作流。",
   "Describe a workflow to an agent, start from a template, or review and save source you trust.":
     "向智能体描述工作流、从模板开始，或审查并保存你信任的源代码。",
   "Describe the plan or the changes you want to make.": "描述计划或你希望进行的更改。",
@@ -9331,6 +9332,7 @@ export const zh = {
   "Has a problem": "存在问题",
   Helpers: "辅助文件",
   "Hide details for {row}": "隐藏 {row} 的详情",
+  "In library": "已在库中",
   "Input JSON": "输入 JSON",
   "Input format": "输入格式",
   Inputs: "输入",
@@ -9397,9 +9399,10 @@ export const zh = {
     "此项目中未找到名为 {file} 的工作流文件。",
   "No workflow matches that filter.": "没有符合该筛选条件的工作流。",
   "No workflow selected.": "未选择工作流。",
+  "No workflow was found in this project file.": "此项目文件中未找到工作流。",
   "None set.": "未设置。",
   "None — this workflow has no triggers.": "无 — 此工作流没有触发器。",
-  "Not trusted": "未信任",
+  "Not loaded": "未加载",
   "Now: {step}": "当前：{step}",
   "On a schedule": "按计划运行",
   "On a webhook": "收到 Webhook 时",
@@ -9432,7 +9435,6 @@ export const zh = {
     "无论是否开启，完整报告都会显示在此对话中。开启后，运行结束时将启动额外的智能体回合，可能会产生模型费用。",
   "Preview source": "预览源代码",
   "Project context: {project}": "项目上下文：{project}",
-  "Project draft": "项目草稿",
   "Project snapshot": "项目快照",
   "Project workflow": "项目工作流",
   "Project workflow files": "项目工作流文件",
@@ -9448,6 +9450,9 @@ export const zh = {
   "Refresh project workflows": "刷新项目工作流",
   Refuse: "拒绝",
   "Reload from project": "从项目重新加载",
+  "Remove from library": "从工作流库移除",
+  "Remove {file} from the library? This turns off automatic triggers and keeps the file in your project.":
+    "从工作流库移除 {file}？这会关闭自动触发，但仍将文件保留在你的项目中。",
   "Remove {label} {index}": "移除 {label} {index}",
   Results: "结果",
   "Review & edit": "审查并编辑",
@@ -9455,9 +9460,6 @@ export const zh = {
   "Review every new pull request and report its risk with a focused list of files.":
     "审查每个新的拉取请求，并用重点文件列表报告其风险。",
   "Revise in chat": "在对话中修改",
-  "Revoke trust": "撤销信任",
-  "Revoke trust for {file}? Runs will stop starting from this project version, and its approved snapshot will be removed once nothing is using it.":
-    "撤销对 {file} 的信任？此项目版本将不再启动运行，且在没有内容使用它后，其已批准快照将被移除。",
   "Row details": "行详情",
   "Row {number}": "第 {number} 行",
   "Run again": "再次运行",
@@ -9472,18 +9474,19 @@ export const zh = {
   "Run {name} automatically": "自动运行 {name}",
   "Running in background": "后台运行中",
   "Runs started here pin version {version}.": "在此启动的运行将固定使用版本 {version}。",
-  "Save project draft": "保存项目草稿",
   "Save workflow": "保存工作流",
-  "Save {file} to this project's .cox/workflows folder? Workflow files run with full Node privileges on the server once approved. Only save source you trust.":
-    "将 {file} 保存到此项目的 .cox/workflows 文件夹？工作流文件批准后将在服务器上以完整 Node 权限运行。请仅保存你信任的源代码。",
   "Save {file}? Workflow files run with full Node privileges on the server. Only save source you trust.":
     "保存 {file}？工作流文件将在服务器上以完整 Node 权限运行。请仅保存你信任的源代码。",
   "Saved in the server's workflows folder": "保存到服务器的工作流文件夹",
   "Saved under .cox/workflows in the project": "保存到项目的 .cox/workflows 下",
   "Saved workflows": "已保存的工作流",
   "Saved.": "已保存。",
-  "Saves under .cox/workflows in this project. Approve it in the project panel to activate it; approved snapshots run with full Node privileges.":
-    "保存到该项目的 .cox/workflows 下。请在项目面板中批准以激活；已批准的源代码快照以完整 Node 权限运行。",
+  "Saving loads this file and its helpers with full Node privileges on the server. Review the code before saving.":
+    "保存会将此文件及其辅助文件以完整 Node 权限加载到服务器上。保存前请审查代码。",
+  "Saving or choosing Run loads this file and its helpers as Node.js code on the Cox server with access to files, credentials and the network. Review the code first.":
+    "保存或选择“运行”会将此文件及其辅助文件作为 Node.js 代码加载到 Cox 服务器上，可访问文件、凭据和网络。请先审查代码。",
+  "Saving to .cox/workflows adds this workflow to the library immediately. Automatic triggers stay separate.":
+    "保存到 .cox/workflows 会立即将此工作流添加到工作流库。自动触发仍单独设置。",
   "Saving writes this file to the server's workflows folder. Workflow files execute with full Node privileges on the server; review the source before saving and only save code you trust.":
     "保存会将此文件写入服务器的工作流文件夹。工作流文件将在服务器上以完整 Node 权限执行；保存前请审查源代码，并仅保存你信任的代码。",
   "Scheduled report": "定时报告",
@@ -9539,6 +9542,7 @@ export const zh = {
     "已包含 {file} 的当前源代码，供智能体在对话中编辑。",
   "The exact version this run started from.": "此次运行启动时所基于的确切版本。",
   "The previous run could not be read.": "无法读取上一次运行。",
+  "The project workflow was not added to the library.": "项目工作流未添加到工作流库。",
   "The server did not return a new run.": "服务器未返回新的运行。",
   "The server did not return a snapshot for this run.": "服务器未返回此次运行的快照。",
   "The source snapshot was not kept for this run.": "此次运行未保留源代码快照。",
@@ -9553,9 +9557,9 @@ export const zh = {
     "此智能体没有可用模型。请选择其他提供商或模型。",
   "This field is not allowed.": "不允许此字段。",
   "This field is required.": "此字段为必填项。",
-  "This file cannot be trusted yet": "此文件暂时无法信任",
-  "This file is an immutable snapshot of an approved project workflow. Edit the project draft through the workflow library instead.":
-    "此文件是已批准项目工作流的不可变快照。请改为在工作流库中编辑项目草稿。",
+  "This file cannot run yet": "此文件暂时无法运行",
+  "This file is a read-only snapshot. Edit the project workflow in the workflow library instead.":
+    "此文件是只读快照。请改为在工作流库中编辑项目工作流。",
   "This object takes no fields.": "此对象没有字段。",
   "This run ended without a result.": "此运行已结束，但没有结果。",
   "This run has no result yet.": "此运行尚无结果。",
@@ -9565,8 +9569,6 @@ export const zh = {
   "This workflow declares no phases.": "此工作流未声明阶段。",
   "This workflow has not run yet.": "此工作流尚未运行。",
   "This workflow imports no helper files.": "此工作流未导入任何辅助文件。",
-  "This workflow is an approved snapshot from a project. Edit its draft and review it in the project panel; the global file is immutable.":
-    "此工作流是来自项目的已批准快照。请编辑其草稿并在项目面板中审查；全局文件不可更改。",
   "This workflow is no longer available on this server.": "此服务器上已不再提供此工作流。",
   "This workflow takes a complex input, so it is edited as JSON.":
     "此工作流接收复杂输入，因此以 JSON 编辑。",
@@ -9582,10 +9584,6 @@ export const zh = {
   "Triggers are on for this version.": "此版本的自动触发已开启。",
   "Triggers off": "自动触发已关闭",
   "Triggers:": "触发条件：",
-  Trust: "信任",
-  Trusted: "已信任",
-  "Trusting approves this exact version. Workflows run as Node.js code on the Cox server with access to this machine’s files and network, so only trust source you have reviewed.":
-    "信任将批准此确切版本。工作流以 Node.js 代码在 Cox 服务器上运行，可访问此机器的文件和网络，因此请只信任已审查的源代码。",
   "Try turning workflows on again.": "请重试开启工作流。",
   "Turn off automatic triggers for {name}? Triggers will stop starting runs until you turn them on again. You can still run it by hand.":
     "关闭 {name} 的自动触发？关闭后，触发器将不再启动运行，直到你再次开启。你仍可手动运行。",
@@ -9617,8 +9615,6 @@ export const zh = {
   "Why, in a sentence.": "用一句话说明原因。",
   "Workflow details": "工作流详情",
   "Workflow file": "工作流文件",
-  "Workflow files in a project run with full Node privileges once approved. Review the source before saving and only save code you trust.":
-    "项目中的工作流文件在批准后以完整 Node 权限运行。保存前请审查源代码，并仅保存你信任的代码。",
   "Workflow input (JSON)": "工作流输入（JSON）",
   "Workflow input JSON": "工作流输入 JSON",
   "Workflow library": "工作流库",
@@ -9655,8 +9651,8 @@ export const zh = {
   "You do not have permission to stop this run.": "你没有权限停止此运行。",
   "You don’t have permission to read this run’s script and logs on this environment. Ask for terminal access on the server.":
     "你没有权限在此环境中读取此运行的脚本和日志。请在服务器上申请终端访问权限。",
-  "You don’t have permission to review or trust project workflows on this environment. Ask for terminal access on the server.":
-    "你没有权限在此环境中审查或信任项目工作流。请在服务器上申请终端访问权限。",
+  "You don’t have permission to manage project workflows on this environment. Ask for terminal access on the server.":
+    "你没有权限在此环境中管理项目工作流。请在服务器上申请终端访问权限。",
   "You don’t have permission to view or manage workflows on this environment. Ask for terminal access on the server.":
     "你没有权限在此环境中查看或管理工作流。请在服务器上申请终端访问权限。",
   "```cox-workflow ... ```": "```cox-workflow ... ```",
@@ -9685,8 +9681,9 @@ export const zh = {
   "{done} of {total}": "{done}/{total}",
   "{done} of {total} done": "已完成 {done}/{total}",
   "{done} of {total} steps finished": "已完成 {done}/{total} 个步骤",
+  "{loaded} of {total} in library": "已在库中 {loaded}/{total}",
+  "{name} v{version}": "{name} v{version}",
   "{phase} progress": "{phase} 进度",
-  "{trusted} of {total} trusted": "已信任 {trusted}/{total}",
   "Run usage": "运行用量",
   "{reported} of {total} agents reported": "{reported}/{total} 个智能体已报告",
   "Step usage": "步骤用量",
@@ -9727,8 +9724,6 @@ export const zh = {
     "保存前无法读取服务器的工作流文件夹。请稍后重试。",
   "Save {file} to {path}? Workflow files run with full Node privileges on the server. Only save source you trust.":
     "将 {file} 保存到 {path}？工作流文件将在服务器上以完整 Node 权限运行。请仅保存你信任的源代码。",
-  "Save {file} to {path}? Workflow files run with full Node privileges on the server once approved. Only save source you trust.":
-    "将 {file} 保存到 {path}？工作流文件批准后将在服务器上以完整 Node 权限运行。请仅保存你信任的源代码。",
   "Replace your draft with the version on disk at {path}? Your unsaved changes will be lost.":
     "用磁盘上 {path} 处的版本替换你的草稿？你未保存的更改将丢失。",
   "Chat project": "对话项目",

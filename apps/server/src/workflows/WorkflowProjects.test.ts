@@ -30,6 +30,11 @@ const helperWorkflowSource = (name: string) =>
     "",
   ].join("\n");
 
+const missingImportSource =
+  'import { helper } from "./lib/missing.ts";\nCox.workflow("broken", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n';
+
+const runtimeFailureSource = `${workflowSource("failing")}throw new Error("runtime load failed");\n`;
+
 const releaseSource = `// Cox.workflow("global-one", { version: 1 }, () => Effect.void);\n${helperWorkflowSource("projected")}`;
 
 const makeProject = (id: ProjectId, workspaceRoot: string): Project => ({
@@ -47,6 +52,7 @@ interface StackOptions {
   readonly projectFiles?: Readonly<Record<string, string>>;
   readonly globalFiles?: Readonly<Record<string, string>>;
   readonly singleGlobalFile?: string;
+  readonly unfinished?: ReadonlyArray<{ readonly workflow: string; readonly version: number }>;
 }
 
 interface Harness {
@@ -133,10 +139,17 @@ const withStack = <A, E>(
           Layer.provideMerge(database),
         );
         const counts = { reads: 0, saves: [] as Array<string>, removes: [] as Array<string> };
+        const workflows =
+          options.unfinished === undefined
+            ? Workflows.disabled
+            : Workflows.Workflows.of({
+                ...Workflows.disabled,
+                unfinished: Effect.succeed(options.unfinished),
+              });
         const runtime = Layer.effectContext(
           Effect.gen(function* () {
             const context = yield* WorkflowRuntime.make(
-              Effect.succeed(() => Layer.succeed(Workflows.Workflows, Workflows.disabled)),
+              Effect.succeed(() => Layer.succeed(Workflows.Workflows, workflows)),
               options.singleGlobalFile === undefined
                 ? globalDir
                 : path.join(globalDir, options.singleGlobalFile),
@@ -261,7 +274,7 @@ it.effect(
             source: draft,
             fingerprint: "",
           });
-          assert.isFalse(created.files?.find((file) => file.file === "draft.ts")!.trusted);
+          assert.isTrue(created.files?.find((file) => file.file === "draft.ts")!.trusted);
           const overwriteNew = yield* Effect.result(
             WorkflowProjects.projectAction({
               action: "saveProject",
@@ -400,6 +413,542 @@ it.effect(
     ),
 );
 
+it.effect(
+  "saving a project workflow activates it immediately and replaces it without churning unchanged runs",
+  () =>
+    withStack(
+      {
+        projectFiles: { "lib/util.ts": "export const helper = 1;\n" },
+        globalFiles: { "global-one.ts": workflowSource("global-one") },
+      },
+      (harness) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const projectId = harness.projectId;
+          const sql = yield* SqlClient.SqlClient;
+          const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+
+          const initial = yield* WorkflowProjects.projectAction({ action: "project", projectId });
+          assert.deepEqual(initial.files, []);
+
+          const source = helperWorkflowSource("projected");
+          const created = yield* WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "release.ts",
+            source,
+            fingerprint: "",
+          });
+          const createdFile = created.files?.find((entry) => entry.file === "release.ts");
+          assert.isDefined(createdFile);
+          assert.isTrue(createdFile!.trusted);
+          assert.isUndefined(createdFile!.problem);
+          assert.deepEqual(createdFile!.dependencies, [
+            { file: "lib/util.ts", source: "export const helper = 1;\n" },
+          ]);
+
+          const createdRows = yield* sql<{
+            readonly managed: string;
+            readonly fingerprint: string;
+          }>`
+          SELECT managed, fingerprint FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+          assert.lengthOf(createdRows, 1);
+          const managed = createdRows[0]!.managed;
+          const fingerprint = createdRows[0]!.fingerprint;
+          assert.isTrue(managed.startsWith("cox-project-"));
+          assert.equal(fingerprint, createdFile!.fingerprint);
+          assert.isTrue(
+            yield* exists(
+              path.join(
+                harness.globalDir,
+                `${managed.slice(0, -path.extname(managed).length)}.snapshot`,
+              ),
+            ),
+          );
+          const firstDefinitions = yield* definitions.read;
+          assert.deepEqual(
+            firstDefinitions.files.find((entry) => entry.name === managed)?.workflows,
+            ["projected@1"],
+          );
+          assert.isTrue(
+            yield* WorkflowProjects.projectSnapshotValid(projectId, "release.ts", fingerprint),
+          );
+
+          yield* sql`
+          INSERT INTO workflow_trigger_controls (workflow, fingerprint, enabled)
+          VALUES ('projected', 'definition-fp', 1), ('global-one', 'definition-fp', 1)
+        `;
+          assert.deepEqual(
+            (yield* sql<{ readonly enabled: number | bigint }>`
+                SELECT enabled FROM workflow_trigger_controls
+                WHERE workflow IN ('projected', 'global-one')
+                ORDER BY workflow
+              `).map((row) => Number(row.enabled)),
+            [1, 1],
+          );
+
+          harness.reset();
+          const unchangedSave = yield* WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "release.ts",
+            source,
+            fingerprint,
+          });
+          assert.isTrue(unchangedSave.files?.find((entry) => entry.file === "release.ts")!.trusted);
+          const unchangedTrust = yield* WorkflowProjects.projectAction({
+            action: "trust",
+            projectId,
+            file: "release.ts",
+            fingerprint,
+            enabled: true,
+          });
+          assert.isTrue(
+            unchangedTrust.files?.find((entry) => entry.file === "release.ts")!.trusted,
+          );
+          assert.deepEqual(harness.saves, []);
+          assert.deepEqual(harness.removes, []);
+          assert.equal(
+            (yield* sql<{ readonly managed: string }>`
+                SELECT managed FROM workflow_project_files
+                WHERE project_id = ${projectId} AND file = 'release.ts'
+              `)[0]!.managed,
+            managed,
+          );
+          assert.deepEqual(
+            (yield* sql<{ readonly enabled: number | bigint }>`
+                SELECT enabled FROM workflow_trigger_controls
+                WHERE workflow IN ('projected', 'global-one')
+                ORDER BY workflow
+              `).map((row) => Number(row.enabled)),
+            [1, 1],
+          );
+
+          const replacementSource = workflowSource("projected");
+          const replaced = yield* WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "release.ts",
+            source: replacementSource,
+            fingerprint,
+          });
+          const replacedFile = replaced.files?.find((entry) => entry.file === "release.ts");
+          assert.isTrue(replacedFile!.trusted);
+          assert.notEqual(replacedFile!.fingerprint, fingerprint);
+          const replacedRows = yield* sql<{
+            readonly managed: string;
+            readonly fingerprint: string;
+          }>`
+          SELECT managed, fingerprint FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+          assert.lengthOf(replacedRows, 1);
+          const replacedManaged = replacedRows[0]!.managed;
+          assert.equal(replacedRows[0]!.fingerprint, replacedFile!.fingerprint);
+          assert.notEqual(replacedManaged, managed);
+          assert.isFalse(
+            yield* exists(
+              path.join(
+                harness.globalDir,
+                `${managed.slice(0, -path.extname(managed).length)}.snapshot`,
+              ),
+            ),
+          );
+          assert.isTrue(
+            yield* exists(
+              path.join(
+                harness.globalDir,
+                `${replacedManaged.slice(0, -path.extname(replacedManaged).length)}.snapshot`,
+              ),
+            ),
+          );
+          const replacedDefinitions = yield* definitions.read;
+          assert.isFalse(replacedDefinitions.files.some((entry) => entry.name === managed));
+          assert.isTrue(
+            replacedDefinitions.files.some(
+              (entry) => entry.name === replacedManaged && entry.workflows.includes("projected@1"),
+            ),
+          );
+          assert.deepEqual(
+            (yield* sql<{ readonly enabled: number | bigint }>`
+                SELECT enabled FROM workflow_trigger_controls
+                WHERE workflow IN ('projected', 'global-one')
+                ORDER BY workflow
+              `).map((row) => Number(row.enabled)),
+            [1, 0],
+          );
+          assert.isFalse(
+            yield* WorkflowProjects.projectSnapshotValid(projectId, "release.ts", fingerprint),
+          );
+
+          const deactivated = yield* WorkflowProjects.projectAction({
+            action: "trust",
+            projectId,
+            file: "release.ts",
+            fingerprint: "",
+            enabled: false,
+          });
+          assert.isFalse(deactivated.files?.find((entry) => entry.file === "release.ts")!.trusted);
+          assert.isFalse(
+            yield* exists(
+              path.join(
+                harness.globalDir,
+                `${replacedManaged.slice(0, -path.extname(replacedManaged).length)}.snapshot`,
+              ),
+            ),
+          );
+          assert.isFalse(
+            (yield* definitions.read).files.some((entry) => entry.name === replacedManaged),
+          );
+
+          harness.reset();
+          const reactivated = yield* WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "release.ts",
+            source: replacementSource,
+            fingerprint: replacedFile!.fingerprint,
+          });
+          const reactivatedFile = reactivated.files?.find((entry) => entry.file === "release.ts");
+          assert.isTrue(reactivatedFile!.trusted);
+          const reactivatedRows = yield* sql<{
+            readonly managed: string;
+            readonly fingerprint: string;
+          }>`
+          SELECT managed, fingerprint FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+          assert.lengthOf(reactivatedRows, 1);
+          const reactivatedManaged = reactivatedRows[0]!.managed;
+          assert.equal(reactivatedRows[0]!.fingerprint, replacedFile!.fingerprint);
+          assert.isTrue(
+            yield* exists(
+              path.join(
+                harness.globalDir,
+                `${reactivatedManaged.slice(0, -path.extname(reactivatedManaged).length)}.snapshot`,
+              ),
+            ),
+          );
+          assert.isTrue(
+            (yield* definitions.read).files.some(
+              (entry) =>
+                entry.name === reactivatedManaged && entry.workflows.includes("projected@1"),
+            ),
+          );
+          assert.isTrue(
+            yield* WorkflowProjects.projectSnapshotValid(
+              projectId,
+              "release.ts",
+              replacedFile!.fingerprint,
+            ),
+          );
+          assert.deepEqual(
+            (yield* sql<{ readonly enabled: number | bigint }>`
+                SELECT enabled FROM workflow_trigger_controls
+                WHERE workflow IN ('projected', 'global-one')
+                ORDER BY workflow
+              `).map((row) => Number(row.enabled)),
+            [1, 0],
+          );
+          assert.isTrue(harness.saves.includes(reactivatedManaged));
+
+          yield* WorkflowProjects.projectAction({
+            action: "trust",
+            projectId,
+            file: "release.ts",
+            fingerprint: "",
+            enabled: false,
+          });
+          const trustedAgain = yield* WorkflowProjects.projectAction({
+            action: "trust",
+            projectId,
+            file: "release.ts",
+            fingerprint: replacedFile!.fingerprint,
+            enabled: true,
+          });
+          assert.isTrue(trustedAgain.files?.find((entry) => entry.file === "release.ts")!.trusted);
+          const trustedRows = yield* sql<{ readonly managed: string }>`
+          SELECT managed FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+          const trustedManaged = trustedRows[0]!.managed;
+          assert.isTrue(
+            yield* exists(
+              path.join(
+                harness.globalDir,
+                `${trustedManaged.slice(0, -path.extname(trustedManaged).length)}.snapshot`,
+              ),
+            ),
+          );
+          assert.isTrue(
+            (yield* definitions.read).files.some(
+              (entry) => entry.name === trustedManaged && entry.workflows.includes("projected@1"),
+            ),
+          );
+          assert.deepEqual(
+            (yield* sql<{ readonly enabled: number | bigint }>`
+                SELECT enabled FROM workflow_trigger_controls
+                WHERE workflow IN ('projected', 'global-one')
+                ORDER BY workflow
+              `).map((row) => Number(row.enabled)),
+            [1, 0],
+          );
+
+          const wrongFingerprint = yield* Effect.result(
+            WorkflowProjects.projectAction({
+              action: "saveProject",
+              projectId,
+              file: "release.ts",
+              source: workflowSource("other"),
+              fingerprint: `${replacedFile!.fingerprint}-wrong`,
+            }),
+          );
+          assert.equal(wrongFingerprint._tag, "Failure");
+          if (wrongFingerprint._tag === "Failure") {
+            assert.equal(wrongFingerprint.failure._tag, "WorkflowRequestError");
+          }
+          assert.equal(
+            yield* fileSystem.readFileString(
+              path.join(harness.projectRoot, ".cox", "workflows", "release.ts"),
+            ),
+            replacementSource,
+          );
+          const conflictRows = yield* sql<{
+            readonly managed: string;
+            readonly fingerprint: string;
+          }>`
+          SELECT managed, fingerprint FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+          assert.lengthOf(conflictRows, 1);
+          assert.equal(conflictRows[0]!.managed, trustedManaged);
+          assert.equal(conflictRows[0]!.fingerprint, replacedFile!.fingerprint);
+          assert.isTrue(
+            (yield* definitions.read).files.some(
+              (entry) => entry.name === trustedManaged && entry.workflows.includes("projected@1"),
+            ),
+          );
+        }),
+    ),
+);
+
+it.effect(
+  "rejects project workflow saves with invalid imports or runtime load failures and cleans them up",
+  () =>
+    withStack({ globalFiles: { "global-one.ts": workflowSource("global-one") } }, (harness) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const projectId = harness.projectId;
+        const sql = yield* SqlClient.SqlClient;
+        const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+
+        const invalid = yield* Effect.result(
+          WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "missing.ts",
+            source: missingImportSource,
+            fingerprint: "",
+          }),
+        );
+        assert.equal(invalid._tag, "Failure");
+        if (invalid._tag === "Failure") {
+          assert.equal(invalid.failure._tag, "WorkflowRequestError");
+          assert.include(invalid.failure.message, "missing.ts");
+        }
+        assert.lengthOf(
+          yield* sql<{ readonly managed: string }>`
+              SELECT managed FROM workflow_project_files
+              WHERE project_id = ${projectId} AND file = 'missing.ts'
+            `,
+          0,
+        );
+        assert.deepEqual(
+          (yield* fileSystem.readDirectory(harness.globalDir)).filter((name) =>
+            name.startsWith("cox-project-"),
+          ),
+          [],
+        );
+        assert.isFalse(
+          (yield* definitions.read).files.some((entry) => entry.name.startsWith("cox-project-")),
+        );
+
+        const source = workflowSource("projected");
+        const activated = yield* WorkflowProjects.projectAction({
+          action: "saveProject",
+          projectId,
+          file: "release.ts",
+          source,
+          fingerprint: "",
+        });
+        const activatedFile = activated.files?.find((entry) => entry.file === "release.ts");
+        assert.isTrue(activatedFile!.trusted);
+        const activeRows = yield* sql<{ readonly managed: string; readonly fingerprint: string }>`
+          SELECT managed, fingerprint FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+        assert.lengthOf(activeRows, 1);
+        const activeManaged = activeRows[0]!.managed;
+
+        const badReplace = yield* Effect.result(
+          WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "release.ts",
+            source: missingImportSource,
+            fingerprint: activatedFile!.fingerprint,
+          }),
+        );
+        assert.equal(badReplace._tag, "Failure");
+        if (badReplace._tag === "Failure") {
+          assert.equal(badReplace.failure._tag, "WorkflowRequestError");
+        }
+        const afterBadReplace = yield* sql<{
+          readonly managed: string;
+          readonly fingerprint: string;
+        }>`
+          SELECT managed, fingerprint FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+        assert.isTrue(afterBadReplace.every((row) => row.fingerprint === ""));
+        const badListing = yield* WorkflowProjects.projectAction({ action: "project", projectId });
+        const badEntry = badListing.files?.find((entry) => entry.file === "release.ts");
+        assert.isTrue(badEntry === undefined || !badEntry.trusted);
+        assert.deepEqual(
+          (yield* fileSystem.readDirectory(harness.globalDir)).filter((name) =>
+            name.startsWith("cox-project-"),
+          ),
+          [],
+        );
+        const afterBadDefinitions = yield* definitions.read;
+        assert.isFalse(afterBadDefinitions.files.some((entry) => entry.name === activeManaged));
+        assert.isFalse(
+          afterBadDefinitions.files.some((entry) => entry.name.startsWith("cox-project-")),
+        );
+
+        harness.reset();
+        const failed = yield* Effect.result(
+          WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "throws.ts",
+            source: runtimeFailureSource,
+            fingerprint: "",
+          }),
+        );
+        assert.equal(failed._tag, "Failure");
+        if (failed._tag === "Failure") {
+          assert.equal(failed.failure._tag, "WorkflowRequestError");
+          assert.include(failed.failure.message, "runtime load failed");
+        }
+        const failedRows = yield* sql<{ readonly fingerprint: string }>`
+          SELECT fingerprint FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'throws.ts'
+        `;
+        assert.isTrue(failedRows.every((row) => row.fingerprint === ""));
+        assert.isTrue(harness.saves.some((name) => name.startsWith("cox-project-")));
+        assert.deepEqual(
+          (yield* fileSystem.readDirectory(harness.globalDir)).filter((name) =>
+            name.startsWith("cox-project-"),
+          ),
+          [],
+        );
+        assert.isFalse(
+          (yield* definitions.read).files.some((entry) => entry.name.startsWith("cox-project-")),
+        );
+      }),
+    ),
+);
+
+it.effect("refuses replacing an active project workflow while its run is unfinished", () =>
+  withStack(
+    {
+      projectFiles: { "release.ts": workflowSource("projected") },
+      globalFiles: { "global-one.ts": workflowSource("global-one") },
+      unfinished: [{ workflow: "projected", version: 1 }],
+    },
+    (harness) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const projectId = harness.projectId;
+        const sql = yield* SqlClient.SqlClient;
+        const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+
+        const listed = yield* WorkflowProjects.projectAction({ action: "project", projectId });
+        const listedFile = listed.files!.find((entry) => entry.file === "release.ts")!;
+        const trusted = yield* WorkflowProjects.projectAction({
+          action: "trust",
+          projectId,
+          file: "release.ts",
+          fingerprint: listedFile.fingerprint,
+          enabled: true,
+        });
+        assert.isTrue(trusted.files?.find((entry) => entry.file === "release.ts")!.trusted);
+        const rows = yield* sql<{ readonly managed: string }>`
+          SELECT managed FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+        const managed = rows[0]!.managed;
+        const snapshotDirectory = `${managed.slice(0, -path.extname(managed).length)}.snapshot`;
+        yield* sql`
+          INSERT INTO workflow_trigger_controls (workflow, fingerprint, enabled)
+          VALUES ('projected', 'definition-fp', 1), ('global-one', 'definition-fp', 1)
+        `;
+
+        const blocked = yield* Effect.result(
+          WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "release.ts",
+            source: workflowSource("replacement"),
+            fingerprint: listedFile.fingerprint,
+          }),
+        );
+        assert.equal(blocked._tag, "Failure");
+        if (blocked._tag === "Failure") {
+          assert.equal(blocked.failure._tag, "WorkflowRequestError");
+        }
+        const after = yield* sql<{ readonly managed: string; readonly fingerprint: string }>`
+          SELECT managed, fingerprint FROM workflow_project_files
+          WHERE project_id = ${projectId} AND file = 'release.ts'
+        `;
+        assert.isTrue(after.every((row) => row.fingerprint === ""));
+        const current = yield* definitions.read;
+        assert.isTrue(
+          current.files.some(
+            (entry) => entry.name === managed && entry.workflows.includes("projected@1"),
+          ),
+        );
+        assert.isFalse(
+          current.files.some(
+            (entry) => entry.name !== managed && entry.name.startsWith("cox-project-"),
+          ),
+        );
+        assert.isTrue(yield* exists(path.join(harness.globalDir, snapshotDirectory)));
+        assert.deepEqual(
+          (yield* fileSystem.readDirectory(harness.globalDir))
+            .filter((name) => name.startsWith("cox-project-"))
+            .toSorted(),
+          [managed, snapshotDirectory].toSorted(),
+        );
+        assert.deepEqual(
+          (yield* sql<{ readonly enabled: number | bigint }>`
+                SELECT enabled FROM workflow_trigger_controls
+                WHERE workflow IN ('projected', 'global-one')
+                ORDER BY workflow
+              `).map((row) => Number(row.enabled)),
+          [1, 0],
+        );
+        const relisted = yield* WorkflowProjects.projectAction({ action: "project", projectId });
+        assert.isFalse(relisted.files?.find((entry) => entry.file === "release.ts")!.trusted);
+      }),
+  ),
+);
+
 it.effect("honours a single-file workflows override without overwriting that file", () =>
   withStack(
     {
@@ -409,6 +958,7 @@ it.effect("honours a single-file workflows override without overwriting that fil
     },
     (harness) =>
       Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
         const projectId = harness.projectId;
         const defs = yield* WorkflowRuntime.WorkflowDefinitions;
         const before = yield* defs.read;
@@ -425,7 +975,21 @@ it.effect("honours a single-file workflows override without overwriting that fil
           }),
         );
         assert.equal(result._tag, "Failure");
+        const saved = yield* Effect.result(
+          WorkflowProjects.projectAction({
+            action: "saveProject",
+            projectId,
+            file: "draft.ts",
+            source: workflowSource("draft"),
+            fingerprint: "",
+          }),
+        );
+        assert.equal(saved._tag, "Failure");
+        if (saved._tag === "Failure") {
+          assert.equal(saved.failure._tag, "WorkflowRequestError");
+        }
         const after = yield* defs.read;
+        assert.lengthOf(after.files, 1);
         assert.equal(
           after.files.find((entry) => entry.name === "only.ts")?.source,
           workflowSource("only"),
@@ -433,6 +997,12 @@ it.effect("honours a single-file workflows override without overwriting that fil
         const sql = yield* SqlClient.SqlClient;
         const rows = yield* sql`SELECT managed FROM workflow_project_files`;
         assert.equal(rows.length, 0);
+        assert.deepEqual(
+          (yield* fileSystem.readDirectory(harness.globalDir)).filter((name) =>
+            name.startsWith("cox-project-"),
+          ),
+          [],
+        );
       }),
   ),
 );

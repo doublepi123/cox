@@ -7,6 +7,7 @@ import {
   ProjectId,
   ThreadId,
   WS_METHODS,
+  WorkflowRequestError,
   type OrchestrationV2ThreadLaunchInput,
   type ServerProvider,
   type WorkflowDefinitionFiles,
@@ -422,7 +423,7 @@ describe("WorkflowAuthor", () => {
             file: input.file,
             source: input.source,
             fingerprint: "fp-saved",
-            trusted: false,
+            trusted: true,
             dependencies: [],
           };
           projectFiles = [
@@ -435,15 +436,29 @@ describe("WorkflowAuthor", () => {
       },
     });
     await openProjectEdit();
-    await expect.element(page.getByText("Project draft", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Project workflow", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          "Saving to .cox/workflows adds this workflow to the library immediately. Automatic triggers stay separate.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          "Saving loads this file and its helpers with full Node privileges on the server. Review the code before saving.",
+        ),
+      )
+      .toBeVisible();
     await expect.element(page.getByRole("button", { name: "Reload from project" })).toBeEnabled();
-    await expect.element(page.getByRole("button", { name: "Save project draft" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Save workflow" })).toBeEnabled();
 
     const sourceBox = page.getByRole("textbox", { name: "Workflow source" });
     const edited = 'workflow("release", { version: 2 }, Effect.void);\n';
     await sourceBox.fill(edited);
     saveProjectError = new Error("release.ts changed on disk since it was reviewed.");
-    await userEvent.click(page.getByRole("button", { name: "Save project draft" }));
+    await userEvent.click(page.getByRole("button", { name: "Save workflow" }));
     const firstDialog = page.getByRole("alertdialog");
     await expect.element(firstDialog).toBeVisible();
     await expect
@@ -454,12 +469,21 @@ describe("WorkflowAuthor", () => {
         }),
       )
       .toBeVisible();
+    await expect
+      .element(
+        firstDialog.getByText(
+          /Workflow files run with full Node privileges on the server\. Only save source you trust\./,
+        ),
+      )
+      .toBeVisible();
+    expect(firstDialog.element().textContent ?? "").not.toContain("once approved");
     await confirmDialog();
     await expect
       .element(
         page.getByRole("alert").getByText("release.ts changed on disk since it was reviewed."),
       )
       .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Save workflow" })).toBeEnabled();
     const saveProjectCalls = () => calls.filter((call) => call.action === "saveProject");
     expect(saveProjectCalls()).toHaveLength(1);
 
@@ -490,7 +514,7 @@ describe("WorkflowAuthor", () => {
 
     const next = 'workflow("release", { version: 4 }, Effect.void);\n';
     await sourceBox.fill(next);
-    await userEvent.click(page.getByRole("button", { name: "Save project draft" }));
+    await userEvent.click(page.getByRole("button", { name: "Save workflow" }));
     await expect.element(page.getByRole("alertdialog")).toBeVisible();
     await confirmDialog();
     await expect.poll(saveProjectCalls).toHaveLength(2);
@@ -508,6 +532,98 @@ describe("WorkflowAuthor", () => {
       source: next,
       fingerprint: "fp-latest",
     });
+    await expect
+      .element(page.getByRole("dialog", { name: "Edit project workflow release.ts" }))
+      .not.toBeInTheDocument();
+    void app;
+  });
+
+  it.each([
+    {
+      name: "reports a saved project workflow that was not added to the library and allows retry",
+      persistAndReject: false,
+    },
+    {
+      name: "reports a project workflow save rejected after writing to disk and allows retry",
+      persistAndReject: true,
+    },
+  ])("$name", async ({ persistAndReject }) => {
+    const original = 'workflow("release", { version: 1 }, Effect.void);\n';
+    const draft = 'workflow("release", { version: 2 }, Effect.void);\n';
+    const pendingRunsMessage =
+      "The previous version still has unfinished runs or could not be removed, so the new version was not activated. Try again once those runs end.";
+    const expectedError = persistAndReject
+      ? pendingRunsMessage
+      : "The project workflow was not added to the library.";
+    const calls: Array<WorkflowStudioInput> = [];
+    let registered = false;
+    let saveAttempt = 0;
+    let projectFiles: Array<WorkflowProjectFile> = [
+      {
+        file: "release.ts",
+        source: original,
+        fingerprint: "fp-current",
+        trusted: true,
+        dependencies: [],
+      },
+    ];
+    await using app = await openWorkflowApp({
+      projects: [projectOption],
+      providers,
+      settings: serverSettings,
+      studio: (input) => {
+        calls.push(input);
+        if (input.action === "project") return { files: [...projectFiles] };
+        if (input.action === "saveProject") {
+          saveAttempt += 1;
+          const saved: WorkflowProjectFile = {
+            file: input.file,
+            source: input.source,
+            fingerprint: "fp-saved",
+            trusted: registered,
+            dependencies: [],
+          };
+          projectFiles = [saved];
+          if (persistAndReject && saveAttempt === 1) {
+            throw new WorkflowRequestError({ message: pendingRunsMessage });
+          }
+          return { files: [...projectFiles] };
+        }
+        return {};
+      },
+    });
+    await openProjectEdit();
+    const sourceBox = page.getByRole("textbox", { name: "Workflow source" });
+    await sourceBox.fill(draft);
+    await userEvent.click(page.getByRole("button", { name: "Save workflow" }));
+    await confirmDialog();
+    await expect.element(page.getByRole("alert").getByText(expectedError)).toBeVisible();
+    await expect.element(sourceBox).toHaveValue(draft);
+    const save = page.getByRole("button", { name: "Save workflow" });
+    await expect.element(save).toBeEnabled();
+    expect(calls.filter((call) => call.action === "trust")).toHaveLength(0);
+    const saveProjectCalls = () => calls.filter((call) => call.action === "saveProject");
+    expect(saveProjectCalls()).toHaveLength(1);
+
+    registered = true;
+    await userEvent.click(save);
+    await confirmDialog();
+    await expect.poll(saveProjectCalls).toHaveLength(2);
+    expect(saveProjectCalls()[0]).toMatchObject({
+      action: "saveProject",
+      projectId,
+      file: "release.ts",
+      source: draft,
+      fingerprint: "fp-current",
+    });
+    expect(saveProjectCalls()[1]).toMatchObject({
+      action: "saveProject",
+      projectId,
+      file: "release.ts",
+      source: draft,
+      fingerprint: "fp-saved",
+    });
+    expect(calls.filter((call) => call.action === "trust")).toHaveLength(0);
     await expect
       .element(page.getByRole("dialog", { name: "Edit project workflow release.ts" }))
       .not.toBeInTheDocument();
@@ -629,7 +745,7 @@ describe("WorkflowAuthor", () => {
             file: input.file,
             source: input.source,
             fingerprint: "fp-saved",
-            trusted: false,
+            trusted: true,
             dependencies: [],
           };
           projectFiles = [
@@ -652,7 +768,7 @@ describe("WorkflowAuthor", () => {
         dependencies: [],
       },
     ];
-    await userEvent.click(page.getByRole("button", { name: "Save project draft" }));
+    await userEvent.click(page.getByRole("button", { name: "Save workflow" }));
     const dialog = page.getByRole("alertdialog");
     await expect.element(dialog).toBeVisible();
     await expect

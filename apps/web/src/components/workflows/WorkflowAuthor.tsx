@@ -749,40 +749,43 @@ function WorkflowAuthorDialog({
         const baselineApplies = baselineFile === targetFile;
         const original = baselineApplies ? baseline : "";
         const disk = match?.source ?? "";
-        if (match === undefined) {
-          if (baselineApplies && baseline.trim() !== "") {
+        const sameAsDraft = match !== undefined && !sourcesDiffer(disk, draftSource);
+        if (!sameAsDraft) {
+          if (match === undefined) {
+            if (baselineApplies && baseline.trim() !== "") {
+              detected = {
+                kind: "deleted",
+                destination: "project",
+                file: targetFile,
+                path,
+                original: baseline,
+                current: "",
+                draft: draftSource,
+              };
+            }
+          } else if (!baselineApplies) {
             detected = {
-              kind: "deleted",
+              kind: "exists",
               destination: "project",
               file: targetFile,
               path,
-              original: baseline,
-              current: "",
+              original: "",
+              current: disk,
               draft: draftSource,
+              currentFingerprint: match.fingerprint,
+            };
+          } else if (sourcesDiffer(original, disk)) {
+            detected = {
+              kind: "changed",
+              destination: "project",
+              file: targetFile,
+              path,
+              original,
+              current: disk,
+              draft: draftSource,
+              currentFingerprint: match.fingerprint,
             };
           }
-        } else if (!baselineApplies) {
-          detected = {
-            kind: "exists",
-            destination: "project",
-            file: targetFile,
-            path,
-            original: "",
-            current: disk,
-            draft: draftSource,
-            currentFingerprint: match.fingerprint,
-          };
-        } else if (sourcesDiffer(original, disk)) {
-          detected = {
-            kind: "changed",
-            destination: "project",
-            file: targetFile,
-            path,
-            original,
-            current: disk,
-            draft: draftSource,
-            currentFingerprint: match.fingerprint,
-          };
         }
       } else {
         const definitionData = globalDefinitions.data;
@@ -853,16 +856,10 @@ function WorkflowAuthorDialog({
       } else {
         setConflict(null);
         const path = fileDestinationPath(targetFile) ?? targetFile;
-        const confirmation =
-          projectId === undefined
-            ? gt(
-                "Save {file} to {path}? Workflow files run with full Node privileges on the server. Only save source you trust.",
-                { file: targetFile, path },
-              )
-            : gt(
-                "Save {file} to {path}? Workflow files run with full Node privileges on the server once approved. Only save source you trust.",
-                { file: targetFile, path },
-              );
+        const confirmation = gt(
+          "Save {file} to {path}? Workflow files run with full Node privileges on the server. Only save source you trust.",
+          { file: targetFile, path },
+        );
         const confirmed = await (requestConfirmDialog(confirmation) ?? Promise.resolve(false));
         if (!confirmed) return;
       }
@@ -878,12 +875,12 @@ function WorkflowAuthorDialog({
         setProjectFiles(files);
         setConflict(null);
         const savedFile = files.find((candidate) => candidate.file === targetFile);
-        if (savedFile?.problem !== undefined && savedFile.problem !== "") {
-          setSaveProblems([{ message: savedFile.problem }]);
-          setBaseline(draftSource);
-          setBaselineFile(targetFile);
-          setReviewPending(false);
-          setSavedOnce(true);
+        if (
+          savedFile === undefined ||
+          !savedFile.trusted ||
+          (savedFile.problem !== undefined && savedFile.problem !== "")
+        ) {
+          setSaveError(gt("The project workflow was not added to the library."));
           return;
         }
         setBaseline(draftSource);
@@ -1304,10 +1301,10 @@ function WorkflowAuthorDialog({
       {projectId !== undefined ? (
         <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border bg-muted/24 p-3 text-xs">
           <div className="min-w-0 flex-1 space-y-1">
-            <p className="font-medium">{gt("Project draft")}</p>
+            <p className="font-medium">{gt("Project workflow")}</p>
             <p className="text-muted-foreground">
               {gt(
-                "Saves under .cox/workflows in this project. Approve it in the project panel to activate it; approved snapshots run with full Node privileges.",
+                "Saving to .cox/workflows adds this workflow to the library immediately. Automatic triggers stay separate.",
               )}
             </p>
           </div>
@@ -1421,7 +1418,7 @@ function WorkflowAuthorDialog({
                 "Saving writes this file to the server's workflows folder. Workflow files execute with full Node privileges on the server; review the source before saving and only save code you trust.",
               )
             : gt(
-                "Workflow files in a project run with full Node privileges once approved. Review the source before saving and only save code you trust.",
+                "Saving loads this file and its helpers with full Node privileges on the server. Review the code before saving.",
               )}
         </p>
       </div>
@@ -1606,11 +1603,7 @@ function WorkflowAuthorDialog({
               </Button>
               <Button type="button" disabled={!canSave} onClick={() => void saveWorkflow()}>
                 {saving ? <Spinner size="sm" /> : null}
-                {saving
-                  ? gt("Saving…")
-                  : projectId === undefined
-                    ? gt("Save workflow")
-                    : gt("Save project draft")}
+                {saving ? gt("Saving…") : gt("Save workflow")}
               </Button>
             </>
           ) : tab === "agent" ? (

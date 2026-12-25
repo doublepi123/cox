@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - project workflow approvals align paths and inspect live files.
+// @effect-diagnostics nodeBuiltinImport:off - project workflow mappings align paths and inspect live files.
 import * as path from "node:path";
 
 import {
@@ -101,14 +101,14 @@ const mappingRows = (sql: SqlClient.SqlClient, projectId?: string) =>
         WHERE project_id = ${projectId}
         ORDER BY file
       `
-  ).pipe(sqlFailure("read project workflow approvals"));
+  ).pipe(sqlFailure("read project workflow mappings"));
 
 const mappingRow = (sql: SqlClient.SqlClient, projectId: string, file: string) =>
   sql<MappingRow>`
     SELECT project_id, file, root, fingerprint, managed
     FROM workflow_project_files
     WHERE project_id = ${projectId} AND file = ${file}
-  `.pipe(sqlFailure("read a project workflow approval"));
+  `.pipe(sqlFailure("read a project workflow mapping"));
 
 const upsertMapping = (
   sql: SqlClient.SqlClient,
@@ -129,7 +129,7 @@ const upsertMapping = (
       root = excluded.root,
       fingerprint = excluded.fingerprint,
       managed = excluded.managed
-  `.pipe(sqlFailure("record a project workflow approval"));
+  `.pipe(sqlFailure("record a project workflow mapping"));
 
 const workflowNamesOfFile = (file: { readonly workflows: ReadonlyArray<string> }) =>
   file.workflows.flatMap((tag) => {
@@ -174,7 +174,7 @@ const revokeRow = (sql: SqlClient.SqlClient, projectId: string, file: string) =>
     UPDATE workflow_project_files
     SET fingerprint = ''
     WHERE project_id = ${projectId} AND file = ${file} AND fingerprint != ''
-  `.pipe(sqlFailure("revoke a project workflow approval"));
+  `.pipe(sqlFailure("revoke a project workflow mapping"));
 
 const invalidateMappingWithRead = (
   sql: SqlClient.SqlClient,
@@ -325,42 +325,172 @@ const activationProblem = (problems: ReadonlyArray<{ readonly message: string }>
     ? "The workflow engine did not accept the project snapshot."
     : problems.map((problem) => problem.message).join("\n");
 
-const activateSame = (
+const singleFileProblem =
+  "This server reads its workflows from a single file, so project workflows cannot be activated here.";
+
+const pendingRunsProblem =
+  "The previous version still has unfinished runs or could not be removed, so the new version was not activated. Try again once those runs end.";
+
+const installationProblem = (
+  read: WorkflowDefinitionFiles,
+  managed: string,
+  mainSource: string,
+): string | undefined => {
+  const entry = read.files.find((file) => file.name === managed);
+  if (entry === undefined) {
+    return "The workflow engine did not accept the project snapshot.";
+  }
+  if (entry.source !== mainSource) {
+    return "The project workflow snapshot does not match the saved source.";
+  }
+  if (entry.problems.length > 0) {
+    return entry.problems.map((problem) => problem.message).join("\n");
+  }
+  if (entry.workflows.length === 0) {
+    return "The project workflow did not register any workflows.";
+  }
+  return undefined;
+};
+
+const verifyInstallation = (
+  definitions: DefinitionsService,
+  directory: string,
+  managed: string,
+  mainSource: string,
+  tree: ProjectWorkflowTree,
+): Effect.Effect<string | undefined, WorkflowRequestError> =>
+  Effect.gen(function* () {
+    const read = yield* definitions.read;
+    const problem = installationProblem(read, managed, mainSource);
+    if (problem !== undefined) return problem;
+    const matches = yield* snapshotMatches(directory, managed, tree);
+    return matches ? undefined : "The project workflow helpers did not match the snapshot.";
+  });
+
+const installSnapshot = (
+  sql: SqlClient.SqlClient,
+  definitions: DefinitionsService,
+  input: {
+    readonly projectId: string;
+    readonly file: string;
+    readonly root: string;
+    readonly fingerprint: string;
+    readonly managed: string;
+    readonly directory: string;
+    readonly mainSource: string;
+    readonly tree: ProjectWorkflowTree;
+  },
+): Effect.Effect<void, WorkflowRequestError> =>
+  Effect.gen(function* () {
+    yield* upsertMapping(sql, {
+      projectId: input.projectId,
+      file: input.file,
+      root: input.root,
+      fingerprint: input.fingerprint,
+      managed: input.managed,
+    });
+    const saved = yield* definitions.save(input.managed, input.mainSource);
+    let problem: string | undefined;
+    if (!saved.changed || saved.problems.length > 0) {
+      problem = activationProblem(saved.problems);
+    } else {
+      problem = yield* verifyInstallation(
+        definitions,
+        input.directory,
+        input.managed,
+        input.mainSource,
+        input.tree,
+      );
+    }
+    if (problem !== undefined) {
+      yield* cleanupFailedActivation(sql, definitions, input.projectId, input.file, input.managed);
+      return yield* fail(problem);
+    }
+  });
+
+const activateTree = (
   sql: SqlClient.SqlClient,
   definitions: DefinitionsService,
   projectId: string,
   file: string,
+  root: string,
   tree: ProjectWorkflowTree,
-  row: MappingRow,
 ): Effect.Effect<void, WorkflowRequestError> =>
   Effect.gen(function* () {
     const read = yield* definitions.read;
-    if (read.single) {
-      return yield* fail(
-        "This server reads its workflows from a single file, so project workflows cannot be activated here.",
-      );
-    }
-    const current = read.files.find((entry) => entry.name === row.managed);
-    if (current !== undefined) {
-      const sources = yield* snapshotSources(tree, row.managed);
-      const matches = yield* snapshotMatches(read.directory, row.managed, tree);
-      if (current.source === sources.mainSource && matches) return;
-      const invalidated = yield* invalidateMappingWithRead(sql, definitions, row, read);
-      if (invalidated.stillActive) {
-        return yield* fail(
-          "The installed workflow snapshot changed on disk and could not be removed while its runs are unfinished. Try again once those runs end.",
-        );
+    if (read.single) return yield* fail(singleFileProblem);
+    const rows = yield* mappingRow(sql, projectId, file);
+    const existing = rows[0];
+    if (existing !== undefined) {
+      const sources = yield* snapshotSources(tree, existing.managed);
+      const installed =
+        installationProblem(read, existing.managed, sources.mainSource) === undefined;
+      let exact = false;
+      if (installed) {
+        exact = yield* snapshotMatches(read.directory, existing.managed, tree);
       }
-      return yield* fail(
-        "The installed workflow snapshot changed on disk and was revoked. Review and trust the project workflow again.",
-      );
+      if (exact) {
+        if (existing.fingerprint === tree.fingerprint && path.resolve(existing.root) === root) {
+          return;
+        }
+        yield* installSnapshot(sql, definitions, {
+          projectId,
+          file,
+          root,
+          fingerprint: tree.fingerprint,
+          managed: existing.managed,
+          directory: read.directory,
+          mainSource: sources.mainSource,
+          tree,
+        });
+        return;
+      }
+      const invalidated = yield* invalidateMappingWithRead(sql, definitions, existing, read);
+      if (invalidated.stillActive) {
+        return yield* fail(pendingRunsProblem);
+      }
     }
-    const mainSource = yield* prepareSnapshot(read.directory, row.managed, tree);
-    const saved = yield* definitions.save(row.managed, mainSource);
-    if (!saved.changed || saved.problems.length > 0) {
-      const message = activationProblem(saved.problems);
-      yield* cleanupFailedActivation(sql, definitions, projectId, file, row.managed);
-      return yield* fail(message);
+    const refreshed = yield* definitions.read;
+    if (refreshed.single) return yield* fail(singleFileProblem);
+    const managed = yield* chooseManagedName(sql, refreshed, projectId, file, tree.fingerprint);
+    const mainSource = yield* prepareSnapshot(refreshed.directory, managed, tree);
+    yield* installSnapshot(sql, definitions, {
+      projectId,
+      file,
+      root,
+      fingerprint: tree.fingerprint,
+      managed,
+      directory: refreshed.directory,
+      mainSource,
+      tree,
+    });
+  });
+
+const discardMappingAfterFailure = (
+  sql: SqlClient.SqlClient,
+  definitions: DefinitionsService,
+  projectId: string,
+  file: string,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const rows = yield* mappingRow(sql, projectId, file).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not read a project workflow mapping after a failed save", {
+          projectId,
+          file,
+          cause: error.message,
+        }).pipe(Effect.as([] as ReadonlyArray<MappingRow>)),
+      ),
+    );
+    const row = rows[0];
+    if (row === undefined) return;
+    const invalidated = yield* invalidateMapping(sql, definitions, row).pipe(Effect.result);
+    if (invalidated._tag === "Failure") {
+      yield* Effect.logWarning("Could not revoke a project workflow mapping after a failed save", {
+        projectId,
+        file,
+        cause: invalidated.failure.message,
+      });
     }
   });
 
@@ -406,54 +536,10 @@ const trustAction = (
     );
     if (input.fingerprint === "" || tree.fingerprint !== input.fingerprint) {
       return yield* fail(
-        `${input.file} changed since it was reviewed. Review the latest source and its helpers, then trust again.`,
+        `${input.file} changed since it was loaded. Refresh the project workflows and try again.`,
       );
     }
-    const rows = yield* mappingRow(sql, input.projectId, input.file);
-    const existing = rows[0];
-    if (existing !== undefined) {
-      if (
-        existing.fingerprint !== "" &&
-        existing.fingerprint === tree.fingerprint &&
-        path.resolve(existing.root) === root
-      ) {
-        yield* activateSame(sql, definitions, input.projectId, input.file, tree, existing);
-        return { files: yield* listFiles(sql, input.projectId, project) };
-      }
-      const invalidated = yield* invalidateMapping(sql, definitions, existing);
-      if (invalidated.stillActive) {
-        return yield* fail(
-          "The previously trusted version still has unfinished runs or could not be removed, so the new version was not activated. Try again once those runs end.",
-        );
-      }
-    }
-    const read = yield* definitions.read;
-    if (read.single) {
-      return yield* fail(
-        "This server reads its workflows from a single file, so project workflows cannot be activated here.",
-      );
-    }
-    const managed = yield* chooseManagedName(
-      sql,
-      read,
-      input.projectId,
-      input.file,
-      tree.fingerprint,
-    );
-    const mainSource = yield* prepareSnapshot(read.directory, managed, tree);
-    yield* upsertMapping(sql, {
-      projectId: input.projectId,
-      file: input.file,
-      root,
-      fingerprint: tree.fingerprint,
-      managed,
-    });
-    const saved = yield* definitions.save(managed, mainSource);
-    if (!saved.changed || saved.problems.length > 0) {
-      const message = activationProblem(saved.problems);
-      yield* cleanupFailedActivation(sql, definitions, input.projectId, input.file, managed);
-      return yield* fail(message);
-    }
+    yield* activateTree(sql, definitions, input.projectId, input.file, root, tree);
     return { files: yield* listFiles(sql, input.projectId, project) };
   });
 
@@ -473,6 +559,8 @@ const saveAction = (
     if (Buffer.byteLength(input.source, "utf8") > MAX_PROJECT_WORKFLOW_BYTES) {
       return yield* fail(`${input.file} is larger than ${MAX_PROJECT_WORKFLOW_BYTES} bytes.`);
     }
+    const read = yield* definitions.read;
+    if (read.single) return yield* fail(singleFileProblem);
     const state = yield* fromPromise("Could not read the project workflow", () =>
       inspectProjectWorkflowState(project.workspaceRoot, input.file),
     );
@@ -490,21 +578,41 @@ const saveAction = (
       }
       if (state.fingerprint !== input.fingerprint) {
         return yield* fail(
-          `${input.file} changed on disk since it was reviewed. Refresh the project workflows and try again.`,
+          `${input.file} changed on disk since it was loaded. Refresh the project workflows and try again.`,
         );
       }
-      if (state.source === input.source) {
-        return { files: yield* listFiles(sql, input.projectId, project) };
+    }
+    const root = path.resolve(project.workspaceRoot);
+    if (!state.exists || state.source !== input.source) {
+      yield* fromPromise(`Could not save ${input.file}`, () =>
+        writeProjectWorkflowSource(project.workspaceRoot, input.file, input.source),
+      );
+      const rows = yield* mappingRow(sql, input.projectId, input.file);
+      const row = rows[0];
+      if (row !== undefined) {
+        const invalidated = yield* invalidateMapping(sql, definitions, row);
+        if (invalidated.stillActive) {
+          return yield* fail(pendingRunsProblem);
+        }
       }
     }
-    yield* fromPromise(`Could not save ${input.file}`, () =>
-      writeProjectWorkflowSource(project.workspaceRoot, input.file, input.source),
+    const inspected = yield* Effect.result(
+      fromPromise("Could not read the project workflow", () =>
+        readProjectWorkflowTree(project.workspaceRoot, input.file),
+      ),
     );
-    const rows = yield* mappingRow(sql, input.projectId, input.file);
-    const row = rows[0];
-    if (row !== undefined) {
-      yield* invalidateMapping(sql, definitions, row);
+    if (inspected._tag === "Failure") {
+      yield* discardMappingAfterFailure(sql, definitions, input.projectId, input.file);
+      return yield* inspected.failure;
     }
+    const tree = inspected.success;
+    if (tree.source !== input.source) {
+      yield* discardMappingAfterFailure(sql, definitions, input.projectId, input.file);
+      return yield* fail(
+        `${input.file} changed on disk while saving. Refresh the project workflows and try again.`,
+      );
+    }
+    yield* activateTree(sql, definitions, input.projectId, input.file, root, tree);
     return { files: yield* listFiles(sql, input.projectId, project) };
   });
 
@@ -555,7 +663,7 @@ const revokeDetected = (
         AND fingerprint = ${detectedFingerprint}
         AND fingerprint != ''
       RETURNING managed
-    `.pipe(sqlFailure("revoke a project workflow approval"));
+    `.pipe(sqlFailure("revoke a project workflow mapping"));
     const managed = revoked[0]?.managed;
     if (managed === undefined) return;
     const runtime = yield* Effect.promise(() => import("./WorkflowRuntime.ts"));
@@ -573,7 +681,7 @@ const revokeInvalid = (
   Effect.gen(function* () {
     const revoked = yield* revokeDetected(sql, row, fingerprint).pipe(Effect.result);
     if (revoked._tag === "Failure") {
-      yield* Effect.logWarning("Could not revoke a stale project workflow approval", {
+      yield* Effect.logWarning("Could not revoke a stale project workflow mapping", {
         projectId: row.project_id,
         file: row.file,
         cause: revoked.failure.message,
@@ -595,7 +703,7 @@ export const projectSnapshotValid = (
       WHERE project_id = ${projectId} AND file = ${file}
     `.pipe(
       Effect.catch((cause) =>
-        Effect.logWarning("Could not read a project workflow approval", {
+        Effect.logWarning("Could not read a project workflow mapping", {
           projectId,
           file,
           cause: messageOf(cause),
@@ -617,7 +725,7 @@ export const projectSnapshotValid = (
       if (inspected.failure instanceof ProjectWorkflowError) {
         yield* revokeInvalid(sql, row, fingerprint);
       } else {
-        yield* Effect.logWarning("Could not read a project workflow while checking its approval", {
+        yield* Effect.logWarning("Could not read a project workflow while checking its mapping", {
           projectId,
           file,
           cause: messageOf(inspected.failure),
@@ -632,7 +740,7 @@ export const projectSnapshotValid = (
     return true;
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning("Checking whether a project workflow snapshot is approved failed", {
+      Effect.logWarning("Checking whether a project workflow snapshot is still active failed", {
         projectId,
         file,
         cause: messageOf(cause),
@@ -687,7 +795,7 @@ const syncRow = (
     }).pipe(Effect.result);
     if (inspected._tag === "Failure") {
       if (!(inspected.failure instanceof ProjectWorkflowError)) {
-        yield* Effect.logWarning("Could not read a project workflow while checking its approval", {
+        yield* Effect.logWarning("Could not read a project workflow while checking its mapping", {
           projectId: row.project_id,
           file: row.file,
           cause: messageOf(inspected.failure),
@@ -740,7 +848,7 @@ export const syncProjectWorkflows: Effect.Effect<
       ORDER BY project_id, file
     `.pipe(
         Effect.catch((cause) =>
-          Effect.logWarning("Could not read project workflow approvals", {
+          Effect.logWarning("Could not read project workflow mappings", {
             cause: messageOf(cause),
           }).pipe(Effect.as([] as ReadonlyArray<MappingRow>)),
         ),
@@ -757,7 +865,7 @@ export const syncProjectWorkflows: Effect.Effect<
       for (const row of rows) {
         yield* syncRow(sql, definitions, projectService, definitionsRead, row).pipe(
           Effect.catch((error) =>
-            Effect.logWarning("Could not reconcile a project workflow approval", {
+            Effect.logWarning("Could not reconcile a project workflow mapping", {
               projectId: row.project_id,
               file: row.file,
               cause: error.message,

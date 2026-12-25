@@ -28,7 +28,7 @@ export const managedWorkflowFileProblem = (
 ): { readonly message: string } | undefined =>
   name.startsWith(MANAGED_WORKFLOW_PREFIX)
     ? {
-        message: `Files named ${MANAGED_WORKFLOW_PREFIX}* are managed snapshots of approved project workflows. Save and trust them through the workflow studio instead.`,
+        message: `Files named ${MANAGED_WORKFLOW_PREFIX}* are managed snapshots of project workflows. Run the workflow in Projects instead.`,
       }
     : undefined;
 

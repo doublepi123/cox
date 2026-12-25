@@ -492,7 +492,7 @@ export default function WorkflowDefinitionEditor({
           <WorkflowsEmpty
             title={gt("Managed project workflow")}
             description={gt(
-              "This file is an immutable snapshot of an approved project workflow. Edit the project draft through the workflow library instead.",
+              "This file is a read-only snapshot. Edit the project workflow in the workflow library instead.",
             )}
           />
         </div>

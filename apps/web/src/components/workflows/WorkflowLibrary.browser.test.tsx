@@ -331,7 +331,7 @@ describe("WorkflowLibrary", () => {
     void app;
   });
 
-  it("opens the project panel for managed project snapshots and reloads on change", async () => {
+  it("opens the project panel for managed project snapshots and runs the matching entry from a fresh catalog", async () => {
     const entries = [
       entry({
         name: "project-release",
@@ -342,7 +342,7 @@ describe("WorkflowLibrary", () => {
       entry({ name: "release" }),
     ];
     const calls: WorkflowStudioInput[] = [];
-    let trusted = false;
+    let loaded = false;
     await using app = await openWorkflowApp({
       studio: (input) => {
         calls.push(input);
@@ -354,16 +354,27 @@ describe("WorkflowLibrary", () => {
                 file: "deploy-release.ts",
                 source: "const release = 1;",
                 fingerprint: "project-v1",
-                trusted,
+                trusted: loaded,
                 dependencies: [],
               },
             ],
           };
         }
         if (input.action === "trust") {
-          trusted = input.enabled;
-          return {};
+          loaded = input.enabled;
+          return {
+            files: [
+              {
+                file: "deploy-release.ts",
+                source: "const release = 1;",
+                fingerprint: "project-v1",
+                trusted: loaded,
+                dependencies: [],
+              },
+            ],
+          };
         }
+        if (input.action === "start") return { runId: "run-project" };
         return {};
       },
     });
@@ -379,20 +390,34 @@ describe("WorkflowLibrary", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Open project panel" }));
     const fileButton = dialog.getByRole("button", { name: /deploy-release\.ts/ });
     await expect.element(fileButton).toBeVisible();
+    await expect.element(fileButton).toMatchTextContent(/Not loaded/);
     await userEvent.click(fileButton);
-    const trust = dialog.getByRole("button", { name: "Trust", exact: true });
-    await expect.element(trust).toBeVisible();
-    const catalogs = calls.filter((call) => call.action === "catalog").length;
-    await userEvent.click(trust);
-    await expect
-      .poll(() => calls.filter((call) => call.action === "catalog").length)
-      .toBe(catalogs + 1);
+    const catalogsBeforeRun = calls.filter((call) => call.action === "catalog").length;
+    await userEvent.click(page.getByRole("button", { name: "Run", exact: true }));
+    await expect.poll(() => calls.filter((call) => call.action === "trust").length).toBe(1);
     expect(calls.find((call) => call.action === "trust")).toEqual({
       action: "trust",
       projectId: PROJECT_ID,
       file: "deploy-release.ts",
       fingerprint: "project-v1",
       enabled: true,
+    });
+    await expect
+      .poll(() => calls.filter((call) => call.action === "catalog").length)
+      .toBeGreaterThan(catalogsBeforeRun);
+    const launcher = page.getByRole("dialog", { name: "Run project-release" });
+    await expect.element(launcher).toBeVisible();
+    await expect.element(launcher.getByText("Version 2", { exact: true })).toBeVisible();
+    expect(calls.some((call) => call.action === "start")).toBe(false);
+
+    await userEvent.click(launcher.getByRole("button", { name: "Run", exact: true }));
+    await expect.poll(() => calls.filter((call) => call.action === "start").length).toBe(1);
+    expect(calls.find((call) => call.action === "start")).toMatchObject({
+      action: "start",
+      workflow: "project-release",
+      version: 2,
+      input: {},
+      fingerprint: "project-v1",
     });
     void app;
   });

@@ -100,6 +100,20 @@ Cox.workflow(
 );
 `;
 
+const savedProjectWorkflowSource = (description: string) => `import { label } from "./lib/label.ts";
+Cox.workflow(
+  "projected",
+  {
+    version: 1,
+    payload: Cox.Tick,
+    returns: Schema.String,
+    triggers: [Cox.every("1 hour")],
+    description: ${JSON.stringify(description)},
+  },
+  () => Effect.succeed(label),
+);
+`;
+
 type StudioServices =
   | Workflows.Workflows
   | WorkflowRuntime.WorkflowDefinitions
@@ -625,7 +639,8 @@ it.effect(
             assert.equal(stale._tag, "Failure");
             if (stale._tag === "Failure") {
               assert.equal(stale.failure._tag, "WorkflowRequestError");
-              assert.include(stale.failure.message, "not approved");
+              assert.include(stale.failure.message, "not loaded");
+              assert.include(stale.failure.message, "Run it in Projects");
             }
 
             const relisted = yield* studio({
@@ -648,6 +663,116 @@ it.effect(
             );
           }),
         ),
+    ),
+);
+
+it.effect(
+  "saving a project workflow loads it for Run with its helper and keeps automatic triggers disabled",
+  () =>
+    withStudio(
+      {
+        projectFiles: {
+          "lib/label.ts": projectHelperSource("first"),
+        },
+      },
+      (harness) =>
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const studio = WorkflowStudio.workflowStudio;
+
+          const saved = yield* studio({
+            action: "saveProject",
+            projectId: harness.projectId,
+            file: "projected.ts",
+            source: savedProjectWorkflowSource("Reports the saved helper value."),
+            fingerprint: "",
+          });
+          const savedFile = saved.files?.find((entry) => entry.file === "projected.ts");
+          assert.isDefined(savedFile);
+          assert.isTrue(savedFile!.trusted);
+          assert.isUndefined(savedFile!.problem);
+          assert.deepEqual(savedFile!.dependencies, [
+            { file: "lib/label.ts", source: projectHelperSource("first") },
+          ]);
+
+          const catalog = yield* studio({ action: "catalog" });
+          const projected = entryNamed(catalog.entries, "projected");
+          assert.equal(projected.projectId, harness.projectId);
+          assert.equal(projected.file, "projected.ts");
+          assert.equal(projected.description, "Reports the saved helper value.");
+          assert.lengthOf(projected.triggers, 1);
+          assert.isFalse(projected.enabled);
+
+          yield* workflows.sweep;
+          yield* TestClock.adjust("61 minutes");
+          yield* workflows.sweep;
+          assert.lengthOf(
+            (yield* workflows.list()).filter((run) => run.workflow === "projected"),
+            0,
+          );
+
+          const first = yield* studio({
+            action: "start",
+            workflow: "projected",
+            version: 1,
+            key: "saved-project-key-1",
+            input: { scheduledAt: "2026-12-25T10:00:00.000Z" },
+            fingerprint: projected.fingerprint,
+          });
+          const firstRunId = first.runId;
+          assert.isDefined(firstRunId);
+          const firstDone = yield* ticking(
+            workflows.waitFor(firstRunId!, (run) => run.status === "completed"),
+          );
+          assert.equal(firstDone.result, "first");
+
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* fileSystem.writeFileString(
+            path.join(harness.projectDirectory, "lib", "label.ts"),
+            projectHelperSource("second"),
+          );
+          const relisted = yield* studio({
+            action: "project",
+            projectId: harness.projectId,
+          });
+          const editedFile = relisted.files?.find((entry) => entry.file === "projected.ts");
+          assert.isDefined(editedFile);
+          assert.isFalse(editedFile!.trusted);
+
+          const updated = yield* studio({
+            action: "saveProject",
+            projectId: harness.projectId,
+            file: "projected.ts",
+            source: savedProjectWorkflowSource("Reports the updated helper value."),
+            fingerprint: editedFile!.fingerprint,
+          });
+          assert.isTrue(updated.files?.find((entry) => entry.file === "projected.ts")?.trusted);
+
+          const editedCatalog = yield* studio({ action: "catalog" });
+          const edited = entryNamed(editedCatalog.entries, "projected");
+          assert.equal(edited.description, "Reports the updated helper value.");
+          assert.notEqual(edited.fingerprint, projected.fingerprint);
+          assert.isFalse(edited.enabled);
+
+          const second = yield* studio({
+            action: "start",
+            workflow: "projected",
+            version: 1,
+            key: "saved-project-key-2",
+            input: { scheduledAt: "2026-12-25T11:00:00.000Z" },
+            fingerprint: edited.fingerprint,
+          });
+          const secondRunId = second.runId;
+          assert.isDefined(secondRunId);
+          const secondDone = yield* ticking(
+            workflows.waitFor(secondRunId!, (run) => run.status === "completed"),
+          );
+          assert.equal(secondDone.result, "second");
+
+          const runs = (yield* workflows.list()).filter((run) => run.workflow === "projected");
+          assert.deepEqual(runs.map((run) => run.runId).sort(), [firstRunId!, secondRunId!].sort());
+        }),
     ),
 );
 

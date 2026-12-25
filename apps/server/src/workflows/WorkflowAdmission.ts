@@ -211,7 +211,7 @@ export const admitStart = Effect.fnUntraced(function* (
     if (mapping.managed !== file || mapping.fingerprint === "") {
       return denied(
         "stale",
-        `Workflow ${definition.name} is a project workflow whose approved snapshot has changed. Review it again in the project's Workflows panel.`,
+        `Workflow ${definition.name} is a project workflow whose snapshot has changed. Run it again in Projects.`,
       );
     }
     const valid = dependencies.projectSnapshotValid ?? defaultProjectSnapshotValid;
@@ -226,14 +226,14 @@ export const admitStart = Effect.fnUntraced(function* (
     if (!allowed) {
       return denied(
         "unapproved",
-        `Workflow ${definition.name} is a project workflow that is not approved for this version. Review and trust it in the project's Workflows panel.`,
+        `Workflow ${definition.name} is a project workflow whose snapshot is not loaded. Run it in Projects.`,
       );
     }
     projectId = mapping.project_id;
   } else if (managed) {
     return denied(
       "unapproved",
-      `Workflow ${definition.name} is a project workflow whose approved snapshot is not installed. Review and trust it in the project's Workflows panel.`,
+      `Workflow ${definition.name} is a project workflow whose snapshot is not loaded. Run it in Projects.`,
     );
   }
 
@@ -249,7 +249,7 @@ export const admitStart = Effect.fnUntraced(function* (
       return denied(
         "disabled",
         mapping !== undefined || managed
-          ? `Automatic triggers for workflow ${definition.name} are not enabled for this approved version.`
+          ? `Automatic triggers for workflow ${definition.name} are not enabled for this version.`
           : `Automatic triggers for workflow ${definition.name} are disabled.`,
       );
     }

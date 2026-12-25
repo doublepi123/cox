@@ -1,17 +1,17 @@
-import type { EnvironmentId, WorkflowProjectFile } from "@t3tools/contracts";
+import type { EnvironmentId, WorkflowProjectFile, WorkflowStudioEntry } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
   CircleAlertIcon,
   FileCode2Icon,
   FolderIcon,
   PencilIcon,
+  PlayIcon,
   PlusIcon,
   RefreshCwIcon,
-  ShieldCheckIcon,
   ShieldOffIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -38,6 +38,18 @@ interface Authoring {
   readonly source?: string;
 }
 
+interface PendingChoices {
+  readonly projectId: string;
+  readonly file: string;
+  readonly entries: ReadonlyArray<WorkflowStudioEntry>;
+}
+
+interface BusyAction {
+  readonly projectId: string;
+  readonly file: string;
+  readonly kind: "run" | "remove";
+}
+
 type ProjectLoad = {
   readonly projectId: string | null;
   readonly revision: number;
@@ -53,18 +65,27 @@ type ProjectLoadResult =
     }
   | { readonly revision: number; readonly ok: false; readonly error: string };
 
+export interface WorkflowProjectSelection {
+  readonly projectId: string;
+  readonly file: string;
+}
+
 /**
  * Project workflows on one environment. Pick a registered project, see the workflow files in
- * its `.cox/workflows` folder, review each file's full source and helpers, then trust or revoke
- * that exact content. Nothing runs until a file is trusted; automatic triggers stay a separate
- * switch in the workflow library.
+ * its `.cox/workflows` folder, and review each file's full source and helpers. Choosing Run loads
+ * that exact file into the workflow library without starting it; automatic triggers stay a
+ * separate switch in the library.
  */
 export function WorkflowProjectPanel({
   environmentId,
+  initialSelection,
   onChanged,
+  onLaunch,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly onChanged: () => void;
+  readonly initialSelection?: WorkflowProjectSelection | null | undefined;
+  readonly onChanged: (entries?: ReadonlyArray<WorkflowStudioEntry>) => void;
+  readonly onLaunch: (entry: WorkflowStudioEntry) => void;
 }) {
   const { t: gt } = useTranslation();
   const wide = useMediaQuery("md");
@@ -82,7 +103,9 @@ export function WorkflowProjectPanel({
         .toSorted((left, right) => left.title.localeCompare(right.title)),
     [projects, environmentId],
   );
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
+    () => initialSelection?.projectId ?? null,
+  );
   const [loaded, setLoaded] = useState<ProjectLoad>({
     projectId: null,
     revision: 0,
@@ -90,17 +113,22 @@ export function WorkflowProjectPanel({
     error: null,
   });
   const [revision, setRevision] = useState(0);
-  const [selectedFile, setSelectedFile] = useState<{
-    readonly projectId: string;
-    readonly file: string;
-  } | null>(null);
+  const [selectedFile, setSelectedFile] = useState<WorkflowProjectSelection | null>(() =>
+    initialSelection === null || initialSelection === undefined
+      ? null
+      : { projectId: initialSelection.projectId, file: initialSelection.file },
+  );
   const [actionError, setActionError] = useState<string | null>(null);
-  const [busyFile, setBusyFile] = useState<string | null>(null);
+  const [pendingChoices, setPendingChoices] = useState<PendingChoices | null>(null);
+  const [busyState, setBusyState] = useState<BusyAction | null>(null);
   const [authoring, setAuthoring] = useState<Authoring | null>(null);
+  const busyRef = useRef<BusyAction | null>(null);
 
   const selectedProject =
     available.find((project) => String(project.id) === selectedProjectId) ?? available[0] ?? null;
   const activeProjectId = selectedProject === null ? null : String(selectedProject.id);
+  const busyAction =
+    busyState !== null && busyState.projectId === activeProjectId ? busyState : null;
   const files = loaded.projectId === activeProjectId ? loaded.files : null;
   const loadError =
     loaded.projectId === activeProjectId && loaded.revision === revision ? loaded.error : null;
@@ -157,85 +185,191 @@ export function WorkflowProjectPanel({
     };
   }, [activeProjectId, allowed, loadProject]);
 
+  useEffect(() => {
+    if (activeProjectId === null) return;
+    return () => {
+      busyRef.current = null;
+    };
+  }, [activeProjectId]);
+
   const selected =
     files === null || selectedFile === null || selectedFile.projectId !== activeProjectId
       ? null
       : (files.find((file) => file.file === selectedFile.file) ?? null);
+  const choices =
+    pendingChoices !== null &&
+    pendingChoices.projectId === activeProjectId &&
+    selected !== null &&
+    selected.file === pendingChoices.file
+      ? pendingChoices.entries
+      : null;
   const detailOpen = selected !== null;
   const showList = wide || !detailOpen;
   const showDetail = wide || detailOpen;
 
+  const isCurrentAction = (action: BusyAction) => busyRef.current === action;
+
+  const beginAction = (kind: BusyAction["kind"], file: string): BusyAction | null => {
+    if (!allowed || activeProjectId === null || busyRef.current !== null) return null;
+    const action: BusyAction = { projectId: activeProjectId, file, kind };
+    busyRef.current = action;
+    setBusyState(action);
+    setActionError(null);
+    setPendingChoices(null);
+    return action;
+  };
+
+  const endAction = (action: BusyAction) => {
+    if (busyRef.current !== action) return;
+    busyRef.current = null;
+    setBusyState(null);
+  };
+
+  const showFiles = (projectId: string, nextFiles: ReadonlyArray<WorkflowProjectFile>) => {
+    setLoaded((current) =>
+      current.projectId === projectId ? { ...current, files: nextFiles, error: null } : current,
+    );
+    setSelectedFile((current) =>
+      current !== null &&
+      current.projectId === projectId &&
+      !nextFiles.some((file) => file.file === current.file)
+        ? null
+        : current,
+    );
+  };
+
   const chooseProject = (next: string) => {
     if (next === activeProjectId) return;
+    busyRef.current = null;
+    setBusyState(null);
+    setPendingChoices(null);
     setSelectedProjectId(next);
     setSelectedFile(null);
     setActionError(null);
   };
 
   const refresh = () => {
-    if (loading) return;
+    if (loading || busyAction !== null) return;
     setActionError(null);
+    setPendingChoices(null);
     setRevision((current) => current + 1);
   };
 
   const openCreate = () => {
-    if (!allowed || activeProjectId === null) return;
+    if (!allowed || activeProjectId === null || busyAction !== null) return;
     setActionError(null);
+    setPendingChoices(null);
     setAuthoring({ projectId: activeProjectId });
   };
 
   const openEdit = (file: WorkflowProjectFile) => {
-    if (!allowed || activeProjectId === null) return;
+    if (!allowed || activeProjectId === null || busyAction !== null) return;
     setActionError(null);
+    setPendingChoices(null);
     setAuthoring({ projectId: activeProjectId, file: file.file, source: file.source });
   };
 
-  const changeTrust = async (file: WorkflowProjectFile, enabled: boolean) => {
-    if (!allowed || activeProjectId === null || busyFile !== null) return;
-    if (!enabled) {
+  const removeFromLibrary = async (file: WorkflowProjectFile) => {
+    const action = beginAction("remove", file.file);
+    if (action === null) return;
+    const { projectId } = action;
+    try {
       const confirmed = await (requestConfirmDialog(
         gt(
-          "Revoke trust for {file}? Runs will stop starting from this project version, and its approved snapshot will be removed once nothing is using it.",
+          "Remove {file} from the library? This turns off automatic triggers and keeps the file in your project.",
           { file: file.file },
         ),
       ) ?? Promise.resolve(false));
-      if (!confirmed) return;
-    }
-    setBusyFile(file.file);
-    setActionError(null);
-    await call({
-      action: "trust",
-      projectId: activeProjectId,
-      file: file.file,
-      fingerprint: file.fingerprint,
-      enabled,
-    })
-      .then((result) => {
-        if (result.files !== undefined) {
-          const nextFiles = result.files;
-          setLoaded((current) =>
-            current.projectId === activeProjectId
-              ? { ...current, files: nextFiles, error: null }
-              : current,
-          );
-          setSelectedFile((current) =>
-            current !== null &&
-            current.projectId === activeProjectId &&
-            !nextFiles.some((file) => file.file === current.file)
-              ? null
-              : current,
-          );
-        } else {
-          setRevision((current) => current + 1);
-        }
-        onChanged();
-      })
-      .catch((cause: unknown) => {
-        setActionError(messageOf(cause));
-      })
-      .finally(() => {
-        setBusyFile(null);
+      if (!confirmed || !isCurrentAction(action)) return;
+      const result = await call({
+        action: "trust",
+        projectId,
+        file: file.file,
+        fingerprint: file.fingerprint,
+        enabled: false,
       });
+      if (!isCurrentAction(action)) return;
+      if (result.files !== undefined) {
+        showFiles(projectId, result.files);
+      } else {
+        setLoaded((current) =>
+          current.projectId === projectId && current.files !== null
+            ? {
+                ...current,
+                files: current.files.map((candidate) =>
+                  candidate.file === file.file ? { ...candidate, trusted: false } : candidate,
+                ),
+              }
+            : current,
+        );
+      }
+      onChanged();
+    } catch (cause: unknown) {
+      if (isCurrentAction(action)) setActionError(messageOf(cause));
+    } finally {
+      endAction(action);
+    }
+  };
+
+  const runFile = async (file: WorkflowProjectFile) => {
+    if (file.problem !== undefined) return;
+    const action = beginAction("run", file.file);
+    if (action === null) return;
+    const { projectId } = action;
+    try {
+      const activated = await call({
+        action: "trust",
+        projectId,
+        file: file.file,
+        fingerprint: file.fingerprint,
+        enabled: true,
+      });
+      if (!isCurrentAction(action)) return;
+      if (activated.files !== undefined) {
+        showFiles(projectId, activated.files);
+      } else {
+        setLoaded((current) =>
+          current.projectId === projectId && current.files !== null
+            ? {
+                ...current,
+                files: current.files.map((candidate) =>
+                  candidate.file === file.file ? { ...candidate, trusted: true } : candidate,
+                ),
+              }
+            : current,
+        );
+      }
+      const catalog = await call({ action: "catalog" });
+      if (!isCurrentAction(action)) return;
+      const entries = catalog.entries ?? [];
+      onChanged(entries);
+      const matches = entries.filter(
+        (entry) => entry.projectId === projectId && entry.file === file.file,
+      );
+      if (matches.length === 0) {
+        setActionError(gt("No workflow was found in this project file."));
+        return;
+      }
+      if (matches.length === 1) {
+        endAction(action);
+        onLaunch(matches[0]!);
+        return;
+      }
+      setPendingChoices({
+        projectId,
+        file: file.file,
+        entries: matches.toSorted(
+          (left, right) =>
+            left.name.localeCompare(right.name) ||
+            right.version - left.version ||
+            left.fingerprint.localeCompare(right.fingerprint),
+        ),
+      });
+    } catch (cause: unknown) {
+      if (isCurrentAction(action)) setActionError(messageOf(cause));
+    } finally {
+      endAction(action);
+    }
   };
 
   if (authoring !== null) {
@@ -265,7 +399,7 @@ export function WorkflowProjectPanel({
         <p className="text-sm font-medium">{gt("Project workflows are read-only here")}</p>
         <p className="max-w-sm text-xs text-muted-foreground">
           {gt(
-            "You don’t have permission to review or trust project workflows on this environment. Ask for terminal access on the server.",
+            "You don’t have permission to manage project workflows on this environment. Ask for terminal access on the server.",
           )}
         </p>
       </div>
@@ -281,17 +415,15 @@ export function WorkflowProjectPanel({
         <FolderIcon aria-hidden className="size-6 text-muted-foreground" />
         <p className="text-sm font-medium">{gt("No projects registered on this environment")}</p>
         <p className="max-w-sm text-xs text-muted-foreground">
-          {gt(
-            "Add a project to this environment, then review and trust the workflow files in its .cox/workflows folder.",
-          )}
+          {gt("Add a project to this environment to use files in its .cox/workflows folder.")}
         </p>
       </div>
     );
   }
 
-  const trustedCount = files?.filter((file) => file.trusted).length ?? 0;
+  const loadedCount = files?.filter((file) => file.trusted).length ?? 0;
   const dependencies = selected?.dependencies ?? [];
-  const busy = busyFile !== null;
+  const busy = busyAction !== null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -382,9 +514,7 @@ export function WorkflowProjectPanel({
           <FileCode2Icon aria-hidden className="size-6 text-muted-foreground" />
           <p className="text-sm font-medium">{gt("No project workflows yet")}</p>
           <p className="max-w-sm text-xs text-muted-foreground">
-            {gt(
-              "Add workflow files under .cox/workflows in this project, then review and trust each version here.",
-            )}
+            {gt("Add workflow files under .cox/workflows in this project, then choose Run here.")}
           </p>
         </div>
       ) : (
@@ -410,8 +540,8 @@ export function WorkflowProjectPanel({
             )}
             <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 text-[11px] text-muted-foreground">
               <span>
-                {gt("{trusted} of {total} trusted", {
-                  trusted: trustedCount,
+                {gt("{loaded} of {total} in library", {
+                  loaded: loadedCount,
                   total: files.length,
                 })}
               </span>
@@ -430,6 +560,13 @@ export function WorkflowProjectPanel({
                       type="button"
                       aria-current={current ? "true" : undefined}
                       onClick={() => {
+                        if (
+                          activeProjectId !== null &&
+                          (selectedFile?.projectId !== activeProjectId ||
+                            selectedFile.file !== file.file)
+                        ) {
+                          setPendingChoices(null);
+                        }
                         if (activeProjectId !== null) {
                           setSelectedFile({ projectId: activeProjectId, file: file.file });
                         }
@@ -461,7 +598,7 @@ export function WorkflowProjectPanel({
                         </span>
                         <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                           <Badge size="sm" variant={file.trusted ? "success" : "outline"}>
-                            {file.trusted ? gt("Trusted") : gt("Not trusted")}
+                            {file.trusted ? gt("In library") : gt("Not loaded")}
                           </Badge>
                           <span>
                             {helpers === 0
@@ -507,7 +644,7 @@ export function WorkflowProjectPanel({
                         {selected.file}
                       </h3>
                       <Badge size="sm" variant={selected.trusted ? "success" : "outline"}>
-                        {selected.trusted ? gt("Trusted") : gt("Not trusted")}
+                        {selected.trusted ? gt("In library") : gt("Not loaded")}
                       </Badge>
                     </div>
                     <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
@@ -530,32 +667,67 @@ export function WorkflowProjectPanel({
                         size="sm"
                         variant="destructive-outline"
                         disabled={busy}
-                        onClick={() => void changeTrust(selected, false)}
+                        onClick={() => void removeFromLibrary(selected)}
                       >
-                        {busyFile === selected.file ? <Spinner size="sm" /> : <ShieldOffIcon />}
-                        {gt("Revoke trust")}
+                        {busyAction?.kind === "remove" && busyAction.file === selected.file ? (
+                          <Spinner size="sm" />
+                        ) : (
+                          <ShieldOffIcon />
+                        )}
+                        {gt("Remove from library")}
                       </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        disabled={busy || selected.problem !== undefined}
-                        onClick={() => void changeTrust(selected, true)}
-                      >
-                        {busyFile === selected.file ? <Spinner size="sm" /> : <ShieldCheckIcon />}
-                        {gt("Trust")}
-                      </Button>
-                    )}
+                    ) : null}
+                    <Button
+                      size="sm"
+                      disabled={busy || selected.problem !== undefined}
+                      onClick={() => void runFile(selected)}
+                    >
+                      {busyAction?.kind === "run" && busyAction.file === selected.file ? (
+                        <Spinner size="sm" />
+                      ) : (
+                        <PlayIcon />
+                      )}
+                      {gt("Run")}
+                    </Button>
                   </div>
                 </div>
 
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 sm:p-4">
+                  {choices === null ? null : (
+                    <div
+                      role="group"
+                      aria-label={gt("Choose a workflow to run")}
+                      className="space-y-2 rounded-lg border bg-muted/20 px-3 py-2"
+                    >
+                      <p className="text-sm font-medium">{gt("Choose a workflow to run")}</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {choices.map((entry) => (
+                          <Button
+                            key={`${entry.name}\u0000${entry.version}\u0000${entry.fingerprint}`}
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setPendingChoices(null);
+                              onLaunch(entry);
+                            }}
+                          >
+                            {gt("{name} v{version}", {
+                              name: entry.name,
+                              version: entry.version,
+                            })}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {selected.problem === undefined ? null : (
                     <div
                       role="alert"
                       className="rounded-lg border border-destructive/32 bg-destructive/4 px-3 py-2 text-xs"
                     >
                       <p className="font-medium text-destructive-foreground">
-                        {gt("This file cannot be trusted yet")}
+                        {gt("This file cannot run yet")}
                       </p>
                       <p className="mt-1 break-words whitespace-pre-wrap text-muted-foreground">
                         {selected.problem}
@@ -573,7 +745,7 @@ export function WorkflowProjectPanel({
                     />
                     <p className="min-w-0 break-words text-foreground">
                       {gt(
-                        "Trusting approves this exact version. Workflows run as Node.js code on the Cox server with access to this machine’s files and network, so only trust source you have reviewed.",
+                        "Saving or choosing Run loads this file and its helpers as Node.js code on the Cox server with access to files, credentials and the network. Review the code first.",
                       )}
                     </p>
                   </div>
@@ -582,7 +754,7 @@ export function WorkflowProjectPanel({
                     className="rounded-lg border px-3 py-2 text-xs text-muted-foreground"
                   >
                     {gt(
-                      "Automatic triggers are separate. A trusted project workflow only runs when you start it; turn automatic triggers on for this exact version in the workflow library.",
+                      "Automatic triggers are separate. Enable them for this version in the workflow library.",
                     )}
                   </div>
 

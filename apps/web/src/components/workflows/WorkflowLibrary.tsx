@@ -11,7 +11,7 @@ import {
   RefreshCwIcon,
   SparklesIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -29,7 +29,7 @@ import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { WorkflowAuthor } from "./WorkflowAuthor";
 import { WorkflowLauncher } from "./WorkflowLauncher";
-import { WorkflowProjectPanel } from "./WorkflowProjectPanel";
+import { WorkflowProjectPanel, type WorkflowProjectSelection } from "./WorkflowProjectPanel";
 import { WorkflowChip } from "./WorkflowRunFeed";
 import { WorkflowSearch } from "./WorkflowSearch";
 import { useWorkflowStudio } from "./useWorkflowStudio";
@@ -124,6 +124,7 @@ export function WorkflowLibrary({
   const wide = useMediaQuery("md");
   const { allowed, call } = useWorkflowStudio(environmentId);
   const [revision, setRevision] = useState(0);
+  const catalogGeneration = useRef(0);
   const [loaded, setLoaded] = useState<{
     readonly revision: number | null;
     readonly entries: ReadonlyArray<WorkflowStudioEntry> | null;
@@ -138,6 +139,9 @@ export function WorkflowLibrary({
   const [busyTrigger, setBusyTrigger] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [launching, setLaunching] = useState<WorkflowStudioEntry | null>(null);
+  const [projectReturnTarget, setProjectReturnTarget] = useState<WorkflowProjectSelection | null>(
+    null,
+  );
   const [authoring, setAuthoring] = useState<{
     readonly file?: string;
     readonly source?: string;
@@ -171,8 +175,9 @@ export function WorkflowLibrary({
   useEffect(() => {
     if (!allowed) return;
     let cancelled = false;
+    const generation = ++catalogGeneration.current;
     void loadCatalog().then((result) => {
-      if (cancelled) return;
+      if (cancelled || catalogGeneration.current !== generation) return;
       setLoaded((current) => ({
         revision: result.revision,
         entries: "entries" in result ? result.entries : current.entries,
@@ -412,7 +417,11 @@ export function WorkflowLibrary({
                   size="sm"
                   value={[view]}
                   onValueChange={(next) => {
-                    if (next[0] === "projects" || next[0] === "workflows") setView(next[0]);
+                    const section = next[0];
+                    if (section === "projects" || section === "workflows") {
+                      if (section === "workflows") setProjectReturnTarget(null);
+                      setView(section);
+                    }
                   }}
                 >
                   <Toggle value="workflows">{gt("Workflows")}</Toggle>
@@ -450,7 +459,23 @@ export function WorkflowLibrary({
                 <div className="min-h-0 flex-1 overflow-auto">
                   <WorkflowProjectPanel
                     environmentId={environmentId}
-                    onChanged={() => setRevision((current) => current + 1)}
+                    initialSelection={projectReturnTarget}
+                    onLaunch={(entry) => {
+                      setProjectReturnTarget(
+                        entry.projectId === undefined
+                          ? null
+                          : { projectId: entry.projectId, file: entry.file },
+                      );
+                      setLaunching(entry);
+                    }}
+                    onChanged={(next) => {
+                      if (next === undefined) {
+                        setRevision((current) => current + 1);
+                        return;
+                      }
+                      catalogGeneration.current += 1;
+                      setLoaded({ revision, entries: next, error: null });
+                    }}
                   />
                 </div>
               ) : entries === null && loading ? (
@@ -503,7 +528,7 @@ export function WorkflowLibrary({
                         <p className="text-sm font-medium">{gt("No saved workflows yet")}</p>
                         <p className="max-w-xs text-xs text-muted-foreground">
                           {gt(
-                            "Describe a workflow to an agent, or approve a project workflow in the Projects section.",
+                            "Describe a workflow to an agent, or run a project workflow in the Projects section.",
                           )}
                         </p>
                         <div className="flex flex-wrap justify-center gap-2">
@@ -826,7 +851,7 @@ export function WorkflowLibrary({
                               <div className="space-y-2">
                                 <p className="text-xs text-muted-foreground">
                                   {gt(
-                                    "This workflow is an approved snapshot from a project. Edit its draft and review it in the project panel; the global file is immutable.",
+                                    "This file is a read-only snapshot. Edit the project workflow in the workflow library instead.",
                                   )}
                                 </p>
                                 <Button
