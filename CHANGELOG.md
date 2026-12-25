@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.116 — 2026-12-25
+
+- Save a project workflow in Cox and run it immediately, without a separate trust step. For files added or changed outside Cox, choose **Run** in **Workflow library → Projects** to load the file and open the launch form. Browsing alone does not execute project files. Automatic triggers remain opt-in.
+- Saving or loading a workflow executes its top-level code and helpers with the server user's Node.js privileges. Review the source first.
+- Manual and scheduled memory maintenance now use ordinary full-access agent threads. The selected agent edits project memories directly, without a preview or batch undo. Re-enable existing agent schedules to allow this change. Local duplicate checks and tool-free capture remain separate.
+
 ## 0.2.115 — 2026-12-24
 
 - Create workflows from a description, a template or code. Review agent drafts before saving, start runs from a form, or run again with editable inputs and a warning when the definition has changed.
