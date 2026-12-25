@@ -304,6 +304,7 @@ export function promptTitle(prompt: string): string {
 
 type ProjectedSubagentInput = {
   readonly id: string;
+  readonly driver?: OrchestrationV2Subagent["driver"];
   readonly parentNodeId?: string;
   readonly runId?: string | null;
   readonly origin?: OrchestrationV2Subagent["origin"];
@@ -333,7 +334,14 @@ function titlesForBatch(sources: ReadonlyArray<ProjectedSubagentInput>): readonl
   const titles = distinguishTitles(
     sources.map((source, index) =>
       resolvedTaskTitle({
-        title: source.title,
+        title:
+          source.driver === "omo" &&
+          source.origin === "provider_native" &&
+          (source.title === "unspecified-low" || source.title === "unspecified-high") &&
+          source.prompt.trim() &&
+          !/^st_[0-9a-f]{8}$/.test(source.prompt)
+            ? null
+            : source.title,
         prompt: source.prompt,
         role: genericTitleRole(source.title, source.role),
         ordinal: index + 1,

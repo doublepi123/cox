@@ -3050,6 +3050,7 @@ describe("PiAdapterV2", () => {
                 {
                   task_id: "st_atlas",
                   agent_type: "atlas",
+                  task_summary: "检查任务调度",
                   description: "Inspect atlas",
                   status,
                   model: "requested",
@@ -3103,7 +3104,8 @@ describe("PiAdapterV2", () => {
         const first = tasks();
         yield* fake.emit(first);
         yield* takeEvent(
-          (event) => event.type === "subagent.updated" && event.subagent.title === "oracle",
+          (event) =>
+            event.type === "subagent.updated" && event.subagent.title === "Inspect oracle · oracle",
         );
         yield* fake.emit(first);
         yield* fake.emit(tasks("completed", "2026-11-12T09:00:02Z", "/other-session.jsonl"));
@@ -3125,6 +3127,9 @@ describe("PiAdapterV2", () => {
         assert.lengthOf(initial, 3);
         assert.equal(new Set(initial.map((task) => task.id)).size, 3);
         assert.equal(initial[0]?.model, "actual-atlas");
+        assert.equal(initial[0]?.title, "检查任务调度 · atlas");
+        assert.equal(initial[0]?.prompt, "Inspect atlas");
+        assert.equal(initial[0]?.progress, "atlas progress");
         assert.equal(initial[2]?.status, "failed");
         assert.equal(initial[2]?.result, "native oracle error");
         assert.isTrue(
@@ -3142,7 +3147,7 @@ describe("PiAdapterV2", () => {
         const completed = yield* takeEvent(
           (event) =>
             event.type === "subagent.updated" &&
-            event.subagent.title === "atlas" &&
+            event.subagent.title === "检查任务调度 · atlas" &&
             event.subagent.status === "completed",
         );
         if (completed.type !== "subagent.updated") return;
@@ -3157,7 +3162,7 @@ describe("PiAdapterV2", () => {
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.type === "subagent" &&
-            event.turnItem.title === "atlas" &&
+            event.turnItem.title === "检查任务调度 · atlas" &&
             event.turnItem.status === "completed",
         );
         assert.isTrue(
@@ -3180,13 +3185,15 @@ describe("PiAdapterV2", () => {
           existingProviderThread: providerThread,
         });
         yield* takeEvent(
-          (event) => event.type === "subagent.updated" && event.subagent.title === "oracle",
+          (event) =>
+            event.type === "subagent.updated" && event.subagent.title === "Inspect oracle · oracle",
         );
         const restored = observed
           .filter((event) => event.type === "subagent.updated")
           .slice(-3)
           .map((event) => event.subagent);
         assert.equal(other.id, providerThread.id);
+        assert.equal(restored[0]?.title, "检查任务调度 · atlas");
         assert.deepEqual(
           restored.map((task) => task.id),
           initial.map((task) => task.id),

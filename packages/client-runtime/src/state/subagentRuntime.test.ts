@@ -672,6 +672,27 @@ describe("subagent task titles and objectives", () => {
     expect(visible[0]).toMatchObject({ title: task, role: "scout", objective });
   });
 
+  it("recovers objectives from legacy OMO category titles without exposing task IDs", () => {
+    const worker = instance({
+      driver: ProviderDriverKind.make("omo"),
+      origin: "provider_native",
+      title: "unspecified-low",
+      prompt: "修复工作流测试",
+    });
+    const agents = projectedSubagentsToRuntime([
+      worker,
+      { ...worker, id: "second", prompt: "补齐依赖" },
+      { ...worker, id: "empty", prompt: "st_1234abcd" },
+      { ...worker, id: "named", title: "检查调度 · reviewer" },
+    ]);
+    expect(agents.map((agent) => agent.title)).toEqual([
+      "修复工作流测试",
+      "补齐依赖",
+      "unspecified-low",
+      "检查调度 · reviewer",
+    ]);
+  });
+
   it("disambiguates matching operations in their original batch across projection, filtering and history", () => {
     const files = ["auth.go", "trigger.go", "events.go"];
     const sources = files.map((file, index) =>

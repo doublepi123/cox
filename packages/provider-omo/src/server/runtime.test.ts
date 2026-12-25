@@ -840,6 +840,40 @@ describe("OMO native task snapshots", () => {
     });
   });
 
+  it("distinguishes parallel tasks by their display summaries without replacing the objective", () => {
+    const worker = { category: "unspecified-low", status: "running" };
+    const event = omoTaskEvent({
+      tasks: [
+        {
+          ...worker,
+          task_id: "a",
+          task_summary: " 修复工作流测试 ",
+          description: "Fix the workflow test fixtures",
+          live_progress: { last_assistant_line: "Reading failures" },
+        },
+        { ...worker, task_id: "b", task_summary: " ", description: " 补齐依赖 " },
+        { ...worker, task_id: "c", task_summary: "验证构建", status: "completed" },
+        { ...worker, task_id: "d", task_summary: 42, description: " " },
+      ],
+    });
+    expect(event).toMatchObject({
+      details: {
+        results: [
+          {
+            agent: "unspecified-low",
+            description: "修复工作流测试",
+            task: "Fix the workflow test fixtures",
+            messages: [{ content: [{ text: "Reading failures" }] }],
+          },
+          { description: "补齐依赖", task: "补齐依赖" },
+          { description: "验证构建", task: "验证构建", finished: true },
+          { agent: "unspecified-low", task: "d" },
+        ],
+      },
+    });
+    expect(event).not.toHaveProperty("details.results.3.description");
+  });
+
   it("keeps live progress running and drops malformed task entries", () => {
     expect(
       omoTaskEvent({

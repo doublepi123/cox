@@ -131,6 +131,9 @@ export function omoTaskEvent(value: unknown, nativeThreadId?: string): PiRpcReco
                   ? task.status
                   : undefined;
         if (status === undefined) return [];
+        const summary = typeof task.task_summary === "string" ? task.task_summary.trim() : "";
+        const objective = typeof task.description === "string" ? task.description.trim() : "";
+        const description = summary || objective;
         const transcript = omoTaskTranscript(task.transcript);
         const output =
           task.final_response ??
@@ -154,7 +157,8 @@ export function omoTaskEvent(value: unknown, nativeThreadId?: string): PiRpcReco
               task.name !== task.task_id
                 ? (task.name ?? task.agent_type ?? task.category ?? "OMO task")
                 : (task.agent_type ?? task.category ?? "OMO task"),
-            task: task.description ?? task.task_summary ?? task.task_id,
+            ...(description ? { description } : {}),
+            task: objective || summary || task.task_id,
             model:
               record(task.effective_model).display ??
               record(task.resolved_model).display ??

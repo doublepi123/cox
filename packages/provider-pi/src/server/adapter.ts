@@ -2678,9 +2678,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (agent === undefined || task === undefined) continue;
           const description = recordString(result, "description")?.trim();
           const title = description
-            ? agent === "task"
+            ? agent === "task" || (PI_PROVIDER === "omo" && agent === description)
               ? description
-              : `${agent} · ${description}`
+              : PI_PROVIDER === "omo"
+                ? `${description} · ${agent}`
+                : `${agent} · ${description}`
             : agent;
           const nativeTaskId =
             recordString(result, "nativeTaskId") ??
