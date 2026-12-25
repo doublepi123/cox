@@ -14,6 +14,22 @@ export interface ThreadUsageAmount {
   readonly estimated: boolean;
 }
 
+export interface TurnUsageSummary extends ThreadUsageAmount {
+  readonly uncachedInputTokens: number | null;
+  readonly cachedInputTokens: number | null;
+  readonly cacheWriteTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly cacheReadPercent: number | null;
+  readonly reportedCostUsd: number | null;
+  readonly rate: ModelTokenPrice | null;
+  readonly unpriced: boolean;
+  readonly reportedPartial: boolean;
+  readonly measuredInputTokens: number | null;
+  readonly measuredCacheReadTokens: number | null;
+  readonly reportedCostCount: number;
+  readonly turnCount: number;
+}
+
 export type ThreadUsagePrices = Partial<
   Pick<ServerSettings, "usagePriceOverrides" | "modelServices">
 >;
@@ -70,6 +86,133 @@ function priceFor(model: string | null, settings?: Prices | null): Rate | null {
   return service ?? null;
 }
 
+function estimateCost(
+  price: ModelTokenPrice,
+  uncachedInputTokens: number,
+  cachedInputTokens: number,
+  cacheWriteTokens: number,
+  outputTokens: number,
+): number | null {
+  const input = price.inputCostPerMillionTokens;
+  const costUsd =
+    (uncachedInputTokens * input +
+      outputTokens * price.outputCostPerMillionTokens +
+      cachedInputTokens * (price.cacheReadCostPerMillionTokens ?? input) +
+      cacheWriteTokens * (price.cacheWriteCostPerMillionTokens ?? input)) /
+    1_000_000;
+  return Number.isFinite(costUsd) ? costUsd : null;
+}
+
+function samePrice(left: ModelTokenPrice | null, right: ModelTokenPrice | null): boolean {
+  return (
+    left === right ||
+    (left !== null &&
+      right !== null &&
+      left.inputCostPerMillionTokens === right.inputCostPerMillionTokens &&
+      left.outputCostPerMillionTokens === right.outputCostPerMillionTokens &&
+      left.cacheReadCostPerMillionTokens === right.cacheReadCostPerMillionTokens &&
+      left.cacheWriteCostPerMillionTokens === right.cacheWriteCostPerMillionTokens)
+  );
+}
+
+function addNumber(total: number | null, value: number | null): number | null {
+  return value === null ? total : (total ?? 0) + value;
+}
+
+interface TurnUsageState {
+  tokens: number | null;
+  costUsd: number | null;
+  uncachedInputTokens: number | null;
+  cachedInputTokens: number | null;
+  cacheWriteTokens: number | null;
+  outputTokens: number | null;
+  measuredInputTokens: number | null;
+  measuredCacheReadTokens: number | null;
+  reportedCostUsd: number | null;
+  reportedCostCount: number;
+  turnCount: number;
+  partial: boolean;
+  unpriced: boolean;
+  rateKnown: boolean;
+  rate: ModelTokenPrice | null;
+}
+
+function emptyTurnUsageState(): TurnUsageState {
+  return {
+    tokens: null,
+    costUsd: null,
+    uncachedInputTokens: null,
+    cachedInputTokens: null,
+    cacheWriteTokens: null,
+    outputTokens: null,
+    measuredInputTokens: null,
+    measuredCacheReadTokens: null,
+    reportedCostUsd: null,
+    reportedCostCount: 0,
+    turnCount: 0,
+    partial: false,
+    unpriced: false,
+    rateKnown: false,
+    rate: null,
+  };
+}
+
+function addTokenUsage(
+  state: TurnUsageState,
+  tokens: number | null,
+  uncachedInputTokens: number | null,
+  cachedInputTokens: number | null,
+  cacheWriteTokens: number | null,
+  outputTokens: number | null,
+  measuredInputTokens: number | null,
+  measuredCacheReadTokens: number | null,
+): void {
+  state.tokens = addNumber(state.tokens, tokens);
+  state.uncachedInputTokens = addNumber(state.uncachedInputTokens, uncachedInputTokens);
+  state.cachedInputTokens = addNumber(state.cachedInputTokens, cachedInputTokens);
+  state.cacheWriteTokens = addNumber(state.cacheWriteTokens, cacheWriteTokens);
+  state.outputTokens = addNumber(state.outputTokens, outputTokens);
+  state.measuredInputTokens = addNumber(state.measuredInputTokens, measuredInputTokens);
+  state.measuredCacheReadTokens = addNumber(state.measuredCacheReadTokens, measuredCacheReadTokens);
+}
+
+function mergeRate(state: TurnUsageState, rate: ModelTokenPrice | null): void {
+  if (!state.rateKnown) {
+    state.rateKnown = true;
+    state.rate = rate;
+    return;
+  }
+  if (!samePrice(state.rate, rate)) state.rate = null;
+}
+
+function finishTurnUsage(state: TurnUsageState): TurnUsageSummary {
+  const cacheReadPercent =
+    state.measuredInputTokens !== null &&
+    state.measuredInputTokens > 0 &&
+    state.measuredCacheReadTokens !== null
+      ? (state.measuredCacheReadTokens / state.measuredInputTokens) * 100
+      : null;
+  return {
+    tokens: state.tokens,
+    costUsd: state.costUsd,
+    partial: state.partial || (state.unpriced && state.costUsd !== null),
+    estimated: state.costUsd !== null,
+    uncachedInputTokens: state.uncachedInputTokens,
+    cachedInputTokens: state.cachedInputTokens,
+    cacheWriteTokens: state.cacheWriteTokens,
+    outputTokens: state.outputTokens,
+    cacheReadPercent,
+    reportedCostUsd: state.reportedCostUsd,
+    rate: state.rate,
+    unpriced: state.unpriced,
+    reportedPartial: state.reportedCostCount > 0 && state.reportedCostCount < state.turnCount,
+    measuredInputTokens: state.measuredInputTokens,
+    measuredCacheReadTokens: state.measuredCacheReadTokens,
+    reportedCostCount: state.reportedCostCount,
+    turnCount: state.turnCount,
+  };
+}
+
 function amount(
   usage: SubagentUsage,
   model: string | null,
@@ -91,16 +234,9 @@ function amount(
   }
   const price = rate?.price;
   if (!price || !breakdown) return { tokens, costUsd: null, partial: incomplete, estimated: false };
-  const input = price.inputCostPerMillionTokens;
-  const costUsd =
-    (inputTokens * input +
-      outputTokens * price.outputCostPerMillionTokens +
-      cachedInputTokens * (price.cacheReadCostPerMillionTokens ?? input) +
-      cacheWriteTokens * (price.cacheWriteCostPerMillionTokens ?? input)) /
-    1_000_000;
   return {
     tokens,
-    costUsd: Number.isFinite(costUsd) ? costUsd : null,
+    costUsd: estimateCost(price, inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens),
     partial: incomplete,
     estimated: true,
   };
@@ -135,20 +271,104 @@ function turnAmount(usage: TurnTokenUsage, model: string | null, settings?: Pric
   );
 }
 
-export function combineThreadUsageAmounts(rows: readonly ThreadUsageAmount[]): ThreadUsageAmount {
-  return sum(rows);
+export function combineThreadUsageAmounts(rows: readonly TurnUsageSummary[]): TurnUsageSummary {
+  const state = emptyTurnUsageState();
+  for (const row of rows) {
+    addTokenUsage(
+      state,
+      row.tokens,
+      row.uncachedInputTokens,
+      row.cachedInputTokens,
+      row.cacheWriteTokens,
+      row.outputTokens,
+      row.measuredInputTokens,
+      row.measuredCacheReadTokens,
+    );
+    state.costUsd = addNumber(state.costUsd, row.costUsd);
+    state.reportedCostUsd = addNumber(state.reportedCostUsd, row.reportedCostUsd);
+    state.reportedCostCount += row.reportedCostCount;
+    state.turnCount += row.turnCount;
+    state.partial ||= row.partial;
+    state.unpriced ||=
+      row.unpriced || (row.tokens !== null && row.tokens > 0 && row.costUsd === null);
+    mergeRate(state, row.rate);
+  }
+  return finishTurnUsage(state);
 }
 
 export function summarizeTurnUsage(
   turns: readonly TurnTokenUsage[],
   model: string | null,
   settings?: Prices | null,
-): ThreadUsageAmount {
-  return sum(
-    turns
-      .filter((turn) => turn.localCommand !== true)
-      .map((turn) => turnAmount(turn, model, settings)),
-  );
+): TurnUsageSummary {
+  const state = emptyTurnUsageState();
+  for (const usage of turns) {
+    if (usage.localCommand === true) continue;
+    state.turnCount += 1;
+    const models = usage.models;
+    const resolvedModel =
+      models && models.length > 0 ? (models.length === 1 ? (models[0] ?? null) : undefined) : model;
+    let price: ModelTokenPrice | null = null;
+    if (resolvedModel === undefined) {
+      mergeRate(state, null);
+    } else {
+      price = priceFor(resolvedModel, settings)?.price ?? null;
+      mergeRate(state, price);
+    }
+    const input = usage.inputTokens;
+    const output = usage.outputTokens;
+    let cachedRead: number | null = null;
+    let cachedWrite: number | null = null;
+    let uncached: number | null = null;
+    let measuredInput: number | null = null;
+    let measuredCacheRead: number | null = null;
+    let turnCost: number | null = null;
+    if (input !== undefined) {
+      const read = usage.cachedInputTokens ?? 0;
+      const write = usage.cacheCreationTokens ?? 0;
+      if (read + write <= input) {
+        const uncachedInput = input - read - write;
+        cachedRead = read;
+        cachedWrite = write;
+        uncached = uncachedInput;
+        if (usage.cachedInputTokens !== undefined) {
+          measuredInput = input;
+          measuredCacheRead = usage.cachedInputTokens;
+        }
+        if (output !== undefined && price !== null) {
+          turnCost = estimateCost(price, uncachedInput, read, write, output);
+        }
+      }
+    }
+    const tokens =
+      input === undefined && output === undefined ? null : (input ?? 0) + (output ?? 0);
+    addTokenUsage(
+      state,
+      tokens,
+      uncached,
+      cachedRead,
+      cachedWrite,
+      output ?? null,
+      measuredInput,
+      measuredCacheRead,
+    );
+    if (usage.usageStatus !== "complete" || output === undefined || uncached === null) {
+      state.partial = true;
+    }
+    const reported = usage.costUsd;
+    if (reported !== undefined && Number.isFinite(reported) && reported >= 0) {
+      state.reportedCostUsd = addNumber(state.reportedCostUsd, reported);
+      state.reportedCostCount += 1;
+    }
+    state.costUsd = addNumber(state.costUsd, turnCost);
+    if (turnCost === null && tokens !== null && tokens > 0) {
+      state.unpriced = true;
+    }
+  }
+  if (state.turnCount === 0) {
+    mergeRate(state, priceFor(model, settings)?.price ?? null);
+  }
+  return finishTurnUsage(state);
 }
 
 function sum(rows: readonly ThreadUsageAmount[]): ThreadUsageAmount {

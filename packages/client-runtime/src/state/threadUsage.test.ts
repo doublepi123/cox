@@ -7,7 +7,13 @@ import {
 import { modelServiceReadableId } from "@t3tools/shared/modelServices";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { subagentUsageAmount, summarizeThreadUsage } from "./threadUsage.ts";
+import {
+  combineThreadUsageAmounts,
+  subagentUsageAmount,
+  summarizeThreadUsage,
+  summarizeTurnUsage,
+  type ThreadUsagePrices,
+} from "./threadUsage.ts";
 
 const prices = {
   inputCostPerMillionTokens: 2,
@@ -218,5 +224,412 @@ describe("thread usage", () => {
       settings,
     );
     expect(bounded.total).toMatchObject({ tokens: 1200, partial: true });
+  });
+});
+
+describe("turn usage summary", () => {
+  const overridePrices = { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 2 };
+  const betaPrices = {
+    inputCostPerMillionTokens: 1,
+    outputCostPerMillionTokens: 4,
+    cacheReadCostPerMillionTokens: 0.1,
+    cacheWriteCostPerMillionTokens: 2,
+  };
+  const autoSettings: ThreadUsagePrices = {
+    modelServices: { [ModelServiceId.make("one")]: service },
+  };
+  const multiSettings: ThreadUsagePrices = {
+    usagePriceOverrides: { alpha: prices, beta: betaPrices },
+  };
+  const summarize = (
+    turns: readonly TurnTokenUsage[],
+    model: string | null = "alpha",
+    config: ThreadUsagePrices | null = settings,
+  ) => summarizeTurnUsage(turns, model, config);
+
+  it("estimates with discovered and override rates while keeping reported costs separate", () => {
+    const priced = {
+      ...usage,
+      inputTokens: 1_000_000,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 1_000_000,
+      costUsd: 5,
+    };
+    expect(summarize([priced], "alpha", autoSettings)).toMatchObject({
+      tokens: 2_000_000,
+      costUsd: 10,
+      estimated: true,
+      reportedCostUsd: 5,
+      reportedPartial: false,
+      unpriced: false,
+      partial: false,
+      rate: prices,
+      cacheReadPercent: 0,
+    });
+    expect(
+      summarize([priced], "alpha", {
+        ...autoSettings,
+        usagePriceOverrides: { alpha: overridePrices },
+      }),
+    ).toMatchObject({
+      tokens: 2_000_000,
+      costUsd: 3,
+      estimated: true,
+      reportedCostUsd: 5,
+      rate: overridePrices,
+    });
+    expect(summarize([priced], "unpriced", null)).toMatchObject({
+      tokens: 2_000_000,
+      costUsd: null,
+      estimated: false,
+      reportedCostUsd: 5,
+      reportedPartial: false,
+      unpriced: true,
+      partial: false,
+      rate: null,
+    });
+  });
+
+  it("keeps reported costs out of estimates and marks partial price coverage", () => {
+    const reported = summarize([{ ...usage, costUsd: 0.12 }, usage]);
+    expect(reported.costUsd).toBeCloseTo(0.0056, 8);
+    expect(reported).toMatchObject({
+      tokens: 2400,
+      estimated: true,
+      reportedCostUsd: 0.12,
+      reportedPartial: true,
+      unpriced: false,
+      partial: false,
+      rate: prices,
+    });
+    const zero = summarize([{ ...usage, costUsd: 0 }]);
+    expect(zero.costUsd).toBeCloseTo(0.0028, 8);
+    expect(zero).toMatchObject({ reportedCostUsd: 0, reportedPartial: false });
+    expect(summarize([usage], "gamma")).toMatchObject({
+      tokens: 1200,
+      costUsd: null,
+      estimated: false,
+      unpriced: true,
+      partial: false,
+      rate: null,
+      reportedCostUsd: null,
+    });
+    const mixed = summarize([
+      { ...usage, costUsd: 0.12 },
+      { ...usage, models: ["gamma"] },
+    ]);
+    expect(mixed.costUsd).toBeCloseTo(0.0028, 8);
+    expect(mixed).toMatchObject({
+      tokens: 2400,
+      estimated: true,
+      reportedCostUsd: 0.12,
+      reportedPartial: true,
+      unpriced: true,
+      partial: true,
+      rate: null,
+    });
+  });
+
+  it("sums cache writes and reads and weights cache hits by measured input", () => {
+    const full = summarize([usage]);
+    expect(full.costUsd).toBeCloseTo(0.0028, 8);
+    expect(full).toMatchObject({
+      tokens: 1200,
+      uncachedInputTokens: 400,
+      cachedInputTokens: 500,
+      cacheWriteTokens: 100,
+      outputTokens: 200,
+      cacheReadPercent: 50,
+      unpriced: false,
+      partial: false,
+    });
+    const weighted = summarize([
+      usage,
+      { ...usage, inputTokens: 3000, cachedInputTokens: 2700, cacheCreationTokens: 0 },
+      {
+        ...usage,
+        inputTokens: 1000,
+        cachedInputTokens: undefined,
+        cacheCreationTokens: undefined,
+        outputTokens: 50,
+      },
+      { ...usage, localCommand: true },
+    ]);
+    expect(weighted).toMatchObject({
+      tokens: 5450,
+      uncachedInputTokens: 1700,
+      cachedInputTokens: 3200,
+      cacheWriteTokens: 100,
+      outputTokens: 450,
+      cacheReadPercent: 80,
+    });
+    const omitted = summarize([
+      { ...usage, cachedInputTokens: undefined, cacheCreationTokens: undefined },
+    ]);
+    expect(omitted.costUsd).toBeCloseTo(0.0036, 8);
+    expect(omitted).toMatchObject({
+      tokens: 1200,
+      uncachedInputTokens: 1000,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 200,
+      cacheReadPercent: null,
+      unpriced: false,
+      partial: false,
+    });
+    const zeroHit = summarize([{ ...usage, cachedInputTokens: 0, cacheCreationTokens: 0 }]);
+    expect(zeroHit.cacheReadPercent).toBe(0);
+    const fallback = summarize([usage], "alpha", {
+      usagePriceOverrides: {
+        alpha: { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 },
+      },
+    });
+    expect(fallback.costUsd).toBeCloseTo(0.0036, 8);
+    const invalid = summarize([
+      { ...usage, inputTokens: 1000, cachedInputTokens: 1001, cacheCreationTokens: 0 },
+    ]);
+    expect(invalid).toMatchObject({
+      tokens: 1200,
+      uncachedInputTokens: null,
+      cachedInputTokens: null,
+      cacheWriteTokens: null,
+      outputTokens: 200,
+      cacheReadPercent: null,
+      costUsd: null,
+      estimated: false,
+      unpriced: true,
+      partial: true,
+      rate: prices,
+    });
+    const combined = combineThreadUsageAmounts([invalid, full]);
+    expect(combined.costUsd).toBeCloseTo(0.0028, 8);
+    expect(combined).toMatchObject({
+      tokens: 2400,
+      uncachedInputTokens: 400,
+      cachedInputTokens: 500,
+      cacheWriteTokens: 100,
+      outputTokens: 400,
+      cacheReadPercent: 50,
+      measuredInputTokens: 1000,
+      measuredCacheReadTokens: 500,
+      estimated: true,
+      unpriced: true,
+      partial: true,
+      rate: prices,
+    });
+  });
+
+  it("preserves zero counters separately from missing data and partial reports", () => {
+    const zeroUsage = {
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 0,
+    };
+    const zero = summarize([{ ...usage, ...zeroUsage, costUsd: 0 }]);
+    expect(zero).toMatchObject({
+      tokens: 0,
+      uncachedInputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 0,
+      cacheReadPercent: null,
+      costUsd: 0,
+      estimated: true,
+      unpriced: false,
+      partial: false,
+      reportedCostUsd: 0,
+      reportedPartial: false,
+      rate: prices,
+    });
+    expect(summarize([{ ...usage, ...zeroUsage }], "gamma")).toMatchObject({
+      tokens: 0,
+      costUsd: null,
+      estimated: false,
+      unpriced: false,
+      partial: false,
+      rate: null,
+    });
+    expect(
+      summarize(
+        [{ usageScope: "main_agent", usageStatus: "unavailable", hasSubagents: false }],
+        null,
+      ),
+    ).toMatchObject({
+      tokens: null,
+      uncachedInputTokens: null,
+      cachedInputTokens: null,
+      cacheWriteTokens: null,
+      outputTokens: null,
+      cacheReadPercent: null,
+      costUsd: null,
+      estimated: false,
+      unpriced: false,
+      partial: true,
+      reportedCostUsd: null,
+      reportedPartial: false,
+      rate: null,
+    });
+    const partial = summarize([{ ...usage, usageStatus: "partial", costUsd: 0.5 }]);
+    expect(partial).toMatchObject({
+      tokens: 1200,
+      costUsd: 0.0028,
+      estimated: true,
+      unpriced: false,
+      partial: true,
+      reportedCostUsd: 0.5,
+      reportedPartial: false,
+    });
+    const missingOutput = summarize([
+      {
+        usageScope: "main_agent",
+        usageStatus: "partial",
+        hasSubagents: false,
+        inputTokens: 1000,
+        cachedInputTokens: 500,
+        cacheCreationTokens: 100,
+      },
+    ]);
+    expect(missingOutput).toMatchObject({
+      tokens: 1000,
+      uncachedInputTokens: 400,
+      cachedInputTokens: 500,
+      cacheWriteTokens: 100,
+      outputTokens: null,
+      cacheReadPercent: 50,
+      costUsd: null,
+      estimated: false,
+      unpriced: true,
+      partial: true,
+      rate: prices,
+    });
+  });
+
+  it("does not price inseparable model mixes and prices separable turns individually", () => {
+    expect(
+      summarize([{ ...usage, models: ["alpha", "beta"], costUsd: 0.5 }], "alpha", multiSettings),
+    ).toMatchObject({
+      tokens: 1200,
+      uncachedInputTokens: 400,
+      cachedInputTokens: 500,
+      cacheWriteTokens: 100,
+      outputTokens: 200,
+      cacheReadPercent: 50,
+      costUsd: null,
+      estimated: false,
+      unpriced: true,
+      partial: false,
+      rate: null,
+      reportedCostUsd: 0.5,
+      reportedPartial: false,
+    });
+    const separate = summarize(
+      [
+        { ...usage, models: ["alpha"] },
+        { ...usage, models: ["beta"] },
+      ],
+      "alpha",
+      multiSettings,
+    );
+    expect(separate.costUsd).toBeCloseTo(0.00425, 8);
+    expect(separate).toMatchObject({
+      tokens: 2400,
+      estimated: true,
+      unpriced: false,
+      partial: false,
+      rate: null,
+    });
+    const beta = summarize([{ ...usage, models: ["beta"] }], "alpha", multiSettings);
+    expect(beta.costUsd).toBeCloseTo(0.00145, 8);
+    expect(beta.rate).toEqual(betaPrices);
+  });
+
+  it("combines grouped summaries with weighted cache reads and reported counts", () => {
+    const alphaRow = summarize([{ ...usage, costUsd: 0.12 }]);
+    const secondAlphaRow = summarize([
+      {
+        ...usage,
+        inputTokens: 1500,
+        cachedInputTokens: 1350,
+        cacheCreationTokens: 0,
+        outputTokens: 0,
+      },
+      {
+        ...usage,
+        inputTokens: 1500,
+        cachedInputTokens: 1350,
+        cacheCreationTokens: 0,
+        outputTokens: 0,
+      },
+    ]);
+    expect(secondAlphaRow.reportedPartial).toBe(false);
+    const combined = combineThreadUsageAmounts([alphaRow, secondAlphaRow]);
+    expect(combined.costUsd).toBeCloseTo(0.00394, 8);
+    expect(combined).toMatchObject({
+      tokens: 4200,
+      uncachedInputTokens: 700,
+      cachedInputTokens: 3200,
+      cacheWriteTokens: 100,
+      outputTokens: 200,
+      cacheReadPercent: 80,
+      estimated: true,
+      unpriced: false,
+      partial: false,
+      rate: prices,
+      reportedCostUsd: 0.12,
+      reportedPartial: true,
+    });
+    const unpricedRow = summarize([{ ...usage, models: ["gamma"] }]);
+    const mixed = combineThreadUsageAmounts([alphaRow, unpricedRow]);
+    expect(mixed.costUsd).toBeCloseTo(0.0028, 8);
+    expect(mixed).toMatchObject({
+      tokens: 2400,
+      estimated: true,
+      unpriced: true,
+      partial: true,
+      rate: null,
+      reportedCostUsd: 0.12,
+      reportedPartial: true,
+    });
+    expect(combineThreadUsageAmounts([unpricedRow, unpricedRow])).toMatchObject({
+      tokens: 2400,
+      costUsd: null,
+      estimated: false,
+      unpriced: true,
+      partial: false,
+      rate: null,
+      reportedCostUsd: null,
+      reportedPartial: false,
+    });
+    const mixedRates = combineThreadUsageAmounts([
+      alphaRow,
+      summarize([{ ...usage, models: ["beta"] }], "alpha", multiSettings),
+    ]);
+    expect(mixedRates.costUsd).toBeCloseTo(0.00425, 8);
+    expect(mixedRates).toMatchObject({
+      tokens: 2400,
+      estimated: true,
+      unpriced: false,
+      partial: false,
+      rate: null,
+      reportedCostUsd: 0.12,
+      reportedPartial: true,
+    });
+    expect(combineThreadUsageAmounts([])).toMatchObject({
+      tokens: null,
+      uncachedInputTokens: null,
+      cachedInputTokens: null,
+      cacheWriteTokens: null,
+      outputTokens: null,
+      cacheReadPercent: null,
+      costUsd: null,
+      estimated: false,
+      unpriced: false,
+      partial: false,
+      reportedCostUsd: null,
+      reportedPartial: false,
+      rate: null,
+    });
   });
 });

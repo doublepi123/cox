@@ -5,10 +5,15 @@ import type {
 import {
   combineThreadUsageAmounts,
   summarizeTurnUsage,
-  type ThreadUsageAmount,
   type ThreadUsagePrices,
+  type TurnUsageSummary,
 } from "@t3tools/client-runtime/state/thread-usage";
-import type { WorkflowInspection, WorkflowRun, WorkflowStep } from "@t3tools/contracts";
+import type {
+  TurnTokenUsage,
+  WorkflowInspection,
+  WorkflowRun,
+  WorkflowStep,
+} from "@t3tools/contracts";
 
 export interface WorkflowActivityThread {
   readonly threadId: string;
@@ -33,13 +38,21 @@ export interface WorkflowActivityStep {
 export interface WorkflowActivityUsage {
   readonly step: string;
   readonly model: string | null;
-  readonly amount: ThreadUsageAmount;
+  readonly amount: TurnUsageSummary;
 }
 
-export interface WorkflowActivityUsageSummary extends ThreadUsageAmount {
-  readonly models: ReadonlyArray<string>;
+export interface WorkflowActivityUsageSummary extends TurnUsageSummary {
+  readonly models: ReadonlyArray<{
+    readonly model: string | null;
+    readonly amount: TurnUsageSummary;
+    readonly steps: ReadonlyArray<WorkflowActivityUsage>;
+  }>;
   readonly reportedAgents: number;
   readonly totalAgents: number;
+  readonly issues: ReadonlyArray<{
+    readonly step: string;
+    readonly reason: "missing" | "partial" | "cancelled" | "failed" | "running" | "unpriced";
+  }>;
 }
 
 export interface WorkflowActivityPhase {
@@ -207,56 +220,153 @@ const phaseSummaries = (
     };
   });
 
-const collectAgentUsage = (
-  inspection: WorkflowInspection | null | undefined,
+type UsageIssueReason = "missing" | "partial" | "cancelled" | "failed" | "running" | "unpriced";
+
+interface AgentStepUsage {
+  readonly name: string;
+  readonly step: WorkflowStep;
+}
+
+interface InspectionUsage {
+  readonly settings: ThreadUsagePrices | null | undefined;
+  readonly byStep: ReadonlyMap<string, ReadonlyArray<WorkflowActivityUsage>>;
+}
+
+const emptyUsage: ReadonlyMap<string, ReadonlyArray<WorkflowActivityUsage>> = new Map();
+const inspectionUsage = new WeakMap<
+  NonNullable<WorkflowInspection["agentUsage"]>,
+  InspectionUsage
+>();
+
+const turnUsageModel = (turn: TurnTokenUsage, fallback: string | null): string | null => {
+  const models = turn.models;
+  if (models !== undefined && models.length > 0) {
+    return models.length === 1 ? (models[0] ?? null) : null;
+  }
+  return fallback;
+};
+
+const aggregateInspectionUsage = (
+  entries: WorkflowInspection["agentUsage"],
   settings: ThreadUsagePrices | null | undefined,
-): ReadonlyMap<string, WorkflowActivityUsage> => {
-  const byStep = new Map<string, WorkflowActivityUsage>();
-  for (const entry of inspection?.agentUsage ?? []) {
-    const name = trimmed(entry.step);
-    if (name === null) continue;
-    const model = trimmed(entry.model);
+): ReadonlyMap<string, ReadonlyArray<WorkflowActivityUsage>> => {
+  if (entries === undefined || entries.length === 0) return emptyUsage;
+  const cached = inspectionUsage.get(entries);
+  if (cached !== undefined && Object.is(cached.settings, settings)) return cached.byStep;
+  const grouped = new Map<string, Map<string | null, TurnTokenUsage[]>>();
+  for (const entry of entries) {
+    const step = trimmed(entry.step);
+    if (step === null) continue;
+    const fallback = trimmed(entry.model);
     const turns = Array.isArray(entry.turns) ? entry.turns : [];
-    const amount = summarizeTurnUsage(turns, model, settings);
-    const existing = byStep.get(name);
-    if (existing === undefined) {
-      byStep.set(name, { step: name, model, amount });
-    } else {
-      byStep.set(name, {
-        step: name,
-        model: existing.model !== null && existing.model === model ? existing.model : null,
-        amount: combineThreadUsageAmounts([existing.amount, amount]),
-      });
+    for (const turn of turns) {
+      if (turn.localCommand === true) continue;
+      const model = turnUsageModel(turn, fallback);
+      let groups = grouped.get(step);
+      if (groups === undefined) {
+        groups = new Map();
+        grouped.set(step, groups);
+      }
+      const bucket = groups.get(model);
+      if (bucket === undefined) groups.set(model, [turn]);
+      else bucket.push(turn);
     }
   }
+  const byStep = new Map<string, ReadonlyArray<WorkflowActivityUsage>>();
+  for (const [step, groups] of grouped) {
+    const rows: WorkflowActivityUsage[] = [];
+    for (const [model, turns] of groups) {
+      rows.push({ step, model, amount: summarizeTurnUsage(turns, model, settings) });
+    }
+    byStep.set(step, rows);
+  }
+  inspectionUsage.set(entries, { settings, byStep });
   return byStep;
 };
 
+const stepUsageIssue = (
+  run: WorkflowRun,
+  step: WorkflowStep,
+  rows: ReadonlyArray<WorkflowActivityUsage>,
+): UsageIssueReason | null => {
+  const hasTokens = rows.some((row) => row.amount.tokens !== null);
+  const tokenIncomplete =
+    rows.length === 0 ||
+    !hasTokens ||
+    rows.some(
+      (row) =>
+        row.amount.tokens === null ||
+        row.amount.uncachedInputTokens === null ||
+        row.amount.outputTokens === null ||
+        (row.amount.partial && !(row.amount.unpriced && row.amount.costUsd !== null)),
+    );
+  const running = step.status === "running";
+  const failed = step.status === "failed";
+  if (run.status === "cancelled" && tokenIncomplete && (failed || running)) return "cancelled";
+  if (failed && tokenIncomplete) return "failed";
+  if (running) return "running";
+  if (!hasTokens) return "missing";
+  if (tokenIncomplete) return "partial";
+  if (rows.some((row) => row.amount.unpriced)) return "unpriced";
+  return null;
+};
+
 const summarizeAgentUsage = (
-  agents: ReadonlyArray<WorkflowActivityStep>,
+  run: WorkflowRun,
+  agents: ReadonlyArray<AgentStepUsage>,
+  usageByStep: ReadonlyMap<string, ReadonlyArray<WorkflowActivityUsage>>,
 ): WorkflowActivityUsageSummary => {
-  const models: string[] = [];
-  const seenModels = new Set<string>();
-  const rows: ThreadUsageAmount[] = [];
+  const grouped = new Map<string | null, WorkflowActivityUsage[]>();
+  const issues: Array<{ readonly step: string; readonly reason: UsageIssueReason }> = [];
   let reportedAgents = 0;
+  const seen = new Set<string>();
   for (const agent of agents) {
-    const usage = agent.usage;
-    if (usage === null) continue;
-    if (usage.model !== null && !seenModels.has(usage.model)) {
-      seenModels.add(usage.model);
-      models.push(usage.model);
+    if (seen.has(agent.name)) continue;
+    seen.add(agent.name);
+    const rows = usageByStep.get(agent.name) ?? [];
+    for (const row of rows) {
+      const steps = grouped.get(row.model);
+      if (steps === undefined) grouped.set(row.model, [row]);
+      else steps.push(row);
     }
-    rows.push(usage.amount);
-    if (usage.amount.tokens === null && usage.amount.costUsd === null) continue;
-    reportedAgents += 1;
+    if (rows.some((row) => row.amount.tokens !== null || row.amount.reportedCostUsd !== null)) {
+      reportedAgents += 1;
+    }
+    const reason = stepUsageIssue(run, agent.step, rows);
+    if (reason !== null) issues.push({ step: agent.step.name, reason });
   }
-  const combined = combineThreadUsageAmounts(rows);
+  const models = Array.from(grouped, ([model, steps]) => ({
+    model,
+    amount: combineThreadUsageAmounts(steps.map((row) => row.amount)),
+    steps,
+  }));
+  const combined = combineThreadUsageAmounts(models.map((model) => model.amount));
+  const totalAgents = seen.size;
+  const missingAgents = reportedAgents > 0 && reportedAgents < totalAgents;
   return {
     ...combined,
-    partial: combined.partial || (reportedAgents > 0 && reportedAgents < agents.length),
+    partial: combined.partial || missingAgents,
+    reportedPartial:
+      combined.reportedPartial || (missingAgents && combined.reportedCostUsd !== null),
     models,
     reportedAgents,
-    totalAgents: agents.length,
+    totalAgents,
+    issues,
+  };
+};
+
+const stepUsageOf = (
+  step: WorkflowStep,
+  usageByStep: ReadonlyMap<string, ReadonlyArray<WorkflowActivityUsage>>,
+): WorkflowActivityUsage | null => {
+  if (step.kind !== "agent") return null;
+  const rows = usageByStep.get(trimmed(step.name) ?? step.name) ?? [];
+  if (rows.length === 0) return null;
+  if (rows.length === 1) return rows[0] ?? null;
+  return {
+    step: step.name,
+    model: null,
+    amount: combineThreadUsageAmounts(rows.map((row) => row.amount)),
   };
 };
 
@@ -268,7 +378,7 @@ export function deriveWorkflowActivity(input: {
   readonly settings?: ThreadUsagePrices | null | undefined;
 }): WorkflowActivityView {
   const { run, inspection, nowMs } = input;
-  const agentUsage = collectAgentUsage(inspection, input.settings);
+  const agentUsage = aggregateInspectionUsage(inspection?.agentUsage, input.settings);
   const declaredPhases: string[] = [];
   const seenPhases = new Set<string>();
   for (const raw of inspection?.phases ?? []) {
@@ -299,11 +409,19 @@ export function deriveWorkflowActivity(input: {
       attempts: Number.isFinite(step.attempts) ? Math.max(0, Math.floor(step.attempts)) : 0,
       elapsedMs: stepElapsedMs(step, runEndMs, nowMs),
       thread: threadOf(step),
-      usage: step.kind === "agent" ? (agentUsage.get(step.name) ?? null) : null,
+      usage: stepUsageOf(step, agentUsage),
     };
   });
   const phases = phaseSummaries(declaredPhases, steps, runEndMs, nowMs);
   const agents = steps.filter((item) => item.step.kind === "agent");
+  const agentSteps: AgentStepUsage[] = [];
+  const seenAgentSteps = new Set<string>();
+  for (const item of agents) {
+    const name = trimmed(item.step.name) ?? item.step.name;
+    if (seenAgentSteps.has(name)) continue;
+    seenAgentSteps.add(name);
+    agentSteps.push({ name, step: item.step });
+  }
   const summary: WorkflowActivitySummary = {
     total: steps.length,
     completed: steps.filter((item) => item.step.status === "completed").length,
@@ -312,7 +430,7 @@ export function deriveWorkflowActivity(input: {
     queued: steps.filter((item) => item.queued).length,
     attempts: steps.reduce((total, item) => total + item.attempts, 0),
     elapsedMs: workflowRunElapsedMs(run, nowMs),
-    usage: summarizeAgentUsage(agents),
+    usage: summarizeAgentUsage(run, agentSteps, agentUsage),
   };
   return {
     steps,

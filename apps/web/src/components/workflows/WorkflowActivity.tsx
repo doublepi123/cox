@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   summarizeThreadUsage,
   type ThreadUsageAmount,
+  type TurnUsageSummary,
 } from "@t3tools/client-runtime/state/thread-usage";
 import {
   EnvironmentId,
@@ -35,12 +36,12 @@ import { serverEnvironment } from "../../state/server";
 import { formatThreadUsageCost, formatThreadUsageTokens } from "../chat/ThreadUsageAmount";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { RunUsageSummary } from "./RunUsageSummary";
 import {
   deriveWorkflowActivity,
   deriveWorkflowThreadOperation,
   type WorkflowActivityPhase,
   type WorkflowActivityStep,
-  type WorkflowActivityUsageSummary,
   type WorkflowThreadOperation,
 } from "./workflowActivity.logic";
 import { workflowModelName } from "./workflowModelName";
@@ -293,6 +294,23 @@ const usageCostText = (amount: ThreadUsageAmount | null, gt: Translate): string 
   return `${amount.estimated ? "≈" : ""}${formatThreadUsageCost(amount.costUsd)}`;
 };
 
+type UsageCostSource = "estimated" | "reported";
+
+interface StepCostDisplay {
+  readonly text: string;
+  readonly source: UsageCostSource | null;
+}
+
+const stepCostDisplay = (amount: TurnUsageSummary | null, gt: Translate): StepCostDisplay => {
+  if (amount !== null && amount.costUsd !== null) {
+    return { text: `≈${formatThreadUsageCost(amount.costUsd)}`, source: "estimated" };
+  }
+  if (amount !== null && amount.reportedCostUsd !== null) {
+    return { text: formatThreadUsageCost(amount.reportedCostUsd), source: "reported" };
+  }
+  return { text: gt("Unknown"), source: null };
+};
+
 function UsageFlags({
   partial,
   estimated,
@@ -321,6 +339,7 @@ function AgentUsageAtAGlance({ item }: { readonly item: WorkflowActivityStep }) 
   const { t: gt } = useTranslation();
   const locale = useFormattingLocale();
   const amount = item.usage?.amount ?? null;
+  const cost = stepCostDisplay(amount, gt);
   const model = workflowModelName(item.usage?.model) ?? gt("Model unknown");
   return (
     <span
@@ -333,63 +352,21 @@ function AgentUsageAtAGlance({ item }: { readonly item: WorkflowActivityStep }) 
           {model}
         </span>
       </span>
-      <span className="inline-flex items-center gap-1 tabular-nums">
+      <span className="inline-flex flex-wrap items-center gap-1 tabular-nums">
         {gt("Tokens")}
         <span className="font-medium text-foreground">{usageTokensText(amount, locale, gt)}</span>
       </span>
-      <span className="inline-flex items-center gap-1 tabular-nums">
+      <span className="inline-flex flex-wrap items-center gap-1 tabular-nums">
         {gt("Cost")}
-        <span className="font-medium text-foreground">{usageCostText(amount, gt)}</span>
-      </span>
-      <UsageFlags partial={amount?.partial === true} estimated={amount?.estimated === true} />
-    </span>
-  );
-}
-
-function RunUsageSummary({ usage }: { readonly usage: WorkflowActivityUsageSummary }) {
-  const { t: gt } = useTranslation();
-  const locale = useFormattingLocale();
-  const models = Array.from(
-    new Set(
-      usage.models
-        .map((model) => workflowModelName(model))
-        .filter((model): model is string => model !== null),
-    ),
-  );
-  const modelsText = models.join(", ");
-  return (
-    <section
-      aria-label={gt("Run usage")}
-      data-workflow-run-usage
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 bg-background px-2.5 py-1.5 text-xs"
-    >
-      <span className="font-medium text-foreground">{gt("Run usage")}</span>
-      <UsageFlags partial={usage.partial} estimated={usage.estimated} />
-      {models.length === 0 ? null : (
-        <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-muted-foreground">
-          <BotIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <span className="min-w-0 break-words text-foreground/85" title={modelsText}>
-            {modelsText}
+        <span className="font-medium text-foreground">{cost.text}</span>
+        {cost.source === null ? null : (
+          <span className="text-muted-foreground">
+            {cost.source === "estimated" ? gt("Configured estimate") : gt("Agent reported")}
           </span>
-        </span>
-      )}
-      <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
-        {gt("Tokens")}
-        <span className="font-medium text-foreground">{usageTokensText(usage, locale, gt)}</span>
+        )}
       </span>
-      <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
-        {gt("Cost")}
-        <span className="font-medium text-foreground">{usageCostText(usage, gt)}</span>
-      </span>
-      {usage.totalAgents > 0 && usage.reportedAgents < usage.totalAgents ? (
-        <span className="text-muted-foreground tabular-nums">
-          {gt("{reported} of {total} agents reported", {
-            reported: usage.reportedAgents,
-            total: usage.totalAgents,
-          })}
-        </span>
-      ) : null}
-    </section>
+      <UsageFlags partial={amount?.partial === true} estimated={cost.source === "estimated"} />
+    </span>
   );
 }
 
@@ -757,6 +734,7 @@ function ExpandedAgentDetail({
   const operation = deriveWorkflowThreadOperation(projection);
   const threadTotal = projection === null ? null : summarizeThreadUsage(projection, settings).total;
   const stepAmount = item.usage?.amount ?? null;
+  const stepCost = stepCostDisplay(stepAmount, gt);
   const files = operation?.files ?? [];
   const visibleFiles = files.slice(0, MAX_VISIBLE_FILES);
   const hiddenFiles = files.length - visibleFiles.length;
@@ -809,7 +787,7 @@ function ExpandedAgentDetail({
           </h4>
           <UsageFlags
             partial={stepAmount?.partial === true}
-            estimated={stepAmount?.estimated === true}
+            estimated={stepCost.source === "estimated"}
           />
         </div>
         <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -821,8 +799,15 @@ function ExpandedAgentDetail({
           </div>
           <div className="min-w-0">
             <dt className="text-muted-foreground">{gt("Cost")}</dt>
-            <dd className="font-medium text-foreground tabular-nums">
-              {usageCostText(stepAmount, gt)}
+            <dd className="flex flex-wrap items-baseline gap-x-1.5">
+              <span className="font-medium text-foreground tabular-nums">{stepCost.text}</span>
+              {stepCost.source === null ? null : (
+                <span className="text-muted-foreground">
+                  {stepCost.source === "estimated"
+                    ? gt("Configured estimate")
+                    : gt("Agent reported")}
+                </span>
+              )}
             </dd>
           </div>
         </dl>
@@ -1098,7 +1083,7 @@ export function WorkflowActivity({
           />
           <div aria-hidden className="bg-background @xl/activity:hidden" />
         </dl>
-        <RunUsageSummary usage={view.summary.usage} />
+        <RunUsageSummary key={run.runId} usage={view.summary.usage} />
       </div>
 
       <div className="space-y-2">

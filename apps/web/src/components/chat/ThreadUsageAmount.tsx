@@ -7,15 +7,38 @@ export function hasThreadUsageAmount(amount: ThreadUsageAmount | null | undefine
   return amount?.tokens != null || amount?.costUsd != null;
 }
 
-export function formatThreadUsageTokens(tokens: number, locale?: string): string {
-  if (tokens < 1000) return new Intl.NumberFormat(locale).format(tokens);
+type TokenFractionDigits = 1 | 2;
+
+const tokenFormatters = new Map<string, Intl.NumberFormat>();
+
+const tokenFormatter = (
+  locale: string | undefined,
+  maximumFractionDigits?: TokenFractionDigits,
+): Intl.NumberFormat => {
+  const cacheKey = `${locale ?? ""}\u0000${maximumFractionDigits ?? "exact"}`;
+  const cached = tokenFormatters.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const formatter =
+    maximumFractionDigits === undefined
+      ? new Intl.NumberFormat(locale)
+      : new Intl.NumberFormat(locale, { maximumFractionDigits });
+  tokenFormatters.set(cacheKey, formatter);
+  return formatter;
+};
+
+export function formatThreadUsageTokens(
+  tokens: number,
+  locale?: string,
+  maximumFractionDigits: TokenFractionDigits = 1,
+): string {
+  if (tokens < 1000) return tokenFormatter(locale).format(tokens);
   const [divisor, suffix] =
     tokens >= 1_000_000_000
       ? ([1_000_000_000, "B"] as const)
       : tokens >= 1_000_000
         ? ([1_000_000, "M"] as const)
         : ([1000, "K"] as const);
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(tokens / divisor)}${suffix}`;
+  return `${tokenFormatter(locale, maximumFractionDigits).format(tokens / divisor)}${suffix}`;
 }
 
 export function formatThreadUsageCost(costUsd: number): string {

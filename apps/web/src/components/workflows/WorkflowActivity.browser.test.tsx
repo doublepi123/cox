@@ -366,6 +366,106 @@ const priceOverrides = {
   },
 };
 
+const usageRun: WorkflowRun = {
+  ...run,
+  runId: "run-usage",
+  workflow: "audit",
+  title: "Usage audit",
+  status: "cancelled",
+  startedAt: at(0),
+  updatedAt: at(10),
+  endedAt: at(10),
+};
+
+const usageSteps: ReadonlyArray<WorkflowStep> = [
+  step("draft", { kind: "agent", startedAt: at(0), endedAt: at(4) }),
+  step("review", { kind: "agent", startedAt: at(4), endedAt: at(6) }),
+  step("finalize", {
+    kind: "agent",
+    status: "failed",
+    detail: "Interrupted",
+    startedAt: at(6),
+    endedAt: at(8),
+  }),
+  step("scope", { kind: "agent", startedAt: at(8), endedAt: at(9) }),
+];
+
+const usageInspection: WorkflowInspection = {
+  origin: "workflow",
+  phases: [],
+  logs: [],
+  agentUsage: [
+    {
+      step: "draft",
+      model: "claude-sonnet-4-5",
+      turns: [
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 1_000_000,
+          cachedInputTokens: 400_000,
+          cacheCreationTokens: 100_000,
+          outputTokens: 100_000,
+          hasSubagents: false,
+        },
+      ],
+    },
+    {
+      step: "review",
+      model: "claude-sonnet-4-5",
+      turns: [
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 300_000,
+          cachedInputTokens: 200_000,
+          outputTokens: 50_000,
+          hasSubagents: false,
+        },
+      ],
+    },
+    {
+      step: "finalize",
+      model: "claude-sonnet-4-5",
+      turns: [
+        {
+          usageScope: "main_agent",
+          usageStatus: "partial",
+          inputTokens: 200_000,
+          cachedInputTokens: 100_000,
+          outputTokens: 0,
+          hasSubagents: false,
+        },
+      ],
+    },
+    {
+      step: "scope",
+      model: "gpt-5",
+      turns: [
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 500_000,
+          cachedInputTokens: 400_000,
+          outputTokens: 100_000,
+          hasSubagents: false,
+        },
+      ],
+    },
+  ],
+};
+
+const usageSettings = {
+  usagePriceOverrides: {
+    "claude-sonnet-4-5": {
+      inputCostPerMillionTokens: 1,
+      outputCostPerMillionTokens: 2,
+      cacheReadCostPerMillionTokens: 0.5,
+      cacheWriteCostPerMillionTokens: 1,
+    },
+  },
+};
+
 describe("WorkflowActivity", () => {
   it("shows attributable usage per agent and for the run, with live operations in the overview", async () => {
     using _shells = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () => shellStream());
@@ -394,16 +494,29 @@ describe("WorkflowActivity", () => {
 
     const runUsage = screen.getByRole("region", { name: "Run usage" });
     await expect.element(runUsage.getByText("Run usage", { exact: true })).toBeVisible();
-    await expect
-      .element(runUsage.getByText("Claude Sonnet 4.5, GPT-5", { exact: true }))
-      .toBeVisible();
+    await expect.element(runUsage.getByText("Total tokens", { exact: true }).first()).toBeVisible();
     await expect.element(runUsage.getByText("4.2K", { exact: true })).toBeVisible();
-    await expect.element(runUsage.getByText("≈$0.0163", { exact: true })).toBeVisible();
-    await expect.element(runUsage.getByText("Estimated", { exact: true })).toBeVisible();
-    await expect.element(runUsage.getByText("Partial", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("4,200", { exact: true })).toBeVisible();
+    await expect
+      .element(runUsage.getByText("Configured estimate", { exact: true }).first())
+      .toBeVisible();
+    await expect.element(runUsage.getByText("$0.004", { exact: true }).first()).toBeVisible();
+    await expect.element(runUsage.getByText("Not a bill", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("Partial", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(runUsage.getByText("Agent reported", { exact: true }).first())
+      .toBeVisible();
+    await expect.element(runUsage.getByText("$0.0123", { exact: true }).first()).toBeVisible();
+    await expect.element(runUsage.getByText("Not reported", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(runUsage.getByText("Claude Sonnet 4.5", { exact: true }).first())
+      .toBeVisible();
+    await expect.element(runUsage.getByText("GPT-5", { exact: true }).first()).toBeVisible();
+    await expect.element(runUsage.getByText(/Only priced usage is included\./u)).toBeVisible();
     await expect
       .element(runUsage.getByText("2 of 4 agents reported", { exact: true }))
       .toBeVisible();
+    await expect.element(runUsage.getByText("$0.0163", { exact: true })).not.toBeInTheDocument();
 
     const activity = screen.getByRole("region", { name: "Phase activity" });
     const writeToggle = activity.getByRole("button", { name: /^write\b/ });
@@ -556,7 +669,10 @@ describe("WorkflowActivity", () => {
 
     const runUsage = screen.getByRole("region", { name: "Run usage" });
     await expect
-      .element(runUsage.getByText("GPT-6.3 Astra, DeepSeek V4.1 Flash", { exact: true }))
+      .element(runUsage.getByText("GPT-6.3 Astra", { exact: true }).first())
+      .toBeVisible();
+    await expect
+      .element(runUsage.getByText("DeepSeek V4.1 Flash", { exact: true }).first())
       .toBeVisible();
 
     const activity = screen.getByRole("region", { name: "Phase activity" });
@@ -591,6 +707,137 @@ describe("WorkflowActivity", () => {
 
     expect(screen.container.textContent).not.toContain(deepseek);
     expect(screen.container.textContent).not.toContain(astra);
+  });
+
+  it("separates configured estimates from agent reports and expands model steps", async () => {
+    using _shells = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () => shellStream());
+    await using app = await openWorkflowApp({
+      route: `/workflows?env=${ENVIRONMENT_ID}&run=${usageRun.runId}`,
+      snapshot: { workflows: [], runs: [usageRun], questions: [] },
+      detail: () => ({ run: usageRun, steps: usageSteps, references: [] }),
+      studio: (input) => (input.action === "inspect" ? { inspection: usageInspection } : {}),
+      settings: usageSettings,
+    });
+    const { screen } = app;
+    const runUsage = screen.getByRole("region", { name: "Run usage" });
+
+    const allTokens = runUsage.getByRole("button", { name: "All tokens" });
+    const withoutCache = runUsage.getByRole("button", { name: "Exclude cache reads" });
+    await expect.element(allTokens).toHaveAttribute("aria-pressed", "true");
+    await expect.element(withoutCache).toHaveAttribute("aria-pressed", "false");
+
+    await expect.element(runUsage.getByText("Run usage", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("Total tokens", { exact: true }).first()).toBeVisible();
+    await expect.element(runUsage.getByText("2.25M", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("2,250,000", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("Cache hit rate", { exact: true })).toBeVisible();
+    await expect
+      .element(runUsage.getByText("Configured estimate", { exact: true }).first())
+      .toBeVisible();
+    await expect.element(runUsage.getByText("$1.45", { exact: true }).first()).toBeVisible();
+    await expect.element(runUsage.getByText("Not a bill", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("Partial", { exact: true }).first()).toBeVisible();
+
+    const claudeModel = runUsage.getByRole("button", { name: /Claude Sonnet 4\.5/u });
+    const gptModel = runUsage.getByRole("button", { name: /GPT-5/u });
+    await expect.element(claudeModel.getByText("Claude Sonnet 4.5", { exact: true })).toBeVisible();
+    await expect.element(gptModel.getByText("GPT-5", { exact: true })).toBeVisible();
+    await expect.element(claudeModel.getByText(/3 steps/u)).toBeVisible();
+    await expect.element(gptModel.getByText(/1 step/u)).toBeVisible();
+    await expect.element(claudeModel.getByText("1.65M", { exact: true })).toBeVisible();
+    await expect.element(claudeModel.getByText("1,650,000", { exact: true })).toBeVisible();
+    await expect.element(gptModel.getByText("600K", { exact: true })).toBeVisible();
+    await expect.element(gptModel.getByText("600,000", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("Unknown", { exact: true }).first()).toBeVisible();
+    await expect.element(runUsage.getByText("Not reported", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(runUsage.getByText("finalize: cancelled with incomplete usage.", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(runUsage.getByText("scope: estimate unavailable.", { exact: true }))
+      .toBeVisible();
+    await expect.element(runUsage.getByText(/Only priced usage is included\./u)).toBeVisible();
+
+    const draftRow = runUsage.getByRole("row", { name: /draft/u });
+    const reviewRow = runUsage.getByRole("row", { name: /review/u });
+    const finalizeRow = runUsage.getByRole("row", { name: /finalize/u });
+    const scopeRow = runUsage.getByRole("row", { name: /scope/u });
+    await expect.element(runUsage.getByText("draft", { exact: true })).not.toBeInTheDocument();
+    await userEvent.click(claudeModel);
+    await expect.element(draftRow).toBeVisible();
+    await expect.element(reviewRow).toBeVisible();
+    await expect.element(finalizeRow).toBeVisible();
+    await expect.element(draftRow.getByText("1,100,000", { exact: true })).toBeVisible();
+    await expect.element(reviewRow.getByText("350,000", { exact: true })).toBeVisible();
+    await expect
+      .element(reviewRow.getByRole("cell", { name: "200,000", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(finalizeRow.getByRole("cell", { name: "200,000", exact: true }))
+      .toBeVisible();
+    await expect.element(runUsage.getByText("scope", { exact: true })).not.toBeInTheDocument();
+
+    await userEvent.click(gptModel);
+    await expect.element(scopeRow).toBeVisible();
+    await expect.element(scopeRow.getByText("600,000", { exact: true })).toBeVisible();
+
+    await userEvent.click(withoutCache);
+    await expect.element(withoutCache).toHaveAttribute("aria-pressed", "true");
+    await expect.element(allTokens).toHaveAttribute("aria-pressed", "false");
+    await expect.element(runUsage.getByText("1.15M", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("1,150,000", { exact: true })).toBeVisible();
+    await expect.element(claudeModel.getByText("950K", { exact: true })).toBeVisible();
+    await expect.element(claudeModel.getByText("950,000", { exact: true })).toBeVisible();
+    await expect.element(gptModel.getByText("200K", { exact: true })).toBeVisible();
+    await expect.element(gptModel.getByText("200,000", { exact: true })).toBeVisible();
+    await expect.element(draftRow.getByText("700,000", { exact: true })).toBeVisible();
+    await expect.element(reviewRow.getByText("150,000", { exact: true })).toBeVisible();
+    await expect
+      .element(reviewRow.getByRole("cell", { name: "200,000", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(scopeRow.getByRole("cell", { name: "200,000", exact: true }))
+      .toBeVisible();
+    await expect.element(runUsage.getByText("$1.45", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(runUsage.getByText(/Excluding cache reads does not change cost\./u))
+      .toBeVisible();
+    await expect.element(runUsage.getByText("2.25M", { exact: true })).not.toBeInTheDocument();
+  });
+
+  it("keeps run usage totals and expanded steps readable on a phone", async () => {
+    using _shells = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () => shellStream());
+    await using app = await openWorkflowApp({
+      route: `/workflows?env=${ENVIRONMENT_ID}&run=${usageRun.runId}`,
+      snapshot: { workflows: [], runs: [usageRun], questions: [] },
+      detail: () => ({ run: usageRun, steps: usageSteps, references: [] }),
+      studio: (input) => (input.action === "inspect" ? { inspection: usageInspection } : {}),
+      settings: usageSettings,
+      width: 390,
+      height: 844,
+    });
+    const { screen } = app;
+    const runUsage = screen.getByRole("region", { name: "Run usage" });
+
+    await expect.element(runUsage.getByText("2.25M", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("2,250,000", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("1,650,000", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("600,000", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("$1.45", { exact: true }).first()).toBeVisible();
+
+    await userEvent.click(runUsage.getByRole("button", { name: /Claude Sonnet 4\.5/u }));
+    await expect.element(runUsage.getByText("draft", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("review", { exact: true })).toBeVisible();
+    await expect.element(runUsage.getByText("finalize", { exact: true })).toBeVisible();
+    await userEvent.click(runUsage.getByRole("button", { name: "Exclude cache reads" }));
+    await expect.element(runUsage.getByText("1.15M", { exact: true })).toBeVisible();
+
+    const region = runUsage.element();
+    expect(region.scrollWidth).toBeLessThanOrEqual(region.clientWidth + 0.5);
+    const bounds = region.getBoundingClientRect();
+    expect(bounds.left).toBeGreaterThanOrEqual(-0.5);
+    expect(bounds.right).toBeLessThanOrEqual(window.innerWidth + 0.5);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 0.5);
   });
 });
 
