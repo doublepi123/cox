@@ -46,6 +46,7 @@ import { Spinner } from "../ui/spinner";
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
 import { useWorkflowStudio } from "./useWorkflowStudio";
 import { WorkflowReport } from "./WorkflowReport";
+import { WorkflowResultNote } from "./WorkflowResultNote";
 
 export interface WorkflowChatRunsProps {
   readonly environmentId: EnvironmentId;
@@ -335,6 +336,10 @@ function WorkflowChatReport({
   const runTitle = run.title.trim() === "" ? run.workflow : run.title;
   const endedDetail = run.detail === null || run.detail.trim() === "" ? null : run.detail;
   const inlineResult = canRead && error === null && resolved !== null ? resolved.result : null;
+  const notedRun =
+    resolved !== null && resolved.status === "completed" && resolved.result !== null
+      ? resolved
+      : null;
 
   const renderContents = (compact: boolean) => {
     if (!canRead) {
@@ -390,7 +395,7 @@ function WorkflowChatReport({
       aria-label={gt("Workflow report: {title}", { title: runTitle })}
       className="min-w-0 overflow-hidden rounded-xl border bg-card/60 shadow-xs dark:bg-card/40"
     >
-      <header className="flex min-w-0 flex-wrap items-start gap-2 p-2.5 sm:p-3">
+      <header className="flex min-w-0 flex-col gap-2 p-2.5 sm:flex-row sm:items-start sm:gap-3 sm:p-3">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
@@ -409,7 +414,7 @@ function WorkflowChatReport({
             <span>{gt("Final report")}</span>
           </p>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
           <Button size="sm" variant="default" onClick={() => setDialogOpen(true)}>
             <FileTextIcon />
             {gt("Complete report")}
@@ -463,9 +468,13 @@ function WorkflowChatReport({
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         {dialogOpen ? (
           <DialogPopup width="3xl" clipped>
-            <header className="flex shrink-0 flex-col gap-1.5 border-b px-4 pb-3 pt-4 pe-10 sm:px-6 sm:pt-5">
+            <header className="flex shrink-0 flex-col gap-1.5 border-b ps-4 pe-12 pb-3 pt-4 sm:ps-6 sm:pe-12 sm:pt-5">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <DialogTitle>{gt("Workflow report: {title}", { title: runTitle })}</DialogTitle>
+                <DialogTitle>
+                  <span className="min-w-0 wrap-anywhere">
+                    {gt("Workflow report: {title}", { title: runTitle })}
+                  </span>
+                </DialogTitle>
                 <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
                   {gt(STATUS_LABEL[run.status])}
                 </Badge>
@@ -481,10 +490,19 @@ function WorkflowChatReport({
                 </span>
               </DialogDescription>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-6">
               <div className="min-w-0 rounded-lg border bg-background/70 p-3 sm:p-4">
                 {renderContents(false)}
               </div>
+              {notedRun === null ? null : (
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <WorkflowResultNote
+                    environmentId={environmentId}
+                    run={notedRun}
+                    threadId={currentThreadId}
+                  />
+                </div>
+              )}
             </div>
           </DialogPopup>
         ) : null}
@@ -846,12 +864,8 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
       data-slot="workflow-chat-runs"
       className="min-w-0 space-y-2"
     >
-      <header className="flex min-w-0 items-center gap-2">
-        <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-muted-foreground">
-          <WorkflowIcon aria-hidden className="size-3.5 shrink-0" />
-          <span>{gt("Workflows")}</span>
-          {loading ? <Spinner size="xs" tone="muted" /> : null}
-        </p>
+      <header className="flex min-w-0 items-center justify-end gap-2">
+        {loading ? <Spinner size="xs" tone="muted" /> : null}
         <Link
           to="/workflows"
           search={{ env: environmentId }}
@@ -899,7 +913,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
             })}
             className="rounded-xl border bg-card/60 p-3 shadow-xs dark:bg-card/40"
           >
-            <header className="flex min-w-0 flex-wrap items-start gap-2">
+            <header className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
@@ -922,7 +936,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
                   ) : null}
                 </p>
               </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0">
                 {run.status === "paused" ? (
                   <Button
                     size="xs"
@@ -950,31 +964,46 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
               </div>
             </header>
 
-            <RunSubjectLink run={run} environmentId={environmentId} currentThreadId={threadId} />
+            {run.subject === undefined ? null : (
+              <div className="mt-1.5 min-w-0">
+                <RunSubjectLink
+                  run={run}
+                  environmentId={environmentId}
+                  currentThreadId={threadId}
+                />
+              </div>
+            )}
 
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <div className="mt-2 flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
               {progressParts.length === 0 ? (
-                <span className="flex items-center gap-1.5">
+                <span className="flex min-w-0 items-start gap-1.5">
                   {run.status === "running" ? <Spinner size="xs" tone="muted" /> : null}
-                  {run.detail === null || run.detail.trim() === ""
-                    ? gt("Waiting for the first step.")
-                    : run.detail}
+                  <span className="min-w-0 break-words">
+                    {run.detail === null || run.detail.trim() === ""
+                      ? gt("Waiting for the first step.")
+                      : run.detail}
+                  </span>
                 </span>
               ) : (
-                <span role="status" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  {step !== null && run.status === "running" ? (
-                    <Spinner size="xs" tone="muted" />
+                <>
+                  <span
+                    role="status"
+                    className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+                  >
+                    {step !== null && run.status === "running" ? (
+                      <Spinner size="xs" tone="muted" />
+                    ) : null}
+                    {progressParts.map((part) => (
+                      <span key={part} className="min-w-0 break-words">
+                        {part}
+                      </span>
+                    ))}
+                  </span>
+                  {run.detail !== null && run.detail.trim() !== "" ? (
+                    <p className="min-w-0 break-words">{run.detail}</p>
                   ) : null}
-                  {progressParts.map((part) => (
-                    <span key={part} className="min-w-0 break-words">
-                      {part}
-                    </span>
-                  ))}
-                </span>
+                </>
               )}
-              {run.detail !== null && run.detail.trim() !== "" && progressParts.length > 0 ? (
-                <span className="min-w-0 break-words">{run.detail}</span>
-              ) : null}
             </div>
 
             {runQuestions.length === 0 ? null : (

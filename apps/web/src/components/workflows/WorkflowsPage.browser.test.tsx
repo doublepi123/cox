@@ -68,6 +68,9 @@ it("waits for the first connection instead of saying no environment is connected
   await expect.element(screen.getByText("No environment connected")).not.toBeInTheDocument();
   await releaseConfig();
   await expect.element(screen.getByText("No workflow runs yet")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Open workflow library", exact: true }))
+    .toBeVisible();
 });
 
 it("offers turning workflows on only to settings writers and keeps the settings link", async () => {
@@ -177,10 +180,27 @@ it("keeps the page title readable and controls labelled on a phone", async () =>
   if (header === null) throw new Error("Workflows page header is missing.");
   expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
   const headerLocator = page.elementLocator(header);
-  await expect.element(headerLocator.getByRole("button", { name: "Needs you" })).toBeVisible();
-  await expect.element(headerLocator.getByRole("button", { name: "All runs" })).toBeVisible();
+  const needsYou = headerLocator.getByRole("button", { name: "Needs you" });
+  const allRuns = headerLocator.getByRole("button", { name: "All runs" });
+  await expect.element(needsYou).toBeVisible();
+  await expect.element(allRuns).toBeVisible();
+  await expect.element(headerLocator.getByText("Needs you", { exact: true })).toBeVisible();
+  await expect.element(headerLocator.getByText("All runs", { exact: true })).toBeVisible();
+  await expect.element(allRuns).toHaveAttribute("aria-pressed", "true");
+  await expect.element(needsYou).toHaveAttribute("aria-pressed", "false");
   await expect
     .element(headerLocator.getByRole("button", { name: "Workflow library" }))
     .toBeVisible();
   await expect.element(headerLocator.getByRole("button", { name: "Definitions" })).toBeVisible();
+  const controls = [...header.children]
+    .filter((child) => child.getClientRects().length > 0)
+    .map((child) => child.getBoundingClientRect());
+  for (let index = 1; index < controls.length; index += 1) {
+    expect(controls[index]!.left).toBeGreaterThanOrEqual(controls[index - 1]!.right - 0.5);
+  }
+
+  await userEvent.click(needsYou);
+  await expect.element(needsYou).toHaveAttribute("aria-pressed", "true");
+  await expect.element(allRuns).toHaveAttribute("aria-pressed", "false");
+  await expect.element(screen.getByText("No workflow runs yet")).toBeVisible();
 });

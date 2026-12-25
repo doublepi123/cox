@@ -29,6 +29,7 @@ import { useTranslation } from "../../i18n";
 import {
   ArrowLeftIcon,
   CheckIcon,
+  CircleAlertIcon,
   CircleDotIcon,
   ExternalLinkIcon,
   Maximize2Icon,
@@ -324,6 +325,13 @@ export function WorkflowInbox({
       ? undefined
       : withWorkflowRun(live.data, unlisted.data);
   const allRuns = scope === "all";
+  const filtersActive =
+    filter.text !== "" || (allRuns ? workflow !== EVERY_WORKFLOW : filter.kind !== null);
+  const clearFilters = () => {
+    setFilter({ text: "", kind: null, sort: filter.sort });
+    setWorkflow(EVERY_WORKFLOW);
+    filterInput.current?.focus();
+  };
   const open = snapshot === undefined ? [] : workflowInboxRows(snapshot);
   const openKeys = new Set(open.map((row) => row.key));
   /** A question still to decide here: open on the server and not answered in this session. */
@@ -1071,23 +1079,21 @@ export function WorkflowInbox({
         <WorkflowsEmpty
           title={t("No workflow runs yet")}
           description={
-            <div className="space-y-3">
+            <div className="flex flex-col items-center gap-3">
               <p>
                 {t(
                   "A workflow ties agents, code, schedules and questions to you into one run that survives restarts.",
                 )}
               </p>
               {onOpenLibrary === undefined ? null : (
-                <div className="flex justify-center">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <Button size="sm" onClick={onOpenLibrary}>
                     {t("Open workflow library")}
                   </Button>
                 </div>
               )}
-              <p>
-                {onOpenLibrary === undefined
-                  ? t("Write one under")
-                  : t("Browse saved workflows there, or write a new one under")}{" "}
+              <p className="text-xs">
+                {t("Write one under")}{" "}
                 <button
                   type="button"
                   className="underline underline-offset-2 hover:text-foreground"
@@ -1258,25 +1264,38 @@ export function WorkflowInbox({
           {snapshot === undefined ? (
             <div role="status" aria-label={t("Loading workflow runs")} className="flex-1 py-1">
               {SKELETON_ROWS.map((index) => (
-                <div key={index} className="flex h-8 items-center gap-2 px-3">
+                <div key={index} className="flex h-11 items-center gap-2 px-3">
                   <span className="size-3.5 rounded-full bg-muted" />
-                  <span
-                    className="h-2.5 rounded bg-muted"
-                    style={{ width: `${40 + ((index * 17) % 45)}%` }}
-                  />
+                  <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <span
+                      className="h-2.5 rounded bg-muted"
+                      style={{ width: `${40 + ((index * 17) % 45)}%` }}
+                    />
+                    <span
+                      className="h-2 rounded bg-muted/70"
+                      style={{ width: `${25 + ((index * 11) % 30)}%` }}
+                    />
+                  </span>
                 </div>
               ))}
             </div>
           ) : queue.length === 0 ? (
-            <p className="flex-1 px-3 py-8 text-center text-xs text-muted-foreground">
-              {allRuns
-                ? section?.neverRan
-                  ? t("Has not run yet.")
-                  : t("No run matches the filter.")
-                : open.length === 0
-                  ? t("Nothing waits on you.")
-                  : t("No question matches the filter.")}
-            </p>
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center">
+              <p className="text-sm font-medium">
+                {allRuns
+                  ? section?.neverRan
+                    ? t("Has not run yet.")
+                    : t("No run matches the filter.")
+                  : open.length === 0
+                    ? t("Nothing waits on you.")
+                    : t("No question matches the filter.")}
+              </p>
+              {filtersActive && (allRuns || open.length > 0) ? (
+                <Button size="sm" variant="outline" onClick={clearFilters}>
+                  {t("Clear filters")}
+                </Button>
+              ) : null}
+            </div>
           ) : (
             <div
               ref={attachListbox}
@@ -1357,7 +1376,7 @@ export function WorkflowInbox({
               <QueueClear
                 answered={answered.size}
                 hiddenWaiting={hiddenWaiting}
-                onShowAll={() => setFilter({ text: "", kind: null, sort: filter.sort })}
+                onShowAll={clearFilters}
               />
             )
           ) : ask === null ? (
@@ -1485,8 +1504,9 @@ function InboxList({
         if (event.target !== event.currentTarget) return;
         event.currentTarget.closest<HTMLElement>("[role=listbox]")?.focus({ preventScroll: true });
       }}
-      // Measured, not fixed: the row is 2rem, which the interface font size setting scales.
-      estimatedItemSize={32}
+      // Measured, not fixed: question rows are 2rem and run rows two lines, both scaled by the
+      // interface font size setting.
+      estimatedItemSize={52}
       // Legend counts style padding (not class padding) in its size and row positions.
       style={{ paddingTop: 4, paddingBottom: 4 }}
       className="min-h-0 flex-1 overflow-x-hidden overscroll-y-contain"
@@ -1529,17 +1549,26 @@ function InboxRowItem({
   readonly onPick: () => void;
 }) {
   const title = row.run?.title ?? row.ask?.view.title ?? row.runId;
+  const workflow = row.run?.workflow ?? node?.run.workflow ?? null;
+  const runRow = answered === null && pending === null && !asks && node !== null;
   return (
     <div
       id={rowId(row.key)}
       role="option"
       aria-selected={current}
+      aria-busy={pending !== null || undefined}
       // Only the rows in view are in the page, so each says where it is in the whole list.
       aria-posinset={index + 1}
       aria-setsize={count}
       data-inbox-row={row.key}
+      data-row-state={
+        failed ? "error" : pending !== null ? "pending" : current ? "current" : undefined
+      }
       className={cn(
-        "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
+        "group cursor-pointer border-l-2 pr-3 pl-2.5 text-sm",
+        runRow
+          ? "grid grid-cols-[auto_minmax(0,1fr)_auto_auto] grid-rows-[auto_auto] items-center gap-x-2 gap-y-0.5 py-1.5"
+          : "flex h-8 items-center gap-2",
         current
           ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
           : "border-l-transparent hover:bg-accent/50",
@@ -1547,26 +1576,54 @@ function InboxRowItem({
       )}
       onClick={onPick}
     >
-      {answered !== null ? (
-        <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
-      ) : pending !== null ? (
-        <Spinner size="sm" />
-      ) : (
-        <ItemGlyph item={row.item} />
-      )}
+      <span
+        className={cn(
+          "flex shrink-0 items-center justify-center",
+          runRow && "col-start-1 row-start-1 row-span-2 mt-0.5 self-start",
+        )}
+      >
+        {answered !== null ? (
+          <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
+        ) : pending !== null ? (
+          <Spinner size="sm" />
+        ) : (
+          <ItemGlyph item={row.item} />
+        )}
+      </span>
       <span
         dir="auto"
-        className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}
+        data-row-title
+        className={cn(
+          "min-w-0 truncate",
+          !runRow && "flex-1",
+          runRow && "col-span-2 col-start-2 row-start-1",
+          current && "font-semibold",
+          answered !== null && "line-through",
+        )}
       >
         {title}
       </span>
-      {node === null ? null : <WorkflowRunTrack node={node} className="hidden sm:flex" />}
+      {runRow && workflow !== null ? (
+        <span
+          dir="auto"
+          data-row-workflow
+          className="col-start-2 row-start-2 min-w-0 truncate text-xs text-muted-foreground"
+        >
+          {workflow}
+        </span>
+      ) : null}
+      {node === null ? null : (
+        <WorkflowRunTrack
+          node={node}
+          className={cn(runRow ? "col-start-3 row-start-2 self-center" : "hidden sm:flex")}
+        />
+      )}
       {answered !== null || pending !== null || asks || node === null ? (
         <>
           <span
             dir="auto"
             className={cn(
-              "w-28 shrink-0 truncate text-xs",
+              "flex min-w-0 max-w-28 shrink-0 items-center gap-1 truncate text-xs",
               failed
                 ? "text-destructive-foreground"
                 : asks && pending === null
@@ -1574,7 +1631,8 @@ function InboxRowItem({
                   : "text-muted-foreground",
             )}
           >
-            {answered ?? pending ?? kindLabel}
+            {failed ? <CircleAlertIcon aria-hidden className="size-3 shrink-0" /> : null}
+            <span className="min-w-0 truncate">{answered ?? pending ?? kindLabel}</span>
           </span>
           <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} nowMs={nowMs} />
         </>
@@ -1597,7 +1655,13 @@ function RunPhase({
   const phase = useWorkflowRunPhase(node, nowMs, environmentId);
   return (
     <>
-      <span className={cn("w-28 shrink-0 truncate text-xs", WORKFLOW_TONE_TEXT[phase.tone])}>
+      <span
+        data-row-phase
+        className={cn(
+          "col-start-4 row-start-2 min-w-0 max-w-28 justify-self-end truncate text-right text-xs",
+          WORKFLOW_TONE_TEXT[phase.tone],
+        )}
+      >
         {phase.text}
       </span>
       <RowAge value={phase.since} nowMs={nowMs} />
@@ -1609,7 +1673,7 @@ function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowM
   return (
     <span
       data-row-age
-      className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+      className="col-start-4 row-start-1 shrink-0 justify-self-end text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
       {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
     </span>

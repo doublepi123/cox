@@ -78,6 +78,7 @@ export interface WorkflowAuthorProps {
   readonly source?: string | undefined;
   readonly file?: string | undefined;
   readonly projectId?: string | undefined;
+  readonly initialRequest?: string | undefined;
   readonly onClose: () => void;
   readonly onSaved: () => void;
 }
@@ -244,7 +245,7 @@ function DiffBlock({ lines }: { readonly lines: ReadonlyArray<DiffLine> }) {
 }
 
 export function WorkflowAuthor(props: WorkflowAuthorProps) {
-  const sessionKey = `${props.environmentId}\u0000${props.projectId ?? ""}\u0000${props.file ?? ""}\u0000${props.source ?? ""}`;
+  const sessionKey = `${props.environmentId}\u0000${props.projectId ?? ""}\u0000${props.file ?? ""}\u0000${props.source ?? ""}\u0000${props.initialRequest ?? ""}`;
   return <WorkflowAuthorDialog key={sessionKey} {...props} />;
 }
 
@@ -253,6 +254,7 @@ function WorkflowAuthorDialog({
   source,
   file,
   projectId,
+  initialRequest,
   onClose,
   onSaved,
 }: WorkflowAuthorProps) {
@@ -292,9 +294,11 @@ function WorkflowAuthorDialog({
 
   const initialSource = source ?? "";
   const initialFile = file?.trim() ?? "";
+  const initialRequestValue = initialRequest ?? "";
+  const hasInitialRequest = initialRequestValue.trim() !== "";
   const hasProvidedSource = source !== undefined && source.trim() !== "";
   const [tab, setTab] = useState<AuthorTab>(() =>
-    source !== undefined || initialFile !== "" ? "code" : "agent",
+    hasInitialRequest || (source === undefined && initialFile === "") ? "agent" : "code",
   );
   const [sourceValue, setSourceValue] = useState(initialSource);
   const [baseline, setBaseline] = useState(initialSource);
@@ -320,7 +324,7 @@ function WorkflowAuthorDialog({
   const [savedOnce, setSavedOnce] = useState(false);
   const [reviewPending, setReviewPending] = useState(hasProvidedSource);
   const [saving, setSaving] = useState(false);
-  const [request, setRequest] = useState("");
+  const [request, setRequest] = useState(initialRequestValue);
   const [providerState, setProviderState] = useState<ProviderInstanceId | null>(null);
   const [modelState, setModelState] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -1059,6 +1063,23 @@ function WorkflowAuthorDialog({
           {projectRequiredMessage}
         </p>
       ) : null}
+      <Field label={gt("What should this workflow do?")} htmlFor={`${id}-request`}>
+        <Textarea
+          id={`${id}-request`}
+          size="lg"
+          scrollable
+          autoFocus={hasInitialRequest}
+          value={request}
+          disabled={launching}
+          placeholder={gt(
+            "e.g. When a pull request opens, ask an agent to review the risk and summarize what to check first.",
+          )}
+          onChange={(event) => {
+            setRequest(event.currentTarget.value);
+            setLaunchError(null);
+          }}
+        />
+      </Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={gt("Provider or agent")} htmlFor={`${id}-provider`}>
           <Select
@@ -1154,22 +1175,7 @@ function WorkflowAuthorDialog({
         </Select>
         <p className="text-xs text-muted-foreground">{gt(triggerDefinition.description)}</p>
       </Field>
-      <Field label={gt("What should this workflow do?")} htmlFor={`${id}-request`}>
-        <Textarea
-          id={`${id}-request`}
-          scrollable
-          value={request}
-          disabled={launching}
-          placeholder={gt(
-            "e.g. When a pull request opens, ask an agent to review the risk and summarize what to check first.",
-          )}
-          onChange={(event) => {
-            setRequest(event.currentTarget.value);
-            setLaunchError(null);
-          }}
-        />
-      </Field>
-      <div className="space-y-2 rounded-lg border bg-muted/24 p-3 text-xs">
+      <div className="space-y-1.5 rounded-lg border bg-muted/24 p-2.5 text-xs">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{gt("Draft destination")}</span>
@@ -1299,15 +1305,12 @@ function WorkflowAuthorDialog({
       {readOnlyNotice}
       {workflowsOffNotice}
       {projectId !== undefined ? (
-        <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border bg-muted/24 p-3 text-xs">
-          <div className="min-w-0 flex-1 space-y-1">
-            <p className="font-medium">{gt("Project workflow")}</p>
-            <p className="text-muted-foreground">
-              {gt(
-                "Saving to .cox/workflows adds this workflow to the library immediately. Automatic triggers stay separate.",
-              )}
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/24 p-2.5 text-xs">
+          <p className="min-w-0 flex-1 text-muted-foreground">
+            {gt(
+              "Saving to .cox/workflows adds this workflow to the library immediately. Automatic triggers stay separate.",
+            )}
+          </p>
           <Button
             type="button"
             size="xs"
@@ -1556,20 +1559,26 @@ function WorkflowAuthorDialog({
       }}
     >
       <DialogPopup width="3xl" showCloseButton={!saving && !launching} clipped>
-        <DialogHeader>
-          <div className="flex min-w-0 flex-wrap items-center gap-2 pe-8">
-            <DialogTitle>{dialogTitle}</DialogTitle>
-            <Badge variant="outline" size="sm">
-              {projectId === undefined ? gt("Global") : gt("Project")}
-            </Badge>
-          </div>
-          <DialogDescription>
-            {gt(
-              "Describe a workflow to an agent, start from a template, or review and save source you trust.",
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-y px-5 py-2 sm:px-6">
+        <div className="shrink-0">
+          <DialogHeader>
+            <div className="flex min-w-0 flex-col gap-2 max-sm:-mx-2 max-sm:-mt-2 max-sm:-mb-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 pe-8">
+                <DialogTitle>{dialogTitle}</DialogTitle>
+                <Badge variant="outline" size="sm">
+                  {projectId === undefined ? gt("Global") : gt("Project")}
+                </Badge>
+              </div>
+              <div className="pe-8 max-sm:[&_p]:text-xs">
+                <DialogDescription>
+                  {gt(
+                    "Describe a workflow to an agent, start from a template, or review and save source you trust.",
+                  )}
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-y px-4 py-2 sm:px-6">
           <ToggleGroup
             aria-label={gt("Authoring mode")}
             size="sm"
@@ -1587,41 +1596,55 @@ function WorkflowAuthorDialog({
             <Toggle value="code">{gt("Manual code")}</Toggle>
           </ToggleGroup>
           {tab === "code" ? (
-            <span className="text-xs text-muted-foreground" role="status">
+            <span
+              className="whitespace-nowrap text-xs text-muted-foreground"
+              role="status"
+              aria-live="polite"
+            >
               {dirty ? gt("Unsaved changes") : savedOnce ? gt("Saved") : null}
             </span>
           ) : null}
         </div>
         <DialogPanel>
-          {tab === "agent" ? agentPanel : tab === "templates" ? templatesPanel : codePanel}
+          <div className="space-y-4 max-sm:-mx-2 max-sm:mt-2 max-sm:-mb-3">
+            {tab === "agent" ? agentPanel : tab === "templates" ? templatesPanel : codePanel}
+          </div>
         </DialogPanel>
-        <DialogFooter>
-          {tab === "code" ? (
-            <>
-              <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
-                {gt("Close")}
-              </Button>
-              <Button type="button" disabled={!canSave} onClick={() => void saveWorkflow()}>
-                {saving ? <Spinner size="sm" /> : null}
-                {saving ? gt("Saving…") : gt("Save workflow")}
-              </Button>
-            </>
-          ) : tab === "agent" ? (
-            <>
-              <Button type="button" variant="outline" disabled={launching} onClick={onClose}>
-                {gt("Close")}
-              </Button>
-              <Button type="button" disabled={!canLaunch} onClick={() => void launchDraftingChat()}>
-                {launching ? <Spinner size="sm" /> : <PlayIcon aria-hidden />}
-                {launching ? gt("Opening chat…") : gt("Start drafting chat")}
-              </Button>
-            </>
-          ) : (
-            <Button type="button" variant="outline" onClick={onClose}>
-              {gt("Close")}
-            </Button>
-          )}
-        </DialogFooter>
+        <div className="shrink-0">
+          <DialogFooter>
+            <div className="flex flex-col-reverse gap-2 max-sm:-mx-2 max-sm:-my-1 sm:flex-row sm:flex-wrap sm:justify-end">
+              {tab === "code" ? (
+                <>
+                  <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
+                    {gt("Close")}
+                  </Button>
+                  <Button type="button" disabled={!canSave} onClick={() => void saveWorkflow()}>
+                    {saving ? <Spinner size="sm" /> : null}
+                    {saving ? gt("Saving…") : gt("Save workflow")}
+                  </Button>
+                </>
+              ) : tab === "agent" ? (
+                <>
+                  <Button type="button" variant="outline" disabled={launching} onClick={onClose}>
+                    {gt("Close")}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={!canLaunch}
+                    onClick={() => void launchDraftingChat()}
+                  >
+                    {launching ? <Spinner size="sm" /> : <PlayIcon aria-hidden />}
+                    {launching ? gt("Opening chat…") : gt("Start drafting chat")}
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" variant="outline" onClick={onClose}>
+                  {gt("Close")}
+                </Button>
+              )}
+            </div>
+          </DialogFooter>
+        </div>
       </DialogPopup>
     </Dialog>
   );
@@ -1645,7 +1668,7 @@ function Field({
         {hint === undefined ? null : (
           <span
             aria-hidden="true"
-            className="min-w-0 max-w-[60%] truncate font-normal text-2xs text-muted-foreground/80"
+            className="min-w-0 max-w-[60%] text-end font-normal text-2xs text-muted-foreground/80 wrap-anywhere"
           >
             {hint}
           </span>

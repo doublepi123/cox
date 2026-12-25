@@ -1,4 +1,4 @@
-import type { ScopedProjectRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import { BookOpenIcon, PinIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef } from "react";
 
@@ -86,6 +86,55 @@ export function KnowledgeMenuItems({ environmentId, projectId, threadId }: Launc
         </MenuGroup>
       ) : null}
     </>
+  );
+}
+
+export function ProjectKnowledgeSheet({
+  environmentId,
+  projectId,
+  onClose,
+  initialEntryId,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  onClose: () => void;
+  initialEntryId?: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const label = t("Project knowledge");
+  return (
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetPopup side="right" variant="right-panel" width="wide" showCloseButton={false}>
+        <SheetHeader visuallyHidden>
+          <SheetTitle>{label}</SheetTitle>
+        </SheetHeader>
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-between p-4">
+              <span role="status">{t("Loading…")}</span>
+              <Button size="sm" variant="ghost" onClick={onClose}>
+                {t("Close")}
+              </Button>
+            </div>
+          }
+        >
+          <KnowledgePanel
+            key={initialEntryId}
+            environmentId={environmentId}
+            projectId={projectId}
+            threadId={null}
+            onClose={onClose}
+            fromWorkflow
+            {...(initialEntryId ? { initialEntryId } : {})}
+          />
+        </Suspense>
+      </SheetPopup>
+    </Sheet>
   );
 }
 

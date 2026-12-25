@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -36,6 +37,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { WorkflowProgressView } from "./WorkflowRunProgress";
 import { WorkflowReport } from "./WorkflowReport";
+import { WorkflowResultNote } from "./WorkflowResultNote";
 import { useWorkflowStudio } from "./useWorkflowStudio";
 
 type InsightsView = "progress" | "result" | "script";
@@ -277,6 +279,10 @@ export function WorkflowInsights({
     async (runId: string) => (await call({ action: "inspect", runId })).inspection,
     [call],
   );
+  const resultNote =
+    run.status === "completed" && run.result !== null ? (
+      <WorkflowResultNote environmentId={environmentId} run={run} />
+    ) : undefined;
   return (
     <WorkflowInsightsView
       environmentId={environmentId}
@@ -285,6 +291,7 @@ export function WorkflowInsights({
       onOpenThread={onOpenThread}
       allowed={allowed}
       inspectRun={inspect}
+      resultNote={resultNote}
     />
   );
 }
@@ -296,6 +303,7 @@ export function WorkflowInsightsView({
   onOpenThread,
   allowed,
   inspectRun,
+  resultNote,
 }: {
   readonly environmentId: EnvironmentId;
   readonly run: WorkflowRun;
@@ -306,6 +314,7 @@ export function WorkflowInsightsView({
   }) => void;
   readonly allowed: boolean;
   readonly inspectRun: (runId: string) => Promise<WorkflowInspection | undefined>;
+  readonly resultNote?: ReactNode | undefined;
 }) {
   const { t: gt } = useTranslation();
   const baseId = useId();
@@ -480,11 +489,11 @@ export function WorkflowInsightsView({
 
   return (
     <section aria-label={gt("Run insights")} className="min-w-0 space-y-3">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div
           role="tablist"
           aria-label={gt("Run views")}
-          className="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg border bg-muted/40 p-0.5"
+          className="flex w-full min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto overscroll-x-contain rounded-lg border bg-muted/40 p-0.5 sm:inline-flex sm:w-auto sm:max-w-full"
         >
           {VIEWS.map(({ id, label, Icon }, index) => {
             const selected = view === id;
@@ -503,7 +512,7 @@ export function WorkflowInsightsView({
                 onClick={() => chooseView(id)}
                 onKeyDown={(event) => onTabKeyDown(event, index)}
                 className={cn(
-                  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:px-3",
+                  "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:px-3",
                   selected
                     ? "bg-background text-foreground shadow-sm ring-1 ring-border"
                     : "text-muted-foreground hover:text-foreground",
@@ -555,8 +564,13 @@ export function WorkflowInsightsView({
                   : gt("This run ended without a result.")}
               </p>
             ) : (
-              <div className="min-w-0 rounded-lg border bg-card/50 p-3">
-                <WorkflowReport result={run.result} />
+              <div className="min-w-0 space-y-2">
+                <div className="min-w-0 rounded-lg border bg-card/50 p-3">
+                  <WorkflowReport result={run.result} />
+                </div>
+                {resultNote === undefined ? null : (
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">{resultNote}</div>
+                )}
               </div>
             )}
           </div>

@@ -117,7 +117,10 @@ function WorkflowLauncherDialog({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [wake, setWake] = useState(false);
+  const [showMetadata, setShowMetadata] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
   const attemptRef = useRef<StartAttempt | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
     const currentRun = request.run;
@@ -161,6 +164,21 @@ function WorkflowLauncherDialog({
     };
   }, [call, request]);
 
+  useEffect(() => {
+    if (focusRequest === 0) return;
+    const form = formRef.current;
+    if (form === null) return;
+    const invalid = form.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (invalid !== null) {
+      invalid.focus({ preventScroll: true });
+      invalid.scrollIntoView({ block: "center", inline: "nearest" });
+      return;
+    }
+    form
+      .querySelector<HTMLElement>('[role="alert"]')
+      ?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [focusRequest]);
+
   const shownEntry = resolved?.entry ?? entry ?? null;
   const current = useMemo(
     () =>
@@ -200,13 +218,24 @@ function WorkflowLauncherDialog({
     phaseCounts.set(phase, count + 1);
     return { key: `${phase}:${count}`, phase };
   });
+  const triggerLabels = (shownEntry?.triggers ?? []).map((trigger) =>
+    formatWorkflowTriggerLabel(trigger, gt),
+  );
+  const hasMetadataDetails =
+    triggerLabels.length > 0 ||
+    phaseItems.length > 0 ||
+    shownEntry?.nextAt !== undefined ||
+    shownEntry?.lastFire !== undefined;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting || resolved === null || draft === null || current === null) return;
     setAttempted(true);
     setSubmitError(null);
-    if (!allowed || current.problems.length > 0) return;
+    if (!allowed || current.problems.length > 0) {
+      if (current.problems.length > 0) setFocusRequest((value) => value + 1);
+      return;
+    }
     const { entry: target } = resolved;
     const signature = JSON.stringify([
       target.name,
@@ -274,86 +303,45 @@ function WorkflowLauncherDialog({
         if (!open && !submitting) onClose();
       }}
     >
-      <DialogPopup width="2xl" showCloseButton={!submitting}>
-        <form className="flex min-h-0 flex-col" onSubmit={(event) => void submit(event)}>
-          <DialogHeader>
-            <div className="flex flex-wrap items-center gap-2 pe-8">
-              <DialogTitle>
-                {isRerun
-                  ? gt("Run {name} again", { name: titleName })
-                  : gt("Run {name}", { name: titleName })}
-              </DialogTitle>
-              {shownVersion === undefined ? null : (
-                <Badge variant="outline" size="sm">
-                  {gt("Version {version}", { version: shownVersion })}
-                </Badge>
-              )}
-            </div>
-            <div className={shownEntry?.description ? "wrap-anywhere" : "sr-only"}>
-              <DialogDescription>
-                {shownEntry?.description
-                  ? shownEntry.description
-                  : gt("Start this workflow with the inputs below.")}
-              </DialogDescription>
-            </div>
-          </DialogHeader>
-          <DialogPanel>
-            <div className="space-y-4">
-              {shownEntry === null ? null : (
-                <div className="space-y-2 rounded-lg border bg-muted/24 p-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <span className="wrap-anywhere">
-                      <span className="text-muted-foreground">{gt("Triggers:")}</span>{" "}
-                      {shownEntry.triggers.length === 0
-                        ? gt("Manual only")
-                        : shownEntry.triggers
-                            .map((trigger) => formatWorkflowTriggerLabel(trigger, gt))
-                            .join(", ")}
-                    </span>
-                    {shownEntry.nextAt === undefined ? null : (
-                      <span>
-                        <span className="text-muted-foreground">{gt("Next run:")}</span>{" "}
-                        {formatDateTimeTimestamp(shownEntry.nextAt, timestampFormat) ||
-                          shownEntry.nextAt}
-                      </span>
-                    )}
-                    {shownEntry.lastFire === undefined ? null : (
-                      <span>
-                        <span className="text-muted-foreground">{gt("Last trigger:")}</span>{" "}
-                        {shownEntry.lastFire.outcome}
-                      </span>
-                    )}
-                  </div>
-                  {phaseItems.length === 0 ? null : (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-muted-foreground">{gt("Phases:")}</span>
-                      <ol className="flex flex-wrap items-center gap-1.5">
-                        {phaseItems.map(({ key: phaseKey, phase }, index) => (
-                          <li key={phaseKey} className="inline-flex items-center gap-1.5">
-                            {index === 0 ? null : (
-                              <span aria-hidden className="text-muted-foreground">
-                                →
-                              </span>
-                            )}
-                            <span className="rounded-full border bg-background px-2 py-0.5 text-2xs text-foreground wrap-anywhere">
-                              {phase}
-                            </span>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
-                  {shownEntry.enabled ? null : (
-                    <p className="text-muted-foreground">
-                      {gt("Scheduled triggers are paused. You can still start it manually.")}
-                    </p>
-                  )}
+      <DialogPopup width="2xl" showCloseButton={!submitting} clipped>
+        <form
+          ref={formRef}
+          className="flex min-h-0 min-w-0 flex-col"
+          onSubmit={(event) => void submit(event)}
+        >
+          <div className="shrink-0">
+            <DialogHeader>
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 pe-8">
+                <div className="min-w-0 max-w-full">
+                  <DialogTitle>
+                    {isRerun
+                      ? gt("Run {name} again", { name: titleName })
+                      : gt("Run {name}", { name: titleName })}
+                  </DialogTitle>
                 </div>
-              )}
+                {shownVersion === undefined ? null : (
+                  <Badge variant="outline" size="sm">
+                    {gt("Version {version}", { version: shownVersion })}
+                  </Badge>
+                )}
+              </div>
+              <div
+                className={shownEntry?.description ? "min-w-0 max-w-full wrap-anywhere" : "sr-only"}
+              >
+                <DialogDescription>
+                  {shownEntry?.description
+                    ? shownEntry.description
+                    : gt("Start this workflow with the inputs below.")}
+                </DialogDescription>
+              </div>
+            </DialogHeader>
+          </div>
+          <DialogPanel>
+            <div className="min-w-0 space-y-4">
               {warnings.length === 0 ? null : (
                 <div
                   role="status"
-                  className="flex items-start gap-2 rounded-lg border border-warning/32 bg-warning/8 p-3 text-xs text-warning-foreground"
+                  className="flex min-w-0 items-start gap-2 rounded-lg border border-warning/32 bg-warning/8 p-3 text-xs text-warning-foreground"
                 >
                   <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                   <div className="min-w-0 space-y-1">
@@ -374,7 +362,7 @@ function WorkflowLauncherDialog({
               {loadError === null ? null : (
                 <div
                   role="alert"
-                  className="flex flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/4 p-3 text-sm text-destructive-foreground"
+                  className="flex min-w-0 flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/4 p-3 text-sm text-destructive-foreground"
                 >
                   <p className="wrap-anywhere">
                     {"key" in loadError ? gt(loadError.key) : loadError.message}
@@ -403,14 +391,14 @@ function WorkflowLauncherDialog({
                 />
               )}
               {threadId === undefined ? null : (
-                <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
+                <div className="flex min-w-0 items-start justify-between gap-4 rounded-lg border p-3">
                   <div className="min-w-0 space-y-1">
                     <div className="cursor-pointer">
                       <Label htmlFor={`${id}-wake`}>
                         {gt("Wake this chat when the run finishes")}
                       </Label>
                     </div>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-muted-foreground wrap-anywhere">
                       {gt(
                         "The complete report appears in this chat either way. Opting in starts an additional agent turn when the run finishes, which may incur model cost.",
                       )}
@@ -424,10 +412,77 @@ function WorkflowLauncherDialog({
                   />
                 </div>
               )}
+              {shownEntry === null ? null : (
+                <div className="min-w-0 space-y-2 rounded-lg border bg-muted/24 p-3 text-xs">
+                  <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className={showMetadata ? "wrap-anywhere" : "line-clamp-2 wrap-anywhere"}>
+                        <span className="text-muted-foreground">{gt("Triggers:")}</span>{" "}
+                        {triggerLabels.length === 0 ? gt("Manual only") : triggerLabels.join(", ")}
+                      </p>
+                    </div>
+                    {hasMetadataDetails ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost-muted"
+                        aria-expanded={showMetadata}
+                        onClick={() => setShowMetadata((value) => !value)}
+                      >
+                        {showMetadata ? gt("Hide details") : gt("Show details")}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {showMetadata && hasMetadataDetails ? (
+                    <div className="min-w-0 space-y-2 border-t pt-2">
+                      {shownEntry.nextAt === undefined ? null : (
+                        <p className="wrap-anywhere">
+                          <span className="text-muted-foreground">{gt("Next run:")}</span>{" "}
+                          {formatDateTimeTimestamp(shownEntry.nextAt, timestampFormat) ||
+                            shownEntry.nextAt}
+                        </p>
+                      )}
+                      {shownEntry.lastFire === undefined ? null : (
+                        <p className="wrap-anywhere">
+                          <span className="text-muted-foreground">{gt("Last trigger:")}</span>{" "}
+                          {shownEntry.lastFire.outcome}
+                        </p>
+                      )}
+                      {phaseItems.length === 0 ? null : (
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="text-muted-foreground">{gt("Phases:")}</span>
+                          <ol className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            {phaseItems.map(({ key: phaseKey, phase }, index) => (
+                              <li
+                                key={phaseKey}
+                                className="inline-flex min-w-0 items-center gap-1.5"
+                              >
+                                {index === 0 ? null : (
+                                  <span aria-hidden className="text-muted-foreground">
+                                    →
+                                  </span>
+                                )}
+                                <span className="rounded-full border bg-background px-2 py-0.5 text-2xs text-foreground wrap-anywhere">
+                                  {phase}
+                                </span>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                  {!shownEntry.enabled && triggerLabels.length > 0 ? (
+                    <p className="text-muted-foreground wrap-anywhere">
+                      {gt("Scheduled triggers are paused. You can still start it manually.")}
+                    </p>
+                  ) : null}
+                </div>
+              )}
               {allowed ? null : (
                 <p
                   role="status"
-                  className="rounded-lg border border-destructive/30 bg-destructive/4 p-3 text-xs text-destructive-foreground"
+                  className="rounded-lg border border-destructive/30 bg-destructive/4 p-3 text-xs text-destructive-foreground wrap-anywhere"
                 >
                   {gt("You do not have permission to run workflows on this server.")}
                 </p>
@@ -442,15 +497,17 @@ function WorkflowLauncherDialog({
               )}
             </div>
           </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
-              {gt("Cancel")}
-            </Button>
-            <Button type="submit" disabled={submitting || !allowed || !canRun}>
-              {submitting ? <Spinner size="sm" /> : null}
-              {submitting ? gt("Starting…") : runLabel}
-            </Button>
-          </DialogFooter>
+          <div className="shrink-0">
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
+                {gt("Cancel")}
+              </Button>
+              <Button type="submit" disabled={submitting || !allowed || !canRun}>
+                {submitting ? <Spinner size="sm" /> : null}
+                {submitting ? gt("Starting…") : runLabel}
+              </Button>
+            </DialogFooter>
+          </div>
         </form>
       </DialogPopup>
     </Dialog>

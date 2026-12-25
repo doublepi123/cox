@@ -1,21 +1,42 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { GUEST_PAGE_PATH } from "~/guestPage";
 import { act, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
+import { DraftId, type DraftThreadState } from "../composerDraftStore";
+import { environmentSession } from "../state/session";
+import type { ThreadRouteTarget } from "../threadRoutes";
 import { makeThreadFixture } from "../test-fixtures";
 import { useRightPanelStore } from "../rightPanelStore";
-import type { Project, Thread } from "../types";
+import {
+  DEFAULT_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  type Project,
+  type Thread,
+} from "../types";
 import { CommandPalette } from "./CommandPalette";
 import { filterCommandPaletteGroups } from "./CommandPalette.logic";
+import { useKnowledgeRequest } from "./knowledge/knowledgeEvents";
 
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: null as Thread | null,
+  activeDraftThread: null as DraftThreadState | null,
+  routeTarget: null as ThreadRouteTarget | null,
+  workflowEnvironmentIds: [] as ReadonlyArray<EnvironmentId>,
   handleNewThread: vi.fn(async () => undefined),
   preloadThreadPullRequestsPanel: vi.fn(),
 }));
@@ -41,13 +62,24 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
   const actual = await original<typeof import("../hooks/useHandleNewThread")>();
   return {
     ...actual,
-    useHandleNewThread: () => ({
-      ...actual.useHandleNewThread(),
-      activeThread: entities.activeThread,
-      handleNewThread: entities.handleNewThread,
-    }),
+    useHandleNewThread: () => {
+      const value = actual.useHandleNewThread();
+      return {
+        ...value,
+        activeThread: entities.activeThread,
+        activeDraftThread: entities.activeDraftThread ?? value.activeDraftThread,
+        handleNewThread: entities.handleNewThread,
+      };
+    },
   };
 });
+vi.mock("../hooks/useThreadRouteTarget", () => ({
+  useThreadRouteTarget: () => entities.routeTarget,
+}));
+vi.mock("./workflows/useWorkflowEnvironmentIds", async (original) => ({
+  ...(await original<typeof import("./workflows/useWorkflowEnvironmentIds")>()),
+  useWorkflowEnvironmentIds: () => entities.workflowEnvironmentIds,
+}));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
@@ -61,8 +93,13 @@ function setup(state: { projects?: ReadonlyArray<Project>; threads?: ReadonlyArr
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
+  entities.activeThread = null;
+  entities.activeDraftThread = null;
+  entities.routeTarget = null;
+  entities.workflowEnvironmentIds = [];
   entities.handleNewThread.mockClear();
   entities.preloadThreadPullRequestsPanel.mockClear();
+  useKnowledgeRequest.setState({ request: null });
 }
 
 function setupThreadWithLinkedPullRequest() {
@@ -108,6 +145,49 @@ function makeProject(title: string): Project {
     createdAt: "2026-03-01T00:00:00.000Z",
     updatedAt: "2026-03-01T00:00:00.000Z",
     scripts: [],
+  };
+}
+
+function makeDraftSession(environmentId: EnvironmentId, projectId: ProjectId): DraftThreadState {
+  return {
+    threadId: ThreadId.make("knowledge-draft"),
+    environmentId,
+    projectId,
+    logicalProjectKey: `${environmentId}:${projectId}`,
+    createdAt: "2026-03-01T00:00:00.000Z",
+    runtimeMode: DEFAULT_RUNTIME_MODE,
+    interactionMode: DEFAULT_INTERACTION_MODE,
+    branch: null,
+    worktreePath: null,
+    envMode: "local",
+    startFromOrigin: false,
+  };
+}
+
+function knowledgeSession(permissions: readonly AuthEnvironmentScope[]) {
+  const session: AuthSessionState = {
+    authenticated: true,
+    auth: {
+      policy: "loopback-browser",
+      loginMode: "local",
+      sessionMethods: ["browser-session-cookie"],
+      sessionCookieName: "session",
+    },
+    permissions: [...permissions],
+  };
+  return vi
+    .spyOn(environmentSession, "sessionStateAtom")
+    .mockReturnValue(Atom.make(AsyncResult.success(session)) as never);
+}
+
+function atGuestPage() {
+  const url = window.location.href;
+  const state: unknown = window.history.state;
+  window.history.replaceState(state, "", GUEST_PAGE_PATH);
+  return {
+    [Symbol.dispose]() {
+      window.history.replaceState(state, "", url);
+    },
   };
 }
 
@@ -671,5 +751,198 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
+  });
+
+  it("opens project knowledge for the current saved chat project when filesystem reads are allowed", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const project = makeProject("Acme");
+    const thread = makeThreadFixture({
+      id: ThreadId.make("knowledge-thread"),
+      environmentId,
+      projectId: project.id,
+      title: "Knowledge thread",
+    });
+    setup({ projects: [project], threads: [thread] });
+    entities.activeThread = thread;
+    entities.routeTarget = {
+      kind: "server",
+      threadRef: scopeThreadRef(environmentId, thread.id),
+    };
+    using _knowledgeRequest = {
+      [Symbol.dispose]: () => useKnowledgeRequest.setState({ request: null }),
+    };
+    using _session = knowledgeSession([AuthFilesystemReadScope]);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "memories" });
+    const option = page.getByRole("option", { name: /Project knowledge/ });
+    await expect.element(option).toBeVisible();
+    await userEvent.click(option);
+
+    expect(useKnowledgeRequest.getState().request).toEqual({
+      environmentId,
+      projectId: project.id,
+    });
+  });
+
+  it("opens project knowledge for the current draft project", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const project = makeProject("Draft project");
+    setup({ projects: [project] });
+    entities.activeDraftThread = makeDraftSession(environmentId, project.id);
+    entities.routeTarget = { kind: "draft", draftId: DraftId.make("knowledge-draft") };
+    using _knowledgeRequest = {
+      [Symbol.dispose]: () => useKnowledgeRequest.setState({ request: null }),
+    };
+    using _session = knowledgeSession([AuthFilesystemReadScope]);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Project knowledge" });
+    const option = page.getByRole("option", { name: /Project knowledge/ });
+    await expect.element(option).toBeVisible();
+    await userEvent.click(option);
+
+    expect(useKnowledgeRequest.getState().request).toEqual({
+      environmentId,
+      projectId: project.id,
+    });
+  });
+
+  it("hides project knowledge without filesystem read access", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const project = makeProject("No access");
+    const thread = makeThreadFixture({ environmentId, projectId: project.id });
+    setup({ projects: [project], threads: [thread] });
+    entities.activeThread = thread;
+    entities.routeTarget = {
+      kind: "server",
+      threadRef: scopeThreadRef(environmentId, thread.id),
+    };
+    using _session = knowledgeSession([]);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Project knowledge" });
+    await expect
+      .element(page.getByRole("option", { name: /Project knowledge/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("hides project knowledge on unrelated pages", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const project = makeProject("Unrelated");
+    const thread = makeThreadFixture({ environmentId, projectId: project.id });
+    setup({ projects: [project], threads: [thread] });
+    entities.activeThread = thread;
+    using _session = knowledgeSession([AuthFilesystemReadScope]);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Project knowledge" });
+    await expect
+      .element(page.getByRole("option", { name: /Project knowledge/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("hides project knowledge on guest pages", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const project = makeProject("Guest");
+    const thread = makeThreadFixture({ environmentId, projectId: project.id });
+    setup({ projects: [project], threads: [thread] });
+    entities.activeThread = thread;
+    entities.routeTarget = {
+      kind: "server",
+      threadRef: scopeThreadRef(environmentId, thread.id),
+    };
+    using _guest = atGuestPage();
+    using _session = knowledgeSession([AuthFilesystemReadScope]);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Project knowledge" });
+    await expect
+      .element(page.getByRole("option", { name: /Project knowledge/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("hides project knowledge for an archived project", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const project = {
+      ...makeProject("Archived project"),
+      archivedAt: "2026-03-02T00:00:00.000Z",
+    };
+    const thread = makeThreadFixture({ environmentId, projectId: project.id });
+    setup({ projects: [project], threads: [thread] });
+    entities.activeThread = thread;
+    entities.routeTarget = {
+      kind: "server",
+      threadRef: scopeThreadRef(environmentId, thread.id),
+    };
+    using _session = knowledgeSession([AuthFilesystemReadScope]);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Project knowledge" });
+    await expect
+      .element(page.getByRole("option", { name: /Project knowledge/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("opens workflows on the active chat environment when workflows are enabled there", async () => {
+    const local = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const project = { ...makeProject("Remote project"), environmentId: remote };
+    const thread = makeThreadFixture({
+      id: ThreadId.make("remote-workflow-chat"),
+      environmentId: remote,
+      projectId: project.id,
+    });
+    setup({ projects: [project], threads: [thread] });
+    entities.activeThread = thread;
+    entities.workflowEnvironmentIds = [local, remote];
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Open workflows" });
+    const option = page.getByRole("option", { name: /Open workflows/ });
+    await expect.element(option).toBeVisible();
+    await userEvent.click(option);
+
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/workflows"));
+    expect(screen.router?.state.location.search).toMatchObject({ env: remote });
+  });
+
+  it("opens workflows on the active draft environment when workflows are enabled there", async () => {
+    const local = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const project = { ...makeProject("Remote draft project"), environmentId: remote };
+    setup({ projects: [project] });
+    entities.activeDraftThread = makeDraftSession(remote, project.id);
+    entities.workflowEnvironmentIds = [local, remote];
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Open workflows" });
+    await page.getByRole("option", { name: /Open workflows/ }).click();
+
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/workflows"));
+    expect(screen.router?.state.location.search).toMatchObject({ env: remote });
+  });
+
+  it("opens workflows without pinning an environment when the active chat environment has them off", async () => {
+    const local = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const project = { ...makeProject("Remote project"), environmentId: remote };
+    const thread = makeThreadFixture({
+      id: ThreadId.make("remote-disabled-workflow-chat"),
+      environmentId: remote,
+      projectId: project.id,
+    });
+    setup({ projects: [project], threads: [thread] });
+    entities.activeThread = thread;
+    entities.workflowEnvironmentIds = [local];
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Open workflows" });
+    await page.getByRole("option", { name: /Open workflows/ }).click();
+
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/workflows"));
+    expect(
+      (screen.router?.state.location.search as { readonly env?: string } | undefined)?.env,
+    ).toBeUndefined();
   });
 });

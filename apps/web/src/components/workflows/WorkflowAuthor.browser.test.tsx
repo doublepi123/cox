@@ -994,4 +994,63 @@ Review it before saving.`);
       .toBeVisible();
     void app;
   });
+
+  it("keeps a long request, project destination and actions readable on a phone viewport", async () => {
+    const longWorkspace =
+      "/home/me/workspaces/a-very-long-monorepo-name/packages/desktop-workflows";
+    const launches: Array<OrchestrationV2ThreadLaunchInput> = [];
+    using _launch = captureLaunches(launches);
+    await using app = await openWorkflowApp({
+      projects: [{ ...projectOption, workspaceRoot: longWorkspace }],
+      providers,
+      settings: serverSettings,
+      definitions: definitions(),
+      studio: (input) => (input.action === "catalog" ? { entries: [] } : {}),
+      width: 390,
+      height: 844,
+    });
+    await openProjects();
+    const newProjectWorkflow = page.getByRole("button", { name: "New project workflow" });
+    await expect.element(newProjectWorkflow).toBeVisible();
+    await userEvent.click(newProjectWorkflow);
+    const dialog = page.getByRole("dialog", { name: "New project workflow" });
+    await expect.element(dialog).toBeVisible();
+
+    const requestText = Array.from(
+      { length: 16 },
+      (_, index) =>
+        `Step ${index + 1}: Review the project note about deployment checks and summarize the required change.`,
+    ).join("\n");
+    await expect
+      .element(dialog.getByRole("combobox", { name: "Chat project" }))
+      .toHaveTextContent("Cox app");
+    await expect.element(dialog.getByRole("combobox", { name: "Chat project" })).toBeDisabled();
+    await expect.element(dialog.getByText("Project workflow", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText(longWorkspace, { exact: true })).toBeVisible();
+    await expect
+      .element(dialog.getByText(`${longWorkspace}/.cox/workflows`, { exact: true }))
+      .toBeVisible();
+
+    const request = dialog.getByRole("textbox", { name: "What should this workflow do?" });
+    await userEvent.fill(request, requestText);
+    await expect.element(request).toHaveValue(requestText);
+    expect(launches).toHaveLength(0);
+
+    const start = dialog.getByRole("button", { name: "Start drafting chat" });
+    await expect.element(start).toBeVisible();
+    await expect.element(start).toBeInViewport();
+    await expect.element(start).toBeEnabled();
+    await userEvent.click(start);
+
+    await expect.poll(() => launches.length).toBe(1);
+    const launched = launches[0]!;
+    const prompt = launched.initialMessage?.text ?? "";
+    expect(prompt).toContain(requestText);
+    expect(prompt).toContain("Destination: project");
+    expect(prompt).toContain(`Project: ${longWorkspace}`);
+    expect(prompt).toContain(`Project id: ${projectId}`);
+    expect(launched.projectId).toBe(projectId);
+    await expect.element(dialog).not.toBeInTheDocument();
+    void app;
+  });
 });

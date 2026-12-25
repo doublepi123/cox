@@ -1101,9 +1101,9 @@ function ArrayItemRows({
     setKeys(rowKeys);
   }
   return (
-    <ul className="space-y-2">
+    <ul className="min-w-0 space-y-2">
       {rowKeys.map((key, index) => (
-        <li key={key} className="flex items-start gap-2">
+        <li key={key} className="flex min-w-0 items-start gap-2">
           {children(index)}
         </li>
       ))}
@@ -1218,7 +1218,7 @@ export function WorkflowFields({
     switch (field.kind) {
       case "text":
         return (
-          <div className="space-y-1.5">
+          <div className="min-w-0 space-y-1.5">
             {labelBlock}
             <Input
               id={id}
@@ -1238,7 +1238,7 @@ export function WorkflowFields({
         );
       case "number":
         return (
-          <div className="space-y-1.5">
+          <div className="min-w-0 space-y-1.5">
             {labelBlock}
             <Input
               id={id}
@@ -1264,8 +1264,8 @@ export function WorkflowFields({
         );
       case "boolean":
         return (
-          <div className="space-y-1.5">
-            <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex min-w-0 items-start justify-between gap-4">
               {hideLabel ? (
                 <span className="sr-only">{label}</span>
               ) : (
@@ -1296,7 +1296,7 @@ export function WorkflowFields({
           field.values.map((option, index) => [String(index), formatEnumValue(option)]),
         );
         return (
-          <div className="space-y-1.5">
+          <div className="min-w-0 space-y-1.5">
             {labelBlock}
             <Select
               value={selected >= 0 ? String(selected) : null}
@@ -1344,8 +1344,8 @@ export function WorkflowFields({
           setValue(path, next);
         };
         return (
-          <div className="space-y-2">
-            <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 space-y-2">
+            <div className="flex min-w-0 items-start justify-between gap-2">
               <div className="min-w-0 space-y-1">
                 <Label id={`${id}-label`}>
                   {label}
@@ -1404,7 +1404,7 @@ export function WorkflowFields({
       }
       case "object": {
         return (
-          <section className="space-y-3 rounded-lg border p-3">
+          <section className="min-w-0 space-y-3 rounded-lg border p-3">
             <div className="space-y-1">
               <Label>
                 {label}
@@ -1415,9 +1415,11 @@ export function WorkflowFields({
             {field.fields.length === 0 ? (
               <p className="text-xs text-muted-foreground">{gt("This object takes no fields.")}</p>
             ) : (
-              <div className="space-y-3">
+              <div className="min-w-0 space-y-3">
                 {field.fields.map((child) => (
-                  <div key={child.key}>{renderField(child, [...path, child.key])}</div>
+                  <div key={child.key} className="min-w-0">
+                    {renderField(child, [...path, child.key])}
+                  </div>
                 ))}
               </div>
             )}
@@ -1431,7 +1433,7 @@ export function WorkflowFields({
   const rootMessages = errorsFor(problems, []);
 
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3">
       {model !== null ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ToggleGroup
@@ -1467,30 +1469,33 @@ export function WorkflowFields({
         </p>
       )}
       {draft.mode === "fields" && model !== null ? (
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {model.fields.length === 0 ? (
             <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
               {gt("This workflow takes no inputs.")}
             </p>
           ) : (
             model.fields.map((field) => (
-              <div key={field.key}>{renderField(field, [field.key])}</div>
+              <div key={field.key} className="min-w-0">
+                {renderField(field, [field.key])}
+              </div>
             ))
           )}
           <ProblemText messages={rootMessages} />
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="min-w-0 space-y-2">
           <label htmlFor={`${baseId}-json`} className="text-xs font-medium text-muted-foreground">
             {gt("Workflow input (JSON)")}
           </label>
           <textarea
             id={`${baseId}-json`}
-            className="field-sizing-content max-h-[60vh] min-h-52 w-full resize-y rounded-lg border border-input bg-background p-3 font-mono text-xs leading-relaxed text-foreground shadow-xs/5 outline-none ring-ring/24 placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-inset disabled:opacity-64"
+            className="field-sizing-content max-h-[60vh] min-h-52 w-full min-w-0 resize-y rounded-lg border border-input bg-background p-3 font-mono text-xs leading-relaxed text-foreground shadow-xs/5 outline-none ring-ring/24 placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-inset disabled:opacity-64"
             spellCheck={false}
             dir="ltr"
             placeholder="{}"
             aria-invalid={problems.length > 0 || undefined}
+            aria-describedby={problems.length > 0 ? `${baseId}-json-error` : undefined}
             value={draft.json}
             disabled={disabled}
             onChange={(event) => {
@@ -1500,8 +1505,9 @@ export function WorkflowFields({
           />
           {problems.length === 0 ? null : (
             <ul
+              id={`${baseId}-json-error`}
               role="alert"
-              className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/4 p-2 text-xs text-destructive-foreground"
+              className="min-w-0 space-y-1 rounded-lg border border-destructive/30 bg-destructive/4 p-2 text-xs text-destructive-foreground"
             >
               {problems.map((problem) => (
                 <li key={`${pathKey(problem.path)}:${problem.message}`} className="wrap-anywhere">

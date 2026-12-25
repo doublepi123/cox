@@ -16,7 +16,9 @@ import {
 import { formatWorkflowDuration } from "@t3tools/shared/orchestrationTiming";
 import { useTranslation } from "../../i18n";
 import {
+  ArrowDownIcon,
   ArrowLeftIcon,
+  ArrowUpIcon,
   ArrowUpRightIcon,
   ExternalLinkIcon,
   ChevronRightIcon,
@@ -38,6 +40,8 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type Ref,
+  type RefObject,
 } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -106,9 +110,41 @@ export interface WorkflowThreadTarget {
 // An agent that wrote a page gets a few lines of it; the rest is a click away.
 const SAID_SHOWN = 320;
 
+const scrollWithinRun = (target: HTMLElement | null, block: "start" | "nearest", offset = 8) => {
+  if (target === null) return;
+  let scroller = target.parentElement;
+  while (scroller !== null && scroller !== document.body) {
+    const overflowY = window.getComputedStyle(scroller).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll") {
+      if (scroller.scrollHeight <= scroller.clientHeight) return;
+      const targetRect = target.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      if (block === "start") {
+        scroller.scrollTop = Math.max(
+          0,
+          targetRect.top - scrollerRect.top + scroller.scrollTop - offset,
+        );
+      } else if (targetRect.top < scrollerRect.top) {
+        scroller.scrollTop += targetRect.top - scrollerRect.top;
+      } else if (targetRect.bottom > scrollerRect.bottom) {
+        scroller.scrollTop += targetRect.bottom - scrollerRect.bottom;
+      }
+      return;
+    }
+    scroller = scroller.parentElement;
+  }
+  target.scrollIntoView({ block });
+};
+
+const focusAndScroll = (target: HTMLElement | null) => {
+  if (target === null) return;
+  target.focus({ preventScroll: true });
+  scrollWithinRun(target, "start");
+};
+
 // What waits on a person is what they came for, so it is in view when the run opens.
 const revealOnMount = (element: HTMLElement | null) => {
-  element?.scrollIntoView({ block: "nearest" });
+  scrollWithinRun(element, "nearest");
 };
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -263,6 +299,10 @@ export function WorkflowRunFeed({
   const clockMs = useRunNowMs(node.run.endedAt === null);
   // An ended run's last step can still read as running for a moment; it ran until the run ended.
   const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
+  const overviewRef = useRef<HTMLElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  const stepsRef = useRef<HTMLElement | null>(null);
+  const errorRef = useRef<HTMLButtonElement | null>(null);
   const panel = useRef<HTMLElement | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
@@ -451,7 +491,7 @@ export function WorkflowRunFeed({
     setPicked(asks ? null : key);
     // Below the flow on a narrow page, so picking a step brings what it shows into view; a
     // question is answered where it is, so the page stays put.
-    if (!asks) panel.current?.scrollIntoView({ block: "nearest" });
+    if (!asks) scrollWithinRun(panel.current, "nearest");
   };
   const endWord =
     run.status === "completed"
@@ -503,14 +543,31 @@ export function WorkflowRunFeed({
     Boolean(detail.error) ||
     feed === null ||
     (feed.length === 0 && run.status === "paused" && loose.length === 0);
+  const firstErrorBeat = beats.find((beat) => beat.status === "failed") ?? null;
+  const errorName = firstErrorBeat?.name ?? null;
+  const errorPause = errorName === null && pausedApart;
+  const hasStepsView = feed !== null && !withoutSteps;
+  const backToOverview = () => {
+    titleRef.current?.focus({ preventScroll: true });
+    scrollWithinRun(overviewRef.current, "start", 0);
+  };
+  const jumpToFirstError = () => {
+    if (errorName !== null) setPicked(`step:${errorName}`);
+    else if (errorPause) setPicked("pause");
+    focusAndScroll(errorRef.current ?? stepsRef.current);
+  };
 
   return (
     <AnswerDrafts.Provider value={answerDrafts}>
-      <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
+      <article
+        ref={overviewRef}
+        aria-label={run.title}
+        className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10"
+      >
         <header className="space-y-1">
           {context}
           {embedded ? null : (
-            <div className="-ms-2.5 md:hidden">
+            <div className="-ms-2.5 @2xl/feed:hidden">
               <Button
                 size="sm"
                 variant="ghost"
@@ -531,42 +588,48 @@ export function WorkflowRunFeed({
               {gt("Part of {title}", { title: parent.title })}
             </button>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
+            <h2
+              ref={titleRef}
+              tabIndex={-1}
+              className="min-w-0 flex-1 basis-48 rounded-sm text-base leading-snug font-semibold break-words outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
               <bdi dir={textDirection(run.title)}>{run.title}</bdi>
             </h2>
-            <WorkflowStateWord node={node} />
-            {ended ? (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canRerun}
-                title={
-                  canRerun
-                    ? undefined
-                    : gt("You do not have permission to run workflows on this server.")
-                }
-                onClick={() => setRerunning(true)}
-              >
-                <RotateCcwIcon className="size-3" />
-                {gt("Run again")}
-              </Button>
-            ) : (
-              <Button
-                size="xs"
-                variant="ghost-destructive"
-                disabled={busy || !canCancel}
-                title={gt("Cancel run")}
-                onClick={() => void cancelRun()}
-              >
-                <SquareIcon className="size-2.5 fill-current" />
-                {gt("Stop")}
-              </Button>
-            )}
+            <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+              <WorkflowStateWord node={node} />
+              {ended ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canRerun}
+                  title={
+                    canRerun
+                      ? undefined
+                      : gt("You do not have permission to run workflows on this server.")
+                  }
+                  onClick={() => setRerunning(true)}
+                >
+                  <RotateCcwIcon className="size-3" />
+                  {gt("Run again")}
+                </Button>
+              ) : (
+                <Button
+                  size="xs"
+                  variant="ghost-destructive"
+                  disabled={busy || !canCancel}
+                  title={gt("Cancel run")}
+                  onClick={() => void cancelRun()}
+                >
+                  <SquareIcon className="size-2.5 fill-current" />
+                  {gt("Stop")}
+                </Button>
+              )}
+            </div>
           </div>
-          <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+          <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
             <WorkflowChip name={run.workflow} />
-            <span>{run.workflow}</span>
+            <span className="min-w-0 break-words">{run.workflow}</span>
             <span aria-hidden>·</span>
             <span>
               <>
@@ -607,6 +670,24 @@ export function WorkflowRunFeed({
               {referencesAfter}
             </div>
           )}
+          {hasStepsView ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => focusAndScroll(stepsRef.current)}
+              >
+                <ArrowDownIcon aria-hidden />
+                {gt("Jump to steps")}
+              </Button>
+              {errorName !== null || errorPause ? (
+                <Button size="xs" variant="ghost-destructive" onClick={jumpToFirstError}>
+                  <CircleAlertIcon aria-hidden />
+                  {gt("Jump to first error")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </header>
 
         {withoutSteps ? (
@@ -665,20 +746,36 @@ export function WorkflowRunFeed({
         ) : null}
         {withoutSteps ? null : (
           <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
-            <WorkflowTimeline
-              environmentId={environmentId}
-              rows={feed}
-              node={node}
-              nowMs={nowMs}
-              // Only a step someone picked is marked; what the panel follows on its own is not.
-              focus={picked !== null && keys.has(picked) ? picked : null}
-              current={shown}
-              onPick={pick}
-              loose={loose}
-              paused={pausedApart}
-              end={ended ? endWord : null}
-              openedAtMs={openedAtMs}
-            />
+            <section
+              ref={stepsRef}
+              tabIndex={-1}
+              aria-label={gt("Steps")}
+              className="min-w-0 w-full shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @2xl/feed:w-[max(24rem,40%)]"
+            >
+              <div className="mb-1 flex items-center justify-end gap-2">
+                <Button size="xs" variant="ghost-muted" onClick={backToOverview}>
+                  <ArrowUpIcon aria-hidden />
+                  {gt("Back to overview")}
+                </Button>
+              </div>
+              <WorkflowTimeline
+                environmentId={environmentId}
+                rows={feed}
+                node={node}
+                nowMs={nowMs}
+                // Only a step someone picked is marked; what the panel follows on its own is not.
+                focus={picked !== null && keys.has(picked) ? picked : null}
+                current={shown}
+                onPick={pick}
+                loose={loose}
+                paused={pausedApart}
+                end={ended ? endWord : null}
+                openedAtMs={openedAtMs}
+                errorName={errorName}
+                errorPause={errorPause}
+                errorRef={errorRef}
+              />
+            </section>
             <section
               ref={panel}
               aria-label={gt("What happened")}
@@ -858,6 +955,7 @@ function TimelineRow({
   current = false,
   onPick,
   sub = false,
+  buttonRef,
 }: {
   readonly tone: StepTone;
   /** It started while the run was open here, so it arrives instead of just being there. */
@@ -880,14 +978,17 @@ function TimelineRow({
   readonly onPick: () => void;
   /** A step of a fork, hanging off the branch rather than the rail. */
   readonly sub?: boolean;
+  /** Where a jump focuses this row, when it is the run's first error. */
+  readonly buttonRef?: Ref<HTMLButtonElement> | undefined;
 }) {
   const live = tone === "working" || tone === "input";
   return (
     <button
+      ref={buttonRef}
       type="button"
       aria-current={selected}
       className={cn(
-        "group/row relative flex w-full min-w-0 cursor-pointer items-center gap-2.5 pe-2 text-left",
+        "group/row relative flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg pe-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         sub ? "py-1 ps-1" : "py-1.5",
         enters ? "motion-safe:animate-step-in" : null,
       )}
@@ -899,7 +1000,11 @@ function TimelineRow({
         className={cn(
           "pointer-events-none absolute inset-y-0 end-0 rounded-lg",
           "start-6",
-          selected ? "bg-accent" : "group-hover/row:bg-accent/60",
+          selected
+            ? "bg-accent"
+            : tone === "failed"
+              ? "bg-destructive/5"
+              : "group-hover/row:bg-accent/60",
         )}
       />
       {sub ? (
@@ -930,7 +1035,9 @@ function TimelineRow({
             dir="auto"
             className={cn(
               "min-w-0 truncate text-sm",
-              live || selected || current ? "font-medium text-foreground" : "text-foreground/75",
+              live || selected || current || tone === "failed"
+                ? "font-medium text-foreground"
+                : "text-foreground/75",
             )}
           >
             {name}
@@ -941,16 +1048,25 @@ function TimelineRow({
             dir="auto"
             title={aside ?? note ?? undefined}
             className={cn(
-              "min-w-0 truncate text-xs",
-              asideTone === "failed" ? "text-destructive" : "text-muted-foreground",
+              "inline-flex min-w-0 items-center gap-1 text-xs",
+              asideTone === "failed" ? "font-medium text-destructive" : "text-muted-foreground",
             )}
           >
-            {aside ?? note}
+            {asideTone === "failed" ? (
+              <CircleAlertIcon aria-hidden className="size-3 shrink-0" />
+            ) : null}
+            <span className="min-w-0 truncate">{aside ?? note}</span>
           </span>
         ) : null}
       </span>
       {verb ? (
-        <span className={cn("relative max-w-[40%] shrink-0 truncate text-xs", VERB_TONE[verbTone])}>
+        <span
+          className={cn(
+            "relative max-w-[40%] shrink-0 truncate text-xs",
+            VERB_TONE[verbTone],
+            verbTone !== "quiet" && "font-medium",
+          )}
+        >
           {verb}
         </span>
       ) : null}
@@ -1043,6 +1159,9 @@ function WorkflowTimeline({
   end,
   openedAtMs,
   current,
+  errorName,
+  errorPause,
+  errorRef,
 }: {
   readonly environmentId: EnvironmentId;
   readonly rows: ReadonlyArray<WorkflowFeedRow>;
@@ -1061,6 +1180,12 @@ function WorkflowTimeline({
   readonly openedAtMs: number;
   /** What the pane beside the timeline shows. */
   readonly current: string | null;
+  /** The step whose row is the run's first error. */
+  readonly errorName: string | null;
+  /** The error is the pause row, when no step carries it. */
+  readonly errorPause: boolean;
+  /** Where jumping to the first error focuses and scrolls. */
+  readonly errorRef: RefObject<HTMLButtonElement | null>;
 }) {
   const { t: gt } = useTranslation();
   const completed = node.run.status === "completed";
@@ -1076,6 +1201,7 @@ function WorkflowTimeline({
       onPick={() => onPick(`step:${beat.name}`)}
       sub={sub}
       openedAtMs={openedAtMs}
+      rowRef={errorName === beat.name ? errorRef : undefined}
     />
   );
   const items: Array<{
@@ -1235,6 +1361,7 @@ function WorkflowTimeline({
           selected={focus === "pause"}
           current={current === "pause"}
           onPick={() => onPick("pause")}
+          buttonRef={errorPause ? errorRef : undefined}
         />
       ),
     });
@@ -1260,7 +1387,7 @@ function WorkflowTimeline({
   }
   const live = end === null;
   return (
-    <nav aria-label={gt("Steps so far")} className="w-full shrink-0 @2xl/feed:w-[max(24rem,40%)]">
+    <nav aria-label={gt("Steps so far")} className="w-full">
       <ol>
         {items.map((item, index) => (
           <li key={item.key} className="relative">
@@ -1304,6 +1431,7 @@ function WorkflowBeatRow({
   sub,
   openedAtMs,
   current,
+  rowRef,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
@@ -1316,6 +1444,8 @@ function WorkflowBeatRow({
   readonly sub: boolean;
   readonly openedAtMs: number;
   readonly current: boolean;
+  /** Where a jump focuses this row, when it is the run's first error. */
+  readonly rowRef?: Ref<HTMLButtonElement> | undefined;
 }) {
   const { t: gt } = useTranslation();
   const m = gt;
@@ -1459,6 +1589,7 @@ function WorkflowBeatRow({
       current={current}
       onPick={onPick}
       sub={sub}
+      buttonRef={rowRef}
     />
   );
 }
@@ -1532,7 +1663,7 @@ function CardHead({
 
 function FailureReason({ detail }: { readonly detail: string }) {
   return (
-    <p className="mt-3 flex gap-1.5 text-sm text-destructive">
+    <p className="mt-3 flex gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-sm text-destructive-foreground">
       <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
       <span className="min-w-0 break-words whitespace-pre-wrap">{detail}</span>
     </p>
@@ -1849,19 +1980,27 @@ function WorkflowAgentCard({
     <FeedCard label={beat.name}>
       <CardHead
         mark={
-          provider === undefined ? (
-            <BotIcon
-              aria-hidden
-              className={cn("size-4", under ? "text-info-foreground" : "text-muted-foreground")}
-            />
-          ) : (
-            <ProviderInstanceIcon
-              driverKind={provider.driver}
-              displayName={provider.displayName ?? provider.instanceId}
-              accentColor={provider.accentColor}
-              size="compact"
-            />
-          )
+          <span className="relative inline-flex shrink-0 items-center">
+            {provider === undefined ? (
+              <BotIcon
+                aria-hidden
+                className={cn("size-4", under ? "text-info-foreground" : "text-muted-foreground")}
+              />
+            ) : (
+              <ProviderInstanceIcon
+                driverKind={provider.driver}
+                displayName={provider.displayName ?? provider.instanceId}
+                accentColor={provider.accentColor}
+                size="compact"
+              />
+            )}
+            {under ? (
+              <span
+                aria-hidden
+                className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-info"
+              />
+            ) : null}
+          </span>
         }
         name={beat.name}
         sub={sub}

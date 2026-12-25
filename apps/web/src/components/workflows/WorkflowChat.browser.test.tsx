@@ -2,6 +2,7 @@ import {
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   MessageId,
+  ProjectId,
   type OrchestrationV2ConversationMessage,
   type WorkflowStudioEntry,
   type WorkflowStudioInput,
@@ -165,6 +166,49 @@ describe("WorkflowChat", () => {
     await expect.poll(() => threadCalls(calls).length).toBe(2);
     expect(threadCalls(calls).map((call) => call.threadId)).toEqual([threadId, threadId]);
     await expect.element(launcher).not.toBeInTheDocument();
+  });
+
+  it("opens the project tab on the chat's active project instead of an earlier one", async () => {
+    const threadId = "thread-project-context";
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openWorkflowApp({
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      projects: [
+        { id: ProjectId.make("project-alpha"), title: "Alpha", workspaceRoot: "/workspace/alpha" },
+        { id: PROJECT_ID, title: "Render", workspaceRoot: "/workspace/render" },
+      ],
+      studio: (input) => {
+        calls.push(input);
+        if (input.action === "catalog") return { entries: [sourceEntry] };
+        if (input.action === "project") return { files: [] };
+        if (input.action === "thread") return { runs: [] };
+        return {};
+      },
+    });
+    await expect.element(app.screen.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
+    const chatElement = document.querySelector<HTMLElement>("[data-workflow-chat]");
+    expect(chatElement).not.toBeNull();
+    await userEvent.click(
+      page.elementLocator(chatElement!).getByRole("button", { name: "Workflows", exact: true }),
+    );
+    const library = page.getByRole("dialog", { name: "Workflow library" });
+    await expect.element(library).toBeVisible();
+    await expect.element(library.getByRole("heading", { name: "release-check" })).toBeVisible();
+
+    await userEvent.click(library.getByRole("button", { name: "Projects", exact: true }).first());
+    await expect
+      .element(library.getByRole("combobox", { name: "Project" }))
+      .toHaveTextContent("Render");
+    await expect
+      .poll(() =>
+        calls.some((call) => call.action === "project" && call.projectId === String(PROJECT_ID)),
+      )
+      .toBe(true);
+    expect(
+      calls.find((call) => call.action === "project" && call.projectId === "project-alpha"),
+    ).toBeUndefined();
+    void app;
   });
 
   it("stays hidden without permission or when workflows are turned off", async () => {

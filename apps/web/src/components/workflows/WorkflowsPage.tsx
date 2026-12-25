@@ -5,7 +5,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { AuthSettingsWriteScope, EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "../../i18n";
-import { BookOpenIcon, FileCode2Icon, ListIcon, MessageCircleQuestionIcon } from "lucide-react";
+import { BookOpenIcon, FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
@@ -279,11 +279,8 @@ export function WorkflowsPage() {
     <SidebarInset {...workspaceAreaProps("workflows", 1)} viewport="dynamic">
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader className="border-b">
-            <WorkspaceBreadcrumb
-              ariaLabel={gt("Workflows breadcrumb")}
-              className={cn("flex-1", !editing && "min-w-fit")}
-            >
+          <WorkspacePageHeader className="gap-2 border-b sm:gap-3">
+            <WorkspaceBreadcrumb ariaLabel={gt("Workflows breadcrumb")} className="min-w-0 flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
                   <button
@@ -294,7 +291,7 @@ export function WorkflowsPage() {
                     <WorkspaceBreadcrumbText>{gt("Workflows")}</WorkspaceBreadcrumbText>
                   </button>
                 ) : (
-                  <h1 className="truncate">{gt("Workflows")}</h1>
+                  <h1 className="min-w-0 truncate">{gt("Workflows")}</h1>
                 )}
               </WorkspaceBreadcrumbItem>
               {editing ? (
@@ -304,7 +301,7 @@ export function WorkflowsPage() {
                   </WorkspaceBreadcrumbSeparator>
                   <WorkspaceBreadcrumbItem current={search.file === undefined}>
                     {search.file === undefined ? (
-                      <h1 className="truncate">{gt("Definitions")}</h1>
+                      <h1 className="min-w-0 truncate">{gt("Definitions")}</h1>
                     ) : (
                       <button
                         type="button"
@@ -378,12 +375,10 @@ export function WorkflowsPage() {
                   }}
                 >
                   <Toggle value="queue" aria-label={gt("Needs you")}>
-                    <MessageCircleQuestionIcon aria-hidden className="size-4 sm:hidden" />
-                    <span className="hidden sm:inline">{gt("Needs you")}</span>
+                    <span className="text-sm whitespace-nowrap">{gt("Needs you")}</span>
                   </Toggle>
                   <Toggle value="all" aria-label={gt("All runs")}>
-                    <ListIcon aria-hidden className="size-4 sm:hidden" />
-                    <span className="hidden sm:inline">{gt("All runs")}</span>
+                    <span className="text-sm whitespace-nowrap">{gt("All runs")}</span>
                   </Toggle>
                 </ToggleGroup>
               </div>
@@ -481,13 +476,13 @@ export function WorkflowsPage() {
                         {gt(turningOn ? "Turning on…" : "Turn on workflows")}
                       </Button>
                     ) : null}
-                    <Link
-                      to="/settings/scheduled-tasks"
-                      hash="workflows-beta"
-                      className="inline-flex min-h-8 items-center rounded-sm px-1 text-sm underline underline-offset-2"
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      render={<Link to="/settings/scheduled-tasks" hash="workflows-beta" />}
                     >
                       {gt("Settings → Scheduled tasks")}
-                    </Link>
+                    </Button>
                   </span>
                   {turnedOff && !canTurnOn && offEnvironmentId !== null ? (
                     <span className="text-xs">

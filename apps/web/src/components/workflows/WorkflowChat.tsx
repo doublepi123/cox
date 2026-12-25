@@ -795,6 +795,9 @@ function WorkflowChatContent({
           <LazyWorkflowLibrary
             environmentId={environmentId}
             {...(threadId === null ? {} : { threadId })}
+            {...(projectId === null || projectId === undefined || projectId.trim() === ""
+              ? {}
+              : { preferredProjectId: projectId })}
             onClose={() => setLibraryOpen(false)}
             onStarted={() => setRunsRevision((current) => current + 1)}
           />

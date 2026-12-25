@@ -327,9 +327,9 @@ function AgentUsageAtAGlance({ item }: { readonly item: WorkflowActivityStep }) 
       data-workflow-agent-usage
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
     >
-      <span className="inline-flex min-w-0 items-center gap-1">
-        <BotIcon aria-hidden className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate" title={model}>
+      <span className="inline-flex min-w-0 items-start gap-1">
+        <BotIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <span className="min-w-0 break-words" title={model}>
           {model}
         </span>
       </span>
@@ -361,14 +361,14 @@ function RunUsageSummary({ usage }: { readonly usage: WorkflowActivityUsageSumma
     <section
       aria-label={gt("Run usage")}
       data-workflow-run-usage
-      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md border border-border/60 bg-card/40 px-3 py-2 text-xs"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 bg-background px-2.5 py-1.5 text-xs"
     >
       <span className="font-medium text-foreground">{gt("Run usage")}</span>
       <UsageFlags partial={usage.partial} estimated={usage.estimated} />
       {models.length === 0 ? null : (
-        <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-muted-foreground">
-          <BotIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate" title={modelsText}>
+        <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-muted-foreground">
+          <BotIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0 break-words text-foreground/85" title={modelsText}>
             {modelsText}
           </span>
         </span>
@@ -420,13 +420,18 @@ function Metric({
   readonly tone?: "default" | "failed" | "warning" | "info";
 }) {
   return (
-    <div className="min-w-0 rounded-md border border-border/60 bg-card/40 px-2.5 py-2">
-      <dt className="truncate text-2xs text-muted-foreground">{label}</dt>
+    <div
+      className={cn(
+        "flex min-w-0 items-baseline justify-between gap-2 px-2.5 py-1.5",
+        tone === "failed" ? "bg-destructive/5" : "bg-background",
+      )}
+    >
+      <dt className="min-w-0 truncate text-2xs text-muted-foreground">{label}</dt>
       <dd
         className={cn(
-          "mt-0.5 truncate text-sm font-semibold tabular-nums",
+          "shrink-0 text-sm font-semibold tabular-nums",
           tone === "failed"
-            ? "text-destructive"
+            ? "text-destructive-foreground"
             : tone === "warning"
               ? "text-warning-foreground"
               : tone === "info"
@@ -539,7 +544,7 @@ function PhaseCard({
     >
       <div className="flex min-w-0 items-start justify-between gap-2">
         <div className="min-w-0">
-          <h4 className="truncate text-sm font-semibold text-foreground" title={phase.name}>
+          <h4 className="break-words text-sm font-semibold text-foreground" title={phase.name}>
             {phase.name}
           </h4>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -549,6 +554,7 @@ function PhaseCard({
           </p>
         </div>
         <Badge size="sm" variant={meta.tone}>
+          {phase.failed > 0 ? <CircleAlertIcon aria-hidden /> : null}
           {meta.label}
         </Badge>
       </div>
@@ -579,7 +585,7 @@ function PhaseCard({
         ) : null}
         <span className="tabular-nums">{gt("Attempts: {count}", { count: phase.attempts })}</span>
         {phase.activeStep === null ? null : (
-          <span className="min-w-0 basis-full truncate sm:basis-auto">
+          <span className="min-w-0 basis-full break-words @md/activity:basis-auto @md/activity:truncate">
             {gt("Now: {step}", { step: phase.activeStep.step.name })}
           </span>
         )}
@@ -626,7 +632,7 @@ function ParallelAgentPill({
   const duration =
     item.elapsedMs === null ? gt("Unknown") : formatWorkflowDuration(item.elapsedMs, gt);
   return (
-    <li className="flex min-w-0 flex-1 basis-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border/70 bg-background/75 px-2 py-1.5 text-xs sm:flex-initial sm:basis-auto">
+    <li className="flex min-w-0 flex-1 basis-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border/70 bg-background/75 px-2 py-1.5 text-xs @md/activity:flex-initial @md/activity:basis-auto">
       <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", liveStateDot(liveState))} />
       <span
         className="min-w-0 max-w-[14rem] truncate font-medium text-foreground"
@@ -634,17 +640,27 @@ function ParallelAgentPill({
       >
         {item.step.name}
       </span>
-      <span
-        className="min-w-0 max-w-[12rem] truncate text-muted-foreground"
-        title={displayModelText}
-      >
+      <span className="min-w-0 break-words text-muted-foreground" title={displayModelText}>
         {displayModelText}
       </span>
-      <span className="text-muted-foreground">{liveStateLabel(liveState, gt)}</span>
+      <span
+        className={cn(
+          "text-xs",
+          liveState === "failed"
+            ? "font-medium text-destructive-foreground"
+            : liveState === "input" || liveState === "approval"
+              ? "font-medium text-warning-foreground"
+              : liveState === "working" || liveState === "background"
+                ? "text-info-foreground"
+                : "text-muted-foreground",
+        )}
+      >
+        {liveStateLabel(liveState, gt)}
+      </span>
       {operation === null ? null : (
         <span
           data-workflow-operation
-          className="flex min-w-0 max-w-full basis-full items-center gap-1 text-muted-foreground sm:max-w-[18rem] sm:basis-auto"
+          className="flex min-w-0 max-w-full basis-full items-center gap-1 text-muted-foreground @md/activity:max-w-[18rem] @md/activity:basis-auto"
           title={operationTarget ?? undefined}
         >
           <span className="shrink-0 font-medium text-foreground">
@@ -698,10 +714,10 @@ function LiveParallelOverview({
     <section
       aria-label={gt("Live agent overview")}
       data-workflow-live-overview
-      className="rounded-lg border border-info/30 bg-info/5 p-3 dark:bg-info/10"
+      className="rounded-lg border border-info/40 bg-info/8 p-2.5 dark:bg-info/12"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-info-foreground">
           <span aria-hidden className="size-2 rounded-full bg-info" />
           {agents.length === 1
             ? gt("1 agent running")
@@ -746,7 +762,7 @@ function ExpandedAgentDetail({
   const hiddenFiles = files.length - visibleFiles.length;
   const fallbackText = operationFallback(item, liveState, gt);
   return (
-    <div data-workflow-agent-detail={item.key} className="grid gap-2.5 sm:grid-cols-2">
+    <div data-workflow-agent-detail={item.key} className="grid gap-2.5 @md/activity:grid-cols-2">
       <section className="min-w-0 space-y-1.5 rounded-md border border-border/60 bg-background/50 p-2.5">
         <h4 className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
           {gt("Current operation")}
@@ -818,7 +834,7 @@ function ExpandedAgentDetail({
       </section>
       <section
         data-workflow-thread-usage
-        className="min-w-0 space-y-1.5 rounded-md border border-border/60 bg-background/50 p-2.5 sm:col-span-2"
+        className="min-w-0 space-y-1.5 rounded-md border border-border/60 bg-background/50 p-2.5 @md/activity:col-span-2"
       >
         <div className="flex flex-wrap items-center gap-1.5">
           <h4 className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -886,10 +902,10 @@ function AgentActivityRow({
       data-workflow-agent={item.step.name}
       className={cn(
         "min-w-0 overflow-hidden rounded-lg border bg-card/40",
-        item.failed ? "border-destructive/35" : item.active ? "border-info/35" : "border-border/70",
+        item.failed ? "border-destructive/45" : item.active ? "border-info/45" : "border-border/70",
       )}
     >
-      <div className="flex min-w-0 flex-col gap-2 p-3 sm:flex-row sm:items-start">
+      <div className="flex min-w-0 flex-col gap-2 p-3 @md/activity:flex-row @md/activity:items-start">
         <button
           type="button"
           aria-expanded={expanded}
@@ -923,7 +939,18 @@ function AgentActivityRow({
             </span>
             <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {item.active ? (
-                <span className="inline-flex items-center gap-1">
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1",
+                    liveState === "failed"
+                      ? "font-medium text-destructive-foreground"
+                      : liveState === "input" || liveState === "approval"
+                        ? "font-medium text-warning-foreground"
+                        : liveState === "working" || liveState === "background"
+                          ? "text-info-foreground"
+                          : null,
+                  )}
+                >
                   <span
                     aria-hidden
                     className={cn("size-1.5 shrink-0 rounded-full", liveStateDot(liveState))}
@@ -944,7 +971,7 @@ function AgentActivityRow({
             </span>
           </span>
         </button>
-        <div className="flex shrink-0 items-center gap-2 ps-6 sm:ps-0">
+        <div className="flex shrink-0 items-center gap-2 ps-6 @md/activity:ps-0">
           {item.thread === null ? null : (
             <Button
               size="compact"
@@ -959,7 +986,7 @@ function AgentActivityRow({
         </div>
       </div>
       {item.failed && item.step.detail !== null ? (
-        <p className="flex items-start gap-1.5 px-3 pb-3 text-xs text-destructive-foreground">
+        <p className="mx-3 mb-3 flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs text-destructive-foreground">
           <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-words whitespace-pre-wrap">{item.step.detail}</span>
         </p>
@@ -1017,7 +1044,11 @@ export function WorkflowActivity({
   };
   const unphasedTitle = view.phases.length > 0 ? gt("Other steps") : gt("Steps");
   return (
-    <section aria-labelledby={headingId} data-workflow-activity className="min-w-0 space-y-4">
+    <section
+      aria-labelledby={headingId}
+      data-workflow-activity
+      className="@container/activity min-w-0 space-y-3"
+    >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
           <h2 id={headingId} className="text-sm font-semibold text-foreground">
@@ -1042,31 +1073,33 @@ export function WorkflowActivity({
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <Metric
-          label={gt("Steps")}
-          value={gt("{done} of {total}", {
-            done: view.summary.completed,
-            total: view.summary.total,
-          })}
-        />
-        <Metric label={gt("Running")} value={view.summary.running} tone="info" />
-        <Metric label={gt("Queued")} value={view.summary.queued} tone="warning" />
-        <Metric label={gt("Attempts")} value={view.summary.attempts} />
-        <Metric
-          label={gt("Failures")}
-          value={view.summary.failed}
-          tone={view.summary.failed > 0 ? "failed" : "default"}
-        />
-      </dl>
-
-      <RunUsageSummary usage={view.summary.usage} />
-
       <LiveParallelOverview
         environmentId={environmentId}
         agents={view.runningAgents}
         onOpenThread={onOpenThread}
       />
+
+      <div className="min-w-0 overflow-hidden rounded-lg border border-border/70">
+        <dl className="grid grid-cols-2 gap-px bg-border/50 @sm/activity:grid-cols-3 @xl/activity:grid-cols-5">
+          <Metric
+            label={gt("Steps")}
+            value={gt("{done} of {total}", {
+              done: view.summary.completed,
+              total: view.summary.total,
+            })}
+          />
+          <Metric label={gt("Running")} value={view.summary.running} tone="info" />
+          <Metric label={gt("Queued")} value={view.summary.queued} tone="warning" />
+          <Metric label={gt("Attempts")} value={view.summary.attempts} />
+          <Metric
+            label={gt("Failures")}
+            value={view.summary.failed}
+            tone={view.summary.failed > 0 ? "failed" : "default"}
+          />
+          <div aria-hidden className="bg-background @xl/activity:hidden" />
+        </dl>
+        <RunUsageSummary usage={view.summary.usage} />
+      </div>
 
       <div className="space-y-2">
         <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
@@ -1077,7 +1110,7 @@ export function WorkflowActivity({
             {gt("Phase metadata is not available for this run.")}
           </p>
         ) : (
-          <div className="grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-3">
+          <div className="grid min-w-0 gap-2 @md/activity:grid-cols-2 @3xl/activity:grid-cols-3">
             {view.phases.map((phase) => (
               <PhaseCard key={phase.name} phase={phase} nowMs={nowMs} />
             ))}

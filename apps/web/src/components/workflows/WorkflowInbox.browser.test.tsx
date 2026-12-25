@@ -255,6 +255,7 @@ describe("WorkflowInbox", () => {
       .element(screen.getByText("This question is no longer open", { exact: false }))
       .toBeVisible();
     expect(selectedRow()).toContain("#1 Crash");
+    expect(document.querySelector("[role=option][data-row-state=error]")).not.toBeNull();
 
     state.fail = null;
     await userEvent.keyboard("1");
@@ -750,6 +751,9 @@ describe("WorkflowInbox selection", () => {
     await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("option", { name: /#1 Older/ }))
+      .toHaveAttribute("aria-busy", "true");
     await screen.getByRole("button", { name: "Switch scope" }).click();
     await expect.element(screen.getByRole("listbox", { name: "Runs" })).toBeVisible();
     expect(selectedRow()).toContain("#1 Older");
@@ -1038,6 +1042,114 @@ describe("WorkflowInbox all runs", () => {
   });
 });
 
+describe("WorkflowInbox all runs rows", () => {
+  it("reads a run row on two lines without overlap, including on a phone", async () => {
+    setup();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    await browserPage.viewport(390, 760);
+    try {
+      state.snapshot = {
+        workflows: [],
+        runs: [
+          { ...run("a", "Waiting on the triage decision"), updatedAt: at(2) },
+          {
+            ...run("b", "Long running release pipeline"),
+            status: "running",
+            updatedAt: at(3),
+            progress: {
+              done: 1,
+              failed: 0,
+              step: {
+                name: "build",
+                kind: "step",
+                status: "running",
+                startedAt: at(3),
+              },
+            },
+          },
+          {
+            ...run("c", "Failed release"),
+            status: "paused",
+            detail: "build: exit 1",
+            updatedAt: at(4),
+          },
+        ],
+        questions: [question("a", 1)],
+      };
+      await using screen = await render(<QueueWithPane scope="all" />);
+      const list = screen.getByRole("listbox", { name: "Runs" });
+      const runRow = list.getByRole("option", { name: /Long running release pipeline/ });
+      await expect.element(runRow).toBeVisible();
+      const element = runRow.element();
+      const title = element.querySelector("[data-row-title]")!;
+      const age = element.querySelector("[data-row-age]")!;
+      const workflow = element.querySelector("[data-row-workflow]")!;
+      const phase = element.querySelector("[data-row-phase]")!;
+      expect(workflow.textContent).toBe("issue-triage");
+      expect(phase.textContent).toMatch(/^build\b/);
+      const titleBox = title.getBoundingClientRect();
+      const ageBox = age.getBoundingClientRect();
+      const workflowBox = workflow.getBoundingClientRect();
+      const phaseBox = phase.getBoundingClientRect();
+      expect(titleBox.right).toBeLessThanOrEqual(ageBox.left + 0.5);
+      expect(workflowBox.top).toBeGreaterThanOrEqual(titleBox.bottom - 0.5);
+      expect(phaseBox.top).toBeGreaterThanOrEqual(titleBox.bottom - 0.5);
+      expect(workflowBox.right).toBeLessThanOrEqual(phaseBox.left + 0.5);
+      const questionRow = list.getByRole("option", { name: /Waiting on the triage decision/ });
+      expect(questionRow.element().querySelector("[data-row-workflow]")).toBeNull();
+      expect(questionRow.element().getBoundingClientRect().height).toBeLessThan(
+        element.getBoundingClientRect().height,
+      );
+    } finally {
+      await browserPage.viewport(width, height);
+    }
+  });
+});
+
+describe("WorkflowInbox filtered empty lists", () => {
+  it("offers clearing filters when no question matches, returning to the list", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash")],
+      questions: [question("a", 1)],
+    };
+    await using screen = await render(<QueueWithPane />);
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    const filter = screen.getByRole("searchbox", { name: "Filter questions" });
+    await filter.fill("does not match");
+    await expect.element(screen.getByText("No question matches the filter.")).toBeVisible();
+    const list = screen.getByRole("region", { name: "Questions waiting on you" });
+    await userEvent.click(list.getByRole("button", { name: "Clear filters" }));
+    await expect.element(filter).toHaveValue("");
+    await expect.element(filter).toHaveFocus();
+    await expect
+      .element(list.getByRole("button", { name: "Clear filters" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect.element(screen.getByRole("listbox", { name: "Questions" })).toBeVisible();
+  });
+
+  it("clears the all runs filter from its empty list", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "Nightly report")],
+      questions: [],
+    };
+    await using screen = await render(<QueueWithPane scope="all" />);
+    const filter = screen.getByRole("searchbox", { name: "Filter runs" });
+    await filter.fill("no such run");
+    await expect.element(screen.getByText("No run matches the filter.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await expect.element(filter).toHaveValue("");
+    await expect.element(screen.getByRole("option", { name: /Nightly report/ })).toBeVisible();
+  });
+});
+
 describe("WorkflowInbox long lists", () => {
   it("keeps the list's keys after a row is clicked", async () => {
     setup();
@@ -1104,23 +1216,23 @@ describe("WorkflowInbox long lists", () => {
       state.snapshot = {
         workflows: [],
         runs: ids.map((id, index) => run(id, `Run ${index}`)),
-        questions: ids.map((id, index) => question(id, index)),
+        questions: ids.flatMap((id, index) => (index % 2 === 0 ? [question(id, index)] : [])),
       };
-      await using screen = await render(<QueueWithPane />);
+      await using screen = await render(<QueueWithPane scope="all" />);
       await expect.element(screen.getByText("Run 0", { exact: true }).first()).toBeVisible();
       await expect
         .poll(() => {
           const rows = [
             ...screen
-              .getByRole("listbox", { name: "Questions" })
+              .getByRole("listbox", { name: "Runs" })
               .element()
               .querySelectorAll("[role=option]"),
           ]
             .map((row) => row.getBoundingClientRect())
             .sort((a, b) => a.top - b.top);
           return (
-            rows.slice(1).every((row, index) => row.top >= rows[index]!.bottom - 0.5) &&
-            rows[0]!.height === 40
+            rows.length > 1 &&
+            rows.slice(1).every((row, index) => row.top >= rows[index]!.bottom - 0.5)
           );
         })
         .toBe(true);

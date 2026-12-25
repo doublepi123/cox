@@ -445,4 +445,60 @@ describe("WorkflowInsights", () => {
       .toHaveTextContent("export default 1;");
     expect(calls.filter((call) => call.action === "inspect")).toHaveLength(2);
   });
+
+  it("jumps between the run overview, its steps, and its first error in place", async () => {
+    const current = run({
+      status: "running",
+      endedAt: null,
+      result: null,
+      updatedAt: "2026-01-01T00:00:30.000Z",
+    });
+    const steps = [
+      ...Array.from({ length: 10 }, (_, index) => step(`step-${index + 1}`)),
+      { ...step("ship", "failed"), detail: "Build failed" },
+    ];
+    await using app = await openWorkflowApp({
+      route: runRoute(current.runId),
+      snapshot: snapshotOf(current),
+      detail: () => ({ run: current, steps, references: [] }),
+      studio: (input) => (input.action === "inspect" ? { inspection: inspection() } : {}),
+      width: 390,
+      height: 600,
+    });
+    const { screen } = app;
+    const jump = screen.getByRole("button", { name: "Jump to steps" });
+    await expect.element(jump).toBeVisible();
+    const back = screen.getByRole("button", { name: "Back to overview" });
+    await expect.element(back).toBeVisible();
+    const jumpError = screen.getByRole("button", { name: "Jump to first error" });
+    await expect.element(jumpError).toBeVisible();
+    const runRegion = screen.getByRole("region", { name: "The run" }).element() as HTMLElement;
+    const stepsRegion = screen.getByRole("region", { name: "Steps" });
+    const overview = screen.getByRole("heading", { name: current.title });
+    const search = app.router.state.location.search;
+    const pathname = app.router.state.location.pathname;
+
+    await userEvent.click(jump);
+    await expect.poll(() => runRegion.scrollTop).toBeGreaterThan(0);
+    expect(document.activeElement).toBe(stepsRegion.element());
+    expect(app.router.state.location.search).toEqual(search);
+    expect(app.router.state.location.pathname).toBe(pathname);
+
+    await userEvent.click(back);
+    await expect.poll(() => runRegion.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(overview.element());
+
+    const stepsNav = screen.getByRole("navigation", { name: "Steps so far" });
+    const otherRow = stepsNav.getByRole("button", { name: /^step-1\b/ });
+    const failedRow = stepsNav.getByRole("button", { name: /^ship\b/ });
+    const whatHappened = screen.getByRole("region", { name: "What happened" });
+    await userEvent.click(otherRow);
+    await expect.element(whatHappened.getByText("step-1", { exact: true })).toBeVisible();
+    await userEvent.click(jumpError);
+    await expect.element(whatHappened.getByText("Build failed", { exact: true })).toBeVisible();
+    await expect.poll(() => runRegion.scrollTop).toBeGreaterThan(0);
+    expect(document.activeElement).toBe(failedRow.element());
+    expect(app.router.state.location.search).toEqual(search);
+    expect(app.router.state.location.pathname).toBe(pathname);
+  });
 });

@@ -408,6 +408,137 @@ describe("WorkflowChatRuns", () => {
     expect(detailCalls).toContain("run-1");
   });
 
+  it("offers saving a completed report as a project note only after the full result resolves", async () => {
+    const threadId = "thread-runs-note-complete";
+    const completed = run({
+      runId: "new",
+      title: "Completed report",
+      status: "completed",
+      endedAt: at(5),
+      updatedAt: at(5),
+      result: { summary: "Preview result" },
+    });
+    const full = { ...completed, result: { summary: "Full completed report" } };
+    const waiting: Array<(value: WorkflowRunDetail) => void> = [];
+    await using app = await openWorkflowApp({
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      snapshot: snapshot([completed]),
+      studio: (input) => (input.action === "thread" ? { runs: [completed] } : {}),
+      detail: () => {
+        let resolve!: (value: WorkflowRunDetail) => void;
+        const promise = new Promise<WorkflowRunDetail>((settle) => {
+          resolve = settle;
+        });
+        waiting.push(resolve);
+        return promise;
+      },
+    });
+    const { screen } = app;
+    const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+    await expect.element(runs.getByText("Loading the full report…", { exact: true })).toBeVisible();
+    await expect
+      .element(runs.getByRole("button", { name: "Save as project note" }))
+      .not.toBeInTheDocument();
+
+    await userEvent.click(runs.getByRole("button", { name: "Complete report" }));
+    const dialog = page.getByRole("dialog", { name: "Workflow report: Completed report" });
+    await expect.element(dialog).toBeVisible();
+    await expect
+      .element(dialog.getByText("Loading the full report…", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Save as project note" }))
+      .not.toBeInTheDocument();
+
+    await expect.poll(() => waiting.length).toBeGreaterThan(0);
+    for (const resolve of waiting.splice(0)) {
+      resolve({ run: full, steps: [], references: [] });
+    }
+    await expect.element(dialog.getByText(/Full completed report/)).toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Save as project note" }))
+      .toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    expect(screen.container.textContent).not.toContain("Preview result");
+    const compactTrigger = runs.getByRole("button", { name: /Compact report/ });
+    await expect.element(compactTrigger).toBeVisible();
+    await userEvent.click(compactTrigger);
+    await expect.element(runs.getByText(/Full completed report/)).toBeVisible();
+    await expect
+      .element(runs.getByRole("button", { name: "Save as project note" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("does not offer saving a stopped or resultless report as a project note", async () => {
+    {
+      const threadId = "thread-runs-note-stopped";
+      const stopped = run({
+        runId: "new",
+        title: "Stopped report",
+        status: "stopped",
+        endedAt: at(5),
+        updatedAt: at(5),
+        result: { summary: "Preview stopped" },
+      });
+      const full = { ...stopped, result: { summary: "Stopped full report" } };
+      await using _app = await openWorkflowApp({
+        threads: [threadWithHistory(threadId, 1)],
+        route: threadRoute(threadId),
+        snapshot: snapshot([stopped]),
+        studio: (input) => (input.action === "thread" ? { runs: [stopped] } : {}),
+        detail: () => ({ run: full, steps: [], references: [] }),
+      });
+      const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+      await expect.element(runs.getByRole("button", { name: /Compact report/ })).toBeVisible();
+      await userEvent.click(runs.getByRole("button", { name: "Complete report" }));
+      const dialog = page.getByRole("dialog", { name: "Workflow report: Stopped report" });
+      await expect.element(dialog.getByText(/Stopped full report/)).toBeVisible();
+      await expect
+        .element(dialog.getByRole("button", { name: "Save as project note" }))
+        .not.toBeInTheDocument();
+    }
+
+    {
+      const threadId = "thread-runs-note-empty";
+      const completed = run({
+        runId: "new",
+        title: "Empty report",
+        status: "completed",
+        endedAt: at(5),
+        updatedAt: at(5),
+        result: { summary: "Preview empty" },
+      });
+      const full = { ...completed, result: null };
+      await using _app = await openWorkflowApp({
+        threads: [threadWithHistory(threadId, 1)],
+        route: threadRoute(threadId),
+        snapshot: snapshot([completed]),
+        studio: (input) => (input.action === "thread" ? { runs: [completed] } : {}),
+        detail: () => ({ run: full, steps: [], references: [] }),
+      });
+      const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+      await expect
+        .element(runs.getByText("This run ended without a result.", { exact: true }))
+        .toBeVisible();
+      const completeReport = runs.getByRole("button", { name: "Complete report" });
+      await expect.element(completeReport).toBeVisible();
+      await expect
+        .element(runs.getByRole("button", { name: "Save as project note" }))
+        .not.toBeInTheDocument();
+      await userEvent.click(completeReport);
+      const dialog = page.getByRole("dialog", { name: "Workflow report: Empty report" });
+      await expect
+        .element(dialog.getByText("This run ended without a result.", { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(dialog.getByRole("button", { name: "Save as project note" }))
+        .not.toBeInTheDocument();
+    }
+  });
+
   it("shows pending questions first in the real sidebar badge and opens Workflows from it", async () => {
     const activeThreadId = "thread-runs-badge";
     {

@@ -145,6 +145,123 @@ function SaveKnowledgeDialog(props: SaveDialogProps) {
   return <SaveKnowledgeDialogView {...props} knowledge={knowledge} />;
 }
 
+export interface KnowledgeNoteDialogProps {
+  readonly heading: ReactNode;
+  readonly description: ReactNode;
+  readonly beforeFields?: ReactNode;
+  readonly title: string;
+  readonly body: string;
+  readonly onTitleChange: (value: string) => void;
+  readonly onBodyChange: (value: string) => void;
+  readonly saving: boolean;
+  readonly canWrite: boolean;
+  readonly data: KnowledgeSnapshot | null;
+  readonly error: string | null;
+  readonly failure: string | null;
+  readonly onCancel: () => void;
+  readonly onSubmit?: (() => void) | undefined;
+  readonly onRefresh?: () => void;
+}
+
+export function KnowledgeNoteDialog({
+  heading,
+  description,
+  beforeFields,
+  title,
+  body,
+  onTitleChange,
+  onBodyChange,
+  saving,
+  canWrite,
+  data,
+  error,
+  failure,
+  onCancel,
+  onSubmit,
+  onRefresh,
+}: KnowledgeNoteDialogProps) {
+  const { t } = useTranslation();
+  const tooLong = body.length > 128000;
+  const disabled =
+    !onSubmit || !canWrite || !data || saving || tooLong || !title.trim() || !body.trim();
+  const problem =
+    failure ?? error ?? (data && !canWrite ? t("Project knowledge is read-only") : null);
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) onCancel();
+      }}
+    >
+      <DialogPopup width="xl" showCloseButton={!saving}>
+        <form
+          className="flex min-h-0 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!disabled && onSubmit) onSubmit();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{heading}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <div className="grid gap-3">
+              {beforeFields}
+              <label className="grid gap-1.5 text-xs font-medium">
+                {t("Title")}
+                <Input
+                  dir="auto"
+                  maxLength={240}
+                  value={title}
+                  disabled={saving}
+                  onChange={(event) => onTitleChange(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1.5 text-xs font-medium">
+                {t("Content")}
+                <Textarea
+                  dir="auto"
+                  value={body}
+                  disabled={saving}
+                  aria-invalid={tooLong}
+                  scrollable
+                  onChange={(event) => onBodyChange(event.target.value)}
+                />
+              </label>
+              {tooLong ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("Shorten the content to 128,000 characters or fewer.")}
+                </p>
+              ) : null}
+              {problem ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {problem}
+                </p>
+              ) : null}
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" size="sm" variant="outline" onClick={onCancel} disabled={saving}>
+              {t("Cancel")}
+            </Button>
+            {error && !data && onRefresh ? (
+              <Button type="button" size="sm" onClick={onRefresh}>
+                {t("Retry")}
+              </Button>
+            ) : (
+              <Button type="submit" size="sm" disabled={disabled}>
+                {saving ? t("Saving...") : t("Save")}
+              </Button>
+            )}
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 export function SaveKnowledgeDialogView({
   draft,
   onClose,
@@ -157,10 +274,8 @@ export function SaveKnowledgeDialogView({
   const [title, setTitle] = useState(draft.title);
   const [body, setBody] = useState(draft.body);
   const [failure, setFailure] = useState<string | null>(null);
-  const tooLong = body.length > 128000;
-  const disabled = !canWrite || !data || saving || tooLong || !title.trim() || !body.trim();
   const submit = async () => {
-    if (disabled || !data) return;
+    if (!canWrite || !data || saving) return;
     setFailure(null);
     const source: KnowledgeSource = { threadId, messageId };
     try {
@@ -181,87 +296,27 @@ export function SaveKnowledgeDialogView({
       setFailure(cause instanceof Error ? cause.message : t("Could not save to project"));
     }
   };
-  const problem =
-    failure ?? error ?? (data && !canWrite ? t("Project knowledge is read-only") : null);
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !saving) onClose();
-      }}
-    >
-      <DialogPopup width="xl" showCloseButton={!saving}>
-        <form
-          className="flex min-h-0 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              {kind === "plan" ? t("Save plan to project") : t("Save as project note")}
-            </DialogTitle>
-            <DialogDescription>
-              {kind === "note" && data?.repositoryEnabled
-                ? t(
-                    "This note will be saved in the repository. The link to this message stays local.",
-                  )
-                : t("Includes a link back to this message.")}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogPanel>
-            <div className="grid gap-3">
-              <label className="grid gap-1.5 text-xs font-medium">
-                {t("Title")}
-                <Input
-                  dir="auto"
-                  maxLength={240}
-                  value={title}
-                  disabled={saving}
-                  onChange={(event) => setTitle(event.target.value)}
-                />
-              </label>
-              <label className="grid gap-1.5 text-xs font-medium">
-                {t("Content")}
-                <Textarea
-                  dir="auto"
-                  value={body}
-                  disabled={saving}
-                  aria-invalid={tooLong}
-                  scrollable
-                  onChange={(event) => setBody(event.target.value)}
-                />
-              </label>
-              {tooLong ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {t("Shorten the content to 128,000 characters or fewer.")}
-                </p>
-              ) : null}
-              {problem ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {problem}
-                </p>
-              ) : null}
-            </div>
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" size="sm" variant="outline" onClick={onClose} disabled={saving}>
-              {t("Cancel")}
-            </Button>
-            {error && !data ? (
-              <Button type="button" size="sm" onClick={refresh}>
-                {t("Retry")}
-              </Button>
-            ) : (
-              <Button type="submit" size="sm" disabled={disabled}>
-                {saving ? t("Saving...") : t("Save")}
-              </Button>
-            )}
-          </DialogFooter>
-        </form>
-      </DialogPopup>
-    </Dialog>
+    <KnowledgeNoteDialog
+      heading={kind === "plan" ? t("Save plan to project") : t("Save as project note")}
+      description={
+        kind === "note" && data?.repositoryEnabled
+          ? t("This note will be saved in the repository. The link to this message stays local.")
+          : t("Includes a link back to this message.")
+      }
+      title={title}
+      body={body}
+      onTitleChange={setTitle}
+      onBodyChange={setBody}
+      saving={saving}
+      canWrite={canWrite}
+      data={data}
+      error={error}
+      failure={failure}
+      onCancel={onClose}
+      onSubmit={() => void submit()}
+      onRefresh={refresh}
+    />
   );
 }

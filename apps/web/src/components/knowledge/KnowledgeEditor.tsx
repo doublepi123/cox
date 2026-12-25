@@ -20,6 +20,7 @@ import {
   PinOffIcon,
   Trash2Icon,
   TriangleAlertIcon,
+  WorkflowIcon,
   XIcon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -63,15 +64,17 @@ export function DocumentMenu({
   section,
   entry,
   disabled,
+  saved = true,
   onError,
 }: {
   section: KnowledgeSectionProps;
   entry: KnowledgeEntry;
   disabled: boolean;
+  saved?: boolean | undefined;
   onError: (message: string) => void;
 }) {
   const { t } = useTranslation();
-  const { canWrite, remove, mutate, data } = section;
+  const { canWrite, remove, mutate, data, onDraftWorkflow } = section;
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     onError: (error) => onError(error.message),
   });
@@ -98,6 +101,15 @@ export function DocumentMenu({
           <CopyIcon />
           {t("Copy")}
         </MenuItem>
+        {onDraftWorkflow !== undefined &&
+          saved &&
+          (entry.kind === "note" || entry.kind === "plan") &&
+          !entry.personal && (
+            <MenuItem disabled={disabled} onClick={() => onDraftWorkflow(entry)}>
+              <WorkflowIcon />
+              {t("Draft workflow")}
+            </MenuItem>
+          )}
         {canWrite && entry.kind === "plan" && (
           <MenuItem disabled={disabled} onClick={() => void toggleRepository()}>
             <GitBranchIcon />
@@ -371,6 +383,7 @@ export function KnowledgeEditor({
           section={section}
           entry={draft ? { ...entry, ...draft } : entry}
           disabled={disabled}
+          saved={draft === null}
           onError={setError}
         />
       </div>

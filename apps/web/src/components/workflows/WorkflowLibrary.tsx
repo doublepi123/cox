@@ -10,6 +10,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   SparklesIcon,
+  XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -111,11 +112,15 @@ function SectionHeading({ children }: { readonly children: string }) {
 export function WorkflowLibrary({
   environmentId,
   threadId,
+  preferredProjectId,
+  fromKnowledge = false,
   onClose,
   onStarted,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId?: string | undefined;
+  readonly preferredProjectId?: string | undefined;
+  readonly fromKnowledge?: boolean | undefined;
   readonly onClose: () => void;
   readonly onStarted?: ((runId: string) => void) | undefined;
 }) {
@@ -130,7 +135,9 @@ export function WorkflowLibrary({
     readonly entries: ReadonlyArray<WorkflowStudioEntry> | null;
     readonly error: string | null;
   }>({ revision: null, entries: null, error: null });
-  const [view, setView] = useState<"workflows" | "projects">("workflows");
+  const [view, setView] = useState<"workflows" | "projects">(() =>
+    fromKnowledge ? "projects" : "workflows",
+  );
   const [query, setQuery] = useState("");
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
@@ -190,19 +197,6 @@ export function WorkflowLibrary({
   }, [allowed, loadCatalog]);
 
   const groups = useMemo(() => groupWorkflowLibraryEntries(entries ?? []), [entries]);
-  const selectedGroup = groups.find((group) => group.name === selectedName) ?? groups[0] ?? null;
-  const selectedEntry =
-    selectedGroup === null
-      ? null
-      : (selectedGroup.versions.find((candidate) => candidate.version === selectedVersion) ??
-        selectedGroup.latest);
-  const lastFire = selectedEntry?.lastFire;
-  const lastRunId = lastFire?.runId;
-  const managedSelected =
-    selectedEntry !== null &&
-    (selectedEntry.projectId !== undefined ||
-      selectedEntry.file.startsWith(MANAGED_PROJECT_PREFIX));
-
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const filteredGroups =
     normalizedQuery === ""
@@ -213,6 +207,21 @@ export function WorkflowLibrary({
             text.toLocaleLowerCase().includes(normalizedQuery),
           );
         });
+  const selectedGroup =
+    filteredGroups.find((group) => group.name === selectedName) ?? filteredGroups[0] ?? null;
+  const selectedEntry =
+    selectedGroup === null
+      ? null
+      : selectedGroup.name === selectedName
+        ? (selectedGroup.versions.find((candidate) => candidate.version === selectedVersion) ??
+          selectedGroup.latest)
+        : selectedGroup.latest;
+  const lastFire = selectedEntry?.lastFire;
+  const lastRunId = lastFire?.runId;
+  const managedSelected =
+    selectedEntry !== null &&
+    (selectedEntry.projectId !== undefined ||
+      selectedEntry.file.startsWith(MANAGED_PROJECT_PREFIX));
 
   const workflowRuns = useMemo(() => {
     if (!allowed || selectedGroup === null || live.data === null) return [];
@@ -236,6 +245,13 @@ export function WorkflowLibrary({
     setDetailOpen(true);
     setFailedOnly(false);
     setActionError(null);
+  };
+
+  const clearQuery = () => {
+    setQuery("");
+    setFailedOnly(false);
+    setActionError(null);
+    if (!wide) setDetailOpen(false);
   };
 
   const modifyWithAgent = (entry: WorkflowStudioEntry) => {
@@ -366,15 +382,17 @@ export function WorkflowLibrary({
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogPopup width="4xl" clipped>
         <div className="flex h-[min(88dvh,48rem)] max-h-[min(88dvh,48rem)] min-h-0 flex-col max-sm:h-[88dvh] max-sm:max-h-[88dvh]">
-          <header className="flex shrink-0 flex-col gap-3 border-b py-3 ps-4 pe-12 sm:flex-row sm:items-start sm:py-4 sm:ps-5">
-            <div className="min-w-0 flex-1">
+          <header className="flex shrink-0 items-center gap-2 border-b py-2.5 ps-4 pe-12 sm:py-3 sm:ps-5">
+            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <DialogTitle withIcon>
-                <BookOpenIcon aria-hidden className="me-2 size-4 text-muted-foreground" />
+                <BookOpenIcon aria-hidden className="me-1.5 size-4 text-muted-foreground" />
                 {gt("Workflow library")}
               </DialogTitle>
-              <DialogDescription>
-                {gt("Browse saved workflows, see their runs, and start one.")}
-              </DialogDescription>
+              <div className="min-w-0 max-sm:sr-only">
+                <DialogDescription>
+                  {gt("Browse saved workflows, see their runs, and start one.")}
+                </DialogDescription>
+              </div>
             </div>
             {allowed ? (
               <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
@@ -428,7 +446,7 @@ export function WorkflowLibrary({
                   <Toggle value="projects">{gt("Projects")}</Toggle>
                 </ToggleGroup>
                 {view === "workflows" ? (
-                  <div className="w-44 max-w-full sm:w-56">
+                  <div className="relative w-44 max-w-full sm:w-56">
                     <Input
                       type="search"
                       size="sm"
@@ -436,8 +454,33 @@ export function WorkflowLibrary({
                       aria-label={gt("Filter workflows")}
                       placeholder={gt("Filter workflows")}
                       value={query}
-                      onChange={(event) => setQuery(event.currentTarget.value)}
+                      hasEndAddon={query !== ""}
+                      onChange={(event) => {
+                        setQuery(event.currentTarget.value);
+                        setFailedOnly(false);
+                        setActionError(null);
+                        if (!wide) setDetailOpen(false);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape" && query !== "") {
+                          event.preventDefault();
+                          clearQuery();
+                        }
+                      }}
                     />
+                    {query === "" ? null : (
+                      <div className="absolute inset-y-0 end-1 flex items-center">
+                        <Button
+                          type="button"
+                          size="icon-micro"
+                          variant="ghost-muted"
+                          aria-label={gt("Clear search")}
+                          onClick={clearQuery}
+                        >
+                          <XIcon aria-hidden />
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 ) : null}
               </div>
@@ -459,6 +502,8 @@ export function WorkflowLibrary({
                 <div className="min-h-0 flex-1 overflow-auto">
                   <WorkflowProjectPanel
                     environmentId={environmentId}
+                    preferredProjectId={preferredProjectId}
+                    hideKnowledge={fromKnowledge}
                     initialSelection={projectReturnTarget}
                     onLaunch={(entry) => {
                       setProjectReturnTarget(
@@ -562,8 +607,8 @@ export function WorkflowLibrary({
                                 aria-current={current ? "true" : undefined}
                                 onClick={() => chooseGroup(group.name)}
                                 className={cn(
-                                  "flex w-full min-w-0 items-start gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-start outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                                  current && "bg-accent/70",
+                                  "flex w-full min-w-0 items-start gap-2.5 rounded-md border border-transparent px-2.5 py-2 text-start outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                                  current && "border-border bg-accent shadow-xs",
                                 )}
                               >
                                 <span className="mt-0.5">
@@ -573,7 +618,10 @@ export function WorkflowLibrary({
                                   <span className="flex min-w-0 items-center gap-1.5">
                                     <span
                                       dir="auto"
-                                      className="min-w-0 flex-1 truncate text-sm font-medium"
+                                      className={cn(
+                                        "min-w-0 flex-1 truncate text-sm",
+                                        current ? "font-semibold" : "font-medium",
+                                      )}
                                     >
                                       {group.name}
                                     </span>
@@ -632,74 +680,120 @@ export function WorkflowLibrary({
                       </p>
                     ) : (
                       <>
-                        <div className="flex shrink-0 items-start gap-2 border-b px-3 py-3 sm:px-4">
-                          {wide ? null : (
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={gt("Back to workflows")}
-                              onClick={() => setDetailOpen(false)}
-                            >
-                              <ArrowLeftIcon />
-                            </Button>
-                          )}
-                          <span className="mt-0.5">
-                            <WorkflowChip name={selectedGroup.name} />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                              <h2
-                                dir="auto"
-                                className="min-w-0 text-sm font-semibold break-words sm:text-base"
+                        <div className="flex shrink-0 flex-col gap-2 border-b px-3 py-2.5 sm:px-4">
+                          <div className="flex items-start gap-2">
+                            {wide ? null : (
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label={gt("Back to workflows")}
+                                onClick={() => setDetailOpen(false)}
                               >
-                                {selectedEntry.name}
-                              </h2>
-                              <Badge size="sm" variant="secondary">
-                                {gt("v{version}", { version: selectedEntry.version })}
-                              </Badge>
-                              {managedSelected ? (
-                                <Badge size="sm" variant="outline">
-                                  <FolderIcon aria-hidden className="size-2.5" />
-                                  {gt("Project snapshot")}
-                                </Badge>
-                              ) : null}
+                                <ArrowLeftIcon />
+                              </Button>
+                            )}
+                            <span className="mt-0.5">
+                              <WorkflowChip name={selectedGroup.name} />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <h2
+                                  dir="auto"
+                                  className="min-w-0 text-sm font-semibold break-words sm:text-base"
+                                >
+                                  {selectedEntry.name}
+                                </h2>
+                                {selectedGroup.versions.length > 1 ? null : (
+                                  <Badge size="sm" variant="secondary">
+                                    {gt("v{version}", { version: selectedEntry.version })}
+                                  </Badge>
+                                )}
+                                {managedSelected ? (
+                                  <Badge size="sm" variant="outline">
+                                    <FolderIcon aria-hidden className="size-2.5" />
+                                    {gt("Project snapshot")}
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                                {selectedEntry.file}
+                              </p>
                             </div>
-                            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                              {selectedEntry.file}
-                            </p>
+                            <Button size="sm" onClick={() => setLaunching(selectedEntry)}>
+                              <PlayIcon />
+                              {gt("Run")}
+                            </Button>
                           </div>
-                          <Button size="sm" onClick={() => setLaunching(selectedEntry)}>
-                            <PlayIcon />
-                            {gt("Run")}
-                          </Button>
+                          {selectedGroup.versions.length > 1 ? (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <div
+                                role="group"
+                                aria-label={gt("Versions")}
+                                className="flex flex-wrap gap-1"
+                              >
+                                {selectedGroup.versions.map((candidate) => (
+                                  <Button
+                                    key={candidate.version}
+                                    size="xs"
+                                    variant={
+                                      candidate.version === selectedEntry.version
+                                        ? "default"
+                                        : "outline"
+                                    }
+                                    aria-pressed={candidate.version === selectedEntry.version}
+                                    onClick={() => {
+                                      setSelectedName(selectedGroup.name);
+                                      setSelectedVersion(candidate.version);
+                                      setFailedOnly(false);
+                                      setActionError(null);
+                                    }}
+                                  >
+                                    {gt("v{version}", { version: candidate.version })}
+                                  </Button>
+                                ))}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground">
+                                {gt("Runs started here pin version {version}.", {
+                                  version: selectedEntry.version,
+                                })}
+                              </p>
+                            </div>
+                          ) : null}
                         </div>
 
-                        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
-                          <section aria-label={gt("Description")} className="space-y-1.5">
-                            <SectionHeading>{gt("Description")}</SectionHeading>
+                        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 sm:p-4">
+                          <section aria-label={gt("Description")}>
                             <p dir="auto" className="whitespace-pre-wrap text-sm">
                               {selectedEntry.description.trim() || gt("No description.")}
                             </p>
                           </section>
 
-                          <section aria-label={gt("Phases")} className="space-y-1.5">
+                          <section aria-label={gt("Phases")} className="space-y-1">
                             <SectionHeading>{gt("Phases")}</SectionHeading>
                             {selectedEntry.phases.length === 0 ? (
                               <p className="text-xs text-muted-foreground">
                                 {gt("This workflow declares no phases.")}
                               </p>
                             ) : (
-                              <ol className="space-y-1.5">
+                              <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                                 {selectedEntry.phases.map((phase, index) => (
                                   <li
                                     key={phase}
-                                    className="flex items-center gap-2 rounded-lg border bg-muted/20 px-2.5 py-1.5 text-sm"
+                                    className="inline-flex min-w-0 items-center gap-1.5"
                                   >
-                                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-medium text-muted-foreground tabular-nums">
-                                      {index + 1}
-                                    </span>
-                                    <span dir="auto" className="min-w-0 break-words">
-                                      {phase}
+                                    {index === 0 ? null : (
+                                      <ChevronRightIcon
+                                        aria-hidden
+                                        className="size-3 shrink-0 text-muted-foreground/70"
+                                      />
+                                    )}
+                                    <span className="inline-flex min-w-0 items-center gap-1 rounded-full border bg-muted/32 px-2 py-0.5 text-xs">
+                                      <span className="text-[10px] text-muted-foreground tabular-nums">
+                                        {index + 1}
+                                      </span>
+                                      <span dir="auto" className="min-w-0 break-words">
+                                        {phase}
+                                      </span>
                                     </span>
                                   </li>
                                 ))}
@@ -707,33 +801,88 @@ export function WorkflowLibrary({
                             )}
                           </section>
 
-                          <section aria-label={gt("Versions")} className="space-y-1.5">
-                            <SectionHeading>{gt("Versions")}</SectionHeading>
-                            <div className="flex flex-wrap gap-1.5">
-                              {selectedGroup.versions.map((candidate) => (
-                                <Button
-                                  key={candidate.version}
-                                  size="xs"
-                                  variant={
-                                    candidate.version === selectedEntry.version
-                                      ? "default"
-                                      : "outline"
-                                  }
-                                  aria-pressed={candidate.version === selectedEntry.version}
-                                  onClick={() => {
-                                    setSelectedVersion(candidate.version);
-                                    setActionError(null);
-                                  }}
-                                >
-                                  {gt("v{version}", { version: candidate.version })}
-                                </Button>
-                              ))}
+                          <section aria-label={gt("Recent runs")} className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="text-sm font-semibold">{gt("Recent runs")}</h3>
+                              <ToggleGroup
+                                aria-label={gt("Filter recent runs")}
+                                size="sm"
+                                value={[failedOnly ? "failed" : "all"]}
+                                onValueChange={(next) => {
+                                  setFailedOnly(next[0] === "failed");
+                                }}
+                              >
+                                <Toggle value="all">{gt("All")}</Toggle>
+                                <Toggle value="failed">
+                                  {gt("Failed")}
+                                  <span className="ms-1 text-muted-foreground tabular-nums">
+                                    {failedRuns.length}
+                                  </span>
+                                </Toggle>
+                              </ToggleGroup>
                             </div>
-                            <p className="text-xs text-muted-foreground">
-                              {gt("Runs started here pin version {version}.", {
-                                version: selectedEntry.version,
-                              })}
-                            </p>
+                            {live.data === null && live.error === null ? (
+                              <p className="text-xs text-muted-foreground" role="status">
+                                {gt("Loading recent runs…")}
+                              </p>
+                            ) : live.error !== null && live.data === null ? (
+                              <p className="text-xs text-muted-foreground">
+                                {gt("Could not load recent runs: {reason}", { reason: live.error })}
+                              </p>
+                            ) : shownRuns.length === 0 ? (
+                              <p className="text-xs text-muted-foreground">
+                                {failedOnly
+                                  ? gt("No failed runs.")
+                                  : gt("This workflow has not run yet.")}
+                              </p>
+                            ) : (
+                              <ul className="divide-y overflow-hidden rounded-lg border">
+                                {shownRuns.map((run) => {
+                                  const failed = workflowRunFailed(run);
+                                  const failedCount = run.progress?.failed ?? 0;
+                                  return (
+                                    <li key={run.runId}>
+                                      <button
+                                        type="button"
+                                        onClick={() => openRun(run.runId)}
+                                        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-start outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                                      >
+                                        <span className="min-w-0 flex-1">
+                                          <span className="flex min-w-0 items-center gap-1.5">
+                                            <span
+                                              dir="auto"
+                                              className="min-w-0 flex-1 truncate text-sm"
+                                            >
+                                              {run.title.trim() || run.runId}
+                                            </span>
+                                            {failed ? (
+                                              <Badge size="sm" variant="error">
+                                                {failedCount > 0
+                                                  ? gt("{count} failed", { count: failedCount })
+                                                  : gt("Failed")}
+                                              </Badge>
+                                            ) : null}
+                                          </span>
+                                          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                                            <span>{statusLabel(run.status)}</span>
+                                            <span>·</span>
+                                            <span>
+                                              {gt("v{version}", { version: run.version })}
+                                            </span>
+                                            <span>·</span>
+                                            <When value={run.startedAt} />
+                                          </span>
+                                        </span>
+                                        <ChevronRightIcon
+                                          aria-hidden
+                                          className="size-3.5 shrink-0 text-muted-foreground"
+                                        />
+                                      </button>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
                           </section>
 
                           <section aria-label={gt("Automation")} className="space-y-2.5">
@@ -831,25 +980,22 @@ export function WorkflowLibrary({
                             )}
                           </section>
 
-                          <section aria-label={gt("Edit")} className="space-y-2">
-                            <SectionHeading>{gt("Edit")}</SectionHeading>
+                          <section
+                            aria-label={gt("Edit")}
+                            className="flex flex-wrap items-center gap-2 border-t pt-3"
+                          >
                             {!managedSelected ? (
-                              <div className="flex flex-wrap items-center gap-2">
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => modifyWithAgent(selectedEntry)}
-                                >
-                                  <SparklesIcon />
-                                  {gt("Modify with agent")}
-                                </Button>
-                                <span className="min-w-0 font-mono text-[11px] break-all text-muted-foreground">
-                                  {selectedEntry.file}
-                                </span>
-                              </div>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => modifyWithAgent(selectedEntry)}
+                              >
+                                <SparklesIcon />
+                                {gt("Modify with agent")}
+                              </Button>
                             ) : (
-                              <div className="space-y-2">
-                                <p className="text-xs text-muted-foreground">
+                              <>
+                                <p className="min-w-0 flex-1 text-xs text-muted-foreground">
                                   {gt(
                                     "This file is a read-only snapshot. Edit the project workflow in the workflow library instead.",
                                   )}
@@ -857,96 +1003,22 @@ export function WorkflowLibrary({
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => setView("projects")}
+                                  onClick={() => {
+                                    setProjectReturnTarget(
+                                      selectedEntry.projectId === undefined
+                                        ? null
+                                        : {
+                                            projectId: selectedEntry.projectId,
+                                            file: selectedEntry.file,
+                                          },
+                                    );
+                                    setView("projects");
+                                  }}
                                 >
                                   <FolderIcon />
                                   {gt("Open project panel")}
                                 </Button>
-                              </div>
-                            )}
-                          </section>
-
-                          <section aria-label={gt("Recent runs")} className="space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <SectionHeading>{gt("Recent runs")}</SectionHeading>
-                              <ToggleGroup
-                                aria-label={gt("Filter recent runs")}
-                                size="sm"
-                                value={[failedOnly ? "failed" : "all"]}
-                                onValueChange={(next) => {
-                                  setFailedOnly(next[0] === "failed");
-                                }}
-                              >
-                                <Toggle value="all">{gt("All")}</Toggle>
-                                <Toggle value="failed">
-                                  {gt("Failed")}
-                                  <span className="ms-1 text-muted-foreground tabular-nums">
-                                    {failedRuns.length}
-                                  </span>
-                                </Toggle>
-                              </ToggleGroup>
-                            </div>
-                            {live.data === null && live.error === null ? (
-                              <p className="text-xs text-muted-foreground" role="status">
-                                {gt("Loading recent runs…")}
-                              </p>
-                            ) : live.error !== null && live.data === null ? (
-                              <p className="text-xs text-muted-foreground">
-                                {gt("Could not load recent runs: {reason}", { reason: live.error })}
-                              </p>
-                            ) : shownRuns.length === 0 ? (
-                              <p className="text-xs text-muted-foreground">
-                                {failedOnly
-                                  ? gt("No failed runs.")
-                                  : gt("This workflow has not run yet.")}
-                              </p>
-                            ) : (
-                              <ul className="divide-y overflow-hidden rounded-lg border">
-                                {shownRuns.map((run) => {
-                                  const failed = workflowRunFailed(run);
-                                  const failedCount = run.progress?.failed ?? 0;
-                                  return (
-                                    <li key={run.runId}>
-                                      <button
-                                        type="button"
-                                        onClick={() => openRun(run.runId)}
-                                        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-start outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                                      >
-                                        <span className="min-w-0 flex-1">
-                                          <span className="flex min-w-0 items-center gap-1.5">
-                                            <span
-                                              dir="auto"
-                                              className="min-w-0 flex-1 truncate text-sm"
-                                            >
-                                              {run.title.trim() || run.runId}
-                                            </span>
-                                            {failed ? (
-                                              <Badge size="sm" variant="error">
-                                                {failedCount > 0
-                                                  ? gt("{count} failed", { count: failedCount })
-                                                  : gt("Failed")}
-                                              </Badge>
-                                            ) : null}
-                                          </span>
-                                          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-                                            <span>{statusLabel(run.status)}</span>
-                                            <span>·</span>
-                                            <span>
-                                              {gt("v{version}", { version: run.version })}
-                                            </span>
-                                            <span>·</span>
-                                            <When value={run.startedAt} />
-                                          </span>
-                                        </span>
-                                        <ChevronRightIcon
-                                          aria-hidden
-                                          className="size-3.5 shrink-0 text-muted-foreground"
-                                        />
-                                      </button>
-                                    </li>
-                                  );
-                                })}
-                              </ul>
+                              </>
                             )}
                           </section>
                         </div>

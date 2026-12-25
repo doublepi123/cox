@@ -61,6 +61,7 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import {
   ArrowLeftIcon,
+  BookOpenIcon,
   BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
@@ -84,6 +85,8 @@ import {
   TextSearchIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { openKnowledge } from "./knowledge/knowledgeEvents";
+import { useKnowledgeReadPermission } from "./knowledge/useProjectKnowledge";
 import {
   useDeferredValue,
   useEffect,
@@ -541,7 +544,8 @@ function OpenCommandPaletteDialog(props: {
   const copyActiveThreadReference = async () => {
     if (activeCopyTarget !== null) await copyActiveReference(activeCopyTarget);
   };
-  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const workflowEnvironmentIds = useWorkflowEnvironmentIds();
+  const workflowsReachable = workflowEnvironmentIds.length > 0;
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -791,6 +795,32 @@ function OpenCommandPaletteDialog(props: {
   const relativePathNeedsActiveProject =
     isExplicitRelativeProjectPath(query.trim()) && currentProjectCwdForBrowse === null;
   const browseAccess = useFilesystemReadAccess(browseEnvironmentId);
+  const knowledgeThread =
+    paletteRouteTarget === null
+      ? null
+      : paletteRouteTarget.kind === "draft"
+        ? activeDraftThread
+        : (activeThread ?? activeDraftThread);
+  const knowledgeProject = resolveCommandPaletteProject(
+    projectByKey,
+    knowledgeThread?.environmentId ?? null,
+    knowledgeThread?.projectId ?? null,
+  );
+  const canReadKnowledge = useKnowledgeReadPermission(
+    knowledgeThread?.environmentId ?? ("" as EnvironmentId),
+  );
+  const projectKnowledgeTarget: ScopedProjectRef | null =
+    canReadKnowledge &&
+    knowledgeThread !== null &&
+    (activeThread === null || activeThread.archivedAt === null) &&
+    knowledgeProject !== undefined &&
+    !knowledgeProject.isScratch &&
+    knowledgeProject.archivedAt == null
+      ? {
+          environmentId: knowledgeProject.environmentId,
+          projectId: knowledgeProject.id,
+        }
+      : null;
   const hasBrowseTarget =
     isBrowsing &&
     browsePath.directoryPath.length > 0 &&
@@ -1586,6 +1616,20 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(...currentThreadActionItems);
 
+  if (projectKnowledgeTarget !== null) {
+    const target = projectKnowledgeTarget;
+    actionItems.push({
+      kind: "action",
+      value: "action:project-knowledge",
+      searchTerms: ["knowledge", t("Notes"), t("Plans"), t("Todos"), t("Memories")],
+      title: t("Project knowledge"),
+      icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openKnowledge(target);
+      },
+    });
+  }
+
   actionItems.push({
     kind: "action",
     value: "action:open-file-picker",
@@ -1716,6 +1760,14 @@ function OpenCommandPaletteDialog(props: {
       title: t("Open workflows"),
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        const activeChatEnvironmentId = currentProjectEnvironmentId;
+        if (
+          activeChatEnvironmentId !== null &&
+          workflowEnvironmentIds.includes(activeChatEnvironmentId)
+        ) {
+          await navigate({ to: "/workflows", search: { env: activeChatEnvironmentId } });
+          return;
+        }
         await navigate({ to: "/workflows" });
       },
     });

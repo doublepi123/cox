@@ -603,6 +603,125 @@ describe("WorkflowProjectPanel", () => {
     void app;
   });
 
+  it("filters project files locally, clears hidden actions on no match, and resets when switching projects", async () => {
+    const calls: Array<WorkflowStudioInput> = [];
+    await using app = await openWorkflowApp({
+      projects: [project("p1", "Alpha"), project("p2", "Beta")],
+      studio: (input) => {
+        calls.push(input);
+        if (input.action === "project") {
+          return {
+            files:
+              input.projectId === "p1"
+                ? [releaseFile({ trusted: true }), file("loaded.ts")]
+                : [file("other.ts")],
+          };
+        }
+        return {};
+      },
+    });
+    await openProjects();
+
+    await userEvent.click(page.getByRole("button", { name: /release\.ts/ }));
+    await expect.element(page.getByRole("region", { name: "Source" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Remove from library", exact: true }))
+      .toBeVisible();
+
+    const search = page.getByRole("searchbox", { name: "Search files" });
+    await userEvent.fill(search, "missing");
+    await expect
+      .element(page.getByText("No files match your search.", { exact: true }))
+      .toBeVisible();
+    expect(page.getByRole("region", { name: "Source" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Run", exact: true }).query()).toBeNull();
+    expect(
+      page.getByRole("button", { name: "Remove from library", exact: true }).query(),
+    ).toBeNull();
+    expect(page.getByRole("button", { name: "Edit", exact: true }).query()).toBeNull();
+
+    await userEvent.click(page.getByRole("button", { name: "Clear search", exact: true }));
+    await expect.element(search).toHaveValue("");
+    await expect.element(page.getByRole("button", { name: /release\.ts/ })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /loaded\.ts/ })).toBeVisible();
+
+    await userEvent.fill(search, "release");
+    await expect.element(page.getByRole("button", { name: /release\.ts/ })).toBeVisible();
+    expect(page.getByRole("button", { name: /loaded\.ts/ }).query()).toBeNull();
+
+    await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+    await userEvent.click(page.getByRole("option", { name: "Beta", exact: true }));
+    await expect.element(page.getByRole("button", { name: /other\.ts/ })).toBeVisible();
+    await expect.element(page.getByRole("searchbox", { name: "Search files" })).toHaveValue("");
+    expect(page.getByRole("button", { name: /release\.ts/ }).query()).toBeNull();
+    expect(projectCalls(calls)).toHaveLength(2);
+    void app;
+  });
+
+  it("keeps a loaded file's filename, fingerprint and actions readable on a narrow screen", async () => {
+    await using app = await openWorkflowApp({
+      projects: [project("p1", "Alpha")],
+      studio: (input) =>
+        input.action === "project" ? { files: [releaseFile({ trusted: true })] } : {},
+      width: 360,
+      height: 800,
+    });
+    await openProjects();
+    await userEvent.click(page.getByRole("button", { name: /release\.ts/ }));
+
+    const heading = page.getByRole("heading", { name: "release.ts", exact: true });
+    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    const remove = page.getByRole("button", { name: "Remove from library", exact: true });
+    const run = page.getByRole("button", { name: "Run", exact: true });
+    await expect.element(heading).toBeVisible();
+    await expect.element(edit).toBeVisible();
+    await expect.element(remove).toBeVisible();
+    await expect.element(run).toBeVisible();
+    await expect.element(page.getByText(/release\.ts-fp1/).first()).toBeVisible();
+
+    const headingBox = heading.element().getBoundingClientRect();
+    const removeBox = remove.element().getBoundingClientRect();
+    const runBox = run.element().getBoundingClientRect();
+    expect(runBox.top).toBeGreaterThanOrEqual(headingBox.bottom - 1);
+    expect(runBox.left).toBeGreaterThanOrEqual(removeBox.right - 1);
+    expect(Math.max(headingBox.right, removeBox.right, runBox.right)).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
+    void app;
+  });
+
+  it("opens project knowledge for the selected project and keeps the selection on return", async () => {
+    await using app = await openWorkflowApp({
+      projects: [project("p1", "Alpha"), project("p2", "Beta")],
+      studio: (input) =>
+        input.action === "project"
+          ? { files: input.projectId === "p1" ? [releaseFile()] : [file("other.ts")] }
+          : {},
+    });
+    await openProjects();
+    await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+    await userEvent.click(page.getByRole("option", { name: "Beta", exact: true }));
+    await expect.element(page.getByRole("button", { name: /other\.ts/ })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: /other\.ts/ }));
+    await expect.element(page.getByRole("region", { name: "Source" })).toBeVisible();
+
+    const knowledgeButton = page.getByRole("button", {
+      name: "Project knowledge",
+      exact: true,
+    });
+    await expect.element(knowledgeButton).toBeVisible();
+    await userEvent.click(knowledgeButton);
+    const sheet = page.getByRole("dialog", { name: "Project knowledge" });
+    await expect.element(sheet).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(sheet).not.toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Source" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: /other\.ts/ }))
+      .toHaveAttribute("aria-current", "true");
+    void app;
+  });
+
   it("shows an empty project state", async () => {
     const calls: Array<WorkflowStudioInput> = [];
     await using app = await openWorkflowApp({

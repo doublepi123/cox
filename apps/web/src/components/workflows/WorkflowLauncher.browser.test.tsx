@@ -132,8 +132,12 @@ describe("WorkflowLauncher", () => {
     await expect.element(page.getByText("Ship a release", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Version 1", { exact: true })).toBeVisible();
     await expect.element(page.getByText(/every 1h/)).toBeVisible();
+    expect(dialog.getByText("prepare", { exact: true }).elements()).toHaveLength(0);
+    await userEvent.click(dialog.getByRole("button", { name: "Show details" }));
     await expect.element(page.getByText("prepare", { exact: true })).toBeVisible();
     await expect.element(page.getByText("ship", { exact: true })).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Hide details" }));
+    expect(dialog.getByText("ship", { exact: true }).elements()).toHaveLength(0);
 
     const name = dialog.getByRole("textbox", { name: "Release name" });
     const mode = dialog.getByRole("combobox", { name: "Mode" });
@@ -320,6 +324,7 @@ describe("WorkflowLauncher", () => {
     await userEvent.fill(jsonBox, "{");
     await userEvent.click(dialog.getByRole("button", { name: "Run again", exact: true }));
     await expect.element(page.getByText(/Enter valid JSON\./)).toBeVisible();
+    await expect.poll(() => document.activeElement === textarea).toBe(true);
     expect(startCalls(calls)).toHaveLength(0);
 
     await userEvent.fill(jsonBox, '{"config": 42}');
@@ -459,6 +464,125 @@ describe("WorkflowLauncher", () => {
       .element(button)
       .toHaveAttribute("title", "You do not have permission to run workflows on this server.");
     expect(startCalls(calls)).toEqual([]);
+    void app;
+  });
+
+  it("labels manual-only workflows without a paused warning", async () => {
+    const {
+      nextAt: _nextAt,
+      lastFire: _lastFire,
+      ...manualEntry
+    } = releaseEntry({
+      triggers: [],
+      enabled: false,
+      phases: [],
+    });
+    await using app = await openWorkflowApp({
+      studio: (input) =>
+        input.action === "catalog"
+          ? {
+              entries: [manualEntry],
+            }
+          : {},
+    });
+    const dialog = await openLauncherFromLibrary("Run release");
+    await expect.element(page.getByText(/Manual only/)).toBeVisible();
+    expect(dialog.getByText(/Scheduled triggers are paused/).elements()).toHaveLength(0);
+    expect(dialog.getByRole("button", { name: "Show details" }).elements()).toHaveLength(0);
+    void app;
+  });
+
+  it("focuses and reveals an offscreen invalid field before a valid submit", async () => {
+    const fields = Object.fromEntries(
+      Array.from({ length: 12 }, (_, index) => [
+        `extra${index}`,
+        { type: "string", title: `Extra ${index}` },
+      ]),
+    );
+    const denseEntry = releaseEntry({
+      schema: {
+        type: "object",
+        properties: {
+          ...fields,
+          target: { type: "number", title: "Target" },
+        },
+        required: ["target"],
+      } as unknown as Schema.Json,
+    });
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openWorkflowApp({
+      width: 360,
+      height: 720,
+      studio: (input) => {
+        calls.push(input);
+        if (input.action === "catalog") return { entries: [denseEntry] };
+        if (input.action === "start") return { runId: "run-offscreen" };
+        return {};
+      },
+    });
+    const library = await openLibrary();
+    await userEvent.click(library.getByRole("button", { name: /release/i }));
+    await expect.element(library.getByRole("heading", { name: "release" })).toBeVisible();
+    await userEvent.click(library.getByRole("button", { name: "Run", exact: true }));
+    const dialog = page.getByRole("dialog", { name: "Run release" });
+    await expect.element(dialog).toBeVisible();
+    const target = dialog.getByRole("spinbutton", { name: "Target" });
+    expect((target.element() as HTMLElement).getBoundingClientRect().top).toBeGreaterThan(
+      window.innerHeight,
+    );
+    await userEvent.click(dialog.getByRole("button", { name: "Run", exact: true }));
+    await expect.element(page.getByText("This field is required.", { exact: true })).toBeVisible();
+    await expect.poll(() => document.activeElement === target.element()).toBe(true);
+    const rect = (target.element() as HTMLElement).getBoundingClientRect();
+    expect(rect.top).toBeGreaterThanOrEqual(0);
+    expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(startCalls(calls)).toHaveLength(0);
+
+    await userEvent.fill(target, "7");
+    await userEvent.click(dialog.getByRole("button", { name: "Run", exact: true }));
+    await expect.poll(() => startCalls(calls).length).toBe(1);
+    expect(startCalls(calls)[0]?.input).toMatchObject({ target: 7 });
+    void app;
+  });
+
+  it("fits a long chat workflow title and footer in a narrow phone dialog", async () => {
+    const longName = `release-${"very-long-workflow-name-".repeat(6)}end`;
+    const thread = chatProposalThread("thread-long-title", [
+      [
+        "```cox-run",
+        JSON.stringify({ workflow: longName, input: { name: "v1", mode: "fast" } }),
+        "```",
+      ].join("\n"),
+    ]);
+    await using app = await openWorkflowApp({
+      width: 360,
+      height: 720,
+      route: `/${ENVIRONMENT_ID}/${thread.id}`,
+      threads: [thread],
+      studio: (input) =>
+        input.action === "catalog" ? { entries: [releaseEntry({ name: longName })] } : {},
+    });
+    const card = page.getByRole("group", { name: `Workflow run proposal ${longName}` });
+    await expect.element(card).toBeVisible();
+    await userEvent.click(card.getByRole("button", { name: "Review & launch" }));
+    const dialog = page.getByRole("dialog", { name: `Run ${longName}` });
+    await expect.element(dialog).toBeVisible();
+    const wake = dialog.getByRole("switch", { name: "Wake this chat when the run finishes" });
+    const run = dialog.getByRole("button", { name: "Run", exact: true });
+    await expect.element(wake).toBeVisible();
+    await expect.element(run).toBeVisible();
+    const popup = dialog.element() as HTMLElement;
+    const title = dialog.getByRole("heading", { name: `Run ${longName}` }).element() as HTMLElement;
+    expect(title.getBoundingClientRect().right).toBeLessThanOrEqual(
+      popup.getBoundingClientRect().right + 0.5,
+    );
+    expect(popup.scrollWidth).toBeLessThanOrEqual(popup.clientWidth + 0.5);
+    expect(popup.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth + 0.5);
+    const footer = run.element().closest<HTMLElement>('[data-slot="dialog-footer"]')!;
+    expect(run.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      footer.getBoundingClientRect().right + 0.5,
+    );
+    expect(footer.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight + 0.5);
     void app;
   });
 
