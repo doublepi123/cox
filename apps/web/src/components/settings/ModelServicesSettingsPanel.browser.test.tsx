@@ -2716,7 +2716,7 @@ describe("model service plugins", () => {
     expect(screen.container.textContent).not.toContain("op://vault/item/key");
   });
 
-  it("shows plugin sign-in status, expiry, verification link and completes device login", async () => {
+  it("localizes plugin device login", async () => {
     const authService = decodeService({
       name: "Auth API",
       baseUrl: "",
@@ -2791,6 +2791,46 @@ describe("model service plugins", () => {
       environmentId,
       input: { action: "auth.loginComplete", serviceId: id, code: "device-code" },
     });
+    const preference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    try {
+      await act(() => setLanguagePreference("zh"));
+      await expect.element(screen.getByText("插件登录", { exact: true })).toBeVisible();
+      await expect.element(screen.getByText("插件权限", { exact: true })).toBeVisible();
+      const host = screen.getByRole("checkbox", { name: "api.acme.test:8443", exact: true });
+      await expect.element(host).toBeChecked();
+      await expect.element(host).toBeDisabled();
+      await expect
+        .element(screen.getByRole("checkbox", { name: "ACME_TOKEN", exact: true }))
+        .toBeChecked();
+      const zhProtocol = screen.getByLabelText("API 协议", { exact: true });
+      await expect.element(zhProtocol).toHaveValue("auto");
+      await expect
+        .element(zhProtocol.getByRole("option", { name: "自动（按模型选择）", exact: true }))
+        .toHaveValue("auto");
+      await expect
+        .element(screen.getByText("自动模式会优先使用每个模型声明或适配的协议。", { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByText("过期时间：2031-01-01T00:00:00.000Z", { exact: true }))
+        .toBeVisible();
+      await screen.getByRole("button", { name: "重新登录", exact: true }).click();
+      await expect
+        .element(screen.getByRole("link", { name: "打开验证链接", exact: true }))
+        .toHaveAttribute("href", "https://login.acme.test/device");
+      await expect.element(screen.getByText("验证码: ABCD-1234", { exact: true })).toBeVisible();
+      await expect.element(screen.getByText("ABCD-1234", { exact: true })).toBeVisible();
+      await screen.getByLabelText("授权码", { exact: true }).fill("device-code");
+      await screen.getByRole("button", { name: "完成登录", exact: true }).click();
+      await expect
+        .element(screen.getByText("过期时间：2031-01-01T00:00:00.000Z", { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "重新登录", exact: true }))
+        .toBeVisible();
+    } finally {
+      await act(() => setLanguagePreference(parseLanguagePreference(preference)));
+      if (preference === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+    }
   });
 
   it("does not read or offer sign-in for an unsaved plugin selection", async () => {
@@ -2917,40 +2957,82 @@ describe("model service plugins", () => {
     expect(screen.container.querySelector("img")).toBeNull();
   });
 
-  it("saves CLI auth commands and authentication header modes", async () => {
+  it("localizes CLI authentication", async () => {
     setup();
     state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
       if (input.action === "list") return { _tag: "Success", value: { plugins: [cliPlugin] } };
       return { _tag: "Success", value: {} };
     });
-    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
-    await screen.getByRole("button", { name: "Add model service", exact: true }).click();
-    await screen.getByLabelText("Service name", { exact: true }).fill("CLI API");
-    await screen.getByLabelText("Service type", { exact: true }).selectOptions("cli");
-    const command = screen.getByLabelText("Auth command", { exact: true });
-    await expect.element(command.getByRole("option", { name: "CLI Auth" })).toHaveValue("cli-auth");
-    await command.selectOptions("cli-auth");
-    await expect
-      .element(screen.getByRole("checkbox", { name: "auth.cli.test", exact: true }))
-      .toBeChecked();
-    await expect
-      .element(screen.getByRole("checkbox", { name: "CLI_TOKEN", exact: true }))
-      .toBeVisible();
-    await expect.element(screen.getByLabelText("API key", { exact: true })).not.toBeInTheDocument();
-    await screen.getByLabelText("API URL", { exact: true }).fill("https://models.cli.test/v1");
-    await screen
-      .getByLabelText("Authentication header", { exact: true })
-      .selectOptions("x-api-key");
-    await screen.getByRole("button", { name: "Save and fetch models", exact: true }).click();
-    const saved = Object.values(state.save.mock.calls[0]![0].input.patch.modelServices)[0]!;
-    expect(saved).toMatchObject({
-      name: "CLI API",
-      baseUrl: "https://models.cli.test/v1",
-      authCommand: "cli-auth",
-      authHeaderMode: "x-api-key",
-      protocol: "openai-chat",
-    });
-    expect(saved).not.toHaveProperty("driver");
+    const preference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    try {
+      setLanguagePreference("zh");
+      await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+      await screen.getByRole("button", { name: "添加模型服务", exact: true }).click();
+      await screen.getByLabelText("服务名称", { exact: true }).fill("CLI API");
+      const type = screen.getByLabelText("服务类型", { exact: true });
+      await expect
+        .element(type.getByRole("option", { name: "CLI 鉴权命令", exact: true }))
+        .toHaveValue("cli");
+      await type.selectOptions("cli");
+      const command = screen.getByLabelText("鉴权命令", { exact: true });
+      await expect
+        .element(command.getByRole("option", { name: "CLI Auth", exact: true }))
+        .toHaveValue("cli-auth");
+      await command.selectOptions("cli-auth");
+      await expect
+        .element(screen.getByRole("checkbox", { name: "auth.cli.test", exact: true }))
+        .toBeChecked();
+      await expect
+        .element(screen.getByRole("checkbox", { name: "CLI_TOKEN", exact: true }))
+        .toBeVisible();
+      await expect.element(screen.getByText("插件权限", { exact: true })).toBeVisible();
+      await screen.getByLabelText("API 地址", { exact: true }).fill("https://models.cli.test/v1");
+      const header = screen.getByLabelText("鉴权请求头", { exact: true });
+      await expect
+        .element(header.getByRole("option", { name: "默认（按协议决定）", exact: true }))
+        .toHaveValue("default");
+      await header.selectOptions("x-api-key");
+      await act(() => setLanguagePreference("en"));
+      await expect
+        .element(screen.getByLabelText("Service name", { exact: true }))
+        .toHaveValue("CLI API");
+      await expect
+        .element(screen.getByLabelText("Service type", { exact: true }))
+        .toHaveValue("cli");
+      const englishCommand = screen.getByLabelText("Auth command", { exact: true });
+      await expect.element(englishCommand).toHaveValue("cli-auth");
+      await expect
+        .element(englishCommand.getByRole("option", { name: "CLI Auth", exact: true }))
+        .toHaveValue("cli-auth");
+      await expect
+        .element(screen.getByLabelText("API URL", { exact: true }))
+        .toHaveValue("https://models.cli.test/v1");
+      await expect
+        .element(screen.getByLabelText("Authentication header", { exact: true }))
+        .toHaveValue("x-api-key");
+      await expect
+        .element(screen.getByRole("checkbox", { name: "auth.cli.test", exact: true }))
+        .toBeChecked();
+      await expect
+        .element(screen.getByRole("checkbox", { name: "CLI_TOKEN", exact: true }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByLabelText("API key", { exact: true }))
+        .not.toBeInTheDocument();
+      await screen.getByRole("button", { name: "Save and fetch models", exact: true }).click();
+      const saved = Object.values(state.save.mock.calls[0]![0].input.patch.modelServices)[0]!;
+      expect(saved).toMatchObject({
+        name: "CLI API",
+        baseUrl: "https://models.cli.test/v1",
+        authCommand: "cli-auth",
+        authHeaderMode: "x-api-key",
+        protocol: "openai-chat",
+      });
+      expect(saved).not.toHaveProperty("driver");
+    } finally {
+      await act(() => setLanguagePreference(parseLanguagePreference(preference)));
+      if (preference === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+    }
   });
 
   it("saves an authentication header mode for static services", async () => {
