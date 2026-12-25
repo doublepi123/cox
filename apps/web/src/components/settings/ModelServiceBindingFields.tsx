@@ -106,7 +106,7 @@ export function ModelServiceBindingFields({
       );
       const reason = !service.enabled
         ? t("Connection disabled")
-        : new Set(modelServiceProtocols(service)).size !== 1
+        : !service.driver && new Set(modelServiceProtocols(service)).size !== 1
           ? t("Split this connection by protocol first")
           : !available
             ? t("No available models for agents")

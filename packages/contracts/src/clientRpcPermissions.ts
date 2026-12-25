@@ -20,6 +20,7 @@ import { WorkflowStudioInput } from "./workflow.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.modelServiceDiscover]: AuthProvidersManageScope,
+  [WS_METHODS.modelServicePlugin]: AuthProvidersManageScope,
   [WS_METHODS.modelServiceTest]: AuthProvidersManageScope,
   [WS_METHODS.omoMemoryList]: AuthProvidersManageScope,
   [WS_METHODS.omoMemoryRead]: AuthProvidersManageScope,

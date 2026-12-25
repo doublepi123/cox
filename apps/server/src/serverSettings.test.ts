@@ -384,6 +384,205 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect(
+    "stores nested plugin driver secrets separately, preserves echoed masks and drops them across driver kinds",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const id = ModelServiceId.make("plugin-driver-secrets");
+        const reference = {
+          provider: SecretProviderId.make("vault"),
+          reference: "op://vault/item/field",
+        };
+        const service = decodeModelService({
+          name: "Plugin service",
+          driver: {
+            kind: "acme",
+            config: { region: "us" },
+            secrets: {
+              token: "plugin-driver-token",
+              plain: "plugin-visible-token",
+              reference,
+            },
+          },
+          models: [{ id: "model" }],
+        });
+        const saved = yield* settings.updateSettings({ modelServices: { [id]: service } });
+        assert.equal(saved.modelServices[id]?.driver?.secrets.token, "plugin-driver-token");
+        assert.equal(saved.modelServices[id]?.driver?.secrets.plain, "plugin-visible-token");
+        assert.deepEqual(saved.modelServices[id]?.driver?.secrets.reference, reference);
+        const disk = yield* fs.readFileString(config.settingsPath);
+        assert.notInclude(disk, "plugin-driver-token");
+        assert.notInclude(disk, "plugin-visible-token");
+        const redacted =
+          ServerSettingsModule.redactServerSettingsForClient(saved).modelServices[id]!;
+        assert.equal(redacted.driver?.secrets.token, SECRET_REDACTED);
+        assert.equal(redacted.driver?.secrets.plain, SECRET_REDACTED);
+        assert.deepEqual(redacted.driver?.secrets.reference, reference);
+        const renamed = yield* settings.updateSettings({
+          modelServices: { [id]: { ...redacted, name: "Renamed" } },
+        });
+        assert.equal(renamed.modelServices[id]?.driver?.secrets.token, "plugin-driver-token");
+        assert.equal(renamed.modelServices[id]?.driver?.secrets.plain, "plugin-visible-token");
+        assert.deepEqual(renamed.modelServices[id]?.driver?.secrets.reference, reference);
+        const fresh = yield* Effect.gen(function* () {
+          const reloaded = yield* ServerSettingsModule.ServerSettingsService;
+          return yield* reloaded.getSettings;
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(ServerSettingsModule.layer).pipe(Layer.provide(ServerSecretStore.layer)),
+          ),
+        );
+        assert.equal(fresh.modelServices[id]?.driver?.secrets.token, "plugin-driver-token");
+        assert.equal(fresh.modelServices[id]?.driver?.secrets.plain, "plugin-visible-token");
+        assert.deepEqual(fresh.modelServices[id]?.driver?.secrets.reference, reference);
+        const latest = ServerSettingsModule.redactServerSettingsForClient(
+          yield* settings.getSettings,
+        ).modelServices[id]!;
+        const changed = yield* settings.updateSettings({
+          modelServices: {
+            [id]: { ...latest, driver: { ...latest.driver!, kind: "other" } },
+          },
+        });
+        assert.equal(changed.modelServices[id]?.driver?.kind, "other");
+        assert.equal(changed.modelServices[id]?.driver?.secrets.token, "");
+        assert.equal(changed.modelServices[id]?.driver?.secrets.plain, "");
+        assert.equal(changed.modelServices[id]?.driver?.secrets.reference, "");
+        const after = yield* fs.readFileString(config.settingsPath);
+        assert.notInclude(after, "plugin-driver-token");
+        assert.notInclude(after, "plugin-visible-token");
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect("clears masked API keys and headers on a static or plugin driven handoff", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const id = ModelServiceId.make("static-plugin-handoff");
+      const service = decodeModelService({
+        name: "Static service",
+        baseUrl: "https://provider.test/v1",
+        protocols: ["openai-chat"],
+        apiKey: "static-api-key",
+        headers: { "x-tenant": "static-header" },
+        models: [{ id: "model" }],
+      });
+      yield* settings.updateSettings({ modelServices: { [id]: service } });
+      const redacted = ServerSettingsModule.redactServerSettingsForClient(
+        yield* settings.getSettings,
+      ).modelServices[id]!;
+      const handed = yield* settings.updateSettings({
+        modelServices: {
+          [id]: {
+            ...redacted,
+            driver: { kind: "acme", config: {}, secrets: { token: redacted.apiKey! } },
+          },
+        },
+      });
+      assert.equal(handed.modelServices[id]?.driver?.kind, "acme");
+      assert.equal(handed.modelServices[id]?.apiKey, "");
+      assert.equal(handed.modelServices[id]?.headers["x-tenant"], "");
+      assert.equal(handed.modelServices[id]?.driver?.secrets.token, "");
+      const disk = yield* fs.readFileString(config.settingsPath);
+      assert.notInclude(disk, "static-api-key");
+      assert.notInclude(disk, "static-header");
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect(
+    "blocks removing a model service bound to an agent without changing the agent driver",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const id = ModelServiceId.make("bound-plugin");
+        const instanceId = ProviderInstanceId.make("bound-agent");
+        const service = decodeModelService({
+          name: "Bound plugin",
+          driver: { kind: "acme", config: {}, secrets: { token: "bound-secret" } },
+          models: [{ id: "model-a" }],
+        });
+        yield* settings.updateSettings({ modelServices: { [id]: service } });
+        yield* settings.updateProviderInstance({
+          operation: "upsert",
+          instanceId,
+          instance: {
+            driver: ProviderDriverKind.make("pi"),
+            enabled: true,
+            modelService: { serviceId: id, modelIds: ["model-a"] },
+          },
+        });
+        const before = yield* settings.getSettings;
+        const failed = yield* Effect.flip(
+          settings.updateSettings({ modelServices: { [id]: null } }),
+        );
+        assert.equal(failed.operation, "normalize");
+        if (!isModelServiceError(failed.cause)) throw failed;
+        assert.include(failed.cause.detail, "Unbind agents before removing their model service.");
+        const failedWithDriverChange = yield* Effect.flip(
+          settings.updateSettings({
+            modelServices: { [id]: null },
+            providerInstances: {
+              [instanceId]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                modelService: { serviceId: id, modelIds: ["model-a"] },
+              },
+            },
+          }),
+        );
+        assert.equal(failedWithDriverChange.operation, "normalize");
+        const after = yield* settings.getSettings;
+        assert.deepEqual(after.providerInstances[instanceId], before.providerInstances[instanceId]);
+        assert.equal(after.providerInstances[instanceId]?.driver, ProviderDriverKind.make("pi"));
+        assert.deepEqual(after.modelServices[id], before.modelServices[id]);
+        assert.equal(after.modelServices[id]?.driver?.kind, "acme");
+        assert.equal(after.modelServices[id]?.driver?.secrets.token, "bound-secret");
+        const raw = yield* fs.readFileString(config.settingsPath);
+        assert.notInclude(raw, "bound-secret");
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect("lets a plugin driver without protocols replace a legacy multi-protocol service", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const id = ModelServiceId.make("legacy-to-plugin");
+      const legacy = decodeModelService({
+        name: "Legacy",
+        baseUrl: "https://legacy.test/v1",
+        protocols: ["openai-chat", "anthropic-messages"],
+        models: [{ id: "model" }],
+      });
+      const rejected = yield* Effect.flip(
+        settings.updateSettings({ modelServices: { [id]: legacy } }),
+      );
+      assert.equal(rejected.operation, "normalize");
+      if (!isModelServiceError(rejected.cause)) throw rejected;
+      assert.include(rejected.cause.detail, "Choose one API protocol per model service.");
+      yield* settings.updateSettings({});
+      yield* writeFileStringAtomically({
+        filePath: config.settingsPath,
+        contents: JSON.stringify({ modelServices: { [id]: legacy } }),
+      });
+      const { protocols: _protocols, ...legacyFields } = legacy;
+      const plugin = decodeModelService({
+        ...legacyFields,
+        name: "Plugin",
+        driver: { kind: "acme", config: {}, secrets: { token: "plugin-token" } },
+      });
+      const saved = yield* settings.updateSettings({ modelServices: { [id]: plugin } });
+      assert.equal(saved.modelServices[id]?.driver?.kind, "acme");
+      assert.isUndefined(saved.modelServices[id]?.protocol);
+      assert.isUndefined(saved.modelServices[id]?.protocols);
+      assert.equal(saved.modelServices[id]?.driver?.secrets.token, "plugin-token");
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect.each([
     { label: "API key only", apiKey: "catalog-test-key", header: "", rotateKey: false },
     { label: "request header only", apiKey: "", header: "catalog-test-header", rotateKey: false },

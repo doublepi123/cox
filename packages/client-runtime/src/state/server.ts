@@ -1281,6 +1281,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:model-service:discover",
       tag: WS_METHODS.modelServiceDiscover,
     }),
+    modelServicePlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:model-service:plugin",
+      tag: WS_METHODS.modelServicePlugin,
+    }),
     testModelService: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:model-service:test",
       tag: WS_METHODS.modelServiceTest,

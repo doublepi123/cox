@@ -7,6 +7,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeModule from "node:module";
 import {
   ModelServiceConfig,
+  ModelServiceError,
   DEFAULT_MODEL_SERVICE_RECOVERY,
   ModelServiceId,
   ProviderDriverKind,
@@ -48,6 +49,8 @@ import { TestClock } from "effect/testing";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { make } from "./ModelServiceGateway.ts";
+import { ModelServicePlugins, type PluginHost } from "./plugins.ts";
+import type { PrepareInput, PreparedRoute } from "./pluginRouting.ts";
 import { updateOmpConfigFile } from "./ompConfig.ts";
 import { resolveClaudeModelServiceCatalog } from "../provider/ClaudeModelCatalog.ts";
 import { makeClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
@@ -284,6 +287,8 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
     readonly binding?: ModelServiceBinding;
     readonly config?: Record<string, unknown>;
     readonly instanceId?: ProviderInstanceId;
+    readonly service?: ModelServiceConfig;
+    readonly plugins?: PluginHost;
   } = {},
 ) {
   const calls: import("effect/http/HttpClientRequest").HttpClientRequest[] = [];
@@ -291,7 +296,7 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
     Effect.provide(
       ServerSettingsService.layerTest({
         modelServices: {
-          [serviceId]: {
+          [serviceId]: options.service ?? {
             ...service,
             protocols: options.protocols ?? [options.protocol ?? "openai-chat"],
             ...(options.encryptedReasoningReplay
@@ -349,7 +354,9 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
       );
     }),
   );
-  const makeGateway = make.pipe(
+  const makeGateway = (
+    options.plugins ? make.pipe(Effect.provideService(ModelServicePlugins, options.plugins)) : make
+  ).pipe(
     Effect.provideService(HttpClient.HttpClient, http),
     Effect.provideService(ServerSettingsService, settings),
   );
@@ -443,6 +450,41 @@ const harness = Effect.fn("ModelGateway.test.harness")(function* (
     fetch,
     instanceId: harnessInstanceId,
   };
+});
+
+const dynamicService = (
+  recovery: Partial<ModelServiceConfig["recovery"]> = {},
+): ModelServiceConfig =>
+  decodeService({
+    name: "Dynamic test",
+    baseUrl: "",
+    driver: { kind: "fixture", config: {}, secrets: {} },
+    models: [
+      {
+        id: "Vendor/Exact",
+        name: "Exact",
+        protocols: ["openai-chat"],
+        capabilities: null,
+        supportsTools: true,
+      },
+    ],
+    recovery: {
+      ...DEFAULT_MODEL_SERVICE_RECOVERY,
+      retryEnabled: false,
+      hedgeEnabled: false,
+      maxAttempts: 1,
+      budgetMs: 5000,
+      ...recovery,
+    },
+  });
+
+const pluginHost = (
+  prepare: (input: PrepareInput) => Effect.Effect<PreparedRoute, ModelServiceError>,
+): PluginHost => ({
+  manage: () => Effect.fail(new ModelServiceError({ detail: "Unsupported.", status: 400 })),
+  discover: () => Effect.succeed([]),
+  usage: () => Effect.succeed(null),
+  prepare,
 });
 
 it("rejects a model-service warning that is present with an undefined value", () => {
@@ -8470,5 +8512,332 @@ it.layer(layer)("model service gateway", (it) => {
         expect(updated.defaultModel).toBe(modelServiceRuntimeId(binding, { serviceId, modelId }));
         expect(updated.retry.enabled).toBe(true);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("replays an identical buffered request once after a dynamic route 401", () =>
+    Effect.gen(function* () {
+      const routes: PreparedRoute[] = [
+        {
+          baseUrl: "https://route-one.test/v1",
+          headers: {
+            authorization: "Bearer dynamic-token-one",
+            "x-dynamic": "dynamic-header-one",
+          },
+        },
+        {
+          baseUrl: "https://route-two.test/v1",
+          headers: {
+            authorization: "Bearer dynamic-token-two",
+            "x-dynamic": "dynamic-header-two",
+          },
+        },
+      ];
+      const prepared: PrepareInput[] = [];
+      const host = pluginHost((input) => {
+        prepared.push(input);
+        return Effect.succeed(routes[prepared.length - 1]!);
+      });
+      let upstreamCalls = 0;
+      const h = yield* harness({
+        service: dynamicService({ maxAttempts: 1, retryEnabled: true }),
+        plugins: host,
+        respond: (request) => {
+          upstreamCalls += 1;
+          if (upstreamCalls === 1)
+            return Response.json(
+              {
+                error: {
+                  message: "expired dynamic-token-one",
+                  request_id: "req_dynamic-token-one",
+                },
+              },
+              { status: 401 },
+            );
+          expect(request.url).toBe("https://route-two.test/v1/chat/completions");
+          return Response.json({
+            id: "chat-replay",
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: "replayed" },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
+          });
+        },
+      });
+      const result = yield* h.invoke("/v1/chat/completions", {
+        model: "Vendor/Exact",
+        messages: [{ role: "user", content: "hello" }],
+      });
+      expect(result.status).toBe(200);
+      expect(result.text).toContain("replayed");
+      expect(h.calls).toHaveLength(2);
+      expect(prepared).toHaveLength(2);
+      expect(prepared[0]?.previous).toBeUndefined();
+      expect(prepared[1]?.previous).toBe(routes[0]);
+      expect(prepared[1]?.protocol).toBe("openai-chat");
+      expect(prepared[1]?.attempt).toBe(1);
+      expect(h.calls[0]!.url).toBe("https://route-one.test/v1/chat/completions");
+      expect(h.calls[1]!.url).toBe("https://route-two.test/v1/chat/completions");
+      expect(h.calls[0]!.headers.authorization).toBe("Bearer dynamic-token-one");
+      expect(h.calls[1]!.headers.authorization).toBe("Bearer dynamic-token-two");
+      const firstBody = h.calls[0]!.body;
+      const secondBody = h.calls[1]!.body;
+      if (firstBody._tag !== "Uint8Array" || secondBody._tag !== "Uint8Array")
+        throw new Error("Expected JSON bytes");
+      expect([...secondBody.body]).toEqual([...firstBody.body]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("replays a dynamic route 401 without draining its rejected response body", () =>
+    Effect.gen(function* () {
+      let upstreamCalls = 0;
+      const host = pluginHost((input) =>
+        Effect.succeed(
+          input.previous === undefined
+            ? {
+                baseUrl: "https://unread-route-one.test/v1",
+                headers: { authorization: "Bearer unread-token-one" },
+              }
+            : {
+                baseUrl: "https://unread-route-two.test/v1",
+                headers: { authorization: "Bearer unread-token-two" },
+              },
+        ),
+      );
+      const h = yield* harness({
+        service: dynamicService({ maxAttempts: 1, retryEnabled: true }),
+        plugins: host,
+        respond: () => {
+          upstreamCalls += 1;
+          if (upstreamCalls === 1)
+            return new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            });
+          return Response.json({
+            id: "chat-unread-replay",
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: "replayed without draining" },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
+          });
+        },
+      });
+      const result = yield* h.invoke("/v1/chat/completions", {
+        model: "Vendor/Exact",
+        messages: [{ role: "user", content: "hello" }],
+      });
+      expect(result.status).toBe(200);
+      expect(result.text).toContain("replayed without draining");
+      expect(h.calls).toHaveLength(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("bounds dynamic route refresh and redacts dynamic headers from errors and logs", () =>
+    withGatewayDiagnostics((messages) =>
+      Effect.gen(function* () {
+        const tokens = [
+          "req_dynamic-token-one",
+          "req_dynamic-token-two",
+          "req_dynamic-token-three",
+        ];
+        const prepared: PrepareInput[] = [];
+        const host = pluginHost((input) => {
+          prepared.push(input);
+          const token = tokens[Math.min(prepared.length - 1, tokens.length - 1)]!;
+          return Effect.succeed({
+            baseUrl: `https://route-${prepared.length}.test/v1`,
+            headers: {
+              authorization: `Bearer ${token}`,
+              "x-dynamic": `dynamic-header-${prepared.length}`,
+            },
+          });
+        });
+        let upstreamCalls = 0;
+        const h = yield* harness({
+          service: dynamicService({ maxAttempts: 1, retryEnabled: true, hedgeEnabled: true }),
+          plugins: host,
+          respond: () => {
+            upstreamCalls += 1;
+            const token = tokens[Math.min(upstreamCalls - 1, tokens.length - 1)]!;
+            return Response.json(
+              {
+                error: {
+                  message: `private ${token} dynamic-header-${upstreamCalls}`,
+                  request_id: token,
+                  code: "invalid_api_key",
+                },
+              },
+              { status: 401 },
+            );
+          },
+        });
+        const result = yield* h.invoke("/v1/chat/completions", {
+          model: "Vendor/Exact",
+          messages: [{ role: "user", content: "hello" }],
+        });
+        expect(result.status).toBe(401);
+        expect(h.calls).toHaveLength(2);
+        expect(prepared).toHaveLength(2);
+        expect(prepared[1]?.previous).toBeDefined();
+        const serializedLogs = JSON.stringify(messages);
+        for (const token of tokens.slice(0, 2)) {
+          expect(result.text).not.toContain(token);
+          expect(serializedLogs).not.toContain(token);
+        }
+        for (const header of ["dynamic-header-1", "dynamic-header-2"]) {
+          expect(result.text).not.toContain(header);
+          expect(serializedLogs).not.toContain(header);
+        }
+      }),
+    ),
+  );
+
+  it.effect("prepares a dynamic streaming route once for the whole response", () =>
+    Effect.gen(function* () {
+      const prepared: PrepareInput[] = [];
+      const host = pluginHost((input) => {
+        prepared.push(input);
+        return Effect.succeed({
+          baseUrl: "https://stream-route.test/v1",
+          headers: { authorization: "Bearer stream-token" },
+        });
+      });
+      const frames = [
+        chatStreamFrame({ role: "assistant", content: "one" }),
+        chatStreamFrame({ content: " two" }),
+        chatStreamFrame({ content: " three" }),
+        chatStreamFrame({}, "stop"),
+        "data: [DONE]\n\n",
+      ];
+      const encoder = new TextEncoder();
+      const h = yield* harness({
+        service: dynamicService(),
+        plugins: host,
+        respond: () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (const frame of frames) controller.enqueue(encoder.encode(frame));
+                controller.close();
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          ),
+      });
+      const result = yield* h.invoke("/v1/chat/completions", {
+        model: "Vendor/Exact",
+        stream: true,
+        messages: [{ role: "user", content: "hello" }],
+      });
+      expect(result.status).toBe(200);
+      expect(result.text).toContain("data: [DONE]");
+      expect(h.calls).toHaveLength(1);
+      expect(prepared).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses restricted dynamic routes outside allowed upstream URLs", () =>
+    Effect.gen(function* () {
+      const prepared: PrepareInput[] = [];
+      const host = pluginHost((input) => {
+        prepared.push(input);
+        return Effect.succeed({
+          baseUrl: "http://192.0.2.1/v1",
+          headers: { authorization: "Bearer forbidden-route-token" },
+        });
+      });
+      const h = yield* harness({ service: dynamicService(), plugins: host });
+      const configured = h.instances[h.instanceId]!;
+      yield* h.settings.updateSettings({
+        providerInstances: { [h.instanceId]: configured },
+      });
+      const error = yield* h.gateway
+        .generate({
+          selection: {
+            instanceId: h.instanceId,
+            model: modelServiceRuntimeId(configured.modelService!, {
+              serviceId,
+              modelId: "Vendor/Exact",
+            }),
+          },
+          serviceId,
+          modelId: "Vendor/Exact",
+          serviceRevision: 0,
+          protocol: "openai-chat",
+          body: {
+            model: "Vendor/Exact",
+            messages: [{ role: "user", content: "hello" }],
+            stream: false,
+          },
+        })
+        .pipe(Effect.flip);
+      expect(error).toBeInstanceOf(ModelServiceError);
+      expect(error.status).toBe(503);
+      expect(h.calls).toHaveLength(0);
+      expect(prepared).toHaveLength(1);
+      expect(prepared[0]).toMatchObject({
+        serviceId,
+        modelId: "Vendor/Exact",
+        protocol: "openai-chat",
+        attempt: 1,
+      });
+      expect(prepared[0]?.previous).toBeUndefined();
+      expect(prepared[0]?.service).toEqual(
+        (yield* h.settings.getSettings).modelServices[serviceId],
+      );
+      expect(JSON.stringify(error)).not.toContain("forbidden-route-token");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not replay a dynamic 401 after the service is revoked", () =>
+    Effect.gen(function* () {
+      let upstreamCalls = 0;
+      let revoke: Effect.Effect<void, never, never> | undefined;
+      const host = pluginHost((input) =>
+        Effect.gen(function* () {
+          if (input.previous === undefined)
+            return {
+              baseUrl: "https://revoke-one.test/v1",
+              headers: { authorization: "Bearer revoke-token-one" },
+            };
+          if (revoke !== undefined) yield* revoke;
+          return {
+            baseUrl: "https://revoke-two.test/v1",
+            headers: { authorization: "Bearer revoke-token-two" },
+          };
+        }),
+      );
+      const h = yield* harness({
+        service: dynamicService({ maxAttempts: 1, retryEnabled: true }),
+        plugins: host,
+        respond: () => {
+          upstreamCalls += 1;
+          return Response.json({ error: { code: "invalid_api_key" } }, { status: 401 });
+        },
+      });
+      const current = (yield* h.settings.getSettings).modelServices[serviceId]!;
+      revoke = h.settings
+        .updateSettings({
+          modelServices: { [serviceId]: { ...current, enabled: false } },
+        })
+        .pipe(Effect.asVoid, Effect.orDie);
+      const result = yield* h.invoke("/v1/chat/completions", {
+        model: "Vendor/Exact",
+        messages: [{ role: "user", content: "hello" }],
+      });
+      expect(result.status).toBe(503);
+      expect(upstreamCalls).toBe(1);
+      expect(h.calls).toHaveLength(1);
+      expect(result.text).not.toContain("revoke-token-one");
+      expect(result.text).not.toContain("revoke-token-two");
+    }).pipe(Effect.scoped),
   );
 });

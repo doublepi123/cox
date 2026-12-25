@@ -1,6 +1,7 @@
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   HttpQuotaResponse,
+  type ModelServiceId,
   type ProviderDriverKind,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
@@ -16,7 +17,9 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -27,6 +30,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ModelServicePlugins from "../modelServices/plugins.ts";
 import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
@@ -145,14 +149,20 @@ function samePlainValue(left: unknown, right: unknown): boolean {
 }
 
 function watchedUsageLimitSettings(
-  settings: Pick<ServerSettings, "usageLimitSources" | "secretProviders">,
+  settings: Pick<ServerSettings, "usageLimitSources" | "secretProviders" | "modelServices">,
 ) {
   const hasEnabledSecretSource = Object.values(settings.usageLimitSources).some(
     (config) => config.enabled && typeof config.managementKey !== "string",
   );
+  const hasEnabledModelService = Object.values(settings.modelServices).some(
+    (service) => service.enabled && service.driver !== undefined,
+  );
   return {
     usageLimitSources: settings.usageLimitSources,
-    ...(hasEnabledSecretSource ? { secretProviders: settings.secretProviders } : {}),
+    modelServices: settings.modelServices,
+    ...(hasEnabledSecretSource || hasEnabledModelService
+      ? { secretProviders: settings.secretProviders }
+      : {}),
   };
 }
 
@@ -165,6 +175,9 @@ export const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const pluginHost = Option.getOrUndefined(
+    yield* Effect.serviceOption(ModelServicePlugins.ModelServicePlugins),
+  );
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
@@ -240,6 +253,55 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
+  const readPluginSources = Effect.fn("UsageLimitSources.readPluginSources")(function* (
+    settings: ServerSettings | null,
+  ) {
+    if (pluginHost === undefined) return [] as ReadonlyArray<UsageLimitSourceSnapshot>;
+    const services = Object.entries(settings?.modelServices ?? {})
+      .filter(([, service]) => service.enabled && service.driver !== undefined)
+      .map(([id, service]) => [id as ModelServiceId, service] as const)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    const used = new Set(Object.keys(settings?.usageLimitSources ?? {}));
+    const targets = services.map(([serviceId, service]) => {
+      const base = `model-service:${serviceId}`;
+      let candidate = base;
+      let suffix = 1;
+      while (used.has(candidate)) {
+        candidate = `${base}#${suffix}`;
+        suffix += 1;
+      }
+      used.add(candidate);
+      return {
+        serviceId,
+        service,
+        sourceId: candidate as UsageLimitSourceId,
+      };
+    });
+    if (targets.length === 0) return [] as ReadonlyArray<UsageLimitSourceSnapshot>;
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const rows = yield* Effect.forEach(
+      targets,
+      ({ serviceId, service, sourceId }) =>
+        Effect.exit(pluginHost.usage(serviceId, service)).pipe(
+          Effect.map((exit): UsageLimitSourceSnapshot | undefined => {
+            const base = {
+              id: sourceId,
+              kind: "http" as const,
+              label: service.name.trim() || serviceId,
+              checkedAt,
+              accounts: [],
+            };
+            if (Exit.isFailure(exit)) {
+              return { ...base, error: "Could not read plugin usage." };
+            }
+            if (exit.value === null) return undefined;
+            return { ...base, quotaAccounts: exit.value.accounts };
+          }),
+        ),
+      { concurrency: "unbounded" },
+    );
+    return rows.filter((row): row is UsageLimitSourceSnapshot => row !== undefined);
+  });
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
     function* (automatic: boolean) {
       const settings = yield* settingsService.getSettings.pipe(
@@ -250,20 +312,31 @@ export const make = Effect.gen(function* () {
       );
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const snapshots = yield* Effect.forEach(
-        entries,
-        ([id, config]) => {
-          const last =
-            automatic && config.kind === "cliproxy"
-              ? previous.find((source) => source.id === id)
-              : undefined;
-          return last && now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS
-            ? Effect.succeed(last)
-            : readSource(id as UsageLimitSourceId, config);
-        },
+      const [configuredSnapshots, pluginSnapshots] = yield* Effect.all(
+        [
+          Effect.forEach(
+            entries,
+            ([id, config]) => {
+              const last =
+                automatic && config.kind === "cliproxy"
+                  ? previous.find((source) => source.id === id)
+                  : undefined;
+              return last && now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS
+                ? Effect.succeed(last)
+                : readSource(id as UsageLimitSourceId, config);
+            },
+            { concurrency: "unbounded" },
+          ),
+          readPluginSources(settings),
+        ],
         { concurrency: "unbounded" },
       );
-      yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      yield* publish(
+        keepLastGoodReadings(yield* Ref.get(stateRef), [
+          ...configuredSnapshots,
+          ...pluginSnapshots,
+        ]),
+      );
     },
     refreshLock.withPermits(1),
     Effect.ignoreCause({ log: true }),
@@ -294,6 +367,7 @@ export const make = Effect.gen(function* () {
 
   const emptyWatchedSettings = {
     usageLimitSources: {} as ServerSettings["usageLimitSources"],
+    modelServices: {} as ServerSettings["modelServices"],
   };
   const intervalOf = (settings: ServerSettings) =>
     Duration.toMillis(

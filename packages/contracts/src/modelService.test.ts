@@ -6,7 +6,13 @@ import {
   ModelServiceBaseUrl,
   ModelServiceConfig,
   ModelServiceDiscoveryInput,
+  ModelServiceDriver,
   ModelServiceId,
+  ModelServicePluginAuth,
+  ModelServicePluginField,
+  ModelServicePluginInput,
+  ModelServicePluginManifest,
+  ModelServicePluginResult,
 } from "./modelService.ts";
 import { ProviderInstanceConfig } from "./providerInstance.ts";
 import { ServerSettings } from "./settings.ts";
@@ -18,6 +24,17 @@ const encodeInstance = Schema.encodeSync(ProviderInstanceConfig);
 const decodeService = Schema.decodeSync(ModelServiceConfig);
 const encodeService = Schema.encodeSync(ModelServiceConfig);
 const decodeUnknownService = Schema.decodeUnknownSync(ModelServiceConfig);
+const decodeDriver = Schema.decodeUnknownSync(ModelServiceDriver);
+const decodeManifest = Schema.decodeUnknownSync(ModelServicePluginManifest);
+const encodeManifest = Schema.encodeSync(ModelServicePluginManifest);
+const decodePluginField = Schema.decodeUnknownSync(ModelServicePluginField);
+const encodePluginField = Schema.encodeSync(ModelServicePluginField);
+const decodePluginInput = Schema.decodeUnknownSync(ModelServicePluginInput);
+const encodePluginInput = Schema.encodeSync(ModelServicePluginInput);
+const decodePluginAuth = Schema.decodeUnknownSync(ModelServicePluginAuth);
+const encodePluginAuth = Schema.encodeSync(ModelServicePluginAuth);
+const decodePluginResult = Schema.decodeUnknownSync(ModelServicePluginResult);
+const encodePluginResult = Schema.encodeSync(ModelServicePluginResult);
 const decodeUrl = Schema.decodeSync(ModelServiceBaseUrl);
 const decodeId = Schema.decodeSync(ModelServiceId);
 
@@ -192,5 +209,207 @@ describe("model service contracts", () => {
         protocols: [],
       }),
     ).toThrow();
+  });
+
+  it("decodes plugin-only services without a URL or protocol and preserves driver config", () => {
+    const config = {
+      endpoint: "https://driver.test/v1",
+      nested: { retries: 3, flags: [true, null] },
+    };
+    const input = {
+      name: "Plugin service",
+      driver: { kind: "future-driver", config },
+    };
+    const service = decodeUnknownService(input);
+    expect(service.baseUrl).toBe("");
+    expect(service.driver).toEqual({ kind: "future-driver", config, secrets: {} });
+    expect(service).not.toHaveProperty("protocol");
+    expect(service).not.toHaveProperty("protocols");
+    expect(service).not.toHaveProperty("authHeaderMode");
+    expect(service).not.toHaveProperty("authCommand");
+    expect(decodeUnknownService(encodeService(service))).toEqual(service);
+  });
+
+  it("defaults driver config and secrets while preserving unknown values and secret references", () => {
+    expect(decodeDriver({ kind: "future-driver" })).toEqual({
+      kind: "future-driver",
+      config: {},
+      secrets: {},
+    });
+    const reference = { provider: "1Password", reference: "op://vault/item/key" };
+    const service = decodeUnknownService({
+      name: "Configured driver",
+      driver: {
+        kind: "future-driver",
+        config: { region: "eu", retries: 2, options: { streaming: true } },
+        secrets: { apiKey: reference, base: "literal" },
+      },
+    });
+    expect(service.driver?.config).toEqual({
+      region: "eu",
+      retries: 2,
+      options: { streaming: true },
+    });
+    expect(service.driver?.secrets).toEqual({ apiKey: reference, base: "literal" });
+    expect(decodeUnknownService(encodeService(service))).toEqual(service);
+  });
+
+  it("rejects incomplete static services, empty static URLs and mixed command and driver", () => {
+    expect(() => decodeUnknownService({ name: "No URL", protocols: ["openai-chat"] })).toThrow();
+    expect(() =>
+      decodeUnknownService({ name: "Empty URL", baseUrl: "", protocols: ["openai-chat"] }),
+    ).toThrow();
+    expect(() =>
+      decodeUnknownService({ name: "No protocol", baseUrl: "https://api.test" }),
+    ).toThrow();
+    expect(() =>
+      decodeUnknownService({
+        name: "Mixed auth",
+        baseUrl: "https://api.test",
+        protocols: ["openai-chat"],
+        authCommand: "installed-auth",
+        driver: { kind: "future-driver" },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeUnknownService({
+        name: "Shell command",
+        baseUrl: "https://api.test",
+        protocols: ["openai-chat"],
+        authCommand: "sh -c token",
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeUnknownService({
+        name: "Both protocols",
+        driver: { kind: "future-driver" },
+        protocol: "gemini",
+        protocols: ["openai-chat"],
+      }),
+    ).toThrow();
+    const commandService = decodeUnknownService({
+      name: "Auth command",
+      baseUrl: "https://api.test",
+      protocols: ["openai-chat"],
+      authHeaderMode: "x-api-key",
+      authCommand: "installed-auth",
+    });
+    expect(commandService.authHeaderMode).toBe("x-api-key");
+    expect(commandService.authCommand).toBe("installed-auth");
+    expect(decodeUnknownService(encodeService(commandService))).toEqual(commandService);
+    const driverService = decodeUnknownService({
+      name: "Explicit driver protocol",
+      driver: { kind: "future-driver" },
+      protocol: "gemini",
+    });
+    expect(decodeUnknownService(encodeService(driverService))).toEqual(driverService);
+  });
+
+  it("rejects invalid URLs on services, drivers and models", () => {
+    for (const baseUrl of [
+      "file:///tmp/key",
+      "https://user:secret@api.test",
+      "https://api.test?key=secret",
+      "https://api.test#fragment",
+      "not-a-url",
+    ]) {
+      expect(() => decodeUnknownService({ name: "Static", baseUrl, protocol: "gemini" })).toThrow();
+      expect(() =>
+        decodeUnknownService({ name: "Driver", baseUrl, driver: { kind: "future-driver" } }),
+      ).toThrow();
+      expect(() =>
+        decodeUnknownService({
+          name: "Model URL",
+          baseUrl: "https://api.test",
+          protocol: "gemini",
+          models: [{ id: "model", baseUrl }],
+        }),
+      ).toThrow();
+    }
+    const modelService = decodeUnknownService({
+      name: "Model URL",
+      baseUrl: "https://api.test",
+      protocol: "gemini",
+      models: [{ id: "model", baseUrl: "https://model.test/v1" }],
+    });
+    expect(modelService.models[0]?.baseUrl).toBe("https://model.test/v1");
+    expect(decodeUnknownService(encodeService(modelService))).toEqual(modelService);
+    const modelWithoutUrl = decodeUnknownService({
+      name: "Model without URL",
+      baseUrl: "https://api.test",
+      protocol: "gemini",
+      models: [{ id: "model" }],
+    });
+    const encoded = encodeService(modelWithoutUrl);
+    expect(encoded.models).toHaveLength(1);
+    expect(encoded.models?.[0]).not.toHaveProperty("baseUrl");
+  });
+
+  it("defaults manifest args and allowed environment and round-trips exact optional fields", () => {
+    const manifest = decodeManifest({
+      id: "vendor.plugin-1",
+      name: "Vendor",
+      command: "/opt/vendor/plugin",
+      permissions: { allowedHosts: ["api.vendor.test:8443"] },
+      capabilities: ["models.discover"],
+    });
+    expect(manifest.args).toEqual([]);
+    expect(manifest.permissions).toEqual({
+      allowedHosts: ["api.vendor.test:8443"],
+      allowedEnv: [],
+    });
+    expect(manifest).not.toHaveProperty("configSchema");
+    expect(decodeManifest(encodeManifest(manifest))).toEqual(manifest);
+
+    const configured = decodeManifest({
+      ...manifest,
+      args: ["serve", "--stdio"],
+      permissions: { allowedHosts: [], allowedEnv: ["API_TOKEN"] },
+      configSchema: {
+        type: "object",
+        properties: {
+          endpoint: { type: "string", title: "Endpoint", order: 1 },
+          retries: { type: "integer", default: 2, visibleWhen: { endpoint: "custom" } },
+        },
+      },
+    });
+    expect(configured.configSchema?.properties.endpoint).toEqual({
+      type: "string",
+      title: "Endpoint",
+      order: 1,
+    });
+    expect(configured.configSchema).not.toHaveProperty("required");
+    expect(decodeManifest(encodeManifest(configured))).toEqual(configured);
+    expect(decodePluginField({ type: "number" })).toEqual({ type: "number" });
+    expect(encodePluginField(decodePluginField({ type: "string" }))).toEqual({ type: "string" });
+    expect(() => decodeManifest({ ...manifest, id: "../vendor" })).toThrow();
+  });
+
+  it("round-trips plugin RPC inputs and results with exact optional fields", () => {
+    for (const input of [
+      { action: "list" },
+      { action: "auth.status", serviceId: "shared" },
+      { action: "auth.loginBegin", serviceId: "shared" },
+      { action: "auth.loginComplete", serviceId: "shared", code: "device-code" },
+    ] as const) {
+      const decoded = decodePluginInput(input);
+      expect(encodePluginInput(decoded)).toEqual(decoded);
+    }
+    const auth = decodePluginAuth({ status: "unauthenticated" });
+    expect(encodePluginAuth(auth)).toEqual({ status: "unauthenticated" });
+    const result = decodePluginResult({
+      plugins: [
+        {
+          id: "vendor.plugin-1",
+          name: "Vendor",
+          permissions: { allowedHosts: ["api.vendor.test:8443"], allowedEnv: [] },
+          capabilities: ["models.discover"],
+        },
+      ],
+      auth: { status: "authenticated", expiresAt: "2030-01-01T00:00:00.000Z" },
+    });
+    expect(result.plugins?.[0]).not.toHaveProperty("command");
+    expect(result.plugins?.[0]).not.toHaveProperty("args");
+    expect(decodePluginResult(encodePluginResult(result))).toEqual(result);
   });
 });

@@ -83,6 +83,10 @@ describe("models.dev model metadata", () => {
         const updated = (yield* settings.getSettings).modelServices[id]!;
         expect(updated.models[0]?.price?.inputCostPerMillionTokens).toBe(1);
         expect(updated.models[0]?.modelsDevPrice?.inputCostPerMillionTokens).toBe(4);
+        const plugin = (yield* settings.getSettings).modelServices[
+          ModelServiceId.make("plugin-pricing")
+        ]!;
+        expect(plugin.models[0]?.modelsDevPrice?.inputCostPerMillionTokens).toBe(7);
         yield* syncModelServicePrices;
         expect((yield* settings.getSettings).modelServices[id]?.revision).toBe(updated.revision);
       }).pipe(
@@ -101,6 +105,11 @@ describe("models.dev model metadata", () => {
                   },
                 ],
               }),
+              [ModelServiceId.make("plugin-pricing")]: decodeService({
+                name: "Plugin Pricing",
+                driver: { kind: "test", config: {}, secrets: {} },
+                models: [{ id: "gpt-test", baseUrl: "https://vendor.test/v1" }],
+              }),
             },
           }),
         ),
@@ -113,6 +122,10 @@ describe("models.dev model metadata", () => {
                 Response.json({
                   openai: {
                     models: { "gpt-test": { ...metadata, cost: { input: 4, output: 9 } } },
+                  },
+                  vendor: {
+                    api: "https://vendor.test/v1",
+                    models: { "gpt-test": { ...metadata, cost: { input: 7, output: 8 } } },
                   },
                 }),
               ),
@@ -360,6 +373,42 @@ describe("models.dev model metadata", () => {
       capabilities: { contextWindow: 1048576 },
       modelsDevPrice: { inputCostPerMillionTokens: 0.5, outputCostPerMillionTokens: 2 },
     });
+  });
+  it("uses model-specific base URLs and does not match metadata when the host is absent", () => {
+    const index = parseModelsDevCatalog({
+      vendor: {
+        api: "https://vendor.test/v1",
+        models: {
+          shared: { id: "shared", limit: { context: 4096 }, cost: { input: 1, output: 2 } },
+        },
+      },
+      other: {
+        api: "https://other.test/v1",
+        models: {
+          shared: { id: "shared", limit: { context: 8192 }, cost: { input: 5, output: 6 } },
+        },
+      },
+    });
+    expect(
+      enrichModelFromModelsDev(
+        { id: "shared", baseUrl: "https://vendor.test/v1", capabilities: null },
+        index,
+        "https://other.test/v1",
+      ),
+    ).toMatchObject({
+      capabilities: { contextWindow: 4096 },
+      modelsDevPrice: { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 2 },
+    });
+    const unhosted = parseModelsDevCatalog({
+      hosted: {
+        api: "https://hosted.test/v1",
+        models: { shared: { id: "shared", limit: { context: 1000 } } },
+      },
+      unknown: { models: { shared: { id: "shared", limit: { context: 2000 } } } },
+    });
+    expect(
+      enrichModelFromModelsDev({ id: "shared", capabilities: null }, unhosted, "").capabilities,
+    ).toBeNull();
   });
   it("does not guess when exact IDs are ambiguous or metadata is malformed", () => {
     const index = parseModelsDevCatalog({

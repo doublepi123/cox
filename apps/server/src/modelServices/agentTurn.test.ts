@@ -1237,4 +1237,35 @@ describe("agent turn generation", () => {
     expect(leaked.code).toBe("validation_rejected");
     expect(JSON.stringify(leaked)).not.toContain("sk-local-secret-key");
   });
+
+  it("accepts driver-backed services without a static base URL", async () => {
+    const config = service("openai-chat", {
+      baseUrl: "",
+      driver: { kind: "fixture", config: {}, secrets: {} },
+    });
+    const gateway = fakeGateway({
+      status: 200,
+      body: wireText("openai-chat", "ok"),
+    });
+    const generate = makeAgentGenerate(agent(), settingsFor(config), gateway.generate);
+    const response = await generate({ prompt: "Check memories." });
+    expect(response.text).toBe("ok");
+    expect(gateway.calls).toHaveLength(1);
+    expect(gateway.calls[0]!.modelId).toBe("model");
+  });
+
+  it("rejects driver-backed services with a forbidden static base URL", () => {
+    const config = service("openai-chat", {
+      baseUrl: "http://192.0.2.1:9",
+      driver: { kind: "fixture", config: {}, secrets: {} },
+    });
+    const gateway = fakeGateway({
+      status: 200,
+      body: wireText("openai-chat", "ok"),
+    });
+    expect(() => makeAgentGenerate(agent(), settingsFor(config), gateway.generate)).toThrow(
+      AgentGenerationError,
+    );
+    expect(gateway.calls).toHaveLength(0);
+  });
 });

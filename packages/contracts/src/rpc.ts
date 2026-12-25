@@ -35,6 +35,8 @@ import {
   ModelServiceDiscoveryInput,
   ModelServiceDiscoveryResult,
   ModelServiceError,
+  ModelServicePluginInput,
+  ModelServicePluginResult,
   ModelServiceTestInput,
   ModelServiceTestResult,
 } from "./modelService.ts";
@@ -509,6 +511,7 @@ export const WS_METHODS = {
   providerAuthSubscribe: "provider.auth.subscribe",
   providerInstallStart: "provider.install.start",
   modelServiceDiscover: "modelService.discover",
+  modelServicePlugin: "modelService.plugin",
   modelServiceTest: "modelService.test",
   omoMemoryList: "omoMemory.list",
   omoMemoryRead: "omoMemory.read",
@@ -711,6 +714,12 @@ const WsModelServiceDiscoverRpc = Rpc.make(WS_METHODS.modelServiceDiscover, {
 const WsModelServiceTestRpc = Rpc.make(WS_METHODS.modelServiceTest, {
   payload: ModelServiceTestInput,
   success: ModelServiceTestResult,
+  error: Schema.Union([ModelServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsModelServicePluginRpc = Rpc.make(WS_METHODS.modelServicePlugin, {
+  payload: ModelServicePluginInput,
+  success: ModelServicePluginResult,
   error: Schema.Union([ModelServiceError, EnvironmentAuthorizationError]),
 });
 
@@ -2335,6 +2344,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderAuthSubscribeRpc,
   WsProviderInstallStartRpc,
   WsModelServiceDiscoverRpc,
+  WsModelServicePluginRpc,
   WsModelServiceTestRpc,
   WsProviderInstallCancelRpc,
   WsProviderInstallSubscribeRpc,

@@ -240,6 +240,14 @@ describe("local duplicate memory suggestions", () => {
       ),
     );
 
+    expectValidationRejection(() =>
+      localDuplicateSuggestions(
+        [apiKeyEntry, memory({ title: apiKeyEntry.title, body: apiKeyEntry.body })],
+        servicesWith(
+          service({ driver: { kind: "plugin:corp", config: {}, secrets: { tenantKey: apiKey } } }),
+        ),
+      ),
+    );
     const headerSecret = "header-secret-token";
     const headerEntry = memory({
       title: "Header secret",

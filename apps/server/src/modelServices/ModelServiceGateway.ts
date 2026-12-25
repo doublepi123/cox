@@ -2,6 +2,7 @@ import {
   ModelServiceError,
   OmoReasoningLevel,
   type ModelServiceBinding,
+  type ModelServiceConfig,
   type ModelServiceProtocol,
   type ModelServiceSource,
   type ProviderInstanceConfigMap,
@@ -41,12 +42,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Pull from "effect/Pull";
 import * as Settings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
-import { modelServiceEndpoint, modelServiceHeaders } from "./discovery.ts";
+import { modelServiceEndpoint } from "./discovery.ts";
+import { ModelServicePlugins } from "./plugins.ts";
+import { prepareRoute, type PreparedRoute } from "./pluginRouting.ts";
 import { openProtocolBridge } from "./ProtocolBridge.ts";
 import {
   modelServiceCandidateProtocols,
@@ -162,6 +166,38 @@ const isAllowedUpstreamUrl = (value: string): boolean => {
   if (url.username || url.password) return false;
   if (url.protocol === "https:") return true;
   return url.protocol === "http:" && isLoopbackHostname(url.hostname);
+};
+const sameModelServiceRoute = (
+  current: ModelServiceConfig,
+  selected: ModelServiceConfig,
+): boolean =>
+  current.enabled === true &&
+  current.baseUrl === selected.baseUrl &&
+  current.apiKey === selected.apiKey &&
+  Equal.equals(current.headers, selected.headers) &&
+  Equal.equals(modelServiceProtocols(current), modelServiceProtocols(selected)) &&
+  Equal.equals(current.driver, selected.driver) &&
+  current.authCommand === selected.authCommand &&
+  current.authHeaderMode === selected.authHeaderMode;
+const readRejectedJson = <E>(stream: Stream.Stream<Uint8Array, E>) => {
+  let errorBytes = 0;
+  return stream.pipe(
+    Stream.takeUntil(
+      (chunk) => {
+        errorBytes += chunk.length;
+        return errorBytes > 16384;
+      },
+      { excludeLast: true },
+    ),
+    Stream.decodeText(),
+    Stream.runFold(
+      () => "",
+      (body, chunk) => body + chunk,
+    ),
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))),
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => ({})),
+  );
 };
 const readRestrictedText = Effect.fn("readRestrictedText")(function* <E>(
   stream: Stream.Stream<Uint8Array, E>,
@@ -342,6 +378,7 @@ export const make = Effect.gen(function* () {
   const responseStateRoutes = new Map<string, string | null>();
   const loads = new Map<string, ModelServiceRecoveryLoad>();
   const lifecycle = makeRecoveryTracker();
+  const plugins = Option.getOrUndefined(yield* Effect.serviceOption(ModelServicePlugins));
   const server = yield* Effect.serviceOption(HttpServer.HttpServer);
   const origin = modelGatewayOrigin(
     Option.isSome(server) ? server.value.address : undefined,
@@ -1610,11 +1647,8 @@ export const make = Effect.gen(function* () {
           const entry = bindings.get(currentRuntime.instanceId);
           const currentService = current.modelServices[serviceId];
           return (
-            currentService?.enabled === true &&
-            currentService.baseUrl === service.baseUrl &&
-            currentService.apiKey === service.apiKey &&
-            Equal.equals(currentService.headers, service.headers) &&
-            Equal.equals(modelServiceProtocols(currentService), modelServiceProtocols(service)) &&
+            currentService !== undefined &&
+            sameModelServiceRoute(currentService, service) &&
             entry?.token === currentRuntime.token &&
             modelServiceSources(entry.binding).some(
               (source) =>
@@ -1714,16 +1748,92 @@ export const make = Effect.gen(function* () {
       cooldownUntil: 0,
     };
     loads.set(serviceId, load);
+    const routeHost =
+      service.driver !== undefined || service.authCommand !== undefined ? plugins : undefined;
+    const dynamicRoute = routeHost !== undefined;
+    const routeSecrets = new Set<string>();
+    const rememberRoute = (route: PreparedRoute | undefined) => {
+      if (!route || !dynamicRoute) return;
+      for (const value of Object.values(route.headers)) {
+        if (typeof value !== "string") continue;
+        const trimmed = value.trim();
+        if (!trimmed) continue;
+        routeSecrets.add(value);
+        routeSecrets.add(trimmed);
+        const scheme = /^([A-Za-z][A-Za-z0-9_-]*)\s+(.+)$/.exec(trimmed);
+        if (scheme?.[2]) {
+          const token = scheme[2].trim();
+          if (token) routeSecrets.add(token);
+        }
+      }
+    };
+    const secretValues = (): ReadonlyArray<string> => [
+      service.apiKey ?? "",
+      ...Object.values(service.headers),
+      ...(runtime ? [runtime.token] : []),
+      ...routeSecrets,
+    ];
+    const redactRouteText = (value: string): string => {
+      if (routeSecrets.size === 0) return value;
+      let redacted = value;
+      for (const secret of [...routeSecrets].sort((left, right) => right.length - left.length)) {
+        if (!secret) continue;
+        redacted = redacted.split(secret).join("[redacted]");
+      }
+      return redacted;
+    };
+    const redactRouteValue = (value: unknown): unknown => {
+      if (routeSecrets.size === 0) return value;
+      if (typeof value === "string") return redactRouteText(value);
+      if (Array.isArray(value)) return value.map(redactRouteValue);
+      if (value !== null && typeof value === "object")
+        return Object.fromEntries(
+          Object.entries(value as Readonly<Record<string, unknown>>).map(([key, entry]) => [
+            key,
+            redactRouteValue(entry),
+          ]),
+        );
+      return value;
+    };
     const diagnostic = (event: Readonly<Record<string, unknown>>) =>
-      Effect.logInfo("Model gateway recovery", {
-        requestId,
-        ...(runtime ? { sessionId } : {}),
-        ...tracking.context,
+      Effect.logInfo(
+        "Model gateway recovery",
+        redactRouteValue({
+          requestId,
+          ...(runtime ? { sessionId } : {}),
+          ...tracking.context,
+          serviceId,
+          incoming,
+          protocol: currentProtocol,
+          ...event,
+        }) as Readonly<Record<string, unknown>>,
+      );
+    let routeReplayClaimed = false;
+    const refreshRoute = Effect.fn("refreshRoute")(function* (
+      previous: PreparedRoute,
+      attemptId: number,
+      protocol: ModelServiceProtocol,
+    ) {
+      const route = yield* prepareRoute(routeHost, {
         serviceId,
-        incoming,
-        protocol: currentProtocol,
-        ...event,
-      });
+        service,
+        modelId: selected.id,
+        protocol,
+        attempt: attemptId,
+        previous,
+      }).pipe(
+        Effect.mapError(
+          (error) =>
+            new ModelServiceError({
+              detail: redactRouteText(error.detail),
+              ...(error.status === undefined ? {} : { status: error.status }),
+              ...(error.cause === undefined ? {} : { cause: error.cause }),
+            }),
+        ),
+      );
+      rememberRoute(route);
+      return route;
+    });
     let hasEncryptedReasoning = false;
     const replayPolicy =
       selected.encryptedReasoningReplay ?? service.encryptedReasoningReplay ?? "preserve";
@@ -1744,22 +1854,20 @@ export const make = Effect.gen(function* () {
       const details = upstreamErrorDetails(
         error,
         headers["x-request-id"] ?? headers["request-id"],
-        [
-          service.apiKey ?? "",
-          ...Object.values(service.headers),
-          ...(runtime ? [runtime.token] : []),
-        ],
+        secretValues(),
       );
       return new ModelServiceRequestFailure({
-        detail: overflow
-          ? incoming === "anthropic-messages"
-            ? overflow.tokens !== undefined && overflow.limit !== undefined
-              ? `prompt is too long: ${overflow.tokens} tokens > ${overflow.limit} maximum`
-              : "prompt is too long"
-            : incoming === "gemini"
-              ? "The input token count exceeds the maximum number of tokens allowed."
-              : "The request exceeds the model's maximum context length."
-          : message + details.detail,
+        detail: redactRouteText(
+          overflow
+            ? incoming === "anthropic-messages"
+              ? overflow.tokens !== undefined && overflow.limit !== undefined
+                ? `prompt is too long: ${overflow.tokens} tokens > ${overflow.limit} maximum`
+                : "prompt is too long"
+              : incoming === "gemini"
+                ? "The input token count exceeds the maximum number of tokens allowed."
+                : "The request exceeds the model's maximum context length."
+            : message + details.detail,
+        ),
         status: overflow ? 400 : status,
         retryable:
           !overflow &&
@@ -1831,26 +1939,14 @@ export const make = Effect.gen(function* () {
                   ? "messages/count_tokens"
                   : "messages"
                 : `models/${encodeURIComponent(selected.id.replace(/^models\//, ""))}:${stream ? "streamGenerateContent" : "generateContent"}`;
-        const upstreamUrl = modelServiceEndpoint(service, protocol, endpoint);
-        if (protocol === "gemini" && stream) upstreamUrl.searchParams.set("alt", "sse");
-        if (restricted && !isAllowedUpstreamUrl(upstreamUrl.href))
-          return yield* new ModelServiceError({
-            status: 503,
-            detail: "This model service is unavailable.",
-          });
-        const headers = modelServiceHeaders(service, protocol);
-        if (protocol === "anthropic-messages" && requestHeaders?.["anthropic-beta"])
-          headers["anthropic-beta"] = [
-            ...new Set(
-              [headers["anthropic-beta"], requestHeaders?.["anthropic-beta"]].flatMap(
-                (value) =>
-                  value
-                    ?.split(",")
-                    .map((beta) => beta.trim())
-                    .filter(Boolean) ?? [],
-              ),
-            ),
-          ].join(",");
+        let route = yield* prepareRoute(routeHost, {
+          serviceId,
+          service,
+          modelId: selected.id,
+          protocol,
+          attempt: attemptId,
+        });
+        rememberRoute(route);
         const budget = countTokens
           ? { body }
           : modelServiceRequestOutputBudget(
@@ -1918,37 +2014,106 @@ export const make = Effect.gen(function* () {
             requestBody = cleaned;
           }
         }
-        const outgoing = yield* HttpClientRequest.bodyJson(
-          HttpClientRequest.post(upstreamUrl.href).pipe(HttpClientRequest.setHeaders(headers)),
-          requestBody,
-        );
-        const headersStarted = yield* Clock.currentTimeMillis;
-        const response = yield* HttpClient.withScope(http)
-          .execute(outgoing)
-          .pipe(
-            Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-            Effect.timeoutOrElse({
-              duration: service.recovery.responseHeadersTimeoutMs,
-              orElse: () =>
-                Effect.fail(
-                  new ModelServiceRequestFailure({
-                    detail: `The model service did not return response headers within ${service.recovery.responseHeadersTimeoutMs} ms.`,
-                    status: 504,
-                    retryable: true,
-                    code: "upstream_response_headers_timeout",
-                    source: "gateway",
-                    timeoutMs: service.recovery.responseHeadersTimeoutMs,
-                  }),
+        const serializedBody = yield* encode(requestBody);
+        const response = yield* Effect.gen(function* () {
+          while (true) {
+            const upstreamUrl = yield* Effect.try({
+              try: () => {
+                const url = modelServiceEndpoint({ baseUrl: route.baseUrl }, protocol, endpoint);
+                if (protocol === "gemini" && stream) url.searchParams.set("alt", "sse");
+                return url;
+              },
+              catch: () =>
+                new ModelServiceError({
+                  status: 503,
+                  detail: "This model service is unavailable.",
+                }),
+            });
+            if (restricted && !isAllowedUpstreamUrl(upstreamUrl.href))
+              return yield* new ModelServiceError({
+                status: 503,
+                detail: "This model service is unavailable.",
+              });
+            const headers = { ...route.headers };
+            if (protocol === "anthropic-messages" && requestHeaders?.["anthropic-beta"])
+              headers["anthropic-beta"] = [
+                ...new Set(
+                  [headers["anthropic-beta"], requestHeaders?.["anthropic-beta"]].flatMap(
+                    (value) =>
+                      value
+                        ?.split(",")
+                        .map((beta) => beta.trim())
+                        .filter(Boolean) ?? [],
+                  ),
                 ),
-            }),
-          );
-        yield* diagnostic({
-          event: "response_headers",
-          attempt: attemptId,
-          status: response.status,
-          elapsedMs: (yield* Clock.currentTimeMillis) - headersStarted,
+              ].join(",");
+            const outgoing = HttpClientRequest.bodyText(
+              HttpClientRequest.post(upstreamUrl.href).pipe(HttpClientRequest.setHeaders(headers)),
+              serializedBody,
+              "application/json",
+            );
+            const headersStarted = yield* Clock.currentTimeMillis;
+            const requestScope = yield* Scope.fork(yield* Effect.scope);
+            const candidate = yield* HttpClient.withScope(http)
+              .execute(outgoing)
+              .pipe(
+                Effect.provideService(Scope.Scope, requestScope),
+                Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+                Effect.timeoutOrElse({
+                  duration: service.recovery.responseHeadersTimeoutMs,
+                  orElse: () =>
+                    Effect.fail(
+                      new ModelServiceRequestFailure({
+                        detail: `The model service did not return response headers within ${service.recovery.responseHeadersTimeoutMs} ms.`,
+                        status: 504,
+                        retryable: true,
+                        code: "upstream_response_headers_timeout",
+                        source: "gateway",
+                        timeoutMs: service.recovery.responseHeadersTimeoutMs,
+                      }),
+                    ),
+                }),
+              );
+            yield* diagnostic({
+              event: "response_headers",
+              attempt: attemptId,
+              status: candidate.status,
+              elapsedMs: (yield* Clock.currentTimeMillis) - headersStarted,
+            });
+            if (candidate.status !== 401 || !dynamicRoute || routeReplayClaimed) return candidate;
+            routeReplayClaimed = true;
+            yield* Scope.close(requestScope, Exit.void);
+            if (!(yield* enabled))
+              return yield* new ModelServiceError({
+                status: 503,
+                detail: "This model service is unavailable.",
+              });
+            route = yield* refreshRoute(route, attemptId, protocol);
+            if (!(yield* enabled))
+              return yield* new ModelServiceError({
+                status: 503,
+                detail: "This model service is unavailable.",
+              });
+          }
         });
         if (response.status < 200 || response.status >= 300) {
+          const status = response.status >= 400 && response.status < 600 ? response.status : 502;
+          const reject = Effect.fn("rejectResponse")(function* (errorValue: unknown) {
+            const failure = rejectedFailure(
+              status,
+              errorValue,
+              "upstream_http_error",
+              `The upstream model service returned HTTP ${response.status}.`,
+              response.headers,
+            );
+            return yield* new ModelServiceRequestFailure({
+              ...failure,
+              retryAfterMs: retryAfterMilliseconds(
+                response.headers["retry-after"],
+                yield* Clock.currentTimeMillis,
+              ),
+            });
+          });
           if (restricted) {
             const raw = yield* readRestrictedText(response.stream);
             const sent = optionalFieldsIn(body);
@@ -1981,53 +2146,10 @@ export const make = Effect.gen(function* () {
                 body: parsed.ok ? parsed.value : undefined,
               });
             const errorValue = raw.exceeded ? {} : parsed.ok ? parsed.value : raw.text;
-            const failure = rejectedFailure(
-              response.status >= 400 && response.status < 600 ? response.status : 502,
-              errorValue,
-              "upstream_http_error",
-              `The upstream model service returned HTTP ${response.status}.`,
-              response.headers,
-            );
-            return yield* new ModelServiceRequestFailure({
-              ...failure,
-              retryAfterMs: retryAfterMilliseconds(
-                response.headers["retry-after"],
-                yield* Clock.currentTimeMillis,
-              ),
-            });
+            return yield* reject(errorValue);
           }
-          let errorBytes = 0;
-          const rejected = yield* response.stream.pipe(
-            Stream.takeUntil(
-              (chunk) => {
-                errorBytes += chunk.length;
-                return errorBytes > 16384;
-              },
-              { excludeLast: true },
-            ),
-            Stream.decodeText(),
-            Stream.runFold(
-              () => "",
-              (body, chunk) => body + chunk,
-            ),
-            Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))),
-            Effect.timeout("5 seconds"),
-            Effect.orElseSucceed(() => ({})),
-          );
-          const failure = rejectedFailure(
-            response.status >= 400 && response.status < 600 ? response.status : 502,
-            rejected,
-            "upstream_http_error",
-            `The upstream model service returned HTTP ${response.status}.`,
-            response.headers,
-          );
-          return yield* new ModelServiceRequestFailure({
-            ...failure,
-            retryAfterMs: retryAfterMilliseconds(
-              response.headers["retry-after"],
-              yield* Clock.currentTimeMillis,
-            ),
-          });
+          const rejectedBody = yield* readRejectedJson(response.stream);
+          return yield* reject(rejectedBody);
         }
         if (restricted) {
           const raw = yield* readRestrictedText(response.stream);
@@ -2093,11 +2215,7 @@ export const make = Effect.gen(function* () {
           const upstreamRequestId = upstreamErrorDetails(
             {},
             response.headers["x-request-id"] ?? response.headers["request-id"],
-            [
-              service.apiKey ?? "",
-              ...Object.values(service.headers),
-              ...(runtime ? [runtime.token] : []),
-            ],
+            secretValues(),
           ).requestId;
           yield* Effect.addFinalizer((exit) =>
             Effect.gen(function* () {
@@ -2446,17 +2564,19 @@ export const make = Effect.gen(function* () {
                           : error instanceof ModelServiceStreamError || isModelServiceError(error)
                             ? "cox_model_service_incomplete_stream"
                             : "cox_model_service_stream_interrupted",
-                  cancelled
-                    ? error.detail
-                    : upstreamErrorCode
-                      ? `The model service returned a stream error (${upstreamErrorCode}).`
-                      : zeroTokenStopDetected
-                        ? ZERO_TOKEN_STOP_MESSAGE
-                        : unavailable
-                          ? "This model service is unavailable."
-                          : error instanceof ModelServiceStreamError
-                            ? error.detail
-                            : "Connection lost: the model service stream was interrupted before protocol completion.",
+                  redactRouteText(
+                    cancelled
+                      ? error.detail
+                      : upstreamErrorCode
+                        ? `The model service returned a stream error (${upstreamErrorCode}).`
+                        : zeroTokenStopDetected
+                          ? ZERO_TOKEN_STOP_MESSAGE
+                          : unavailable
+                            ? "This model service is unavailable."
+                            : error instanceof ModelServiceStreamError
+                              ? error.detail
+                              : "Connection lost: the model service stream was interrupted before protocol completion.",
+                  ),
                 ),
               );
             }),
@@ -2556,7 +2676,7 @@ export const make = Effect.gen(function* () {
           ? error
           : error instanceof ModelServiceStreamError
             ? new ModelServiceRequestFailure({
-                detail: error.detail,
+                detail: redactRouteText(error.detail),
                 status: 502,
                 retryable: true,
                 code: "upstream_incomplete_stream",
@@ -2564,7 +2684,7 @@ export const make = Effect.gen(function* () {
               })
             : new ModelServiceRequestFailure({
                 detail: isModelServiceError(error)
-                  ? error.detail
+                  ? redactRouteText(error.detail)
                   : "The model service connection failed or timed out.",
                 status: isModelServiceError(error) ? (error.status ?? 502) : 502,
                 retryable: !isModelServiceError(error),
@@ -2882,7 +3002,9 @@ export const make = Effect.gen(function* () {
           target.ref.serviceId !== input.serviceId ||
           target.ref.modelId !== input.modelId ||
           target.service.revision !== input.serviceRevision ||
-          !isAllowedUpstreamUrl(target.service.baseUrl) ||
+          (target.service.driver === undefined
+            ? !isAllowedUpstreamUrl(target.service.baseUrl)
+            : target.service.baseUrl !== "" && !isAllowedUpstreamUrl(target.service.baseUrl)) ||
           (input.endpoint !== undefined && target.service.baseUrl !== input.endpoint)
         )
           return Effect.fail(
@@ -2896,16 +3018,7 @@ export const make = Effect.gen(function* () {
     );
     const target = yield* validate;
     const enabled = validate.pipe(
-      Effect.map(
-        (currentTarget) =>
-          currentTarget.service.baseUrl === target.service.baseUrl &&
-          currentTarget.service.apiKey === target.service.apiKey &&
-          Equal.equals(currentTarget.service.headers, target.service.headers) &&
-          Equal.equals(
-            modelServiceProtocols(currentTarget.service),
-            modelServiceProtocols(target.service),
-          ),
-      ),
+      Effect.map((currentTarget) => sameModelServiceRoute(currentTarget.service, target.service)),
       Effect.orElseSucceed(() => false),
     );
     const result = yield* Effect.scoped(

@@ -5,11 +5,14 @@ import {
   ModelServiceId,
   type EnvironmentId,
   type ModelServiceModel,
+  type ModelServicePluginAuth,
+  type ModelServicePluginInfo,
   type ModelServiceProtocol,
   type ModelServiceEncryptedReasoningReplay,
   type ServerSettings,
+  type SettingsSecretValue,
 } from "@t3tools/contracts";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createModelServiceTestRunner } from "@t3tools/client-runtime/state/model-service-tests";
 import {
   modelServiceCandidateProtocols,
@@ -68,6 +71,12 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { ModelServiceRecoverySettings } from "./ModelServiceRecoverySettings";
 import { ModelImportDialog } from "./ModelImportDialog";
 import {
+  ModelServicePluginFields,
+  ModelServicePluginPermissions,
+  pluginConfigComplete,
+  pluginConfigDefaults,
+} from "./ModelServicePluginFields";
+import {
   modelRemovalChanges,
   modelRemovalPlan,
   unlistedModelRemovalPlan,
@@ -90,6 +99,56 @@ const MODEL_PRICE_LABELS = {
 } as const;
 const serviceReorderControlClass =
   "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-accent/80 disabled:cursor-default disabled:opacity-40 min-[641px]:min-h-7 min-[641px]:min-w-7";
+const MASKED_SECRET = "••••••";
+type ServiceType = "static" | "plugin" | "cli";
+type AuthHeaderMode = NonNullable<ModelServiceConfig["authHeaderMode"]>;
+const PLUGIN_DRIVER_PREFIX = "plugin:";
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value !== null && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`)
+      .join(",")}}`;
+  return JSON.stringify(value) ?? "undefined";
+}
+
+function validModelUrl(value: string): boolean {
+  if (value === "") return true;
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+function safeVerificationUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return undefined;
+    if (url.protocol === "https:") return value;
+    if (url.protocol !== "http:") return undefined;
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (host === "localhost" || host === "::1") return value;
+    if (!host.startsWith("127.")) return undefined;
+    const parts = host.split(".");
+    return parts.length === 4 &&
+      parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+      ? value
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function modelTestMessage(message: string, t: ReturnType<typeof useTranslation>["t"]) {
   const status = /^Model test failed \(HTTP ([0-9]{3})\)\.$/.exec(message)?.[1];
@@ -357,9 +416,13 @@ function ModelServiceEditor({
   readonly onDeleted: () => void;
 }) {
   const { t } = useTranslation();
+  const fieldId = useId();
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const discover = useAtomCommand(serverEnvironment.discoverModelService, { reportFailure: false });
   const testModel = useAtomCommand(serverEnvironment.testModelService, { reportFailure: false });
+  const pluginCommand = useAtomCommand(serverEnvironment.modelServicePlugin, {
+    reportFailure: false,
+  });
   const [tester] = useState(createModelServiceTestRunner);
   const tests = useSyncExternalStore(tester.subscribe, tester.getSnapshot, tester.getSnapshot);
   const testConfiguration = service ? `${service.revision}:${service.baseUrl}` : null;
@@ -372,10 +435,50 @@ function ModelServiceEditor({
   const [apiKey, setApiKey] = useState("");
   const [clearKey, setClearKey] = useState(false);
   const [headers, setHeaders] = useState(JSON.stringify(service?.headers ?? {}, null, 2));
+  const initialType: ServiceType = service?.driver
+    ? "plugin"
+    : service?.authCommand
+      ? "cli"
+      : "static";
+  const savedDriverKind = service?.driver?.kind;
+  const savedPluginId =
+    savedDriverKind !== undefined && savedDriverKind.startsWith(PLUGIN_DRIVER_PREFIX)
+      ? savedDriverKind.slice(PLUGIN_DRIVER_PREFIX.length)
+      : savedDriverKind;
+  const [serviceType, setServiceType] = useState<ServiceType>(initialType);
+  const [driverKind, setDriverKind] = useState(savedPluginId ?? "");
+  const [driverConfig, setDriverConfig] = useState<Record<string, unknown>>(
+    () => service?.driver?.config ?? {},
+  );
+  const [driverSecrets, setDriverSecrets] = useState<Record<string, SettingsSecretValue>>(
+    () => service?.driver?.secrets ?? {},
+  );
+  const [authCommand, setAuthCommand] = useState(service?.authCommand ?? "");
+  const [authHeaderMode, setAuthHeaderMode] = useState<AuthHeaderMode | undefined>(
+    service?.authHeaderMode,
+  );
+  const [autoProtocol, setAutoProtocol] = useState(
+    service?.driver !== undefined &&
+      service.protocol === undefined &&
+      service.protocols === undefined,
+  );
+  const [driverProtocols, setDriverProtocols] = useState<
+    ReadonlyArray<ModelServiceProtocol> | undefined
+  >(() => (service?.driver !== undefined ? service.protocols : undefined));
+  const [plugins, setPlugins] = useState<ReadonlyArray<ModelServicePluginInfo>>([]);
+  const [pluginsStatus, setPluginsStatus] = useState<"idle" | "ready" | "error">("idle");
+  const [pluginsError, setPluginsError] = useState<string | null>(null);
+  const [auth, setAuth] = useState<ModelServicePluginAuth | null>(null);
+  const [authStatus, setAuthStatus] = useState<"idle" | "ready" | "error">("idle");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [loginCode, setLoginCode] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
   const serviceProtocols = service ? modelServiceProtocols(service) : [];
-  const legacy = new Set(serviceProtocols).size > 1;
+  const legacy = Boolean(
+    service && service.driver === undefined && new Set(serviceProtocols).size > 1,
+  );
   const [protocol, setProtocol] = useState<ModelServiceProtocol>(
-    serviceProtocols[0] ?? "openai-chat",
+    service?.protocol ?? service?.protocols?.[0] ?? "openai-chat",
   );
   const [modelsPath, setModelsPath] = useState(service?.modelsPath ?? "");
   const [enabled, setEnabled] = useState(service?.enabled ?? true);
@@ -387,6 +490,222 @@ function ModelServiceEditor({
   const [saving, setBusy] = useState(false);
   const busy = saving || tests.running;
   const running = useRef(false);
+  const selectedPlugin = plugins.find((plugin) => plugin.id === driverKind);
+  const selectedAuthPlugin = plugins.find((plugin) => plugin.id === authCommand);
+  const driverPlugins = plugins.filter((plugin) => plugin.capabilities.includes("request.prepare"));
+  const authPlugins = plugins.filter((plugin) => plugin.capabilities.includes("auth.command"));
+  const authCapabilities = selectedPlugin?.capabilities ?? [];
+  const savedPluginSelected =
+    savedDriverKind !== undefined && savedDriverKind === `${PLUGIN_DRIVER_PREFIX}${driverKind}`;
+  const pluginsLoading =
+    !readOnly && (serviceType === "plugin" || serviceType === "cli") && pluginsStatus === "idle";
+  const authLoading =
+    !readOnly && authCapabilities.includes("auth.status") && authStatus === "idle";
+  const showAuth =
+    serviceType === "plugin" &&
+    savedPluginSelected &&
+    selectedPlugin !== undefined &&
+    (authCapabilities.includes("auth.status") ||
+      authCapabilities.includes("auth.loginBegin") ||
+      authCapabilities.includes("auth.loginComplete"));
+  const requestPlugins = useEffectEvent(() =>
+    pluginCommand({ environmentId, input: { action: "list" } }),
+  );
+  useEffect(() => {
+    if (readOnly) return;
+    if (serviceType !== "plugin" && serviceType !== "cli") return;
+    if (pluginsStatus !== "idle") return;
+    let active = true;
+    void requestPlugins()
+      .then((result) => {
+        if (!active) return;
+        if (result._tag === "Success") {
+          const value = result.value as {
+            readonly plugins?: ReadonlyArray<ModelServicePluginInfo>;
+          };
+          setPlugins(value.plugins ?? []);
+          setPluginsError(null);
+          setPluginsStatus("ready");
+        } else {
+          setPluginsError(commandError(result) ?? t("Could not load installed plugins."));
+          setPluginsStatus("error");
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setPluginsError(t("Could not load installed plugins."));
+        setPluginsStatus("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [pluginsStatus, readOnly, serviceType, t]);
+  const readPluginAuth = useEffectEvent(() =>
+    pluginCommand({ environmentId, input: { action: "auth.status", serviceId: id } }),
+  );
+  useEffect(() => {
+    if (
+      authStatus !== "idle" ||
+      readOnly ||
+      serviceType !== "plugin" ||
+      !savedPluginSelected ||
+      selectedPlugin === undefined ||
+      !selectedPlugin.capabilities.includes("auth.status")
+    )
+      return;
+    let active = true;
+    void readPluginAuth()
+      .then((result) => {
+        if (!active) return;
+        if (result._tag === "Success") {
+          const value = result.value as { readonly auth?: ModelServicePluginAuth };
+          setAuth(value.auth ?? null);
+          setAuthError(null);
+          setAuthStatus("ready");
+        } else {
+          setAuthError(commandError(result) ?? t("Could not read sign-in status."));
+          setAuthStatus("error");
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthError(t("Could not read sign-in status."));
+        setAuthStatus("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [authStatus, readOnly, savedPluginSelected, selectedPlugin, serviceType, t]);
+  function resetPluginSession() {
+    setAuth(null);
+    setAuthError(null);
+    setAuthStatus("idle");
+    setLoginCode("");
+  }
+  function chooseServiceType(next: ServiceType) {
+    if (next === serviceType) return;
+    setServiceType(next);
+    resetPluginSession();
+    if (next === "plugin") {
+      const savedDriver = service?.driver;
+      setAuthCommand("");
+      setDriverKind(savedPluginId ?? "");
+      setDriverConfig(savedDriver?.config ?? {});
+      setDriverSecrets(savedDriver?.secrets ?? {});
+      setAutoProtocol(
+        savedDriver === undefined ||
+          (service?.protocol === undefined && service?.protocols === undefined),
+      );
+      setDriverProtocols(savedDriver === undefined ? undefined : service?.protocols);
+      if (savedDriver !== undefined) {
+        if (service?.protocol !== undefined) setProtocol(service.protocol);
+        else if (service?.protocols?.[0] !== undefined) setProtocol(service.protocols[0]);
+        setAuthHeaderMode(service?.authHeaderMode);
+      } else {
+        setAuthHeaderMode(undefined);
+      }
+      return;
+    }
+    setDriverKind("");
+    setDriverConfig({});
+    setDriverSecrets({});
+    setAutoProtocol(false);
+    setDriverProtocols(undefined);
+    if (next === "cli") {
+      setAuthCommand(service?.authCommand ?? "");
+      if (service?.driver !== undefined) setAuthHeaderMode(undefined);
+      return;
+    }
+    setAuthCommand("");
+    if (service?.driver !== undefined || service?.authCommand !== undefined)
+      setAuthHeaderMode(undefined);
+  }
+  function selectDriverKind(nextKind: string) {
+    if (nextKind === driverKind) return;
+    setDriverKind(nextKind);
+    const savedDriver = service?.driver;
+    if (savedDriver !== undefined && nextKind === savedPluginId) {
+      setDriverConfig(savedDriver.config);
+      setDriverSecrets(savedDriver.secrets);
+      setAuthHeaderMode(service?.authHeaderMode);
+    } else {
+      const manifest = plugins.find((plugin) => plugin.id === nextKind);
+      setDriverConfig(manifest ? pluginConfigDefaults(manifest) : {});
+      setDriverSecrets({});
+      setAuthHeaderMode(undefined);
+    }
+    resetPluginSession();
+  }
+  function chooseProtocol(next: string) {
+    if (next === "auto") {
+      setAutoProtocol(true);
+      setDriverProtocols(undefined);
+      return;
+    }
+    if (next === "saved") {
+      setAutoProtocol(false);
+      setDriverProtocols(service?.protocols);
+      if (service?.protocols?.[0] !== undefined) setProtocol(service.protocols[0]);
+      return;
+    }
+    setAutoProtocol(false);
+    setDriverProtocols(undefined);
+    setProtocol(next as ModelServiceProtocol);
+  }
+  async function beginPluginLogin() {
+    if (loginBusy) return;
+    setLoginBusy(true);
+    setAuthError(null);
+    try {
+      const result = await pluginCommand({
+        environmentId,
+        input: { action: "auth.loginBegin", serviceId: id },
+      });
+      if (result._tag === "Success") {
+        const value = result.value as { readonly auth?: ModelServicePluginAuth };
+        setAuth(value.auth ?? null);
+        setAuthStatus("ready");
+      } else {
+        setAuthError(commandError(result) ?? t("Could not begin sign-in."));
+      }
+    } catch {
+      setAuthError(t("Could not begin sign-in."));
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+  async function completePluginLogin() {
+    if (loginBusy) return;
+    setLoginBusy(true);
+    setAuthError(null);
+    try {
+      const code = loginCode.trim();
+      const result = await pluginCommand({
+        environmentId,
+        input: {
+          action: "auth.loginComplete",
+          serviceId: id,
+          ...(code.length > 0 ? { code } : {}),
+        },
+      });
+      if (result._tag === "Success") {
+        const value = result.value as { readonly auth?: ModelServicePluginAuth };
+        if (value.auth !== undefined) {
+          setAuth(value.auth);
+          setAuthStatus("ready");
+        } else {
+          setAuthStatus("idle");
+        }
+        setLoginCode("");
+      } else {
+        setAuthError(commandError(result) ?? t("Could not complete sign-in."));
+      }
+    } catch {
+      setAuthError(t("Could not complete sign-in."));
+    } finally {
+      setLoginBusy(false);
+    }
+  }
   const [modelEditor, setModelEditor] = useState<null | "new" | ModelServiceModel>(null);
   const [importPreview, setImportPreview] = useState<ModelServiceDiscoveryResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -476,6 +795,35 @@ function ModelServiceEditor({
   const bulkPlan = bulkRemoval?.kind === "failed" ? failedPlan : cleanup;
   const bulkModels = bulkPlan.removable.filter((model) => bulkRemoval?.modelIds.includes(model.id));
   const bulkChanged = bulkRemoval !== null && service?.revision !== bulkRemoval.revision;
+  const selectedDriverKind = (() => {
+    if (!driverKind) return undefined;
+    if (savedDriverKind !== undefined && driverKind === savedPluginId) return savedDriverKind;
+    return `${PLUGIN_DRIVER_PREFIX}${driverKind}`;
+  })();
+  const selectedDriver =
+    serviceType === "plugin" && selectedDriverKind
+      ? { kind: selectedDriverKind, config: driverConfig, secrets: driverSecrets }
+      : undefined;
+  const selectedAuthCommand = serviceType === "cli" ? authCommand : undefined;
+  const protocolFields: {
+    readonly protocol?: ModelServiceProtocol;
+    readonly protocols?: ReadonlyArray<ModelServiceProtocol>;
+  } =
+    serviceType === "plugin"
+      ? autoProtocol
+        ? {}
+        : driverProtocols !== undefined
+          ? { protocols: driverProtocols }
+          : { protocol }
+      : legacy
+        ? { protocols: serviceProtocols }
+        : { protocol };
+  const selectedAuthHeaderMode =
+    serviceType === "plugin" && service?.driver === undefined ? undefined : authHeaderMode;
+  const protocolChanged =
+    service !== undefined &&
+    (protocolFields.protocol !== service.protocol ||
+      stableJson(protocolFields.protocols) !== stableJson(service.protocols));
   const connectionChanged = Boolean(
     !service ||
     baseUrl !== service.baseUrl ||
@@ -483,7 +831,11 @@ function ModelServiceEditor({
     clearKey ||
     headers !== JSON.stringify(service.headers, null, 2) ||
     modelsPath !== (service.modelsPath ?? "") ||
-    (!legacy && protocol !== serviceProtocols[0]),
+    protocolChanged ||
+    stableJson(selectedDriver) !== stableJson(service.driver) ||
+    selectedAuthCommand !== service.authCommand ||
+    selectedAuthHeaderMode !== service.authHeaderMode ||
+    serviceType !== initialType,
   );
   const changed = Boolean(
     service &&
@@ -546,14 +898,23 @@ function ModelServiceEditor({
     });
   }
   function configuration(): ModelServiceConfig | null {
+    if (serviceType === "plugin") {
+      if (!driverKind) return null;
+      if (selectedPlugin && !pluginConfigComplete(selectedPlugin, driverConfig, driverSecrets))
+        return null;
+    }
+    if (serviceType === "cli" && !authCommand.trim()) return null;
     try {
       return decodeService({
         name,
         revision: service?.revision ?? 0,
-        baseUrl,
+        baseUrl: baseUrl.trim(),
         apiKey: clearKey ? "" : apiKey.trim() || service?.apiKey || "",
         headers: JSON.parse(headers),
-        ...(legacy ? { protocols: serviceProtocols } : { protocol }),
+        ...(selectedAuthHeaderMode !== undefined ? { authHeaderMode: selectedAuthHeaderMode } : {}),
+        ...(selectedAuthCommand !== undefined ? { authCommand: selectedAuthCommand } : {}),
+        ...(selectedDriver !== undefined ? { driver: selectedDriver } : {}),
+        ...protocolFields,
         modelsPath,
         enabled,
         recovery,
@@ -601,7 +962,16 @@ function ModelServiceEditor({
     );
     const nextModels = models.map((model) => {
       const replacement = imported.get(model.id);
-      if (replacement) return replacement;
+      if (replacement)
+        return {
+          ...replacement,
+          ...(replacement.baseUrl === undefined && model.baseUrl !== undefined
+            ? { baseUrl: model.baseUrl }
+            : {}),
+          ...(replacement.protocols === undefined && model.protocols !== undefined
+            ? { protocols: model.protocols }
+            : {}),
+        };
       return model.source !== "manual" && !advertised.has(model.id)
         ? { ...model, available: false }
         : model;
@@ -666,8 +1036,40 @@ function ModelServiceEditor({
         2,
       ),
     );
+    setDriverSecrets(
+      (current) =>
+        Object.fromEntries(
+          Object.entries(current).map(([key, value]) => [
+            key,
+            typeof value === "string" && value.length > 0 ? MASKED_SECRET : value,
+          ]),
+        ) as Record<string, SettingsSecretValue>,
+    );
     return fetchModels ? previewModels() : null;
   }
+  const verificationUrl = safeVerificationUrl(auth?.verificationUrl);
+  const automaticModelProtocols = Boolean(
+    service &&
+    service.driver !== undefined &&
+    service.protocol === undefined &&
+    service.protocols === undefined,
+  );
+  const authStatusLabel =
+    auth === null
+      ? undefined
+      : auth.status === "authenticated"
+        ? t("Authenticated")
+        : auth.status === "expired"
+          ? t("Expired")
+          : t("Not signed in");
+  const protocolSelectValue =
+    serviceType === "plugin"
+      ? autoProtocol
+        ? "auto"
+        : driverProtocols !== undefined
+          ? "saved"
+          : protocol
+      : protocol;
   return (
     <div className="mx-3 overflow-hidden rounded-xl border border-border/60 bg-card/40 shadow-xs/5 sm:mx-4">
       <form
@@ -695,6 +1097,148 @@ function ModelServiceEditor({
             </span>
           ) : null}
         </div>
+        <div className="grid min-w-0 gap-4 border-b border-border/60 px-4 py-4 sm:grid-cols-2 sm:gap-4 sm:px-5 lg:col-span-2 lg:px-6">
+          <div className="grid min-w-0 gap-2 text-sm font-medium">
+            <label htmlFor={`${fieldId}-service-type`}>{t("Service type")}</label>
+            <select
+              id={`${fieldId}-service-type`}
+              className="min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 font-normal"
+              disabled={readOnly || busy}
+              value={serviceType}
+              onChange={(event) => chooseServiceType(event.target.value as ServiceType)}
+            >
+              <option value="static">{t("Static API")}</option>
+              <option value="plugin">{t("Installed plugin")}</option>
+              <option value="cli">{t("CLI auth command")}</option>
+            </select>
+          </div>
+          {serviceType === "plugin" ? (
+            <div className="grid min-w-0 gap-2">
+              <label htmlFor={`${fieldId}-installed-plugin`} className="text-sm font-medium">
+                {t("Installed plugin")}
+              </label>
+              <select
+                id={`${fieldId}-installed-plugin`}
+                className="min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 font-normal"
+                disabled={readOnly || busy}
+                value={driverKind}
+                onChange={(event) => selectDriverKind(event.target.value)}
+              >
+                <option value="">{t("Select an installed plugin")}</option>
+                {driverPlugins.map((plugin) => (
+                  <option key={plugin.id} value={plugin.id}>
+                    {plugin.name || plugin.id}
+                  </option>
+                ))}
+                {driverKind && !driverPlugins.some((plugin) => plugin.id === driverKind) ? (
+                  <option value={driverKind}>
+                    {selectedPlugin?.name || driverKind} ({t("Not available")})
+                  </option>
+                ) : null}
+              </select>
+              {pluginsLoading ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {t("Loading installed plugins…")}
+                </p>
+              ) : null}
+              {pluginsStatus === "error" ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center gap-2 text-xs text-destructive"
+                >
+                  <span>{pluginsError ?? t("Could not load installed plugins.")}</span>
+                  {!readOnly ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setPluginsError(null);
+                        setPluginsStatus("idle");
+                      }}
+                    >
+                      {t("Retry")}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+              {pluginsStatus === "ready" && driverPlugins.length === 0 && !driverKind ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("No installed model service plugins are available.")}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {serviceType === "cli" ? (
+            <div className="grid min-w-0 gap-2">
+              <label htmlFor={`${fieldId}-auth-command`} className="text-sm font-medium">
+                {t("Auth command")}
+              </label>
+              <select
+                id={`${fieldId}-auth-command`}
+                className="min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 font-normal"
+                disabled={readOnly || busy}
+                value={authCommand}
+                onChange={(event) => setAuthCommand(event.target.value)}
+              >
+                <option value="">{t("Select an installed auth command")}</option>
+                {authPlugins.map((plugin) => (
+                  <option key={plugin.id} value={plugin.id}>
+                    {plugin.name || plugin.id}
+                  </option>
+                ))}
+                {authCommand && !authPlugins.some((plugin) => plugin.id === authCommand) ? (
+                  <option value={authCommand}>
+                    {selectedAuthPlugin?.name || authCommand} ({t("Not available")})
+                  </option>
+                ) : null}
+              </select>
+              {pluginsLoading ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {t("Loading installed plugins…")}
+                </p>
+              ) : null}
+              {pluginsStatus === "error" ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center gap-2 text-xs text-destructive"
+                >
+                  <span>{pluginsError ?? t("Could not load installed plugins.")}</span>
+                  {!readOnly ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setPluginsError(null);
+                        setPluginsStatus("idle");
+                      }}
+                    >
+                      {t("Retry")}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+              {pluginsStatus === "ready" && authPlugins.length === 0 && !authCommand ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("No installed auth commands are available.")}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {serviceType === "plugin" && selectedPlugin ? (
+            <div className="min-w-0 sm:col-span-2">
+              <ModelServicePluginPermissions plugin={selectedPlugin} />
+            </div>
+          ) : null}
+          {serviceType === "cli" && selectedAuthPlugin ? (
+            <div className="min-w-0 sm:col-span-2">
+              <ModelServicePluginPermissions plugin={selectedAuthPlugin} />
+            </div>
+          ) : null}
+        </div>
         <div className="min-w-0 space-y-6 p-4 sm:space-y-5 sm:p-5 lg:p-6">
           <div className="grid min-w-0 gap-5 sm:grid-cols-2 sm:gap-4">
             <label className="grid min-w-0 gap-2 text-sm font-medium">
@@ -707,35 +1251,161 @@ function ModelServiceEditor({
               />
             </label>
             <label className="grid min-w-0 gap-2 text-sm font-medium">
-              {t("API URL")}
+              <span className="flex items-center justify-between gap-3">
+                <span>{t("API URL")}</span>
+                {serviceType === "plugin" ? (
+                  <span className="text-xs font-normal text-muted-foreground">{t("Optional")}</span>
+                ) : null}
+              </span>
               <Input
+                aria-label={t("API URL")}
                 value={baseUrl}
                 disabled={readOnly || busy}
                 onChange={(event) => setBaseUrl(event.target.value)}
                 placeholder="https://api.example.com/v1"
                 type="url"
-                required
+                required={serviceType !== "plugin"}
               />
             </label>
           </div>
-          <label className="grid min-w-0 gap-2 text-sm font-medium">
-            {t("API key")}
-            <SecretInput
-              value={apiKey}
-              configured={Boolean(service?.apiKey) && !clearKey}
-              disabled={readOnly || busy || clearKey}
-              onChange={(event) => setApiKey(event.target.value)}
-            />
-          </label>
-          {service?.apiKey ? (
-            <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2.5 text-sm">
-              <Checkbox
-                checked={clearKey}
-                disabled={readOnly || busy}
-                onCheckedChange={(checked) => setClearKey(checked === true)}
-              />
-              {t("Remove stored API key")}
-            </label>
+          {serviceType === "static" ? (
+            <>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                {t("API key")}
+                <SecretInput
+                  value={apiKey}
+                  configured={Boolean(service?.apiKey) && !clearKey}
+                  disabled={readOnly || busy || clearKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                />
+              </label>
+              {service?.apiKey ? (
+                <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2.5 text-sm">
+                  <Checkbox
+                    checked={clearKey}
+                    disabled={readOnly || busy}
+                    onCheckedChange={(checked) => setClearKey(checked === true)}
+                  />
+                  {t("Remove stored API key")}
+                </label>
+              ) : null}
+            </>
+          ) : null}
+          {serviceType === "plugin" ? (
+            <div className="min-w-0 space-y-5">
+              {selectedPlugin ? (
+                <ModelServicePluginFields
+                  plugin={selectedPlugin}
+                  environmentId={environmentId}
+                  config={driverConfig}
+                  secrets={driverSecrets}
+                  disabled={readOnly || busy}
+                  onConfigChange={(next) => setDriverConfig({ ...next })}
+                  onSecretsChange={(next) => setDriverSecrets({ ...next })}
+                />
+              ) : driverKind && pluginsStatus === "ready" ? (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("This installed plugin is not available. Its saved settings will be kept.")}
+                </p>
+              ) : null}
+              {showAuth ? (
+                <div className="min-w-0 space-y-3 rounded-lg border border-border/60 bg-muted/15 p-3">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-medium">{t("Plugin sign-in")}</h4>
+                    {authStatusLabel ? (
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-primary/10 px-2 py-0.5 text-[0.6875rem] leading-4 font-medium text-primary">
+                        {authStatusLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                  {authLoading ? (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      {t("Checking sign-in status…")}
+                    </p>
+                  ) : null}
+                  {auth ? (
+                    <div className="min-w-0 space-y-1 text-sm">
+                      <p>
+                        <span className="font-medium">{t("Sign-in status")}: </span>
+                        {authStatusLabel}
+                      </p>
+                      {auth.expiresAt ? (
+                        <p className="text-xs text-muted-foreground">
+                          {t("Expires: {expiresAt}", { expiresAt: auth.expiresAt })}
+                        </p>
+                      ) : null}
+                      {auth.message ? (
+                        <p className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                          {auth.message}
+                        </p>
+                      ) : null}
+                      {verificationUrl ? (
+                        <p className="text-xs">
+                          <a
+                            href={verificationUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline underline-offset-2"
+                          >
+                            {t("Open verification link")}
+                          </a>
+                        </p>
+                      ) : null}
+                      {auth.userCode ? (
+                        <p className="text-xs">
+                          {t("Verification code")}:{" "}
+                          <code className="font-mono [overflow-wrap:anywhere]">
+                            {auth.userCode}
+                          </code>
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : !authLoading ? (
+                    <p className="text-xs text-muted-foreground">{t("Sign-in status unknown")}</p>
+                  ) : null}
+                  {authError ? (
+                    <p role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">
+                      {authError}
+                    </p>
+                  ) : null}
+                  {!readOnly ? (
+                    <div className="flex min-w-0 flex-wrap items-end gap-2">
+                      {authCapabilities.includes("auth.loginBegin") ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busy || loginBusy}
+                          onClick={() => void beginPluginLogin()}
+                        >
+                          {t(auth?.status === "authenticated" ? "Sign in again" : "Sign in")}
+                        </Button>
+                      ) : null}
+                      {authCapabilities.includes("auth.loginComplete") ? (
+                        <>
+                          <label className="grid min-w-0 flex-1 gap-1 text-sm">
+                            {t("Authorization code")}
+                            <Input
+                              value={loginCode}
+                              disabled={busy || loginBusy}
+                              onChange={(event) => setLoginCode(event.target.value)}
+                            />
+                          </label>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={busy || loginBusy}
+                            onClick={() => void completePluginLogin()}
+                          >
+                            {t("Complete sign in")}
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           ) : null}
         </div>
         <div className="min-w-0 space-y-5 p-4 sm:p-5 lg:border-l lg:border-border/60 lg:bg-muted/10 lg:p-6">
@@ -767,19 +1437,57 @@ function ModelServiceEditor({
             <label className="grid min-w-0 gap-1.5 text-sm font-medium">
               <span>{t("API protocol")}</span>
               <select
+                aria-label={t("API protocol")}
                 className="min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 font-normal"
                 disabled={readOnly || busy}
-                value={protocol}
-                onChange={(event) => setProtocol(event.target.value as ModelServiceProtocol)}
+                value={protocolSelectValue}
+                onChange={(event) =>
+                  serviceType === "plugin"
+                    ? chooseProtocol(event.target.value)
+                    : setProtocol(event.target.value as ModelServiceProtocol)
+                }
               >
+                {serviceType === "plugin" ? (
+                  <option value="auto">{t("Automatic (per model)")}</option>
+                ) : null}
                 {protocols.map((entry) => (
                   <option key={entry} value={entry}>
                     {MODEL_SERVICE_PROTOCOL_LABELS[entry]}
                   </option>
                 ))}
+                {serviceType === "plugin" && driverProtocols !== undefined ? (
+                  <option value="saved">
+                    {t("Saved protocols: {protocols}", {
+                      protocols: driverProtocols
+                        .map((entry) => MODEL_SERVICE_PROTOCOL_LABELS[entry])
+                        .join(" / "),
+                    })}
+                  </option>
+                ) : null}
               </select>
+              {serviceType === "plugin" ? (
+                <span className="text-xs font-normal leading-relaxed text-muted-foreground">
+                  {t("Automatic uses the protocol each model advertises or selects.")}
+                </span>
+              ) : null}
             </label>
           )}
+          {serviceType !== "plugin" ? (
+            <div className="grid min-w-0 gap-1.5 text-sm font-medium">
+              <label htmlFor={`${fieldId}-auth-header`}>{t("Authentication header")}</label>
+              <select
+                id={`${fieldId}-auth-header`}
+                className="min-h-10 w-full min-w-0 rounded-md border border-input bg-background px-2 font-normal"
+                disabled={readOnly || busy}
+                value={authHeaderMode ?? "default"}
+                onChange={(event) => setAuthHeaderMode(event.target.value as AuthHeaderMode)}
+              >
+                <option value="default">{t("Default (protocol-specific)")}</option>
+                <option value="bearer">{t("Bearer")}</option>
+                <option value="x-api-key">{t("x-api-key")}</option>
+              </select>
+            </div>
+          ) : null}
           <label className="grid min-w-0 gap-2 text-sm font-medium">
             <span className="flex items-center justify-between gap-3">
               {t("Model-list path")}
@@ -1170,7 +1878,8 @@ function ModelServiceEditor({
           <ModelEditor
             key="new"
             model={undefined}
-            protocols={serviceProtocols}
+            protocols={automaticModelProtocols ? protocols : serviceProtocols}
+            automaticProtocols={automaticModelProtocols}
             busy={busy}
             error={error}
             onCancel={() => {
@@ -1312,10 +2021,12 @@ function ModelServiceEditor({
                               (protocol) => !serviceProtocols.includes(protocol),
                             ),
                           ]
-                        : serviceProtocols
+                        : automaticModelProtocols
+                          ? (model.protocols ?? [])
+                          : serviceProtocols
                       )
                         .map((protocol) => MODEL_SERVICE_PROTOCOL_LABELS[protocol])
-                        .join(" / ")}
+                        .join(" / ") || t("Automatic")}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {t("Maximum output tokens")}:{" "}
@@ -1358,7 +2069,8 @@ function ModelServiceEditor({
                   <ModelEditor
                     key={modelEditor.id}
                     model={modelEditor}
-                    protocols={serviceProtocols}
+                    protocols={automaticModelProtocols ? protocols : serviceProtocols}
+                    automaticProtocols={automaticModelProtocols}
                     busy={busy}
                     error={error}
                     onCancel={() => {
@@ -1698,6 +2410,7 @@ function ModelRemovalNotice({ changes }: { readonly changes: ModelRemovalChanges
 function ModelEditor({
   model,
   protocols: defaults,
+  automaticProtocols,
   busy,
   error,
   onCancel,
@@ -1705,6 +2418,7 @@ function ModelEditor({
 }: {
   readonly model: ModelServiceModel | undefined;
   readonly protocols: ReadonlyArray<ModelServiceProtocol>;
+  readonly automaticProtocols: boolean;
   readonly busy: boolean;
   readonly error: string | null;
   readonly onCancel: () => void;
@@ -1713,6 +2427,7 @@ function ModelEditor({
   const { t } = useTranslation();
   const [id, setId] = useState(model?.id ?? "");
   const [name, setName] = useState(model?.name ?? "");
+  const [modelBaseUrl, setModelBaseUrl] = useState(model?.baseUrl ?? "");
   const [context, setContext] = useState(model?.capabilities?.contextWindow?.toString() ?? "");
   const [output, setOutput] = useState(model?.maxOutputTokens?.toString() ?? "");
   const [manualPrice, setManualPrice] = useState(model?.price !== undefined);
@@ -1729,7 +2444,7 @@ function ModelEditor({
     model?.supportsTools === undefined ? "unknown" : String(model.supportsTools),
   );
   const [selected, setSelected] = useState<ReadonlyArray<ModelServiceProtocol>>(
-    model?.protocols ?? defaults,
+    model?.protocols ?? (automaticProtocols ? [] : defaults),
   );
   const descriptor = model?.capabilities?.optionDescriptors?.find(
     (option) =>
@@ -1761,9 +2476,10 @@ function ModelEditor({
         event.preventDefault();
         if (
           !id.trim() ||
+          !validModelUrl(modelBaseUrl.trim()) ||
           !validNumber(context) ||
           !validNumber(output) ||
-          (defaults.length > 1 && !selected.length) ||
+          (!automaticProtocols && defaults.length > 1 && !selected.length) ||
           (manualPrice && !price)
         )
           return;
@@ -1818,6 +2534,10 @@ function ModelEditor({
         }
         onSave({
           ...(encryptedReasoningReplay !== undefined ? { encryptedReasoningReplay } : {}),
+          ...(modelBaseUrl.trim() ? { baseUrl: modelBaseUrl.trim() } : {}),
+          ...(model?.id === id.trim() && model.available !== undefined
+            ? { available: model.available }
+            : {}),
           ...(model?.id === id.trim() && model.inputModalities
             ? { inputModalities: model.inputModalities }
             : {}),
@@ -1829,7 +2549,13 @@ function ModelEditor({
             : {}),
           id: id.trim(),
           name: name.trim() || modelServiceDisplayName(id.trim()),
-          ...(defaults.length > 1 ? { protocols: selected } : {}),
+          ...(automaticProtocols
+            ? selected.length > 0
+              ? { protocols: selected }
+              : {}
+            : defaults.length > 1
+              ? { protocols: selected }
+              : {}),
           capabilities: {
             ...model?.capabilities,
             ...(reasoningDescriptor || levels.length || serviceTier || tiers.length
@@ -1866,6 +2592,19 @@ function ModelEditor({
       <label className="grid min-w-0 gap-1 text-sm">
         {t("Display name")}
         <Input value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
+      </label>
+      <label className="grid min-w-0 gap-1 text-sm">
+        {t("Model API URL")}
+        <Input
+          value={modelBaseUrl}
+          type="url"
+          disabled={busy}
+          placeholder={t("Use the service API URL")}
+          onChange={(event) => setModelBaseUrl(event.target.value)}
+        />
+        <span className="text-xs text-muted-foreground">
+          {t("Optional route override for this model.")}
+        </span>
       </label>
       <fieldset className="min-w-0 space-y-2">
         <legend className="text-sm font-medium">{t("Token pricing")}</legend>
@@ -1975,6 +2714,7 @@ function ModelEditor({
           <label key={field.label} className="grid min-w-0 gap-1 text-sm">
             {t(field.label)}
             <select
+              aria-label={t(field.label)}
               className="min-h-10 w-full min-w-0 rounded-md border border-input bg-background px-2"
               value={field.value}
               onChange={(event) => field.set(event.target.value)}
@@ -2017,6 +2757,11 @@ function ModelEditor({
       {defaults.length > 1 ? (
         <fieldset disabled={busy} className="grid min-w-0 gap-1 sm:grid-cols-2">
           <legend className="text-sm">{t("Supported protocols")}</legend>
+          {automaticProtocols ? (
+            <p className="col-span-full text-xs text-muted-foreground">
+              {t("Leave all unchecked to use the automatic per-model protocol.")}
+            </p>
+          ) : null}
           {defaults.map((protocol) => (
             <label
               key={protocol}
@@ -2044,10 +2789,11 @@ function ModelEditor({
           disabled={
             busy ||
             !id.trim() ||
+            !validModelUrl(modelBaseUrl.trim()) ||
             !validNumber(context) ||
             !validNumber(output) ||
             (manualPrice && !price) ||
-            (defaults.length > 1 && !selected.length)
+            (!automaticProtocols && defaults.length > 1 && !selected.length)
           }
         >
           {t("Save model")}

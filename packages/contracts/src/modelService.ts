@@ -4,6 +4,7 @@ import { TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 import { ModelCapabilities } from "./model.ts";
 import { ModelTokenPrice } from "./modelTokenPrice.ts";
 export { ModelTokenPrice } from "./modelTokenPrice.ts";
+import { SettingsSecretValue } from "./settingsSecretValue.ts";
 
 import { ModelServiceId } from "./modelServiceBinding.ts";
 export {
@@ -24,28 +25,35 @@ export type ModelServiceProtocol = typeof ModelServiceProtocol.Type;
 export const ModelServiceEncryptedReasoningReplay = Schema.Literals(["preserve", "omit"]);
 export type ModelServiceEncryptedReasoningReplay = typeof ModelServiceEncryptedReasoningReplay.Type;
 
+const validModelServiceUrl = (value: string): boolean | string => {
+  try {
+    const url = new URL(value);
+    return (
+      (["https:", "http:"].includes(url.protocol) &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash) ||
+      "Use an HTTP(S) base URL without credentials, query or fragment."
+    );
+  } catch {
+    return "Use an HTTP(S) base URL without credentials, query or fragment.";
+  }
+};
+
 export const ModelServiceBaseUrl = TrimmedNonEmptyString.check(
-  Schema.makeFilter((value) => {
-    try {
-      const url = new URL(value);
-      return (
-        (["https:", "http:"].includes(url.protocol) &&
-          !url.username &&
-          !url.password &&
-          !url.search &&
-          !url.hash) ||
-        "Use an HTTP(S) base URL without credentials, query or fragment."
-      );
-    } catch {
-      return "Use an HTTP(S) base URL without credentials, query or fragment.";
-    }
-  }),
+  Schema.makeFilter(validModelServiceUrl),
+);
+
+const ModelServiceConfigBaseUrl = TrimmedString.check(
+  Schema.makeFilter((value) => value === "" || validModelServiceUrl(value)),
 );
 
 export const ModelServiceModel = Schema.Struct({
   id: TrimmedNonEmptyString,
   available: Schema.optionalKey(Schema.Boolean),
   name: Schema.optionalKey(TrimmedNonEmptyString),
+  baseUrl: Schema.optionalKey(ModelServiceBaseUrl),
   protocols: Schema.optionalKey(Schema.Array(ModelServiceProtocol)),
   capabilities: Schema.NullOr(ModelCapabilities).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -84,17 +92,35 @@ export const ModelServiceRecovery = Schema.Struct({
 export type ModelServiceRecovery = typeof ModelServiceRecovery.Type;
 export const DEFAULT_MODEL_SERVICE_RECOVERY = Schema.decodeSync(ModelServiceRecovery)({});
 
+const MODEL_SERVICE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const ModelServicePluginId = Schema.String.check(Schema.isPattern(MODEL_SERVICE_PLUGIN_ID_PATTERN));
+const ModelServiceAuthHeaderMode = Schema.Literals(["default", "bearer", "x-api-key"]);
+
+export const ModelServiceDriver = Schema.Struct({
+  kind: TrimmedNonEmptyString,
+  config: Schema.Record(Schema.String, Schema.Unknown).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  secrets: Schema.Record(Schema.String, SettingsSecretValue).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+});
+export type ModelServiceDriver = typeof ModelServiceDriver.Type;
+
 export const ModelServiceConfig = Schema.Struct({
   name: TrimmedNonEmptyString,
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
     Schema.withDecodingDefault(Effect.succeed(0)),
   ),
-  baseUrl: ModelServiceBaseUrl,
+  baseUrl: ModelServiceConfigBaseUrl.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   apiKey: Schema.optionalKey(TrimmedString).pipe(Schema.annotateKey({ settingsSecret: true })),
   headers: Schema.Record(Schema.String, Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
     Schema.annotateKey({ settingsSecret: true }),
   ),
+  authHeaderMode: Schema.optionalKey(ModelServiceAuthHeaderMode),
+  authCommand: Schema.optionalKey(ModelServicePluginId),
+  driver: Schema.optionalKey(ModelServiceDriver),
   protocol: Schema.optionalKey(ModelServiceProtocol),
   protocols: Schema.optionalKey(Schema.NonEmptyArray(ModelServiceProtocol)),
   modelsPath: Schema.optionalKey(TrimmedString),
@@ -106,11 +132,93 @@ export const ModelServiceConfig = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MODEL_SERVICE_RECOVERY)),
   ),
 }).check(
-  Schema.makeFilter(
-    (service) => (service.protocol !== undefined) !== (service.protocols !== undefined),
-  ),
+  Schema.makeFilter((service) => {
+    const hasDriver = service.driver !== undefined;
+    const hasProtocol = service.protocol !== undefined;
+    const hasProtocols = service.protocols !== undefined;
+    return (
+      (service.baseUrl !== "" || hasDriver) &&
+      (hasDriver ? !(hasProtocol && hasProtocols) : hasProtocol !== hasProtocols) &&
+      !(hasDriver && service.authCommand !== undefined)
+    );
+  }),
 );
 export type ModelServiceConfig = typeof ModelServiceConfig.Type;
+
+export const ModelServicePluginField = Schema.Struct({
+  type: Schema.Literals(["string", "boolean", "integer", "number"]),
+  title: Schema.optionalKey(Schema.String),
+  description: Schema.optionalKey(Schema.String),
+  placeholder: Schema.optionalKey(Schema.String),
+  secret: Schema.optionalKey(Schema.Boolean),
+  visibleWhen: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Boolean, Schema.Number])),
+  ),
+  order: Schema.optionalKey(Schema.Number),
+  enum: Schema.optionalKey(Schema.Array(Schema.String)),
+  default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Boolean, Schema.Number])),
+});
+export type ModelServicePluginField = typeof ModelServicePluginField.Type;
+
+const ModelServicePluginPermissions = Schema.Struct({
+  allowedHosts: Schema.Array(Schema.String),
+  allowedEnv: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+
+const ModelServicePluginConfigSchema = Schema.Struct({
+  type: Schema.Literal("object"),
+  required: Schema.optionalKey(Schema.Array(Schema.String)),
+  properties: Schema.Record(Schema.String, ModelServicePluginField),
+});
+
+const modelServicePluginInfoFields = {
+  id: ModelServicePluginId,
+  name: Schema.String,
+  permissions: ModelServicePluginPermissions,
+  capabilities: Schema.Array(Schema.String),
+  configSchema: Schema.optionalKey(ModelServicePluginConfigSchema),
+};
+
+export const ModelServicePluginInfo = Schema.Struct(modelServicePluginInfoFields);
+export type ModelServicePluginInfo = typeof ModelServicePluginInfo.Type;
+
+export const ModelServicePluginManifest = Schema.Struct({
+  id: modelServicePluginInfoFields.id,
+  name: modelServicePluginInfoFields.name,
+  command: Schema.String,
+  args: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  permissions: modelServicePluginInfoFields.permissions,
+  capabilities: modelServicePluginInfoFields.capabilities,
+  configSchema: modelServicePluginInfoFields.configSchema,
+});
+export type ModelServicePluginManifest = typeof ModelServicePluginManifest.Type;
+
+export const ModelServicePluginInput = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("list"),
+  }),
+  Schema.Struct({
+    action: Schema.Literals(["auth.status", "auth.loginBegin", "auth.loginComplete"]),
+    serviceId: ModelServiceId,
+    code: Schema.optionalKey(Schema.String),
+  }),
+]);
+export type ModelServicePluginInput = typeof ModelServicePluginInput.Type;
+
+export const ModelServicePluginAuth = Schema.Struct({
+  status: Schema.Literals(["authenticated", "expired", "unauthenticated"]),
+  expiresAt: Schema.optionalKey(Schema.String),
+  verificationUrl: Schema.optionalKey(Schema.String),
+  userCode: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+});
+export type ModelServicePluginAuth = typeof ModelServicePluginAuth.Type;
+
+export const ModelServicePluginResult = Schema.Struct({
+  plugins: Schema.optionalKey(Schema.Array(ModelServicePluginInfo)),
+  auth: Schema.optionalKey(ModelServicePluginAuth),
+});
+export type ModelServicePluginResult = typeof ModelServicePluginResult.Type;
 
 export const ModelServiceDiscoveryInput = Schema.Struct({
   serviceId: ModelServiceId,

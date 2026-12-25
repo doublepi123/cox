@@ -141,6 +141,15 @@ const usedMetadata = (entry: ModelServiceModel) =>
 const consistent = (entries: ReadonlyArray<CatalogEntry>) =>
   entries.every((entry) => usedMetadata(entry.model) === usedMetadata(entries[0]!.model));
 
+const hostOf = (baseUrl: string | undefined): string | undefined => {
+  if (!baseUrl?.trim()) return undefined;
+  try {
+    return new URL(baseUrl).hostname || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 function modelsDevCandidates(
   model: ModelServiceModel,
   catalog: ModelsDevCatalog,
@@ -152,9 +161,12 @@ function modelsDevCandidates(
 } {
   const candidates =
     catalog.models.get(model.id) ?? catalog.models.get(model.id.replace(/^models\//, "")) ?? [];
-  const host = new URL(baseUrl).hostname;
-  const hosted = candidates.filter((entry) => entry.apiHost === host);
-  const firstParty = candidates.filter((entry) => entry.provider === officialProviders[host]);
+  const routeUrl = model.baseUrl?.trim() ? model.baseUrl : baseUrl;
+  const host = hostOf(routeUrl);
+  const hosted = host ? candidates.filter((entry) => entry.apiHost === host) : [];
+  const firstParty = host
+    ? candidates.filter((entry) => entry.provider === officialProviders[host])
+    : [];
   const canonical = candidates.filter(
     (entry) => entry.canonicalId === `${entry.provider}/${entry.model.id}`,
   );

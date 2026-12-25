@@ -53,8 +53,29 @@ const providerSecretFields = new Map([
   ),
 ]);
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
+const modelServiceSecretFields = secretSettingsFields(ModelServiceConfig).filter(
+  (field) => field !== "driver",
+);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 const decodeSecretValue = Schema.decodeUnknownSync(SettingsSecretValue);
+type ModelServiceDriver = NonNullable<ModelServiceConfig["driver"]>;
+type ModelServiceDriverSecrets = ModelServiceDriver["secrets"];
+const modelServiceSecretName = (id: string, field: string, key: string | null) =>
+  `model-service-${encode(id)}-${encode(field)}${key === null ? "" : `-${encode(key)}`}`;
+const modelServiceDriverSecretName = (id: string, kind: string, key: string) =>
+  `model-service-${encode(id)}-${encode("driver")}-${encode(kind)}-${encode(key)}`;
+const retainsSavedSecret = (secret: unknown, saved: unknown) =>
+  secret === SECRET_REDACTED ||
+  (isSecretReference(secret) &&
+    isSecretReference(saved) &&
+    secret.provider === saved.provider &&
+    secret.reference === saved.reference);
+const modelServiceCredentialScope = (service: ModelServiceConfig) =>
+  service.driver !== undefined
+    ? `driver:${service.driver.kind}`
+    : service.authCommand !== undefined
+      ? `auth:${service.authCommand}`
+      : "static";
 
 export interface SettingsSecret {
   readonly secretName: string;
@@ -97,27 +118,31 @@ export function mapSettingsSecrets(
     return next;
   };
 
-  return mapSecretFieldGroups(settings, mapFields, (instanceId, environment) =>
-    environment.map((variable) => {
-      const { valueRedacted: _omit, ...rest } = variable;
-      // A secret reference is not itself secret; storage sees the value cleared.
-      const reference = typeof variable.value === "string" ? undefined : variable.value;
-      const result = map({
-        secretName: `provider-env-${encode(instanceId)}-${encode(variable.name)}`,
-        kind: "environment",
-        value: typeof variable.value === "string" ? variable.value : "",
-        redacted: reference === undefined && variable.valueRedacted === true,
-        sensitive: variable.sensitive,
-        providerInstanceId: instanceId,
-        environmentVariable: variable.name,
-      });
-      if (reference !== undefined) return { ...rest, value: reference };
-      return {
-        ...rest,
-        value: result.value,
-        ...(result.redacted ? { valueRedacted: true } : {}),
-      };
-    }),
+  return mapSecretFieldGroups(
+    settings,
+    mapFields,
+    (instanceId, environment) =>
+      environment.map((variable) => {
+        const { valueRedacted: _omit, ...rest } = variable;
+        // A secret reference is not itself secret; storage sees the value cleared.
+        const reference = typeof variable.value === "string" ? undefined : variable.value;
+        const result = map({
+          secretName: `provider-env-${encode(instanceId)}-${encode(variable.name)}`,
+          kind: "environment",
+          value: typeof variable.value === "string" ? variable.value : "",
+          redacted: reference === undefined && variable.valueRedacted === true,
+          sensitive: variable.sensitive,
+          providerInstanceId: instanceId,
+          environmentVariable: variable.name,
+        });
+        if (reference !== undefined) return { ...rest, value: reference };
+        return {
+          ...rest,
+          value: result.value,
+          ...(result.redacted ? { valueRedacted: true } : {}),
+        };
+      }),
+    (id, service) => mapModelServiceDriverSecrets(id, service, map),
   );
 }
 
@@ -134,6 +159,10 @@ function mapSecretFieldGroups(
     instanceId: string,
     environment: ProviderInstanceEnvironment,
   ) => ProviderInstanceEnvironment = (_instanceId, environment) => environment,
+  mapModelService: (id: string, service: ModelServiceConfig) => ModelServiceConfig = (
+    _id,
+    service,
+  ) => service,
 ): ServerSettings {
   const providerInstances = Object.fromEntries(
     Object.entries(settings.providerInstances).map(([instanceId, instance]) => {
@@ -200,11 +229,11 @@ function mapSecretFieldGroups(
     modelServices: Object.fromEntries(
       Object.entries(settings.modelServices).map(([id, service]) => [
         id,
-        mapFields(
-          service,
-          secretSettingsFields(ModelServiceConfig),
-          (field, header) =>
-            `model-service-${encode(id)}-${encode(field)}${header === null ? "" : `-${encode(header)}`}`,
+        mapModelService(
+          id,
+          mapFields(service, modelServiceSecretFields, (field, header) =>
+            modelServiceSecretName(id, field, header),
+          ) as ModelServiceConfig,
         ),
       ]),
     ) as ServerSettings["modelServices"],
@@ -214,32 +243,89 @@ function mapSecretFieldGroups(
   };
 }
 
+function mapModelServiceDriverSecrets(
+  id: string,
+  service: ModelServiceConfig,
+  map: (secret: SettingsSecret) => SecretValue,
+): ModelServiceConfig {
+  const driver = service.driver;
+  if (!driver || !Predicate.isObject(driver.secrets)) return service;
+  let changed = false;
+  const secrets: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(driver.secrets)) {
+    if (isSecretReference(value) || typeof value !== "string") {
+      secrets[key] = value;
+      continue;
+    }
+    const result = map({
+      secretName: modelServiceDriverSecretName(id, driver.kind, key),
+      kind: "field",
+      value,
+      redacted: value === SECRET_REDACTED,
+      sensitive: true,
+    });
+    const next = result.redacted ? SECRET_REDACTED : result.value;
+    if (next !== value) changed = true;
+    secrets[key] = next;
+  }
+  return changed
+    ? { ...service, driver: { ...driver, secrets: secrets as ModelServiceDriverSecrets } }
+    : service;
+}
+
+function mapModelServiceDriverSecretValues(
+  id: string,
+  service: ModelServiceConfig,
+  map: (value: SettingsSecretValue, secretName: string) => SettingsSecretValue,
+): ModelServiceConfig {
+  const driver = service.driver;
+  if (!driver || !Predicate.isObject(driver.secrets)) return service;
+  let changed = false;
+  const secrets: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(driver.secrets)) {
+    const mapped =
+      typeof value === "string" || isSecretReference(value)
+        ? map(value, modelServiceDriverSecretName(id, driver.kind, key))
+        : value;
+    if (mapped !== value) changed = true;
+    secrets[key] = mapped;
+  }
+  return changed
+    ? { ...service, driver: { ...driver, secrets: secrets as ModelServiceDriverSecrets } }
+    : service;
+}
+
 export function mapSettingsSecretValues(
   settings: ServerSettings,
   map: (value: SettingsSecretValue, secretName: string) => SettingsSecretValue,
 ): ServerSettings {
   const mapValue = (value: unknown, secretName: string) =>
     typeof value === "string" || isSecretReference(value) ? map(value, secretName) : value;
-  return mapSecretFieldGroups(settings, (fields, secretFields, name) => {
-    const next = { ...fields };
-    for (const field of secretFields) {
-      if (!(field in next)) continue;
-      const value = next[field];
-      next[field] =
-        value !== null &&
-        typeof value === "object" &&
-        !Array.isArray(value) &&
-        !isSecretReference(value)
-          ? Object.fromEntries(
-              Object.entries(value).map(([serverHost, entry]) => [
-                serverHost,
-                mapValue(entry, name(field, serverHost.trim().toLowerCase())),
-              ]),
-            )
-          : mapValue(value, name(field, null));
-    }
-    return next;
-  });
+  return mapSecretFieldGroups(
+    settings,
+    (fields, secretFields, name) => {
+      const next = { ...fields };
+      for (const field of secretFields) {
+        if (!(field in next)) continue;
+        const value = next[field];
+        next[field] =
+          value !== null &&
+          typeof value === "object" &&
+          !Array.isArray(value) &&
+          !isSecretReference(value)
+            ? Object.fromEntries(
+                Object.entries(value).map(([serverHost, entry]) => [
+                  serverHost,
+                  mapValue(entry, name(field, serverHost.trim().toLowerCase())),
+                ]),
+              )
+            : mapValue(value, name(field, null));
+      }
+      return next;
+    },
+    undefined,
+    (id, service) => mapModelServiceDriverSecretValues(id, service, map),
+  );
 }
 
 export function withoutRemovedSecretProviderReferences(
@@ -281,6 +367,48 @@ const providerSecretDestinations = new Map<string, readonly [secret: string, url
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
 ]);
 
+function savedHeader(headers: Readonly<Record<PropertyKey, unknown>>, key: string): unknown {
+  if (Object.hasOwn(headers, key)) return headers[key];
+  const lower = key.trim().toLowerCase();
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.trim().toLowerCase() === lower) return value;
+  }
+  return undefined;
+}
+
+function clearRetainedHeaders<T>(headers: T, saved: unknown): T {
+  if (!Predicate.isObject(headers)) return headers;
+  const previous: Readonly<Record<PropertyKey, unknown>> = Predicate.isObject(saved) ? saved : {};
+  let changed = false;
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (retainsSavedSecret(value, savedHeader(previous, key))) {
+      next[key] = "";
+      changed = true;
+    } else {
+      next[key] = value;
+    }
+  }
+  return (changed ? next : headers) as T;
+}
+
+function clearRetainedDriverSecrets<T>(driver: T, saved: unknown): T {
+  if (!Predicate.isObject(driver) || !Predicate.isObject(driver.secrets)) return driver;
+  const previous: Readonly<Record<PropertyKey, unknown>> =
+    Predicate.isObject(saved) && Predicate.isObject(saved.secrets) ? saved.secrets : {};
+  let changed = false;
+  const secrets: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(driver.secrets)) {
+    if (retainsSavedSecret(value, previous[key])) {
+      secrets[key] = "";
+      changed = true;
+    } else {
+      secrets[key] = value;
+    }
+  }
+  return (changed ? { ...driver, secrets } : driver) as T;
+}
+
 /**
  * `next` with a kept secret cleared when the address it is sent to changed: a saved secret goes
  * only to the address it was saved for. A newly entered secret stays.
@@ -289,12 +417,6 @@ export function withoutRedirectedSecrets(
   current: ServerSettings,
   next: ServerSettings,
 ): ServerSettings {
-  const kept = (secret: unknown, saved: unknown) =>
-    secret === SECRET_REDACTED ||
-    (isSecretReference(secret) &&
-      isSecretReference(saved) &&
-      secret.provider === saved.provider &&
-      secret.reference === saved.reference);
   const rebound = <T extends object>(
     entry: T,
     previous: object | null | undefined,
@@ -305,7 +427,7 @@ export function withoutRedirectedSecrets(
     const fields = entry as Readonly<Record<string, unknown>>;
     const saved = previous as Readonly<Record<string, unknown>>;
     return destination(saved[url]) !== destination(fields[url]) &&
-      kept(fields[secret], saved[secret])
+      retainsSavedSecret(fields[secret], saved[secret])
       ? { ...entry, [secret]: "" }
       : entry;
   };
@@ -338,10 +460,33 @@ export function withoutRedirectedSecrets(
       ]),
     ) as ServerSettings["usageLimitSources"],
     modelServices: Object.fromEntries(
-      Object.entries(next.modelServices).map(([id, generator]) => [
-        id,
-        rebound(generator, current.modelServices[id as ModelServiceId], "apiKey", "baseUrl"),
-      ]),
+      Object.entries(next.modelServices).map(([id, service]) => {
+        const previous = current.modelServices[id as ModelServiceId];
+        if (previous === undefined) return [id, service];
+        let updated = service;
+        if (
+          destination(previous.baseUrl) !== destination(service.baseUrl) &&
+          retainsSavedSecret(service.apiKey, previous.apiKey)
+        ) {
+          updated = { ...updated, apiKey: "" };
+        }
+        if (destination(previous.baseUrl) !== destination(service.baseUrl)) {
+          const headers = clearRetainedHeaders(updated.headers, previous.headers);
+          if (headers !== updated.headers) updated = { ...updated, headers };
+        }
+        if (modelServiceCredentialScope(previous) !== modelServiceCredentialScope(service)) {
+          if (retainsSavedSecret(updated.apiKey, previous.apiKey)) {
+            updated = { ...updated, apiKey: "" };
+          }
+          const headers = clearRetainedHeaders(updated.headers, previous.headers);
+          if (headers !== updated.headers) updated = { ...updated, headers };
+          const driver = clearRetainedDriverSecrets(updated.driver, previous.driver);
+          if (driver !== undefined && driver !== updated.driver) {
+            updated = { ...updated, driver };
+          }
+        }
+        return [id, updated];
+      }),
     ) as ServerSettings["modelServices"],
   };
 }

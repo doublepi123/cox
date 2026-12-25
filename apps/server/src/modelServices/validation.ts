@@ -122,7 +122,9 @@ export function ensureModelServiceRevisions(
         }),
       );
     if (entry && JSON.stringify(entry.protocols) !== JSON.stringify(prior?.protocols)) {
-      if (new Set(prior?.protocols).size > 1)
+      const allProtocols =
+        entry.driver !== undefined && entry.protocol === undefined && entry.protocols === undefined;
+      if (new Set(prior?.protocols).size > 1 && !allProtocols)
         return Effect.fail(
           new ModelServiceError({
             detail: "Preview and split this service before changing its protocols.",

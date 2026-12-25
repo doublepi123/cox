@@ -23,10 +23,12 @@ import {
   modelServiceEffectiveDefaultTarget,
   modelServiceProviderModels,
   modelServiceModelSlug,
+  modelServiceProtocols,
   modelServiceQualifiedId,
   modelServiceReadableId,
   modelServiceReasoningDescriptor,
   modelServiceRuntimeId,
+  modelServiceSplitPlan,
   modelServiceTargets,
   modelServiceUpstreamProtocol,
   multiSourceModelServiceBinding,
@@ -303,6 +305,42 @@ describe("central model settings", () => {
     expect(
       modelServiceCandidateProtocols(responsesService, responsesService.models[0]!, "gemini"),
     ).toEqual(["openai-responses"]);
+  });
+
+  it("selects protocols per model when a driver service omits service protocols", () => {
+    const pluginService = decodeModelServiceConfig({
+      name: "Plugin",
+      driver: { kind: "future-driver" },
+      models: [
+        { id: "gpt-6", protocols: ["openai-chat"], capabilities: null },
+        { id: "gemini-only", protocols: ["gemini"], capabilities: null },
+        { id: "undeclared", capabilities: null },
+        { id: "none", protocols: [], capabilities: null },
+      ],
+    });
+    expect(modelServiceProtocols(pluginService)).toEqual([
+      "openai-responses",
+      "openai-chat",
+      "anthropic-messages",
+      "gemini",
+    ]);
+    expect(
+      pluginService.models.map((model) => [
+        model.id,
+        modelServiceCandidateProtocols(pluginService, model),
+      ]),
+    ).toEqual([
+      ["gpt-6", ["openai-chat"]],
+      ["gemini-only", ["gemini"]],
+      ["undeclared", ["anthropic-messages", "openai-chat", "openai-responses", "gemini"]],
+      ["none", []],
+    ]);
+    expect(
+      boundModelServiceModels(pluginService, { serviceId: id, modelIds: [] }).map(
+        (model) => model.id,
+      ),
+    ).toEqual(["gpt-6", "gemini-only", "undeclared"]);
+    expect(modelServiceSplitPlan({ [id]: pluginService }, id)).toEqual([]);
   });
 
   it("maps reported reasoning controls and adds Codex Ultra when max is supported", () => {

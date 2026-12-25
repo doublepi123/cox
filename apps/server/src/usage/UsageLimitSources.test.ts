@@ -3,10 +3,11 @@ import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ModelServiceConfig,
+  ModelServiceError,
+  ModelServiceId,
   ProviderDriverKind,
   ProviderInstanceId,
-  SecretProviderId,
-  SecretProviderKind,
   ServerConfigStreamEvent,
   UsageLimitSourceId,
   applyUsageLimitSourceCheckStamps,
@@ -20,7 +21,6 @@ import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -30,12 +30,14 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ModelServicePlugins from "../modelServices/plugins.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const decodeModelServiceConfig = Schema.decodeSync(ModelServiceConfig);
 
 it.effect("publishes validated HTTP quotas as display-only accounts", () => {
   const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 };
@@ -535,6 +537,262 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "publishes plugin usage as HTTP quota sources with isolated failures and unique ids",
+  () => {
+    const client = HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            version: 1,
+            accounts: [
+              {
+                id: "configured",
+                label: "Configured plan",
+                windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 10 }],
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+    const quotaId = ModelServiceId.make("quota-plugin");
+    const brokenId = ModelServiceId.make("broken-plugin");
+    const silentId = ModelServiceId.make("silent-plugin");
+    const disabledId = ModelServiceId.make("disabled-plugin");
+    const calls: Array<ModelServiceId> = [];
+    const host = {
+      manage: () => Effect.die("Unexpected plugin management call"),
+      discover: () => Effect.die("Unexpected plugin discovery call"),
+      prepare: () => Effect.die("Unexpected plugin prepare call"),
+      usage: (id: ModelServiceId) => {
+        calls.push(id);
+        if (id === quotaId) {
+          return Effect.succeed({
+            version: 1 as const,
+            accounts: [
+              {
+                id: "plugin-account",
+                label: "Plugin plan",
+                windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 42 }],
+              },
+            ],
+          });
+        }
+        if (id === brokenId) {
+          return Effect.fail(
+            new ModelServiceError({ detail: "upstream secret detail must not reach clients" }),
+          );
+        }
+        if (id === silentId) return Effect.succeed(null);
+        return Effect.die("Unexpected plugin usage call");
+      },
+    } as unknown as ModelServicePlugins.PluginHost;
+    return Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      yield* sources.refresh;
+      const snapshots = yield* sources.current;
+      expect(new Set(snapshots.map((source) => source.id)).size).toBe(snapshots.length);
+      expect(
+        snapshots.find(
+          (source) => source.id === UsageLimitSourceId.make("model-service:quota-plugin"),
+        ),
+      ).toMatchObject({
+        kind: "http",
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "configured",
+            windows: [{ id: "monthly", usedPercent: 10 }],
+          },
+        ],
+      });
+      const plugin = snapshots.find((source) => source.label === "Plugin quota");
+      expect(plugin).toMatchObject({
+        id: UsageLimitSourceId.make("model-service:quota-plugin#1"),
+        kind: "http",
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "plugin-account",
+            windows: [{ id: "monthly", usedPercent: 42 }],
+          },
+        ],
+      });
+      const broken = snapshots.find(
+        (source) => source.id === UsageLimitSourceId.make("model-service:broken-plugin"),
+      );
+      expect(broken).toMatchObject({
+        kind: "http",
+        label: "Broken plugin",
+        accounts: [],
+        error: "Could not read plugin usage.",
+      });
+      expect(broken?.quotaAccounts).toBeUndefined();
+      expect(JSON.stringify(snapshots)).not.toContain("upstream secret detail");
+      expect(snapshots.some((source) => source.label === "Silent plugin")).toBe(false);
+      expect(snapshots.some((source) => source.label === "Disabled plugin")).toBe(false);
+      expect(calls).not.toContain(disabledId);
+    }).pipe(
+      Effect.provide([
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("model-service:quota-plugin")]: {
+              kind: "http",
+              url: "https://quota.test/v1",
+              managementKey: "test-token",
+              enabled: true,
+            },
+          },
+          modelServices: {
+            [quotaId]: {
+              name: "Plugin quota",
+              baseUrl: "https://plugin.test/v1",
+              protocols: ["openai-chat" as const],
+              driver: { kind: "quota-driver", config: {}, secrets: {} },
+              models: [],
+              enabled: true,
+            },
+            [brokenId]: {
+              name: "Broken plugin",
+              baseUrl: "https://broken.test/v1",
+              protocols: ["openai-chat" as const],
+              driver: { kind: "broken-driver", config: {}, secrets: {} },
+              models: [],
+              enabled: true,
+            },
+            [silentId]: {
+              name: "Silent plugin",
+              baseUrl: "https://silent.test/v1",
+              protocols: ["openai-chat" as const],
+              driver: { kind: "silent-driver", config: {}, secrets: {} },
+              models: [],
+              enabled: true,
+            },
+            [disabledId]: {
+              name: "Disabled plugin",
+              baseUrl: "https://disabled.test/v1",
+              protocols: ["openai-chat" as const],
+              driver: { kind: "disabled-driver", config: {}, secrets: {} },
+              models: [],
+              enabled: false,
+            },
+          },
+        }),
+        Layer.succeed(ModelServicePlugins.ModelServicePlugins, host),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(HttpClient.HttpClient, client),
+        NodeCrypto.layer,
+      ]),
+      Effect.scoped,
+    );
+  },
+);
+
+it.effect("polls plugin usage on settings changes and removes deleted services", () => {
+  const serviceId = ModelServiceId.make("quota-plugin");
+  const serviceConfig = decodeModelServiceConfig({
+    name: "Plugin quota",
+    baseUrl: "https://plugin.test/v1",
+    protocols: ["openai-chat"],
+    driver: { kind: "quota-driver", config: {}, secrets: {} },
+    models: [],
+    enabled: true,
+  });
+  const initial: ServerSettingsValue = {
+    ...DEFAULT_SERVER_SETTINGS,
+    modelServices: { [serviceId]: serviceConfig },
+  };
+  let current = initial;
+  let usedPercent = 42;
+  let calls = 0;
+  const host = {
+    manage: () => Effect.die("Unexpected plugin management call"),
+    discover: () => Effect.die("Unexpected plugin discovery call"),
+    prepare: () => Effect.die("Unexpected plugin prepare call"),
+    usage: (id: ModelServiceId) => {
+      if (id !== serviceId) return Effect.succeed(null);
+      calls += 1;
+      return Effect.succeed({
+        version: 1 as const,
+        accounts: [
+          {
+            id: "plugin-account",
+            label: "Plugin plan",
+            windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent }],
+          },
+        ],
+      });
+    },
+  } as unknown as ModelServicePlugins.PluginHost;
+  return Effect.gen(function* () {
+    const changes = yield* Queue.unbounded<ServerSettingsValue>();
+    const settingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+      getSettings: Effect.sync(() => current),
+      subscribeChanges: Effect.succeed(Stream.fromQueue(changes)),
+    });
+    const sources = yield* UsageLimitSources.make.pipe(
+      Effect.provide(
+        Layer.merge(settingsLayer, Layer.succeed(ModelServicePlugins.ModelServicePlugins, host)),
+      ),
+    );
+    const emissions = yield* Queue.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+    yield* sources.streamChanges.pipe(
+      Stream.runForEach((snapshot) => Queue.offer(emissions, snapshot)),
+      Effect.forkScoped,
+    );
+    let initialSnapshots = yield* Queue.take(emissions);
+    while (initialSnapshots.length === 0) initialSnapshots = yield* Queue.take(emissions);
+    expect(initialSnapshots).toHaveLength(1);
+    expect(initialSnapshots[0]).toMatchObject({
+      kind: "http",
+      label: "Plugin quota",
+      quotaAccounts: [
+        {
+          id: "plugin-account",
+          windows: [{ id: "monthly", usedPercent: 42 }],
+        },
+      ],
+    });
+    expect(calls).toBe(1);
+    current = { ...initial, modelServices: {} };
+    yield* Queue.offer(changes, current);
+    expect(yield* Queue.take(emissions)).toEqual([]);
+    usedPercent = 55;
+    current = {
+      ...initial,
+      modelServices: { [serviceId]: { ...serviceConfig, name: "Renamed plugin" } },
+    };
+    yield* Queue.offer(changes, current);
+    const renamed = yield* Queue.take(emissions);
+    expect(renamed[0]).toMatchObject({
+      label: "Renamed plugin",
+      quotaAccounts: [
+        {
+          id: "plugin-account",
+          windows: [{ id: "monthly", usedPercent: 55 }],
+        },
+      ],
+    });
+    expect(calls).toBe(2);
+  }).pipe(
+    Effect.provide([
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(false),
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Unexpected network request")),
+      ),
+      NodeCrypto.layer,
+    ]),
+    Effect.scoped,
+  );
+});
 
 it.effect("reads CLIProxyAPI hubs at most every 5 minutes on automatic refreshes", () => {
   let polls = 0;

@@ -5,6 +5,9 @@ import {
   ModelServiceId,
   ProviderDriverKind,
   ProviderInstanceId,
+  SecretProviderId,
+  SecretProviderKind,
+  type ModelServicePluginInfo,
   type ProviderInstanceConfig,
   type ServerSettingsPatch,
   type UnifiedSettings,
@@ -25,6 +28,7 @@ const state = vi.hoisted(() => ({
   save: vi.fn(),
   discover: vi.fn(),
   testModel: vi.fn(),
+  plugin: vi.fn(),
   listeners: new Set<() => void>(),
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => {
@@ -50,6 +54,11 @@ vi.mock(import("../../state/session"), async (original) => ({
 }));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const config = Atom.make({
+    featureFlags: { secretProviders: true },
+    secretReferences: true,
+  } as never);
   return {
     ...actual,
     serverEnvironment: {
@@ -57,6 +66,8 @@ vi.mock(import("../../state/server"), async (original) => {
       updateSettings: state.save as never,
       discoverModelService: state.discover as never,
       testModelService: state.testModel as never,
+      modelServicePlugin: state.plugin as never,
+      configValueAtom: (() => config) as never,
     },
   };
 });
@@ -120,6 +131,107 @@ const configured = decodeService({
   protocol: "openai-chat",
   models: [{ id: "Vendor/Exact", name: "Exact model", capabilities: { contextWindow: 64000 } }],
 });
+const plugin: ModelServicePluginInfo = {
+  id: "acme",
+  name: "Acme Gateway",
+  permissions: {
+    allowedHosts: ["api.acme.test:8443"],
+    allowedEnv: ["ACME_TOKEN"],
+  },
+  capabilities: [
+    "request.prepare",
+    "models.discover",
+    "auth.status",
+    "auth.loginBegin",
+    "auth.loginComplete",
+    "usage.snapshot",
+  ],
+  configSchema: {
+    type: "object",
+    required: ["endpoint"],
+    properties: {
+      region: { type: "string", title: "Region", enum: ["us", "eu"], default: "us", order: 1 },
+      endpoint: {
+        type: "string",
+        title: "Endpoint",
+        description: "Gateway endpoint",
+        placeholder: "https://gateway.acme.test",
+        order: 2,
+      },
+      retries: { type: "integer", title: "Retries", default: 2, order: 3 },
+      mode: {
+        type: "string",
+        title: "Mode",
+        enum: ["basic", "custom"],
+        default: "custom",
+        order: 4,
+      },
+      customToken: {
+        type: "string",
+        title: "Custom token",
+        visibleWhen: { mode: "custom" },
+        order: 5,
+      },
+      advanced: { type: "boolean", title: "Advanced mode", order: 6 },
+      advancedLabel: {
+        type: "string",
+        title: "Advanced label",
+        visibleWhen: { advanced: true },
+        order: 7,
+      },
+      apiSecret: { type: "string", title: "Plugin secret", secret: true, order: 8 },
+      maskedSecret: { type: "string", title: "Masked secret", secret: true, order: 9 },
+    },
+  },
+};
+const otherPlugin: ModelServicePluginInfo = {
+  id: "other",
+  name: "Other Gateway",
+  permissions: { allowedHosts: ["api.other.test"], allowedEnv: [] },
+  capabilities: ["request.prepare", "models.discover"],
+  configSchema: {
+    type: "object",
+    properties: {
+      otherToken: { type: "string", title: "Other token", secret: true, order: 1 },
+      otherMode: { type: "string", title: "Other mode", default: "fast", order: 2 },
+    },
+  },
+};
+const otherAuthPlugin: ModelServicePluginInfo = {
+  ...otherPlugin,
+  capabilities: ["request.prepare", "models.discover", "auth.status", "auth.loginBegin"],
+};
+const cliPlugin: ModelServicePluginInfo = {
+  id: "cli-auth",
+  name: "CLI Auth",
+  permissions: { allowedHosts: ["auth.cli.test"], allowedEnv: ["CLI_TOKEN"] },
+  capabilities: ["auth.command"],
+};
+const routedService = decodeService({
+  name: "Acme API",
+  baseUrl: "",
+  driver: {
+    kind: "plugin:acme",
+    config: {
+      endpoint: "https://gateway.acme.test",
+      region: "eu",
+      extra: { nested: true },
+    },
+    secrets: {
+      apiSecret: "••••••",
+      maskedSecret: { provider: "personal", reference: "op://vault/item/key" },
+    },
+  },
+  models: [
+    {
+      id: "Vendor/Routed",
+      name: "Routed model",
+      baseUrl: "https://route.acme.test/v1",
+      protocols: ["gemini"],
+      capabilities: null,
+    },
+  ],
+});
 const notify = () => {
   for (const listener of state.listeners) listener();
 };
@@ -151,7 +263,20 @@ function setup(services: UnifiedSettings["modelServices"] = {}) {
             ...entry,
             apiKey: entry.apiKey ? "••••••" : "",
             revision: entry.revision + 1,
-          };
+            ...(entry.driver === undefined
+              ? {}
+              : {
+                  driver: {
+                    ...entry.driver,
+                    secrets: Object.fromEntries(
+                      Object.entries(entry.driver.secrets).map(([secretKey, secret]) => [
+                        secretKey,
+                        typeof secret === "string" && secret.length > 0 ? "••••••" : secret,
+                      ]),
+                    ),
+                  },
+                }),
+          } as ModelServiceConfig;
       }
       const modelImport = input.patch.modelServiceImport;
       if (modelImport) {
@@ -177,6 +302,10 @@ function setup(services: UnifiedSettings["modelServices"] = {}) {
       notify();
       return { _tag: "Success", value: undefined };
     });
+  state.plugin.mockReset().mockImplementation(async ({ input }: { input: { action: string } }) => {
+    if (input.action === "list") return { _tag: "Success", value: { plugins: [] } };
+    return { _tag: "Success", value: {} };
+  });
   state.discover.mockReset().mockImplementation(
     async ({
       input,
@@ -2077,6 +2206,45 @@ describe("agent model service binding", () => {
     }
   });
 
+  it("offers a plugin connection without protocols without requiring a legacy split", async () => {
+    const gatewayId = ModelServiceId.make("gateway");
+    setup({
+      [gatewayId]: decodeService({
+        name: "Gateway API",
+        baseUrl: "",
+        driver: {
+          kind: "plugin:acme",
+          config: { endpoint: "https://gateway.acme.test" },
+          secrets: {},
+        },
+        models: [
+          {
+            id: "Vendor/Exact",
+            name: "Exact model",
+            capabilities: { contextWindow: 64000 },
+          },
+        ],
+      }),
+    });
+    await using screen = await render(
+      <ModelServiceBindingSection
+        environmentId={environmentId}
+        instance={{ driver: ProviderDriverKind.make("codex") }}
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await screen
+      .getByRole("combobox", { name: "Connection", exact: true })
+      .selectOptions(gatewayId);
+    await expect
+      .element(screen.getByRole("checkbox", { name: "Use all compatible models", exact: true }))
+      .toBeChecked();
+    await expect
+      .element(screen.getByRole("button", { name: "Apply model service", exact: true }))
+      .toBeEnabled();
+  });
+
   it("saves two model sources and a source-qualified default for matching upstream IDs", async () => {
     const secondId = ModelServiceId.make("other");
     setup({
@@ -2265,5 +2433,539 @@ it("previews a legacy protocol split before sending its saved revision", async (
   expect(state.save).toHaveBeenCalledWith({
     environmentId,
     input: { patch: { splitModelService: { serviceId: id, revision: 7 } } },
+  });
+});
+
+describe("model service plugins", () => {
+  it("selects an installed plugin, shows permissions and schema fields, and saves the driver", async () => {
+    setup();
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list") return { _tag: "Success", value: { plugins: [plugin] } };
+      return { _tag: "Success", value: {} };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await screen.getByRole("button", { name: "Add model service", exact: true }).click();
+    await screen.getByLabelText("Service name", { exact: true }).fill("Acme API");
+    await screen.getByLabelText("Service type", { exact: true }).selectOptions("plugin");
+    const picker = screen.getByLabelText("Installed plugin", { exact: true });
+    await expect.element(picker.getByRole("option", { name: "Acme Gateway" })).toHaveValue("acme");
+    await picker.selectOptions("acme");
+    await expect
+      .element(screen.getByLabelText("API protocol", { exact: true }))
+      .toHaveValue("auto");
+    await expect
+      .element(screen.getByRole("button", { name: "Preview protocol split", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("checkbox", { name: "api.acme.test:8443", exact: true }))
+      .toBeChecked();
+    await expect
+      .element(screen.getByRole("checkbox", { name: "api.acme.test:8443", exact: true }))
+      .toBeDisabled();
+    await expect
+      .element(screen.getByRole("checkbox", { name: "ACME_TOKEN", exact: true }))
+      .toBeChecked();
+    await expect.element(screen.getByText("Gateway endpoint", { exact: true })).toBeVisible();
+    await expect.element(screen.getByLabelText("Mode", { exact: true })).toHaveValue("custom");
+    await screen.getByLabelText("Mode", { exact: true }).selectOptions("basic");
+    await expect
+      .element(screen.getByLabelText("Custom token", { exact: true }))
+      .not.toBeInTheDocument();
+    await screen.getByLabelText("Mode", { exact: true }).selectOptions("custom");
+    await expect.element(screen.getByLabelText("Custom token", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByLabelText("Advanced label", { exact: true }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("checkbox", { name: "Advanced mode", exact: true }).click();
+    await expect.element(screen.getByLabelText("Advanced label", { exact: true })).toBeVisible();
+    const orderedLabels = [
+      "Region",
+      "Endpoint",
+      "Retries",
+      "Mode",
+      "Custom token",
+      "Advanced mode",
+      "Advanced label",
+      "Plugin secret",
+      "Masked secret",
+    ];
+    for (let index = 0; index < orderedLabels.length - 1; index += 1) {
+      const left = screen.getByText(orderedLabels[index]!, { exact: true }).element();
+      const right = screen.getByText(orderedLabels[index + 1]!, { exact: true }).element();
+      expect(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    await screen.getByLabelText("Endpoint", { exact: true }).fill("https://gateway.acme.test");
+    await screen.getByLabelText("Retries", { exact: true }).fill("4");
+    await screen.getByLabelText("Custom token", { exact: true }).fill("custom-token");
+    await screen.getByLabelText("Advanced label", { exact: true }).fill("details");
+    const secret = screen.getByLabelText("Plugin secret", { exact: true });
+    await secret.fill("top-secret");
+    (secret.element() as HTMLInputElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.getByRole("button", { name: "Save and fetch models", exact: true }).click();
+    await expect
+      .element(page.getByRole("alertdialog", { name: "Import models", exact: true }))
+      .toBeVisible();
+    const [serviceId, saved] = Object.entries(
+      state.save.mock.calls[0]![0].input.patch.modelServices,
+    )[0] as [string, ModelServiceConfig];
+    expect(saved).toMatchObject({
+      name: "Acme API",
+      baseUrl: "",
+      driver: {
+        kind: "plugin:acme",
+        config: {
+          region: "us",
+          endpoint: "https://gateway.acme.test",
+          retries: 4,
+          mode: "custom",
+          customToken: "custom-token",
+          advanced: true,
+          advancedLabel: "details",
+        },
+        secrets: { apiSecret: "top-secret" },
+      },
+    });
+    expect(saved).not.toHaveProperty("protocol");
+    expect(saved).not.toHaveProperty("protocols");
+    expect(saved).not.toHaveProperty("authCommand");
+    expect(saved).not.toHaveProperty("authHeaderMode");
+    expect(
+      state.settings.modelServices[ModelServiceId.make(serviceId)]?.driver?.secrets.apiSecret,
+    ).toBe("••••••");
+    expect(screen.container.textContent).not.toContain("top-secret");
+  });
+
+  it("preserves driver data, secrets and per-model routes when editing and switching plugins", async () => {
+    setup({ [id]: routedService });
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list")
+        return { _tag: "Success", value: { plugins: [plugin, otherPlugin] } };
+      if (input.action === "auth.status")
+        return { _tag: "Success", value: { auth: { status: "authenticated" } } };
+      return { _tag: "Success", value: {} };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await expect
+      .element(screen.getByLabelText("Endpoint", { exact: true }))
+      .toHaveValue("https://gateway.acme.test");
+    await expect.element(screen.getByLabelText("Plugin secret", { exact: true })).toHaveValue("");
+    await expect
+      .element(screen.getByRole("textbox", { name: "Masked secret reference", exact: true }))
+      .toHaveValue("op://vault/item/key");
+    await screen.getByLabelText("Service name", { exact: true }).fill("Renamed Acme");
+    await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+    const saved = state.save.mock.calls[0]![0].input.patch.modelServices[id];
+    expect(saved).toMatchObject({
+      name: "Renamed Acme",
+      baseUrl: "",
+      driver: {
+        kind: "plugin:acme",
+        config: {
+          endpoint: "https://gateway.acme.test",
+          region: "eu",
+          extra: { nested: true },
+        },
+        secrets: {
+          apiSecret: "••••••",
+          maskedSecret: { provider: "personal", reference: "op://vault/item/key" },
+        },
+      },
+      models: [
+        {
+          id: "Vendor/Routed",
+          baseUrl: "https://route.acme.test/v1",
+          protocols: ["gemini"],
+        },
+      ],
+    });
+    expect(saved).not.toHaveProperty("protocol");
+    expect(saved).not.toHaveProperty("protocols");
+    expect(state.discover).not.toHaveBeenCalled();
+
+    await openModelActions(screen, "Routed model");
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    const editor = screen.getByRole("form", { name: "Edit model Routed model", exact: true });
+    await editor.getByLabelText("Display name", { exact: true }).fill("Renamed route");
+    await editor.getByRole("button", { name: "Save model", exact: true }).click();
+    expect(state.settings.modelServices[id]?.models[0]).toMatchObject({
+      name: "Renamed route",
+      baseUrl: "https://route.acme.test/v1",
+      protocols: ["gemini"],
+    });
+
+    await screen.getByLabelText("Installed plugin", { exact: true }).selectOptions("other");
+    await expect
+      .element(screen.getByLabelText("Endpoint", { exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByLabelText("Other mode", { exact: true })).toHaveValue("fast");
+    await expect
+      .element(screen.getByLabelText("Plugin secret", { exact: true }))
+      .not.toBeInTheDocument();
+    const otherToken = screen.getByLabelText("Other token", { exact: true });
+    await otherToken.fill("other-secret");
+    (otherToken.element() as HTMLInputElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.getByRole("button", { name: "Save and fetch models", exact: true }).click();
+    const switched = state.save.mock.calls.at(-1)![0].input.patch.modelServices[id];
+    expect(switched?.driver).toEqual({
+      kind: "plugin:other",
+      config: { otherMode: "fast" },
+      secrets: { otherToken: "other-secret" },
+    });
+    expect(switched?.models[0]).toMatchObject({
+      name: "Renamed route",
+      baseUrl: "https://route.acme.test/v1",
+      protocols: ["gemini"],
+    });
+    expect(switched?.driver?.config).not.toHaveProperty("endpoint");
+    expect(switched?.driver?.config).not.toHaveProperty("extra");
+    expect(switched?.driver?.secrets).not.toHaveProperty("apiSecret");
+    expect(switched?.driver?.secrets).not.toHaveProperty("maskedSecret");
+  });
+
+  it("preserves driver data and per-model routes when importing discovered models", async () => {
+    setup({ [id]: routedService });
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list") return { _tag: "Success", value: { plugins: [plugin] } };
+      if (input.action === "auth.status")
+        return { _tag: "Success", value: { auth: { status: "authenticated" } } };
+      return { _tag: "Success", value: {} };
+    });
+    state.discover.mockImplementationOnce(async () => ({
+      _tag: "Success",
+      value: {
+        revision: 0,
+        discoveredAt: "2026-11-09T00:00:00Z",
+        fingerprint: "preview-fingerprint",
+        models: [
+          {
+            id: "Vendor/Routed",
+            name: "Updated from plugin",
+            capabilities: null,
+            source: "discovered" as const,
+          },
+          {
+            id: "Vendor/New",
+            name: "New plugin model",
+            capabilities: null,
+            source: "discovered" as const,
+          },
+        ],
+      },
+    }));
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await screen.getByRole("button", { name: "Refresh models", exact: true }).click();
+    const dialog = page.getByRole("alertdialog", { name: "Import models", exact: true });
+    await dialog
+      .getByRole("checkbox", { name: "Import model Updated from plugin", exact: true })
+      .click();
+    await dialog.getByRole("button", { name: "Import selected models (1)", exact: true }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    const service = state.settings.modelServices[id];
+    expect(service?.driver).toEqual(routedService.driver);
+    expect(service?.models[0]).toMatchObject({
+      id: "Vendor/Routed",
+      name: "Updated from plugin",
+      baseUrl: "https://route.acme.test/v1",
+      protocols: ["gemini"],
+    });
+  });
+
+  it("masks plugin secrets and preserves secret provider references", async () => {
+    const reference = { provider: "personal", reference: "op://vault/item/key" };
+    setup({
+      [id]: decodeService({
+        name: "Reference API",
+        baseUrl: "",
+        driver: {
+          kind: "plugin:acme",
+          config: { endpoint: "https://gateway.acme.test", region: "us" },
+          secrets: { apiSecret: reference },
+        },
+        models: [],
+      }),
+    });
+    state.settings = {
+      ...state.settings,
+      secretProviders: {
+        [SecretProviderId.make("personal")]: {
+          kind: SecretProviderKind.make("one_password"),
+          label: "Personal",
+          config: { account: "me" },
+        },
+      },
+    };
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list") return { _tag: "Success", value: { plugins: [plugin] } };
+      if (input.action === "auth.status")
+        return { _tag: "Success", value: { auth: { status: "authenticated" } } };
+      return { _tag: "Success", value: {} };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await expect
+      .element(screen.getByRole("textbox", { name: "Plugin secret reference", exact: true }))
+      .toHaveValue("op://vault/item/key");
+    await expect
+      .element(screen.getByRole("combobox", { name: "Plugin secret source", exact: true }))
+      .toBeVisible();
+    await screen.getByLabelText("Service name", { exact: true }).fill("Reference API 2");
+    await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+    const saved = state.save.mock.calls[0]![0].input.patch.modelServices[id];
+    expect(saved.driver?.secrets.apiSecret).toEqual(reference);
+    expect(screen.container.textContent).not.toContain("op://vault/item/key");
+  });
+
+  it("shows plugin sign-in status, expiry, verification link and completes device login", async () => {
+    const authService = decodeService({
+      name: "Auth API",
+      baseUrl: "",
+      driver: {
+        kind: "plugin:acme",
+        config: { endpoint: "https://gateway.acme.test", region: "us" },
+        secrets: {},
+      },
+      models: [],
+    });
+    setup({ [id]: authService });
+    state.plugin.mockImplementation(
+      async ({ input }: { input: { action: string; serviceId?: string; code?: string } }) => {
+        if (input.action === "list") return { _tag: "Success", value: { plugins: [plugin] } };
+        if (input.action === "auth.status")
+          return {
+            _tag: "Success",
+            value: {
+              auth: { status: "expired", expiresAt: "2030-01-01T00:00:00.000Z" },
+            },
+          };
+        if (input.action === "auth.loginBegin")
+          return {
+            _tag: "Success",
+            value: {
+              auth: {
+                status: "unauthenticated",
+                verificationUrl: "https://login.acme.test/device",
+                userCode: "ABCD-1234",
+                message: "Enter this code to sign in",
+              },
+            },
+          };
+        if (input.action === "auth.loginComplete")
+          return {
+            _tag: "Success",
+            value: {
+              auth: {
+                status: "authenticated",
+                expiresAt: "2031-01-01T00:00:00.000Z",
+              },
+            },
+          };
+        return { _tag: "Success", value: {} };
+      },
+    );
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await expect
+      .element(screen.getByText("Expires: 2030-01-01T00:00:00.000Z", { exact: true }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Sign in", exact: true }).click();
+    const link = screen.getByRole("link", { name: "Open verification link", exact: true });
+    await expect.element(link).toHaveAttribute("href", "https://login.acme.test/device");
+    await expect.element(link).toHaveAttribute("rel", "noopener noreferrer");
+    await expect.element(screen.getByText("ABCD-1234", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByText("Enter this code to sign in", { exact: true }))
+      .toBeVisible();
+    await screen.getByLabelText("Authorization code", { exact: true }).fill("device-code");
+    await screen.getByRole("button", { name: "Complete sign in", exact: true }).click();
+    await expect
+      .element(screen.getByText("Expires: 2031-01-01T00:00:00.000Z", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Sign in again", exact: true }))
+      .toBeVisible();
+    const completeCall = state.plugin.mock.calls.find((call) => {
+      const args = call[0] as { input: { action: string } };
+      return args.input.action === "auth.loginComplete";
+    });
+    expect(completeCall?.[0]).toEqual({
+      environmentId,
+      input: { action: "auth.loginComplete", serviceId: id, code: "device-code" },
+    });
+  });
+
+  it("does not read or offer sign-in for an unsaved plugin selection", async () => {
+    const authService = decodeService({
+      name: "Auth API",
+      baseUrl: "",
+      driver: {
+        kind: "plugin:acme",
+        config: { endpoint: "https://gateway.acme.test", region: "us" },
+        secrets: {},
+      },
+      models: [],
+    });
+    setup({ [id]: authService });
+    state.plugin.mockImplementation(
+      async ({ input }: { input: { action: string; serviceId?: string } }) => {
+        if (input.action === "list")
+          return { _tag: "Success", value: { plugins: [plugin, otherAuthPlugin] } };
+        if (input.action === "auth.status")
+          return { _tag: "Success", value: { auth: { status: "authenticated" } } };
+        return { _tag: "Success", value: {} };
+      },
+    );
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await expect
+      .element(screen.getByRole("button", { name: "Sign in again", exact: true }))
+      .toBeVisible();
+    const authStatusCalls = () =>
+      state.plugin.mock.calls.filter((call) => {
+        const args = call[0] as { input: { action: string } };
+        return args.input.action === "auth.status";
+      });
+    expect(authStatusCalls()).toHaveLength(1);
+    await screen.getByLabelText("Installed plugin", { exact: true }).selectOptions("other");
+    await expect.element(screen.getByLabelText("Other mode", { exact: true })).toHaveValue("fast");
+    await expect
+      .element(screen.getByRole("button", { name: "Sign in", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Sign in again", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("Plugin sign-in", { exact: true }))
+      .not.toBeInTheDocument();
+    expect(authStatusCalls()).toHaveLength(1);
+  });
+
+  it("preserves an unknown saved driver kind when editing", async () => {
+    setup({
+      [id]: decodeService({
+        name: "Custom runtime",
+        baseUrl: "",
+        driver: { kind: "custom-runtime", config: {}, secrets: {} },
+        models: [],
+      }),
+    });
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list") return { _tag: "Success", value: { plugins: [plugin] } };
+      return { _tag: "Success", value: {} };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await expect
+      .element(screen.getByLabelText("Installed plugin", { exact: true }))
+      .toHaveValue("custom-runtime");
+    await expect
+      .element(
+        screen.getByText(
+          "This installed plugin is not available. Its saved settings will be kept.",
+          {
+            exact: true,
+          },
+        ),
+      )
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+    expect(state.save.mock.calls[0]![0].input.patch.modelServices[id]?.driver?.kind).toBe(
+      "custom-runtime",
+    );
+  });
+
+  it("does not render unsafe verification URLs or plugin HTML", async () => {
+    const authService = decodeService({
+      name: "Auth API",
+      baseUrl: "",
+      driver: {
+        kind: "plugin:acme",
+        config: { endpoint: "https://gateway.acme.test", region: "us" },
+        secrets: {},
+      },
+      models: [],
+    });
+    setup({ [id]: authService });
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list") return { _tag: "Success", value: { plugins: [plugin] } };
+      if (input.action === "auth.status")
+        return { _tag: "Success", value: { auth: { status: "unauthenticated" } } };
+      if (input.action === "auth.loginBegin")
+        return {
+          _tag: "Success",
+          value: {
+            auth: {
+              status: "unauthenticated",
+              verificationUrl: "javascript:alert(1)",
+              userCode: "<img src=x onerror=alert(1)>",
+              message: "<b>plugin html</b>",
+            },
+          },
+        };
+      return { _tag: "Success", value: {} };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await expect
+      .element(screen.getByRole("button", { name: "Sign in", exact: true }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect
+      .element(screen.getByText("<img src=x onerror=alert(1)>", { exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByText("<b>plugin html</b>", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Open verification link", exact: true }))
+      .not.toBeInTheDocument();
+    expect(screen.container.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(screen.container.querySelector("img")).toBeNull();
+  });
+
+  it("saves CLI auth commands and authentication header modes", async () => {
+    setup();
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list") return { _tag: "Success", value: { plugins: [cliPlugin] } };
+      return { _tag: "Success", value: {} };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await screen.getByRole("button", { name: "Add model service", exact: true }).click();
+    await screen.getByLabelText("Service name", { exact: true }).fill("CLI API");
+    await screen.getByLabelText("Service type", { exact: true }).selectOptions("cli");
+    const command = screen.getByLabelText("Auth command", { exact: true });
+    await expect.element(command.getByRole("option", { name: "CLI Auth" })).toHaveValue("cli-auth");
+    await command.selectOptions("cli-auth");
+    await expect
+      .element(screen.getByRole("checkbox", { name: "auth.cli.test", exact: true }))
+      .toBeChecked();
+    await expect
+      .element(screen.getByRole("checkbox", { name: "CLI_TOKEN", exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByLabelText("API key", { exact: true })).not.toBeInTheDocument();
+    await screen.getByLabelText("API URL", { exact: true }).fill("https://models.cli.test/v1");
+    await screen
+      .getByLabelText("Authentication header", { exact: true })
+      .selectOptions("x-api-key");
+    await screen.getByRole("button", { name: "Save and fetch models", exact: true }).click();
+    const saved = Object.values(state.save.mock.calls[0]![0].input.patch.modelServices)[0]!;
+    expect(saved).toMatchObject({
+      name: "CLI API",
+      baseUrl: "https://models.cli.test/v1",
+      authCommand: "cli-auth",
+      authHeaderMode: "x-api-key",
+      protocol: "openai-chat",
+    });
+    expect(saved).not.toHaveProperty("driver");
+  });
+
+  it("saves an authentication header mode for static services", async () => {
+    setup({ [id]: configured });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    const header = screen.getByLabelText("Authentication header", { exact: true });
+    await expect.element(header).toHaveValue("default");
+    await header.selectOptions("bearer");
+    await expect
+      .element(screen.getByRole("button", { name: "Save and fetch models", exact: true }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Save and fetch models", exact: true }).click();
+    const saved = state.save.mock.calls[0]![0].input.patch.modelServices[id];
+    expect(saved).toMatchObject({ authHeaderMode: "bearer" });
+    expect(saved).not.toHaveProperty("driver");
+    expect(saved).not.toHaveProperty("authCommand");
   });
 });

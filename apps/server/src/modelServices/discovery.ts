@@ -1,5 +1,6 @@
 import {
   ModelServiceError,
+  ModelServiceId,
   type ModelServiceConfig,
   type ModelServiceDiscoveryInput,
   type ModelServiceDiscoveryResult,
@@ -15,15 +16,18 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as Option from "effect/Option";
 import { parseGatewayModel } from "../provider/GatewayModels.ts";
 import * as Settings from "../serverSettings.ts";
 import {
   modelServiceDisplayName,
-  modelServiceProtocols,
   preferredModelServiceProtocols,
 } from "@t3tools/shared/modelServices";
 import { enrichModelFromModelsDev, fetchModelsDevCatalog } from "./modelsDev.ts";
+import { prepareRoute, type PreparedRoute } from "./pluginRouting.ts";
+import { ModelServicePlugins } from "./plugins.ts";
 import { modelServiceFingerprint } from "./validation.ts";
+export { modelServiceHeaders } from "./pluginRouting.ts";
 const isModelServiceError = Schema.is(ModelServiceError);
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -49,23 +53,6 @@ export function modelServiceEndpoint(
         : "";
   url.pathname = `${url.pathname.replace(/\/+$/, "")}${version}/${endpoint.replace(/^\/+/, "")}`;
   return url;
-}
-
-export function modelServiceHeaders(
-  service: ModelServiceConfig,
-  protocol: ModelServiceProtocol,
-): Record<string, string> {
-  return {
-    ...(protocol === "anthropic-messages" ? { "anthropic-version": "2023-06-01" } : {}),
-    ...service.headers,
-    ...(service.apiKey
-      ? protocol === "anthropic-messages"
-        ? { "x-api-key": service.apiKey }
-        : protocol === "gemini"
-          ? { "x-goog-api-key": service.apiKey }
-          : { authorization: `Bearer ${service.apiKey}` }
-      : {}),
-  };
 }
 
 export function parseModelServiceModel(
@@ -141,39 +128,106 @@ export function parseModelServiceModel(
 }
 
 export const fetchModelServiceModels = Effect.fn("fetchModelServiceModels")(
-  function* (service: ModelServiceConfig) {
+  function* (service: ModelServiceConfig, serviceId?: ModelServiceId) {
     const http = yield* HttpClient.HttpClient;
-    const protocols = modelServiceProtocols(service);
-    const protocol = protocols[0]!;
-    const url = service.modelsPath
-      ? new URL(service.modelsPath, service.baseUrl.replace(/\/+$/, "") + "/")
-      : modelServiceEndpoint(service, protocol, "models");
-    if (
-      url.origin !== new URL(service.baseUrl).origin ||
-      url.username ||
-      url.password ||
-      !["http:", "https:"].includes(url.protocol)
-    )
+    const host = Option.getOrUndefined(yield* Effect.serviceOption(ModelServicePlugins));
+    const dynamic = service.driver !== undefined || service.authCommand !== undefined;
+    if (dynamic && serviceId === undefined)
+      return yield* new ModelServiceError({ detail: "The model service plugin is unavailable." });
+    const protocols =
+      service.protocol !== undefined ? [service.protocol] : (service.protocols ?? []);
+    const protocol = protocols[0];
+    if (!protocol)
       return yield* new ModelServiceError({
-        detail: "The model-list URL must use the model service's origin.",
+        detail: "This model service has no configured protocol.",
       });
+    const metadataServiceId = serviceId ?? ModelServiceId.make("model-list");
+    const prepare = (attempt: number, previous?: PreparedRoute) =>
+      prepareRoute(host, {
+        serviceId: metadataServiceId,
+        service,
+        modelId: "",
+        protocol,
+        attempt,
+        ...(previous === undefined ? {} : { previous }),
+      });
+    type Cursor = { readonly name: string; readonly value: string };
+    const modelsUrl = Effect.fn("modelsUrl")(function* (baseUrl: string, cursor?: Cursor) {
+      const base = URL.canParse(baseUrl) ? new URL(baseUrl) : null;
+      if (
+        !base ||
+        !["http:", "https:"].includes(base.protocol) ||
+        base.username ||
+        base.password ||
+        base.search ||
+        base.hash
+      )
+        return yield* new ModelServiceError({
+          detail: "The model service returned an invalid base URL.",
+        });
+      const resolvedBase = baseUrl.replace(/\/+$/, "") + "/";
+      if (service.modelsPath && !URL.canParse(service.modelsPath, resolvedBase))
+        return yield* new ModelServiceError({
+          detail: "The model-list URL must use the model service's origin.",
+        });
+      const url = service.modelsPath
+        ? new URL(service.modelsPath, resolvedBase)
+        : modelServiceEndpoint({ baseUrl }, protocol, "models");
+      if (
+        url.origin !== base.origin ||
+        url.username ||
+        url.password ||
+        !["http:", "https:"].includes(url.protocol)
+      )
+        return yield* new ModelServiceError({
+          detail: "The model-list URL must use the model service's origin.",
+        });
+      if (cursor) url.searchParams.set(cursor.name, cursor.value);
+      return url;
+    });
+    const send = Effect.fn("send")(function* (prepared: PreparedRoute, activeCursor?: Cursor) {
+      const url = yield* modelsUrl(prepared.baseUrl, activeCursor);
+      const request = HttpClientRequest.get(url.href).pipe(
+        HttpClientRequest.setHeaders(prepared.headers),
+      );
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const response = yield* HttpClient.withScope(http).execute(request);
+          if (response.status !== 200) return { ok: false as const, status: response.status };
+          return {
+            ok: true as const,
+            status: response.status,
+            body: record(
+              yield* response.json.pipe(
+                Effect.provideService(
+                  HttpIncomingMessage.MaxBodySize,
+                  ByteSize.bytes(8 * 1024 * 1024),
+                ),
+              ),
+            ),
+          };
+        }),
+      );
+    });
     const found = new Map<string, ModelServiceModel>();
     const cursors = new Set<string>();
+    let route = yield* prepare(1);
+    let attempt = 1;
+    let refreshed = false;
+    let cursor: Cursor | undefined;
     for (let page = 0; page < 100; page++) {
-      const response = yield* http.execute(
-        HttpClientRequest.get(url.href).pipe(
-          HttpClientRequest.setHeaders(modelServiceHeaders(service, protocol)),
-        ),
-      );
-      if (response.status !== 200)
+      let response = yield* send(route, cursor);
+      if (response.status === 401 && dynamic && !refreshed) {
+        refreshed = true;
+        attempt += 1;
+        route = yield* prepare(attempt, route);
+        response = yield* send(route, cursor);
+      }
+      if (!response.ok)
         return yield* new ModelServiceError({
           detail: `Model discovery failed (HTTP ${response.status}).`,
         });
-      const body = record(
-        yield* response.json.pipe(
-          Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(8 * 1024 * 1024)),
-        ),
-      );
+      const body = response.body;
       const entries = body.data ?? body.models;
       if (!Array.isArray(entries))
         return yield* new ModelServiceError({ detail: "The service did not return a model list." });
@@ -181,30 +235,29 @@ export const fetchModelServiceModels = Effect.fn("fetchModelServiceModels")(
         const model = parseModelServiceModel(value, protocols);
         if (model) found.set(model.id, model);
       }
-      const cursor =
-        typeof body.nextPageToken === "string"
-          ? body.nextPageToken
-          : body.has_more === true && typeof body.last_id === "string"
-            ? body.last_id
-            : undefined;
-      if (!cursor) {
+      const nextToken = typeof body.nextPageToken === "string" ? body.nextPageToken : undefined;
+      const nextCursor =
+        nextToken ??
+        (body.has_more === true && typeof body.last_id === "string" ? body.last_id : undefined);
+      if (!nextCursor) {
         if (body.has_more === true)
           return yield* new ModelServiceError({
             detail: "The service returned incomplete model pagination.",
           });
         return [...found.values()];
       }
-      if (cursors.has(cursor))
+      if (cursors.has(nextCursor))
         return yield* new ModelServiceError({ detail: "The service repeated a model-list page." });
-      cursors.add(cursor);
-      url.searchParams.set(
-        typeof body.nextPageToken === "string"
-          ? "pageToken"
-          : protocol === "anthropic-messages"
-            ? "after_id"
-            : "after",
-        cursor,
-      );
+      cursors.add(nextCursor);
+      cursor = {
+        name:
+          nextToken !== undefined
+            ? "pageToken"
+            : protocol === "anthropic-messages"
+              ? "after_id"
+              : "after",
+        value: nextCursor,
+      };
     }
     return yield* new ModelServiceError({
       detail: "The model list exceeded the pagination limit.",
@@ -227,9 +280,19 @@ export const discoverModelService = Effect.fn("discoverModelService")(
     const service = (yield* settings.getSettings).modelServices[input.serviceId];
     if (!service?.enabled)
       return yield* new ModelServiceError({ detail: "This model service is missing or disabled." });
-    const discovered = input.metadataOnly
-      ? service.models
-      : yield* fetchModelServiceModels(service);
+    const host = Option.getOrUndefined(yield* Effect.serviceOption(ModelServicePlugins));
+    let discovered: ReadonlyArray<ModelServiceModel>;
+    if (input.metadataOnly) discovered = service.models;
+    else if (service.driver !== undefined) {
+      if (!host)
+        return yield* new ModelServiceError({ detail: "The model service plugin is unavailable." });
+      discovered = (yield* host.discover(input.serviceId, service)).map((model) => ({
+        ...model,
+        capabilities: model.capabilities ?? null,
+        source: model.source ?? "discovered",
+        available: model.available ?? true,
+      }));
+    } else discovered = yield* fetchModelServiceModels(service, input.serviceId);
     const models = new Map(discovered.map((model) => [model.id, model]));
     for (const model of service.models) {
       const advertised = models.has(model.id);
@@ -259,11 +322,12 @@ export const discoverModelService = Effect.fn("discoverModelService")(
       });
     const metadataIds = input.metadataModelIds && new Set(input.metadataModelIds);
     const result: ModelServiceDiscoveryResult = {
-      models: [...models.values()].map((model) =>
-        catalog && (!metadataIds || metadataIds.has(model.id))
-          ? enrichModelFromModelsDev(model, catalog, service.baseUrl)
-          : model,
-      ),
+      models: [...models.values()].map((model) => {
+        const baseUrl = model.baseUrl ?? service.baseUrl;
+        return catalog && (!metadataIds || metadataIds.has(model.id))
+          ? enrichModelFromModelsDev(model, catalog, baseUrl)
+          : model;
+      }),
       discoveredAt: DateTime.formatIso(yield* DateTime.now),
       revision: service.revision,
       fingerprint: yield* modelServiceFingerprint(service),

@@ -66,6 +66,7 @@ import {
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
   type MessageId,
+  ModelServiceError,
   type AcpRegistryImportSessionInput,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDisableProviderInput,
@@ -284,6 +285,7 @@ import { resolveKnowledgeScope, validateKnowledgeChange } from "./project/Knowle
 import { readKnowledge, writeKnowledge } from "./project/ProjectKnowledge.ts";
 import { maintainProject, memoryRuntimeFor } from "./project/MemoryMaintenance.ts";
 import { ModelServiceGateway } from "./modelServices/ModelServiceGateway.ts";
+import * as ModelServicePlugins from "./modelServices/plugins.ts";
 import { currentTimeMillis as maintenanceTime } from "effect/Clock";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
@@ -1908,6 +1910,9 @@ export const layerWsRpc = (
         yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
       const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+      const modelServicePlugins = Option.getOrUndefined(
+        yield* Effect.serviceOption(ModelServicePlugins.ModelServicePlugins),
+      );
       const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
       const config = yield* ServerConfig.ServerConfig;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
@@ -3569,6 +3574,15 @@ export const layerWsRpc = (
           discoverModelService(input).pipe(Effect.provide(ModelServiceFetchClient.layer)),
         [WS_METHODS.modelServiceTest]: (input) =>
           testModelService(input).pipe(Effect.provide(ModelServiceFetchClient.layer)),
+        [WS_METHODS.modelServicePlugin]: (input) =>
+          modelServicePlugins === undefined
+            ? Effect.fail(
+                new ModelServiceError({
+                  status: 503,
+                  detail: "Model service plugins are not available.",
+                }),
+              )
+            : modelServicePlugins.manage(input),
         [WS_METHODS.providerInstallCancel]: (input) => providerInstallation.cancel(input),
         [WS_METHODS.providerInstallSubscribe]: (input) => providerInstallation.subscribe(input),
         [WS_METHODS.providerInstallRemove]: (input) => providerInstallation.remove(input),

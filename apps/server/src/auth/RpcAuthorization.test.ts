@@ -41,8 +41,40 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.modelServiceDiscover)).toBe(
       AuthProvidersManageScope,
     );
+    expect(requiredScopeForRpcMethod(WS_METHODS.modelServicePlugin)).toBe(AuthProvidersManageScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.modelServiceTest)).toBe(AuthProvidersManageScope);
   });
+
+  it.effect("denies model service plugin management without provider management scope", () =>
+    Effect.gen(function* () {
+      const method = WS_METHODS.modelServicePlugin;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (key): key is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => key !== method,
+        ),
+      );
+      const denied = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(method, () => Effect.succeed({ plugins: [] })),
+            RpcAuthorization.layer([AuthOrchestrationReadScope]),
+          ),
+        ),
+      );
+      expect(yield* denied[method]({ action: "list" }).pipe(Effect.flip)).toMatchObject({
+        requiredPermission: AuthProvidersManageScope,
+      });
+      const allowed = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(method, () => Effect.succeed({ plugins: [] })),
+            RpcAuthorization.layer([AuthProvidersManageScope]),
+          ),
+        ),
+      );
+      expect(yield* allowed[method]({ action: "list" })).toEqual({ plugins: [] });
+    }).pipe(Effect.scoped),
+  );
 
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [

@@ -1,6 +1,5 @@
 import {
   ModelServiceError,
-  type ModelServiceConfig,
   type ModelServiceProtocol,
   type ModelServiceTestInput,
   type ModelServiceTestResult,
@@ -9,13 +8,16 @@ import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { modelServiceCandidateProtocols } from "@t3tools/shared/modelServices";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { modelServiceEndpoint, modelServiceHeaders } from "./discovery.ts";
+import { modelServiceEndpoint } from "./discovery.ts";
+import { prepareRoute, type PreparedRoute } from "./pluginRouting.ts";
+import { ModelServicePlugins } from "./plugins.ts";
 
 const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -24,17 +26,18 @@ const record = (value: unknown): Record<string, unknown> =>
 const decodeResponse = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isModelServiceError = Schema.is(ModelServiceError);
 
-function testRequest(service: ModelServiceConfig, protocol: ModelServiceProtocol, modelId: string) {
+function testRequest(baseUrl: string, protocol: ModelServiceProtocol, modelId: string) {
   const prompt = "Reply with OK.";
+  const endpoint = { baseUrl };
   switch (protocol) {
     case "openai-responses":
       return {
-        url: modelServiceEndpoint(service, protocol, "responses"),
+        url: modelServiceEndpoint(endpoint, protocol, "responses"),
         body: { model: modelId, input: prompt, max_output_tokens: 32, stream: false, store: false },
       };
     case "openai-chat":
       return {
-        url: modelServiceEndpoint(service, protocol, "chat/completions"),
+        url: modelServiceEndpoint(endpoint, protocol, "chat/completions"),
         body: {
           model: modelId,
           messages: [{ role: "user", content: prompt }],
@@ -46,7 +49,7 @@ function testRequest(service: ModelServiceConfig, protocol: ModelServiceProtocol
       };
     case "anthropic-messages":
       return {
-        url: modelServiceEndpoint(service, protocol, "messages"),
+        url: modelServiceEndpoint(endpoint, protocol, "messages"),
         body: {
           model: modelId,
           messages: [{ role: "user", content: prompt }],
@@ -57,7 +60,7 @@ function testRequest(service: ModelServiceConfig, protocol: ModelServiceProtocol
     case "gemini":
       return {
         url: modelServiceEndpoint(
-          service,
+          endpoint,
           protocol,
           `models/${encodeURIComponent(modelId.replace(/^models\//, ""))}:generateContent`,
         ),
@@ -98,46 +101,90 @@ export const testModelService = Effect.fn("testModelService")(
     if (!model || model.available === false)
       return yield* new ModelServiceError({ detail: "This model is missing or unavailable." });
     const http = yield* HttpClient.HttpClient;
+    const host = Option.getOrUndefined(yield* Effect.serviceOption(ModelServicePlugins));
     const started = yield* Clock.currentTimeMillis;
+    const dynamic = service.driver !== undefined || service.authCommand !== undefined;
     let result: Pick<ModelServiceTestResult, "ok" | "protocol" | "message"> = {
       ok: false,
       protocol: null,
       message: "No compatible protocol is configured for this model.",
     };
     const candidates = modelServiceCandidateProtocols(service, model);
+    let replayed = false;
     for (const protocol of candidates) {
-      const request = testRequest(service, protocol, model.id);
-      const outcome = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const outgoing = yield* HttpClientRequest.bodyJson(
-            HttpClientRequest.post(request.url.href).pipe(
-              HttpClientRequest.setHeaders(modelServiceHeaders(service, protocol)),
-            ),
-            request.body,
-          );
-          const response = yield* HttpClient.withScope(http)
-            .execute(outgoing)
-            .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
-          const body = yield* response.text.pipe(
-            Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(1024 * 1024)),
-          );
-          if (response.status < 200 || response.status >= 300)
-            return { ok: false, message: `Model test failed (HTTP ${response.status}).` };
-          const valid = validResponse(protocol, yield* decodeResponse(body));
-          return {
-            ok: valid,
-            message: valid ? null : "The model returned an invalid test response.",
-          };
-        }),
-      ).pipe(
+      const prepare = (attempt: number, previous?: PreparedRoute) =>
+        prepareRoute(host, {
+          serviceId: input.serviceId,
+          service,
+          modelId: model.id,
+          protocol,
+          attempt,
+          ...(previous === undefined ? {} : { previous }),
+        });
+      let route = yield* prepare(1);
+      let stop = false;
+      const send = Effect.fn("send")(function* (prepared: PreparedRoute) {
+        return yield* Effect.scoped(
+          Effect.gen(function* () {
+            const request = yield* Effect.try({
+              try: () => testRequest(prepared.baseUrl, protocol, model.id),
+              catch: () =>
+                new ModelServiceError({
+                  detail: "The model service plugin returned an invalid base URL.",
+                }),
+            });
+            const outgoing = yield* HttpClientRequest.bodyJson(
+              HttpClientRequest.post(request.url.href).pipe(
+                HttpClientRequest.setHeaders(prepared.headers),
+              ),
+              request.body,
+            );
+            const response = yield* HttpClient.withScope(http)
+              .execute(outgoing)
+              .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
+            if (response.status < 200 || response.status >= 300)
+              return { ok: false as const, status: response.status };
+            return {
+              ok: true as const,
+              status: response.status,
+              body: yield* response.text.pipe(
+                Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(1024 * 1024)),
+              ),
+            };
+          }),
+        );
+      });
+      const outcome = yield* Effect.gen(function* () {
+        let response = yield* send(route);
+        if (response.status === 401 && dynamic) {
+          if (replayed) stop = true;
+          else {
+            replayed = true;
+            route = yield* prepare(2, route);
+            response = yield* send(route);
+            if (response.status === 401) stop = true;
+          }
+        }
+        if (!response.ok)
+          return { ok: false, message: `Model test failed (HTTP ${response.status}).` };
+        const valid = validResponse(protocol, yield* decodeResponse(response.body));
+        return {
+          ok: valid,
+          message: valid ? null : "The model returned an invalid test response.",
+        };
+      }).pipe(
         Effect.timeout("20 seconds"),
-        Effect.orElseSucceed(() => ({
-          ok: false,
-          message: "The model test timed out or could not reach the service.",
-        })),
+        Effect.catchIf(
+          (error) => !isModelServiceError(error),
+          () =>
+            Effect.succeed({
+              ok: false,
+              message: "The model test timed out or could not reach the service.",
+            }),
+        ),
       );
       result = { ...outcome, protocol };
-      if (outcome.ok) break;
+      if (outcome.ok || stop) break;
     }
     if (!Equal.equals((yield* settings.getSettings).modelServices[input.serviceId], service))
       return yield* new ModelServiceError({

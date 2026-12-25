@@ -2,6 +2,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ModelServiceConfig,
   ModelServiceId,
+  type ModelServiceModel,
   NotificationWebhookChannel,
   ProjectId,
   ProviderDriverKind,
@@ -1183,6 +1184,166 @@ describe("serverSettings helpers", () => {
         providerHealthRefreshInterval: Duration.minutes(4),
       },
     });
+  });
+});
+
+describe("model service catalog metadata", () => {
+  const serviceId = ModelServiceId.make("catalog-models");
+  const catalogPrice = { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 3 };
+  const model: ModelServiceModel = {
+    id: "catalog-model",
+    baseUrl: "https://model-router.test/v1",
+    protocols: ["openai-chat"],
+    capabilities: null,
+    modelsDevPrice: catalogPrice,
+  };
+  const staticService = decodeModelService({
+    name: "Catalog service",
+    baseUrl: "https://api.test/v1",
+    protocol: "openai-chat",
+    authHeaderMode: "bearer",
+    models: [model],
+  });
+  const driverService = decodeModelService({
+    name: "Catalog service",
+    driver: { kind: "acme", config: { region: "us" }, secrets: {} },
+    authHeaderMode: "x-api-key",
+    models: [model],
+  });
+
+  it("keeps catalog metadata across repeated static and driver patches", () => {
+    const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      modelServices: { [serviceId]: staticService },
+    });
+    const repeated = applyServerSettingsPatch(saved, {
+      modelServices: { [serviceId]: saved.modelServices[serviceId]! },
+    });
+    expect(repeated.modelServices[serviceId]).toMatchObject({
+      revision: 2,
+      authHeaderMode: "bearer",
+      models: [model],
+    });
+
+    const swapped = applyServerSettingsPatch(repeated, {
+      modelServices: { [serviceId]: driverService },
+    });
+    expect(swapped.modelServices[serviceId]?.models[0]).toMatchObject({
+      id: model.id,
+      baseUrl: model.baseUrl,
+      protocols: model.protocols,
+    });
+    expect(swapped.modelServices[serviceId]?.models[0]?.modelsDevPrice).toBeUndefined();
+    const withPrice = applyServerSettingsPatch(swapped, {
+      modelServices: {
+        [serviceId]: {
+          ...swapped.modelServices[serviceId]!,
+          models: [model],
+        },
+      },
+    });
+    const driverRepeated = applyServerSettingsPatch(withPrice, {
+      modelServices: { [serviceId]: withPrice.modelServices[serviceId]! },
+    });
+    expect(driverRepeated.modelServices[serviceId]).toMatchObject({
+      revision: 5,
+      driver: driverService.driver,
+      authHeaderMode: "x-api-key",
+      models: [model],
+    });
+  });
+
+  it("clears catalog prices on driver transitions, driver kind changes, and host changes", () => {
+    const driverSaved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      modelServices: { [serviceId]: driverService },
+    });
+    const withPrice = applyServerSettingsPatch(driverSaved, {
+      modelServices: {
+        [serviceId]: { ...driverSaved.modelServices[serviceId]!, models: [model] },
+      },
+    });
+    const changedKind = applyServerSettingsPatch(withPrice, {
+      modelServices: {
+        [serviceId]: {
+          ...withPrice.modelServices[serviceId]!,
+          driver: { ...driverService.driver!, kind: "other" },
+        },
+      },
+    });
+    expect(changedKind.modelServices[serviceId]?.models[0]).toMatchObject({
+      id: model.id,
+      baseUrl: model.baseUrl,
+      protocols: model.protocols,
+    });
+    expect(changedKind.modelServices[serviceId]?.models[0]?.modelsDevPrice).toBeUndefined();
+
+    const hostChanged = applyServerSettingsPatch(withPrice, {
+      modelServices: {
+        [serviceId]: {
+          ...withPrice.modelServices[serviceId]!,
+          baseUrl: "https://other.test/v1",
+        },
+      },
+    });
+    expect(hostChanged.modelServices[serviceId]?.models[0]).toMatchObject({
+      id: model.id,
+      baseUrl: model.baseUrl,
+      protocols: model.protocols,
+    });
+    expect(hostChanged.modelServices[serviceId]?.models[0]?.modelsDevPrice).toBeUndefined();
+
+    const modelHostChanged = applyServerSettingsPatch(withPrice, {
+      modelServices: {
+        [serviceId]: {
+          ...withPrice.modelServices[serviceId]!,
+          models: [{ ...model, baseUrl: "https://elsewhere.test/v1" }],
+        },
+      },
+    });
+    expect(modelHostChanged.modelServices[serviceId]?.models[0]).toMatchObject({
+      id: model.id,
+      baseUrl: "https://elsewhere.test/v1",
+      protocols: model.protocols,
+    });
+    expect(modelHostChanged.modelServices[serviceId]?.models[0]?.modelsDevPrice).toBeUndefined();
+
+    const staticSaved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      modelServices: { [serviceId]: staticService },
+    });
+    const staticWithPrice = applyServerSettingsPatch(staticSaved, {
+      modelServices: {
+        [serviceId]: { ...staticSaved.modelServices[serviceId]!, models: [model] },
+      },
+    });
+    const toDriver = applyServerSettingsPatch(staticWithPrice, {
+      modelServices: {
+        [serviceId]: {
+          ...driverService,
+          models: [model],
+        },
+      },
+    });
+    expect(toDriver.modelServices[serviceId]?.models[0]).toMatchObject({
+      id: model.id,
+      baseUrl: model.baseUrl,
+      protocols: model.protocols,
+    });
+    expect(toDriver.modelServices[serviceId]?.models[0]?.modelsDevPrice).toBeUndefined();
+    const toStatic = applyServerSettingsPatch(
+      applyServerSettingsPatch(toDriver, {
+        modelServices: {
+          [serviceId]: { ...driverService, models: [model] },
+        },
+      }),
+      {
+        modelServices: { [serviceId]: { ...staticService, models: [model] } },
+      },
+    );
+    expect(toStatic.modelServices[serviceId]?.models[0]).toMatchObject({
+      id: model.id,
+      baseUrl: model.baseUrl,
+      protocols: model.protocols,
+    });
+    expect(toStatic.modelServices[serviceId]?.models[0]?.modelsDevPrice).toBeUndefined();
   });
 });
 

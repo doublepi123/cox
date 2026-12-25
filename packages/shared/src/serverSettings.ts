@@ -16,6 +16,8 @@ import {
   type McpServerName,
   type McpServerProjectOverride,
   type ModelSelection,
+  type ModelServiceConfig,
+  type ModelServiceModel,
   type ProjectId,
   type ProjectScopedServerSettingKey,
   ProjectSettingsOverrides,
@@ -412,6 +414,59 @@ function mergeSettingsEntries<Value>(
   return Object.fromEntries(next);
 }
 
+function modelServiceHost(baseUrl: string | undefined): string | undefined {
+  if (!baseUrl) return undefined;
+  try {
+    return new URL(baseUrl).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+function modelServiceConnectionChanged(
+  current: ModelServiceConfig | undefined,
+  next: ModelServiceConfig,
+): boolean {
+  if (!current) return false;
+  return (
+    current.driver?.kind !== next.driver?.kind ||
+    modelServiceHost(current.baseUrl) !== modelServiceHost(next.baseUrl)
+  );
+}
+
+function withoutModelsDevPrice(model: ModelServiceModel): ModelServiceModel {
+  if (model.modelsDevPrice === undefined) return model;
+  const { modelsDevPrice: _catalogPrice, ...rest } = model;
+  return rest;
+}
+
+function modelServicePatchWithCatalogPrices(
+  current: ModelServiceConfig | undefined,
+  next: ModelServiceConfig,
+): ModelServiceConfig {
+  const connectionChanged = modelServiceConnectionChanged(current, next);
+  if (!current) return next;
+  if (connectionChanged) {
+    return { ...next, models: next.models.map(withoutModelsDevPrice) };
+  }
+  const currentById = new Map(current.models.map((model) => [model.id, model]));
+  let changed = false;
+  const models = next.models.map((model) => {
+    if (model.modelsDevPrice === undefined) return model;
+    const previous = currentById.get(model.id);
+    if (
+      !previous ||
+      modelServiceHost(previous.baseUrl ?? current.baseUrl) ===
+        modelServiceHost(model.baseUrl ?? next.baseUrl)
+    ) {
+      return model;
+    }
+    changed = true;
+    return withoutModelsDevPrice(model);
+  });
+  return changed ? { ...next, models } : next;
+}
+
 const knownProjectOverrideKeys = new Set(Object.keys(ProjectSettingsOverrides.fields));
 
 function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: boolean) {
@@ -803,26 +858,19 @@ export function applyServerSettingsPatch(
           modelServices: mergeSettingsEntries(
             current.modelServices,
             Object.fromEntries(
-              Object.entries(modelServicesPatch).map(([id, service]) => [
-                id,
-                service === null
-                  ? null
-                  : {
-                      ...service,
-                      models:
-                        current.modelServices[id as keyof typeof current.modelServices] &&
-                        new URL(
-                          current.modelServices[id as keyof typeof current.modelServices]!.baseUrl,
-                        ).hostname !== new URL(service.baseUrl).hostname
-                          ? service.models.map(
-                              ({ modelsDevPrice: _catalogPrice, ...model }) => model,
-                            )
-                          : service.models,
-                      revision:
-                        (current.modelServices[id as keyof typeof current.modelServices]
-                          ?.revision ?? 0) + 1,
-                    },
-              ]),
+              Object.entries(modelServicesPatch).map(([id, service]) => {
+                const currentService =
+                  current.modelServices[id as keyof typeof current.modelServices];
+                return [
+                  id,
+                  service === null
+                    ? null
+                    : {
+                        ...modelServicePatchWithCatalogPrices(currentService, service),
+                        revision: (currentService?.revision ?? 0) + 1,
+                      },
+                ];
+              }),
             ),
           ),
         }

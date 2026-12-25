@@ -74,6 +74,13 @@ const CONVERTIBLE_MODEL_SERVICE_PROTOCOLS: ReadonlySet<ModelServiceProtocol> = n
   "gemini",
 ]);
 
+const MODEL_SERVICE_ALL_PROTOCOLS: ReadonlyArray<ModelServiceProtocol> = [
+  "openai-responses",
+  "openai-chat",
+  "anthropic-messages",
+  "gemini",
+];
+
 export function preferredModelServiceProtocols(
   modelId: string,
 ): ReadonlyArray<ModelServiceProtocol> {
@@ -128,7 +135,8 @@ export function modelServiceUpstreamProtocol(
 export function modelServiceProtocols(
   service: ModelServiceConfig,
 ): ReadonlyArray<ModelServiceProtocol> {
-  return service.protocol === undefined ? service.protocols! : [service.protocol];
+  if (service.protocol !== undefined) return [service.protocol];
+  return service.protocols ?? MODEL_SERVICE_ALL_PROTOCOLS;
 }
 
 export function isBoundModelServiceModelAllowed(
@@ -550,6 +558,7 @@ export function modelServiceSplitPlan(
   if (!Object.hasOwn(services, serviceId)) return [];
   const service = services[serviceId];
   if (!service) return [];
+  if (service.driver !== undefined) return [];
   const protocols = [...new Set(modelServiceProtocols(service))];
   if (protocols.length < 2) return [];
   const ids = new Set(Object.keys(services));

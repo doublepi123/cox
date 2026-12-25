@@ -120,6 +120,7 @@ import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ModelServiceGateway from "./modelServices/ModelServiceGateway.ts";
+import * as ModelServicePlugins from "./modelServices/plugins.ts";
 import { layerModelServicePriceSync } from "./modelServices/priceSync.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
@@ -654,8 +655,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
   ),
-  Layer.provideMerge(SecretResolver.layer),
-  Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
@@ -711,6 +710,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(WorkspacePreviewRevisions.layer),
+  Layer.provideMerge(ModelServicePlugins.layer),
+  Layer.provideMerge(SecretResolver.layer),
+  Layer.provideMerge(layerServerSettings),
 
   Layer.provideMerge(ServerSecretStore.layer),
 );

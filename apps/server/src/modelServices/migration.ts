@@ -640,7 +640,7 @@ export const splitModelService = Effect.fn("splitModelService")(function* (
 ) {
   const { serviceId, revision } = input;
   const service = settings.modelServices[serviceId];
-  if (service?.revision !== revision || modelServiceProtocols(service).length < 2)
+  if (service?.revision !== revision || service.driver || modelServiceProtocols(service).length < 2)
     return yield* new ModelServiceError({
       detail: "The model service changed. Reload its current settings before splitting it.",
     });

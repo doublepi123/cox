@@ -271,13 +271,15 @@ function resolveGeneration(
   const protocol = modelServiceCandidateProtocols(target.service, target.model)[0];
   if (!protocol || target.model.available === false)
     throw new AgentGenerationError("model_unavailable", protocol === undefined ? {} : { protocol });
-  let url: URL;
-  try {
-    url = new URL(target.service.baseUrl);
-  } catch {
-    throw new AgentGenerationError("model_unavailable", { protocol });
+  if (!(target.service.driver !== undefined && target.service.baseUrl === "")) {
+    let url: URL;
+    try {
+      url = new URL(target.service.baseUrl);
+    } catch {
+      throw new AgentGenerationError("model_unavailable", { protocol });
+    }
+    assertAllowedModelUrl(url, protocol);
   }
-  assertAllowedModelUrl(url, protocol);
   return {
     agent,
     model: target.model,
