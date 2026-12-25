@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.117 — 2026-12-25
+
+- Pause an active workflow before its next step, or select phases in the launcher where the run should wait for confirmation. Resume after a restart without repeating completed work.
+- See which steps are kept and when a failed step will retry. Agent retries start the step over, so check any changes already made.
+- Recover a cancelled workflow into a linked run using the original input and completed checkpoints. The original stays cancelled. Recovery requires a checkpoint recorded by this version or later, matching workflow source and finished cancellation cleanup.
+
 ## 0.2.116 — 2026-12-25
 
 - Save a project workflow in Cox and run it immediately, without a separate trust step. For files added or changed outside Cox, choose **Run** in **Workflow library → Projects** to load the file and open the launch form. Browsing alone does not execute project files. Automatic triggers remain opt-in.
