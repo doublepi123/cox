@@ -403,12 +403,14 @@ export const CodexDriver: ProviderDriver<
     const codexHelper = yield* makeCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
-    const checkUsageLimits = resolveProbeSettings.pipe(
-      Effect.flatMap((codexSettings) =>
-        probeCodexUsageLimits({ helper: codexHelper, codexSettings, environment: processEnv }),
-      ),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
+    const checkUsageLimits = Effect.gen(function* () {
+      if (modelService && hasGatewayConfiguration(config)) return undefined;
+      return yield* probeCodexUsageLimits({
+        helper: codexHelper,
+        codexSettings: yield* resolveProbeSettings,
+        environment: processEnv,
+      });
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodexSettings>>({
       resolveMaintenance,

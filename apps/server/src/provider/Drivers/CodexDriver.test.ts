@@ -680,9 +680,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect.skipIf(windowsHost)(
-    "refreshes limits with managed Codex when codex is missing from PATH",
-    () =>
+  const refreshManagedCodexUsage = (bound: boolean) =>
+    Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const installation = yield* CodexInstallation.CodexInstallation;
@@ -693,7 +692,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const peer = NodePath.join(import.meta.dirname, "../testFixtures/codexCollabMockPeer.mjs");
         yield* fs.writeFileString(
           executablePath,
-          `#!/bin/sh\nexec "${process.execPath}" "${peer}"\n`,
+          `#!/bin/sh\nprintf . >> "$CODEX_HOME/launches"\nexec "${process.execPath}" "${peer}"\n`,
         );
         yield* fs.chmod(executablePath, 0o755);
         const script = NodePath.join(homePath, "script.json");
@@ -706,7 +705,20 @@ it.layer(layerTest)("CodexDriver", (it) => {
             { name: "PATH", value: homePath, sensitive: false },
             { name: "T3_CODEX_COLLAB_SCRIPT", value: script, sensitive: false },
           ],
-          config: { ...CodexDriver.defaultConfig(), homePath },
+          ...(bound
+            ? {
+                modelService: {
+                  serviceId: ModelServiceId.make("service"),
+                  modelIds: [],
+                  defaultModel: "gpt-5.4",
+                },
+              }
+            : {}),
+          config: {
+            ...CodexDriver.defaultConfig(),
+            homePath,
+            ...(bound ? { baseUrl: "http://127.0.0.1:9/v1", apiKey: "test-only" } : {}),
+          },
         }).pipe(
           Effect.provideService(CodexInstallation.CodexInstallation, {
             ...installation,
@@ -722,6 +734,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
         );
         const initial = yield* instance.snapshot.refresh;
         expect(initial.usageLimits?.unavailable?.reason).toBe("unsupported");
+        const launches = NodePath.join(homePath, "launches");
+        const before = yield* fs.readFileString(launches);
         yield* fs.writeFileString(
           script,
           JSON.stringify({
@@ -731,8 +745,30 @@ it.layer(layerTest)("CodexDriver", (it) => {
         );
         yield* instance.snapshot.refreshUsage?.() ?? Effect.die("Missing usage refresh");
         const refreshed = yield* instance.snapshot.getSnapshot;
-        expect(refreshed.usageLimits).toMatchObject({ windows: [{ usedPercent: 42 }] });
-      }).pipe(Effect.scoped),
+        return {
+          usageLimits: refreshed.usageLimits,
+          extraLaunches: (yield* fs.readFileString(launches)).length - before.length,
+        };
+      }),
+    );
+
+  it.effect.skipIf(windowsHost)(
+    "refreshes limits with managed Codex when codex is missing from PATH",
+    () =>
+      Effect.gen(function* () {
+        const { usageLimits } = yield* refreshManagedCodexUsage(false);
+        expect(usageLimits).toMatchObject({ windows: [{ usedPercent: 42 }] });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "does not launch Codex to read a local subscription for a bound model service gateway",
+    () =>
+      Effect.gen(function* () {
+        const { usageLimits, extraLaunches } = yield* refreshManagedCodexUsage(true);
+        expect(extraLaunches).toBe(0);
+        expect(usageLimits?.unavailable?.reason).toBe("unsupported");
+      }),
   );
 
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
