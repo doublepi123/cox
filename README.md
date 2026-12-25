@@ -204,13 +204,32 @@ a proposed plan with a link back to the conversation.
   tools are also on, agents are asked to save a memory on their own when you correct how they
   work, state a lasting preference or confirm an approach worked. Don't store secrets.
 - **Memory maintenance.** Open Project knowledge → Memories → Project → Memory maintenance.
-  Choose one agent, model and reasoning level for maintenance and capture. Only agents bound
-  to a Cox model service are eligible. Cox does not launch the agent's CLI or load its other
-  tools. Local duplicate checks work without an agent. If you used separate models before,
-  choose an agent again before resuming capture and re-enable scheduled agent reviews.
+  Choose one agent, model and reasoning level for maintenance and capture. Only provider
+  instances bound to a Cox model service are eligible.
 
-  **Automatic memory capture** uses a single turn without tools. Opt in to completed replies,
-  weekly history review, or both. Cox checks every five
+  **Agent maintenance** starts an ordinary full-access thread in the project root in Default
+  mode and lets the agent read and edit project memories directly with the project knowledge
+  tools. The agent has the normal tools available to that thread, including commands and file
+  edits, and reports changes in a conversational summary. A run allows up to 8 agent rounds.
+  It produces no preview or batch undo record, so check the resulting thread if you need to
+  review the edits. The selected service receives memory text and any project files or tool
+  output the agent uses; each turn may incur model charges, and the provider's privacy terms
+  apply. Personal memories are excluded. Remote model endpoints must use HTTPS. If a run
+  fails, use the run ID in the panel to find its server diagnostics.
+
+  **Schedules** are off by default. While Cox is running, the server checks every five
+  minutes for daily, weekly or 20-new-memory schedules. Scheduled runs start automatically
+  and may incur charges. Schedules saved with the older read-only agent mode stay off until
+  you allow the agent again and save the schedule. Newly saved schedules run automatically.
+
+  **Local duplicate checks** work without an agent. Cox compares project memories locally
+  and suggests exact duplicates without sending memory text to a model. Preview each
+  suggestion and apply selected changes, or opt in to automatically applying exact
+  duplicates only. Dismissed suggestions are not applied. Undo restores the latest applied
+  batch if the relevant memory state has not changed.
+
+  **Automatic memory capture** is separate and uses a single turn without tools. Opt in to
+  completed replies, weekly history review, or both. Cox checks every five
   minutes while running. Each batch covers up to five eligible turns, using ordinary user text,
   final answers, prior-turn context and eligible project memories. The model may charge for
   requests, including failed requests. Both sources share a daily UTC budget of completed
@@ -219,19 +238,6 @@ a proposed plan with a link back to the conversation.
   settings. Capture status shows the cause of a failure. Unsafe or invalid items are excluded
   without discarding valid facts in the same response. New facts are saved as project memories,
   never as personal entries or edits to existing memories.
-
-  **Agent reviews** can search and read project source files to check facts, inspect eligible
-  project memories, and propose merges, conflict resolutions, revisions and archives. The
-  selected service receives memory text and any code the agent reads. Each turn may incur
-  charges. Personal memories are excluded. Remote model endpoints must use HTTPS. The agent
-  cannot run commands, modify files, use external MCP tools, browse the web or directly change
-  memories. If a run fails, use the run ID in the panel to find its server diagnostics.
-  A model pass accepts at most 100 memories and a 160 KiB prompt. Larger inputs are rejected
-  rather than silently truncated. Schedules are off by default. While running,
-  the server checks every five minutes for daily, weekly or 20-new-memory schedules.
-  Automatic changes are opt-in and limited to exact duplicates and archiving low-priority
-  memories older than 90 days. Other suggestions always require confirmation.
-  Undo restores the latest applied batch if the relevant memory state has not changed.
 
 - **Agent access.** The **Project knowledge tools** switch is on by default, independently of
   pins and memory. These tools require a private thread in a registered project, not a scratch

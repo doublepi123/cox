@@ -30,7 +30,7 @@ import * as ServerConfig from "../config.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { type KnowledgeScope, readMaintenance, writeMaintenance } from "./ProjectKnowledge.ts";
-import { analyzeMemories, extractMemories } from "./memoryAnalysis.ts";
+import { extractMemories, localDuplicateSuggestions } from "./memoryAnalysis.ts";
 import {
   asMemoryFailure,
   MemoryAnalysisError,
@@ -40,10 +40,14 @@ import {
 } from "./memoryAnalysisError.ts";
 import { captureDirections, type CaptureCursor, type CaptureDirection } from "./capturePolicy.ts";
 import { readCaptureTurns, type CaptureTurn } from "./captureTurns.ts";
-import { makeMaintenanceReporter, type MaintenanceReport } from "./MemoryMaintenanceThread.ts";
+import {
+  maintenanceThreadId,
+  makeMaintenanceThreads,
+  type MaintenanceLaunch,
+} from "./MemoryMaintenanceThread.ts";
 
 const day = 86_400_000;
-const active = new Set<string>();
+const active = new Map<string, string | null>();
 
 export type CaptureFailureDetails = {
   readonly protocol?: ModelServiceProtocol;
@@ -105,14 +109,17 @@ export type MemoryRuntime = {
   readonly settings: () => Promise<ServerSettings>;
   readonly generate: GatewayGenerate;
   readonly context?: Context.Context<never>;
-  readonly reportMaintenance?: (report: MaintenanceReport) => Promise<void>;
+  readonly threads?: {
+    readonly launch: (input: MaintenanceLaunch) => Promise<void>;
+    readonly running: (runId: string) => Promise<boolean>;
+  };
 };
 
 export const memoryRuntimeFor = Effect.fn("Memory.runtime")(function* (scope: KnowledgeScope) {
   const projects = yield* ProjectStoreV2;
   const serverSettings = yield* ServerSettingsService;
   const gateway = yield* ModelServiceGateway;
-  const maintenanceReporter = yield* makeMaintenanceReporter;
+  const threads = yield* makeMaintenanceThreads;
   const context = yield* Effect.context<never>();
   const run = Effect.runPromiseWith(context);
   return {
@@ -131,8 +138,8 @@ export const memoryRuntimeFor = Effect.fn("Memory.runtime")(function* (scope: Kn
       gateway.generate
         ? gateway.generate(input)
         : Effect.fail(new ModelServiceError({ status: 503, detail: "Agent runtime unavailable." })),
-    reportMaintenance: maintenanceReporter,
     context,
+    threads,
   } satisfies MemoryRuntime;
 });
 
@@ -159,64 +166,51 @@ function resolveAgent(settings: ServerSettings, projectId: ProjectId, agent: Mem
 function restrictedRun(
   scope: KnowledgeScope,
   runtime: MemoryRuntime,
-  agent: MemoryAgent | null,
+  agent: MemoryAgent,
   endpoint: string | undefined,
   revision: string,
   runId: string,
-  operation: "capture" | "maintenance",
-  parentContext?: Context.Context<never>,
 ) {
   const current = async () => {
     const settings = await runtime.settings();
     const latest = await readMaintenance(scope);
     if (
       latest.state.revision !== revision ||
-      (operation === "capture" && !latest.capture) ||
-      (agent !== null && resolveAgent(settings, scope.projectId, agent) !== endpoint)
+      !latest.capture ||
+      resolveAgent(settings, scope.projectId, agent) !== endpoint
     )
       throw new MemoryAnalysisError("source_changed");
     return { settings, latest };
   };
   const attributes = {
     runId,
-    operation,
+    operation: "capture",
     projectId: scope.projectId,
-    ...(agent === null ? {} : { instanceId: agent.modelSelection.instanceId }),
+    instanceId: agent.modelSelection.instanceId,
   };
-  const context = parentContext ?? runtime.context;
-  let used = false;
-  const generate: AgentGenerate | null =
-    agent === null
-      ? null
-      : async (request) => {
-          if (endpoint === undefined) throw new MemoryAnalysisError("source_changed");
-          const approvedEndpoint = endpoint;
-          used = true;
-          const { settings } = await current();
-          const turn = (request.history?.length ?? 0) + 1;
-          const turnAttributes = { ...attributes, turn };
-          return makeAgentGenerate(
-            agent,
-            settings,
-            (input) => {
-              const effect = runtime
-                .generate({ ...input, projectId: scope.projectId, endpoint: approvedEndpoint })
-                .pipe(
-                  Effect.annotateLogs(turnAttributes),
-                  Effect.withSpan("Memory.agentTurn", { attributes: turnAttributes }),
-                );
-              return context === undefined ? effect : effect.pipe(Effect.provide(context));
-            },
-            scope.projectId,
-          )(request);
-        };
-  return {
-    current,
-    generate,
-    get used() {
-      return used;
-    },
+  const context = runtime.context;
+  const generate: AgentGenerate = async (request) => {
+    if (endpoint === undefined) throw new MemoryAnalysisError("source_changed");
+    const approvedEndpoint = endpoint;
+    const { settings } = await current();
+    const turn = (request.history?.length ?? 0) + 1;
+    const turnAttributes = { ...attributes, turn };
+    return makeAgentGenerate(
+      agent,
+      settings,
+      (input) => {
+        const effect = runtime
+          .generate({ ...input, projectId: scope.projectId, endpoint: approvedEndpoint })
+          .pipe(
+            Effect.annotateLogs(turnAttributes),
+            Effect.withSpan("Memory.agentTurn", { attributes: turnAttributes }),
+          );
+        return context === undefined ? effect : effect.pipe(Effect.provide(context));
+      },
+      scope.projectId,
+    )(request);
   };
+  return { current, generate };
 }
 
 function logCaptureDiagnostic(diagnostic: CaptureDiagnostic) {
@@ -286,7 +280,6 @@ export function maintainProject(
   input: MemoryMaintenanceInput | null,
   runtime: MemoryRuntime,
   now: number,
-  analyze = analyzeMemories,
 ) {
   return Effect.suspend(() => {
     const runId = SecureRandom.uuidV4Unsafe();
@@ -294,14 +287,40 @@ export function maintainProject(
     let failure: MemoryAnalysisError | undefined;
     let rejection: Error | undefined;
     return Effect.gen(function* () {
-      const context = yield* Effect.context<never>();
       const state = yield* Effect.tryPromise({
         try: async () => {
           const key = `${scope.stateDir}\0${scope.projectId}`;
-          const { state, entries, capture, endpoint } = await readMaintenance(scope);
+          const { state, entries, capture, endpoint, toolsEnabled } = await readMaintenance(scope);
           const agent = state.settings.agent;
           const action = input?.action;
-          if (action?.type === "read") return { ...state, running: active.has(key) };
+          const scheduled = input === null;
+          const at = DateTime.formatIso(DateTime.makeUnsafe(now));
+          const runningView = async (acquire: boolean) => {
+            const lastRunId = state.lastRunId;
+            const threads = runtime.threads;
+            if (
+              lastRunId !== undefined &&
+              threads !== undefined &&
+              (await threads.running(lastRunId))
+            )
+              return {
+                busy: true,
+                view: { ...state, running: true, threadId: maintenanceThreadId(lastRunId) },
+              };
+            const pendingRunId = active.get(key);
+            if (pendingRunId !== undefined)
+              return {
+                busy: true,
+                view: {
+                  ...state,
+                  running: true,
+                  ...(pendingRunId === null ? {} : { threadId: maintenanceThreadId(pendingRunId) }),
+                },
+              };
+            if (acquire) active.set(key, null);
+            return { busy: false, view: { ...state, running: false } };
+          };
+          if (action?.type === "read") return (await runningView(false)).view;
           if (input && input.revision !== state.revision) throw new Error("Refresh");
           if (action?.type === "capture") {
             const next = action.settings;
@@ -322,151 +341,127 @@ export function maintainProject(
             return writeMaintenance(scope, state.revision, {
               type: "capture",
               settings: next,
-              at: DateTime.formatIso(DateTime.makeUnsafe(now)),
+              at,
             });
           }
-          if (active.has(key)) {
+          const running = await runningView(true);
+          if (running.busy) {
             if (action && action.type !== "run") throw new Error("Refresh");
-            return { ...state, running: true };
+            return running.view;
           }
-          if (action?.type === "settings") {
-            const nextSettings = action.settings;
-            const nextAgent = nextSettings.agent ?? null;
-            const captureActive = Boolean(
-              capture && (capture.view.settings.enabled || capture.view.settings.history),
-            );
-            if (nextAgent === null && captureActive) throw new Error("Refresh");
-            const changed = !Equal.equals(agent, nextAgent);
-            const mustResolve =
-              nextAgent !== null &&
-              (changed ||
-                (nextSettings.schedule !== "off" && state.settings.schedule === "off") ||
-                (nextSettings.schedule !== "off" && endpoint === undefined));
-            if (
-              changed &&
-              nextAgent !== null &&
-              captureActive &&
-              action.confirmCaptureTransfer !== true
-            )
-              throw new Error("Refresh");
-            const selected =
-              mustResolve && nextAgent !== null
-                ? resolveAgent(await runtime.settings(), scope.projectId, nextAgent)
-                : undefined;
-            if (
-              mustResolve &&
-              nextAgent !== null &&
-              !changed &&
-              endpoint !== undefined &&
-              selected !== endpoint
-            )
-              throw new Error("Refresh");
-            const pinned = nextAgent === null ? undefined : mustResolve ? selected : endpoint;
-            return writeMaintenance(scope, state.revision, {
-              type: "settings",
-              settings: nextSettings,
-              ...(pinned === undefined ? {} : { endpoint: pinned }),
-            });
-          }
-          if (action && action.type !== "run") {
-            return writeMaintenance(scope, state.revision, action);
-          }
-          if (!input && (!entries.length || !maintenanceDue(state, now))) return state;
-          if (state.suggestions.length) return state;
-          active.add(key);
-          const at = DateTime.formatIso(DateTime.makeUnsafe(now));
-          let report: MaintenanceReport | null = null;
           try {
-            const reservation =
-              agent !== null && entries.length > 0
-                ? await writeMaintenance(scope, state.revision, { type: "reserve", at, runId })
-                : null;
-            const revision = reservation?.revision ?? state.revision;
-            if (reservation !== null && agent !== null) {
-              report = {
-                phase: "started",
-                runId,
-                projectId: scope.projectId,
-                at,
-                modelSelection: agent.modelSelection,
-                scheduled: input === null,
-                entryCount: entries.length,
-              };
-              await runtime.reportMaintenance?.(report);
+            if (action?.type === "settings") {
+              const nextSettings = action.settings;
+              const nextAgent = nextSettings.agent ?? null;
+              const captureActive = Boolean(
+                capture && (capture.view.settings.enabled || capture.view.settings.history),
+              );
+              if (nextAgent === null && captureActive) throw new Error("Refresh");
+              const changed = !Equal.equals(agent, nextAgent);
+              const consentRequired =
+                nextAgent !== null &&
+                nextSettings.schedule !== "off" &&
+                (state.settings.schedule === "off" || changed);
+              if (consentRequired && action.allowAgentThread !== true) throw new Error("Refresh");
+              const mustResolve =
+                nextAgent !== null &&
+                (changed ||
+                  (nextSettings.schedule !== "off" && state.settings.schedule === "off") ||
+                  (nextSettings.schedule !== "off" && endpoint === undefined));
+              if (
+                changed &&
+                nextAgent !== null &&
+                captureActive &&
+                action.confirmCaptureTransfer !== true
+              )
+                throw new Error("Refresh");
+              const selected =
+                mustResolve && nextAgent !== null
+                  ? resolveAgent(await runtime.settings(), scope.projectId, nextAgent)
+                  : undefined;
+              if (
+                mustResolve &&
+                nextAgent !== null &&
+                !changed &&
+                endpoint !== undefined &&
+                selected !== endpoint
+              )
+                throw new Error("Refresh");
+              const pinned = nextAgent === null ? undefined : mustResolve ? selected : endpoint;
+              return writeMaintenance(scope, state.revision, {
+                type: "settings",
+                settings: nextSettings,
+                ...(pinned === undefined ? {} : { endpoint: pinned }),
+                ...(action.allowAgentThread === true ? { allowAgentThread: true } : {}),
+              });
             }
-            let suggestions;
-            try {
-              if (!entries.length) {
-                suggestions = [];
-              } else if (agent === null) {
-                const current = await runtime.settings();
-                suggestions = await analyze(
-                  entries,
-                  null,
-                  current.modelServices,
-                  now,
-                  scope.workspaceRoot,
-                );
-              } else {
-                const run = restrictedRun(
-                  scope,
-                  runtime,
-                  agent,
-                  endpoint,
-                  revision,
-                  runId,
-                  "maintenance",
-                  context,
-                );
-                const current = await runtime.settings();
-                if (resolveAgent(current, scope.projectId, agent) !== endpoint)
-                  throw new MemoryAnalysisError("source_changed");
-                suggestions = await analyze(
-                  entries,
-                  run.generate,
-                  current.modelServices,
-                  now,
-                  scope.workspaceRoot,
-                );
-                if (run.used) await run.current();
+            if (action && action.type !== "run") {
+              return writeMaintenance(scope, state.revision, action);
+            }
+            if (scheduled && (!entries.length || !maintenanceDue(state, now))) return state;
+            if (state.suggestions.length) return state;
+            if (agent !== null && entries.length > 0) {
+              if (!scheduled && action?.type === "run" && action.allowAgentThread !== true)
+                throw new Error("Refresh");
+              const threads = runtime.threads;
+              if (!toolsEnabled || threads === undefined) throw new Error("Refresh");
+              const current = await runtime.settings();
+              if (endpoint === undefined) throw new Error("Refresh");
+              let selected: string | undefined;
+              try {
+                selected = resolveAgent(current, scope.projectId, agent);
+              } catch (cause) {
+                if (cause instanceof MemoryAnalysisError && cause.code === "source_changed")
+                  throw new Error("Refresh", { cause });
+                throw cause;
               }
+              if (selected === undefined || selected !== endpoint) throw new Error("Refresh");
+              const reserved = await writeMaintenance(scope, state.revision, {
+                type: "thread",
+                at,
+                runId,
+              });
+              active.set(key, runId);
+              try {
+                await threads.launch({
+                  runId,
+                  projectId: scope.projectId,
+                  modelSelection: agent.modelSelection,
+                  scheduled,
+                  ids: entries.map((entry) => entry.id),
+                });
+              } catch (cause) {
+                const analysisFailure = asMemoryFailure(cause);
+                failure = analysisFailure;
+                return await writeMaintenance(scope, reserved.revision, {
+                  type: "failure",
+                  at,
+                  error: memoryFailureMessage("maintenance", analysisFailure),
+                });
+              }
+              return {
+                ...reserved,
+                running: true,
+                threadId: maintenanceThreadId(runId),
+              };
+            }
+            const current = await runtime.settings();
+            try {
+              const suggestions = localDuplicateSuggestions(entries, current.modelServices);
+              return await writeMaintenance(scope, state.revision, {
+                type: "result",
+                at,
+                suggestions,
+              });
             } catch (cause) {
               const analysisFailure = asMemoryFailure(cause);
               failure = analysisFailure;
-              const failed = await writeMaintenance(scope, revision, {
+              return await writeMaintenance(scope, state.revision, {
                 type: "failure",
                 at,
                 error: memoryFailureMessage("maintenance", analysisFailure),
               });
-              if (report)
-                await runtime.reportMaintenance?.({
-                  ...report,
-                  phase: "failed",
-                  code: analysisFailure.code,
-                });
-              return failed;
             }
-            const persisted = await writeMaintenance(scope, revision, {
-              type: "result",
-              at,
-              suggestions,
-            });
-            if (report)
-              await runtime.reportMaintenance?.({
-                ...report,
-                phase: "completed",
-                proposed: suggestions.length,
-                pending: persisted.suggestions.length,
-              });
-            return persisted;
-          } catch (cause) {
-            if (report)
-              await runtime.reportMaintenance?.({
-                ...report,
-                phase: "failed",
-                code: maintenanceFailureDetails(cause).code,
-              });
-            throw cause;
           } finally {
             active.delete(key);
           }
@@ -505,11 +500,16 @@ export async function captureProject(
   const key = `${scope.stateDir}\0${scope.projectId}`;
   const { state, capture, endpoint } = await readMaintenance(scope);
   const agent = state.settings.agent;
-  if (!capture || !agent || state.suggestions.length || active.has(key)) return null;
+  if (!capture || !agent || state.suggestions.length) return null;
   const at = DateTime.formatIso(DateTime.makeUnsafe(now));
   const directions = captureDirections(capture, at);
   if (!directions.length) return null;
-  active.add(key);
+  const lastRunId = state.lastRunId;
+  const threads = runtime.threads;
+  const thread =
+    lastRunId !== undefined && threads !== undefined && (await threads.running(lastRunId));
+  if (active.has(key) || thread) return null;
+  active.set(key, null);
   try {
     for (const direction of directions) {
       const cursor = direction === "new" ? capture.next : capture.older;
@@ -530,9 +530,8 @@ export async function captureProject(
       try {
         fresh = await read(cursor, direction, capture.since);
         if (!sameTurnBatch(batch, fresh)) throw new MemoryAnalysisError("source_changed");
-        const run = restrictedRun(scope, runtime, agent, endpoint, revision, runId, "capture");
+        const run = restrictedRun(scope, runtime, agent, endpoint, revision, runId);
         const generate = run.generate;
-        if (generate === null) throw new MemoryAnalysisError("agent_unavailable");
         const { settings: current, latest } = await run.current();
         if (!latest.capture) return null;
         const reservedCapture = latest.capture;
@@ -622,7 +621,12 @@ export const startMemoryMaintenance = Effect.gen(function* () {
           }),
         ),
       );
-      if (result?.capture && (result.capture.settings.enabled || result.capture.settings.history)) {
+      if (
+        result &&
+        !result.running &&
+        result.capture &&
+        (result.capture.settings.enabled || result.capture.settings.history)
+      ) {
         const diagnostic = yield* Effect.tryPromise({
           try: () =>
             captureProject(

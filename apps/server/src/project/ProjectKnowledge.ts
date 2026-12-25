@@ -49,6 +49,7 @@ const StoredSettings = Schema.Struct({
   schedule: Schema.optionalKey(MemoryMaintenanceSettings.fields.schedule),
   autoApply: Schema.optionalKey(MemoryMaintenanceSettings.fields.autoApply),
   agent: Schema.optionalKey(MemoryMaintenanceSettings.fields.agent),
+  allowAgentThread: Schema.optionalKey(Schema.Boolean),
   endpoint: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.Unknown),
 });
@@ -57,6 +58,7 @@ type MaintenanceSettings = {
   readonly schedule: MemoryMaintenanceSettings["schedule"];
   readonly autoApply: boolean;
   readonly agent: MemoryAgent | null;
+  readonly agentScheduleAllowed: boolean;
   readonly endpoint?: string;
 };
 const MaintenanceBeforeEntry = Schema.Struct({
@@ -145,6 +147,7 @@ export type MaintenanceMutation =
       readonly type: "settings";
       readonly settings: MemoryMaintenanceSettings;
       readonly endpoint?: string;
+      readonly allowAgentThread?: boolean;
     }
   | {
       readonly type: "result";
@@ -152,7 +155,7 @@ export type MaintenanceMutation =
       readonly at: string;
     }
   | { readonly type: "failure"; readonly error: string; readonly at: string }
-  | { readonly type: "reserve"; readonly at: string; readonly runId?: string }
+  | { readonly type: "thread"; readonly at: string; readonly runId: string }
   | { readonly type: "apply"; readonly indexes: readonly number[] }
   | { readonly type: "undo" }
   | { readonly type: "dismiss" };
@@ -168,6 +171,7 @@ const defaultSettings: MaintenanceSettings = {
   schedule: "off",
   autoApply: false,
   agent: null,
+  agentScheduleAllowed: false,
 };
 
 function normalizeSettings(raw: StoredSettings | undefined): MaintenanceSettings {
@@ -176,12 +180,18 @@ function normalizeSettings(raw: StoredSettings | undefined): MaintenanceSettings
     !Object.hasOwn(raw, "agent") &&
     raw.model !== undefined &&
     raw.model !== null;
-  const schedule = legacyModel ? "off" : (raw?.schedule ?? defaultSettings.schedule);
   const agent = raw?.agent ?? null;
+  const storedSchedule = raw?.schedule ?? defaultSettings.schedule;
+  const consented = raw?.allowAgentThread === true;
+  const schedule =
+    legacyModel || (agent !== null && storedSchedule !== "off" && !consented)
+      ? "off"
+      : storedSchedule;
   return {
     schedule,
     autoApply: raw?.autoApply ?? defaultSettings.autoApply,
     agent,
+    agentScheduleAllowed: agent !== null && schedule !== "off" && consented,
     ...(raw !== undefined && agent !== null && raw.endpoint !== undefined
       ? { endpoint: raw.endpoint }
       : {}),
@@ -211,13 +221,16 @@ function localBytes(value: unknown) {
 }
 
 function maintenanceRecord(maintenance: NormalizedMaintenance): StoredMaintenance {
-  const { schedule, autoApply, agent, endpoint } = maintenance.settings;
+  const { schedule, autoApply, agent, agentScheduleAllowed, endpoint } = maintenance.settings;
   return {
     version: 1,
     settings: {
       schedule,
       autoApply,
       agent,
+      ...(agentScheduleAllowed && agent !== null && schedule !== "off"
+        ? { allowAgentThread: true }
+        : {}),
       ...(endpoint !== undefined ? { endpoint } : {}),
     },
     suggestions: maintenance.suggestions,
@@ -964,6 +977,7 @@ function maintenanceState(scope: KnowledgeScope, local: Local) {
 export function readMaintenance(scope: KnowledgeScope): Promise<{
   state: MemoryMaintenanceState;
   entries: readonly KnowledgeEntry[];
+  toolsEnabled: boolean;
   capture?: StoredCapture;
   endpoint?: string;
 }> {
@@ -972,6 +986,7 @@ export function readMaintenance(scope: KnowledgeScope): Promise<{
     const { endpoint } = normalizeMaintenance(local.maintenance).settings;
     return {
       ...maintenanceState(scope, local),
+      toolsEnabled: local.snapshot.toolsEnabled,
       ...(local.snapshot.memoryEnabled && local.capture ? { capture: local.capture } : {}),
       ...(endpoint !== undefined ? { endpoint } : {}),
     };
@@ -1066,9 +1081,21 @@ export function writeMaintenance(
       const endpoint = settings.agent
         ? (change.endpoint ?? (switched ? undefined : current.settings.endpoint))
         : undefined;
+      const activeAgent = settings.agent !== null && settings.schedule !== "off";
+      const unchanged = settings.schedule === current.settings.schedule && !switched;
+      const preserved = activeAgent && unchanged && current.settings.agentScheduleAllowed;
+      const denied = activeAgent && !preserved && change.allowAgentThread === false;
+      const schedule = denied ? "off" : settings.schedule;
+      const agentScheduleAllowed =
+        activeAgent && !denied && (preserved || change.allowAgentThread !== false);
       next = {
         ...current,
-        settings: { ...settings, ...(endpoint !== undefined ? { endpoint } : {}) },
+        settings: {
+          ...settings,
+          schedule,
+          agentScheduleAllowed,
+          ...(endpoint !== undefined ? { endpoint } : {}),
+        },
         ...(switched ? { error: null } : {}),
       };
       if (switched && capture) capture = { ...capture, view: { ...capture.view, error: null } };
@@ -1121,14 +1148,20 @@ export function writeMaintenance(
       if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
       const at = checkAt(change.at);
       next = { ...current, lastRunAt: at, error: change.error };
-    } else if (change.type === "reserve") {
+    } else if (change.type === "thread") {
       if (!enabled) throw new KnowledgeFailure("Memory is disabled.");
       const at = checkAt(change.at);
+      if (typeof change.runId !== "string" || !change.runId.trim())
+        throw new KnowledgeFailure("Invalid maintenance run ID.");
       next = {
         ...current,
+        suggestions: [],
         lastRunAt: at,
-        error: "Memory analysis interrupted. Try again.",
-        ...(change.runId !== undefined ? { lastRunId: change.runId } : {}),
+        error: null,
+        lastRunId: change.runId,
+        binding: digest(eligible),
+        resultIds: eligible.map((entry) => entry.id),
+        before: null,
       };
     } else if (change.type === "apply") {
       if (!enabled) throw new KnowledgeFailure("Memory is disabled.");

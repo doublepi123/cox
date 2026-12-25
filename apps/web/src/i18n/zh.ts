@@ -9019,8 +9019,7 @@ export const zh = {
   "Original memories are unavailable. Run maintenance again before applying this suggestion.":
     "找不到原记忆。请重新运行维护，再应用此建议。",
   "Project memories only": "仅限项目记忆",
-  "Review and tidy this project's memories. Personal memories are never included.":
-    "检查并整理此项目的记忆，绝不包含个人记忆。",
+  "Review and tidy this project's memories.": "检查并整理此项目的记忆。",
   "Could not load memory maintenance": "无法加载记忆维护",
   "Loading maintenance settings…": "正在加载维护设置…",
   "Maintenance in progress": "正在维护记忆",
@@ -9033,8 +9032,7 @@ export const zh = {
   "Not run yet": "尚未运行",
   "Running…": "正在运行…",
   "Automatic maintenance": "自动维护",
-  "Choose when Cox prepares suggestions. Automatic apply is a separate opt-in.":
-    "选择 Cox 生成建议的时间。自动应用需要单独启用。",
+  "Choose when Cox runs memory maintenance.": "选择 Cox 运行记忆维护的时间。",
   "Maintenance schedule": "维护频率",
   "Manual only": "仅手动",
   Weekly: "每周",
@@ -9044,8 +9042,7 @@ export const zh = {
   "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.":
     "Cox 在本地比较项目记忆，仅建议处理完全重复的内容。不会向模型发送任何记忆文本。",
   "Automatically apply suggestions": "自动应用建议",
-  "Only exact duplicates and eligible low-priority memories older than 90 days can be applied automatically. Semantic merges, distillation, and conflicts always require your approval.":
-    "只有完全重复的合并，以及符合归档条件、超过 90 天的低优先级记忆，才可自动应用。语义合并、提炼和冲突始终需要你批准。",
+  "Only exact duplicates are merged automatically.": "只有完全重复的记忆会被自动合并。",
   "Preview each change and choose what to apply.": "预览每项更改，并选择要应用的建议。",
   "Clear selection": "清除选择",
   "Dismiss suggestions": "忽略全部建议",
@@ -9055,12 +9052,12 @@ export const zh = {
   "Undo latest batch": "撤销最近一批更改",
   "Apply selected ({count})": "应用所选（{count}）",
   "Apply suggestions automatically?": "要自动应用建议吗？",
-  "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.":
-    "Cox 将自动合并完全重复的记忆，并自动归档符合条件、超过 90 天的低优先级记忆。语义合并、提炼和冲突始终需要手动检查。你可以随时关闭。",
+  "Cox will automatically merge exact duplicate project memories. You can turn this off at any time.":
+    "Cox 将自动合并完全重复的项目记忆。你可以随时关闭。",
   "Turn on automatic apply": "启用自动应用",
   "Tidy up in a new chat": "在新对话中整理",
-  "Review project memories. Agent reviews also appear in the project thread list with a summary.":
-    "检查项目记忆。使用智能体检查时，项目会话列表中也会显示本次检查的摘要。",
+  "Review project memories locally or in a regular agent thread.":
+    "在本地或普通智能体会话中检查项目记忆。",
   "Apply or dismiss all pending suggestions before running maintenance again.":
     "请先应用或忽略所有待处理建议，再重新运行维护。",
   "Automatic memory capture": "自动提取项目记忆",
@@ -9112,8 +9109,6 @@ export const zh = {
   "Copy run ID": "复制运行 ID",
   "Cox automatically saves only new project memories. Personal memories are excluded and no personal entries are created.":
     "Cox 只会自动保存新的项目记忆。不包含个人记忆，也不会创建个人条目。",
-  "During maintenance, the memory agent can also search and read project source files with read-only tools. It cannot run commands, edit files, or use external tools.":
-    "维护期间，记忆智能体还可以使用只读工具搜索和读取项目源文件。它不能运行命令、编辑文件或使用外部工具。",
   "Maintenance failed: {reason}": "维护失败：{reason}",
   "Memory agent": "记忆智能体",
   "Memory agent: {agent}": "记忆智能体：{agent}",
@@ -9130,8 +9125,8 @@ export const zh = {
     "没有可用的符合条件的 Cox 绑定智能体。请将已启用的提供商实例绑定到模型服务，或仅使用本地查重。",
   "No memory agent selected. Choose one above before enabling capture.":
     "未选择记忆智能体。启用提取前请在上方选择一个。",
-  "Only provider instances bound to a Cox model service can be selected. Cox does not launch native CLI agents or load their tools for memory maintenance or capture.":
-    "仅可选择绑定到 Cox 模型服务的提供商实例。Cox 不会为记忆维护或提取启动原生 CLI 智能体或加载其工具。",
+  "Maintenance and capture share the selected Cox-bound agent. Capture runs without tools.":
+    "维护和提取共用所选的 Cox 绑定智能体。提取不使用工具运行。",
   "Previously configured capture is paused until you choose a memory agent. Capture settings and quota are preserved.":
     "在您选择记忆智能体之前，之前配置的提取会保持暂停。提取设置和配额会保留。",
   "Reconfirm agent": "重新确认智能体",
@@ -9210,10 +9205,8 @@ export const zh = {
     "所选记忆智能体不可用。请选择已启用的 Cox 绑定智能体或使用本地查重。",
   "the selected model is unavailable. Choose an enabled model and Cox-bound agent.":
     "所选模型不可用。请选择已启用的模型和 Cox 绑定智能体。",
-  "{agent} can check this project's source files with read-only tools and read eligible project memories during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.":
-    "{agent} 在维护期间可以使用只读工具检查此项目的源文件，并读取符合条件的项目记忆。它不能运行命令、编辑文件、使用外部工具、浏览网页或直接更改记忆。所选服务会收到记忆文本以及智能体读取的任何代码。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
-  "{agent} can read eligible project memories and project source files with read-only tools during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.":
-    "{agent} 在维护期间可以使用只读工具读取符合条件的项目记忆和项目源文件。它不能运行命令、编辑文件、使用外部工具、浏览网页或直接更改记忆。所选服务会收到记忆文本以及智能体读取的任何代码。可能产生模型费用，并适用服务提供商的隐私条款。绝不包含个人记忆。",
+  "{agent} starts a regular full-access thread and edits project memories directly, without a preview or batch undo. Normal tools, including commands and file edits, are available. Scheduled runs start automatically and may incur charges.":
+    "{agent} 会启动一个具有完全访问权限的普通会话并直接编辑项目记忆，没有预览或批量撤销。可使用包括运行命令和编辑文件在内的常规工具。计划运行会自动启动，并可能产生费用。",
   "{agent} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Capture runs as a single turn without tools. Model charges and the provider's privacy terms apply.":
     "{agent} 每次请求会收到最多 5 个目标轮次的用户消息和助手最终回复文本。每个目标轮次都会附带上一轮作为上下文，并附现有项目记忆。启用每周历史记录后，还会包含较早的对话。提取以不使用工具的单轮次运行。可能产生模型费用，并适用服务提供商的隐私条款。",
   "{agent} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Capture runs as a single turn without tools.":

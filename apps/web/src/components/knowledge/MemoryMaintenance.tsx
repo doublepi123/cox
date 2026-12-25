@@ -9,6 +9,7 @@ import {
   type ModelSelection,
   type ProjectId,
   type ServerProvider,
+  type ThreadId,
   type UnifiedSettings,
 } from "@t3tools/contracts";
 import {
@@ -74,6 +75,7 @@ export type MemoryMaintenanceViewProps = {
   readonly send: (action: MemoryMaintenanceAction) => Promise<boolean>;
   readonly refresh: () => void;
   readonly onClose: () => void;
+  readonly toolsEnabled?: boolean;
 };
 
 const emptySelection: ReadonlySet<number> = new Set();
@@ -240,6 +242,7 @@ export function MemoryMaintenanceView({
   send,
   refresh,
   onClose,
+  toolsEnabled = true,
 }: MemoryMaintenanceViewProps) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
@@ -270,6 +273,8 @@ export function MemoryMaintenanceView({
   const working = busy || Boolean(state?.running);
   const settings = state?.settings;
   const configuredAgent = settings?.agent ?? null;
+  const agentMode = configuredAgent !== null;
+  const agentRunBlocked = agentMode && !toolsEnabled;
   const agentStatus: MemoryAgentStatus = picker.statusFor(configuredAgent);
   const agentLabel = agentStatus.label;
   const captureActive = Boolean(
@@ -377,11 +382,14 @@ export function MemoryMaintenanceView({
     if (!pendingSettings || pendingStale) return;
     const next = pendingSettings.settings;
     const transferCapture = pendingSettings.kind === "agent" && captureActive;
+    const allowAgentThread =
+      pendingSettings.kind === "schedule" || (pendingSettings.kind === "agent" && scheduleActive);
     setPendingSettings(null);
     void perform({
       type: "settings",
       settings: next,
       ...(transferCapture ? { confirmCaptureTransfer: true } : {}),
+      ...(allowAgentThread ? { allowAgentThread: true } : {}),
     });
   }
 
@@ -418,11 +426,7 @@ export function MemoryMaintenanceView({
                   </div>
                 </div>
               </div>
-              <DialogDescription>
-                {t(
-                  "Review and tidy this project's memories. Personal memories are never included.",
-                )}
-              </DialogDescription>
+              <DialogDescription>{t("Review and tidy this project's memories.")}</DialogDescription>
             </DialogHeader>
           </div>
           <div className="min-h-0 flex-1">
@@ -518,18 +522,31 @@ export function MemoryMaintenanceView({
                         <Button
                           size="touch"
                           fill
-                          disabled={working || pendingSuggestions}
+                          disabled={working || pendingSuggestions || agentRunBlocked}
                           aria-describedby={
-                            pendingSuggestions ? "memory-maintenance-pending" : undefined
+                            pendingSuggestions
+                              ? "memory-maintenance-pending"
+                              : agentRunBlocked
+                                ? "memory-maintenance-tools"
+                                : undefined
                           }
                           title={
                             pendingSuggestions
                               ? t(
                                   "Apply or dismiss all pending suggestions before running maintenance again.",
                                 )
-                              : undefined
+                              : agentRunBlocked
+                                ? t(
+                                    "Enable memory and project knowledge tools before tidying memories.",
+                                  )
+                                : undefined
                           }
-                          onClick={() => void perform({ type: "run" })}
+                          onClick={() =>
+                            void perform({
+                              type: "run",
+                              ...(configuredAgent ? { allowAgentThread: true } : {}),
+                            })
+                          }
                         >
                           {working ? <Spinner /> : <PlayIcon aria-hidden />}
                           {state.running ? t("Running…") : t("Run now")}
@@ -546,6 +563,14 @@ export function MemoryMaintenanceView({
                         )}
                       </p>
                     )}
+                    {agentRunBlocked && (
+                      <p
+                        id="memory-maintenance-tools"
+                        className="border-t border-warning/15 bg-warning/5 px-3.5 py-2 text-xs leading-relaxed text-warning-foreground"
+                      >
+                        {t("Enable memory and project knowledge tools before tidying memories.")}
+                      </p>
+                    )}
                   </section>
 
                   <section
@@ -557,9 +582,7 @@ export function MemoryMaintenanceView({
                         {t("Automatic maintenance")}
                       </h3>
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        {t(
-                          "Choose when Cox prepares suggestions. Automatic apply is a separate opt-in.",
-                        )}
+                        {t("Choose when Cox runs memory maintenance.")}
                       </p>
                     </div>
                     <div className="grid gap-3 p-3.5 @lg/maintenance:grid-cols-2">
@@ -625,7 +648,7 @@ export function MemoryMaintenanceView({
                     <div className="mx-3.5 mb-3.5 flex flex-col gap-2 text-xs leading-relaxed text-muted-foreground">
                       <p>
                         {t(
-                          "Only provider instances bound to a Cox model service can be selected. Cox does not launch native CLI agents or load their tools for memory maintenance or capture.",
+                          "Maintenance and capture share the selected Cox-bound agent. Capture runs without tools.",
                         )}
                       </p>
                       {picker.instances.length === 0 && (
@@ -675,7 +698,7 @@ export function MemoryMaintenanceView({
                         <p>
                           {agentStatus.kind === "available"
                             ? t(
-                                "{agent} can check this project's source files with read-only tools and read eligible project memories during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+                                "{agent} starts a regular full-access thread and edits project memories directly, without a preview or batch undo. Normal tools, including commands and file edits, are available. Scheduled runs start automatically and may incur charges.",
                                 {
                                   agent: agentLabel ?? configuredAgent?.modelSelection.model ?? "",
                                 },
@@ -701,39 +724,39 @@ export function MemoryMaintenanceView({
                         )}
                       </div>
                     </div>
-                    <div className="flex items-start gap-4 border-t border-border/60 px-3.5 py-3">
-                      <div className="min-w-0 flex-1">
-                        <label htmlFor="memory-auto-apply" className="text-xs font-medium">
-                          {t("Automatically apply suggestions")}
-                        </label>
-                        <p
-                          id="memory-auto-apply-description"
-                          className="mt-1 text-xs leading-relaxed text-muted-foreground"
-                        >
-                          {t(
-                            "Only exact duplicates and eligible low-priority memories older than 90 days can be applied automatically. Semantic merges, distillation, and conflicts always require your approval.",
-                          )}
-                        </p>
+                    {!agentMode && (
+                      <div className="flex items-start gap-4 border-t border-border/60 px-3.5 py-3">
+                        <div className="min-w-0 flex-1">
+                          <label htmlFor="memory-auto-apply" className="text-xs font-medium">
+                            {t("Automatically apply suggestions")}
+                          </label>
+                          <p
+                            id="memory-auto-apply-description"
+                            className="mt-1 text-xs leading-relaxed text-muted-foreground"
+                          >
+                            {t("Only exact duplicates are merged automatically.")}
+                          </p>
+                        </div>
+                        <Switch
+                          id="memory-auto-apply"
+                          aria-label={t("Automatically apply suggestions")}
+                          aria-describedby="memory-auto-apply-description"
+                          checked={settings?.autoApply ?? false}
+                          disabled={working}
+                          onCheckedChange={(checked) => {
+                            if (checked) {
+                              if (!settings) return;
+                              setConfirmAutoApply({
+                                revision: state?.revision ?? "",
+                                settings,
+                              });
+                              return;
+                            }
+                            updateSettings({ autoApply: false });
+                          }}
+                        />
                       </div>
-                      <Switch
-                        id="memory-auto-apply"
-                        aria-label={t("Automatically apply suggestions")}
-                        aria-describedby="memory-auto-apply-description"
-                        checked={settings?.autoApply ?? false}
-                        disabled={working}
-                        onCheckedChange={(checked) => {
-                          if (checked) {
-                            if (!settings) return;
-                            setConfirmAutoApply({
-                              revision: state?.revision ?? "",
-                              settings,
-                            });
-                            return;
-                          }
-                          updateSettings({ autoApply: false });
-                        }}
-                      />
-                    </div>
+                    )}
                   </section>
 
                   <MemoryCapture
@@ -746,84 +769,86 @@ export function MemoryMaintenanceView({
                     send={perform}
                   />
 
-                  <section aria-labelledby="memory-maintenance-suggestions" className="min-w-0">
-                    <div className="mb-2.5 flex flex-wrap items-center gap-2">
-                      <div className="min-w-0 flex-1">
-                        <h3 id="memory-maintenance-suggestions" className="text-sm font-medium">
-                          {t("Suggestions")}
-                          {state.suggestions.length > 0 && (
-                            <span className="ml-1.5 text-xs font-normal text-muted-foreground tabular-nums">
-                              {state.suggestions.length}
-                            </span>
-                          )}
-                        </h3>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {t("Preview each change and choose what to apply.")}
-                        </p>
-                      </div>
-                      {state.suggestions.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Button
-                            size="compact"
-                            variant="ghost-muted"
-                            disabled={working || availableIndexes.length === 0}
-                            onClick={() =>
-                              setSelection({
-                                source: state.suggestions,
-                                indexes:
-                                  selected.size === availableIndexes.length
-                                    ? new Set()
-                                    : new Set(availableIndexes),
-                              })
-                            }
-                          >
-                            {selected.size === availableIndexes.length &&
-                            availableIndexes.length > 0
-                              ? t("Clear selection")
-                              : t("Select all")}
-                          </Button>
-                          <Button
-                            size="compact"
-                            variant="ghost-muted"
-                            disabled={working}
-                            onClick={() => void perform({ type: "dismiss" })}
-                          >
-                            <XIcon aria-hidden />
-                            {t("Dismiss suggestions")}
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                    {state.suggestions.length === 0 ? (
-                      <div className="flex flex-col items-center rounded-xl border border-dashed px-5 py-8 text-center">
-                        <span className="grid size-10 place-items-center rounded-full bg-success/8 text-success-foreground">
-                          <CheckCircle2Icon aria-hidden className="size-5" />
-                        </span>
-                        <h4 className="mt-3 text-sm font-medium">{t("No changes suggested")}</h4>
-                        <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
-                          {t(
-                            "Run maintenance to review new project memories. Suggestions stay here until you apply or dismiss them.",
-                          )}
-                        </p>
-                      </div>
-                    ) : (
-                      <ul className="space-y-2.5">
-                        {state.suggestions.map((suggestion, index) => (
-                          <SuggestionCard
-                            key={`${suggestion.kind}:${suggestion.ids.join(",")}`}
-                            suggestion={suggestion}
-                            index={index}
-                            originals={originalMemories.filter((entry) =>
-                              suggestion.ids.includes(entry.id),
+                  {(!agentMode || state.suggestions.length > 0) && (
+                    <section aria-labelledby="memory-maintenance-suggestions" className="min-w-0">
+                      <div className="mb-2.5 flex flex-wrap items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          <h3 id="memory-maintenance-suggestions" className="text-sm font-medium">
+                            {t("Suggestions")}
+                            {state.suggestions.length > 0 && (
+                              <span className="ml-1.5 text-xs font-normal text-muted-foreground tabular-nums">
+                                {state.suggestions.length}
+                              </span>
                             )}
-                            selected={selected.has(index)}
-                            disabled={working}
-                            onSelected={(checked) => choose(index, checked)}
-                          />
-                        ))}
-                      </ul>
-                    )}
-                  </section>
+                          </h3>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {t("Preview each change and choose what to apply.")}
+                          </p>
+                        </div>
+                        {state.suggestions.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Button
+                              size="compact"
+                              variant="ghost-muted"
+                              disabled={working || availableIndexes.length === 0}
+                              onClick={() =>
+                                setSelection({
+                                  source: state.suggestions,
+                                  indexes:
+                                    selected.size === availableIndexes.length
+                                      ? new Set()
+                                      : new Set(availableIndexes),
+                                })
+                              }
+                            >
+                              {selected.size === availableIndexes.length &&
+                              availableIndexes.length > 0
+                                ? t("Clear selection")
+                                : t("Select all")}
+                            </Button>
+                            <Button
+                              size="compact"
+                              variant="ghost-muted"
+                              disabled={working}
+                              onClick={() => void perform({ type: "dismiss" })}
+                            >
+                              <XIcon aria-hidden />
+                              {t("Dismiss suggestions")}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                      {state.suggestions.length === 0 ? (
+                        <div className="flex flex-col items-center rounded-xl border border-dashed px-5 py-8 text-center">
+                          <span className="grid size-10 place-items-center rounded-full bg-success/8 text-success-foreground">
+                            <CheckCircle2Icon aria-hidden className="size-5" />
+                          </span>
+                          <h4 className="mt-3 text-sm font-medium">{t("No changes suggested")}</h4>
+                          <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
+                            {t(
+                              "Run maintenance to review new project memories. Suggestions stay here until you apply or dismiss them.",
+                            )}
+                          </p>
+                        </div>
+                      ) : (
+                        <ul className="space-y-2.5">
+                          {state.suggestions.map((suggestion, index) => (
+                            <SuggestionCard
+                              key={`${suggestion.kind}:${suggestion.ids.join(",")}`}
+                              suggestion={suggestion}
+                              index={index}
+                              originals={originalMemories.filter((entry) =>
+                                suggestion.ids.includes(entry.id),
+                              )}
+                              selected={selected.has(index)}
+                              disabled={working}
+                              onSelected={(checked) => choose(index, checked)}
+                            />
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  )}
                 </>
               )}
             </DialogPanel>
@@ -876,7 +901,7 @@ export function MemoryMaintenanceView({
               <AlertDialogTitle>{t("Apply suggestions automatically?")}</AlertDialogTitle>
               <AlertDialogDescription>
                 {t(
-                  "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.",
+                  "Cox will automatically merge exact duplicate project memories. You can turn this off at any time.",
                 )}
               </AlertDialogDescription>
               {autoApplyStale && (
@@ -924,7 +949,7 @@ export function MemoryMaintenanceView({
                   {pendingSettings?.settings.agent && pendingSettings.agentLabel && (
                     <span className="block">
                       {t(
-                        "{agent} can read eligible project memories and project source files with read-only tools during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+                        "{agent} starts a regular full-access thread and edits project memories directly, without a preview or batch undo. Normal tools, including commands and file edits, are available. Scheduled runs start automatically and may incur charges.",
                         { agent: pendingSettings.agentLabel },
                       )}
                     </span>
@@ -982,17 +1007,22 @@ export function MemoryMaintenanceView({
 export function MemoryMaintenance({
   environmentId,
   projectId,
+  openThread,
+  toolsEnabled = true,
   onClose,
 }: Pick<MemoryMaintenanceViewProps, "onClose"> & {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly openThread: (threadId: ThreadId) => void;
+  readonly toolsEnabled?: boolean;
 }) {
-  const maintenance = useMemoryMaintenance(environmentId, projectId);
+  const maintenance = useMemoryMaintenance(environmentId, projectId, openThread);
   return (
     <MemoryMaintenanceView
       {...maintenance}
       environmentId={environmentId}
       projectId={projectId}
+      toolsEnabled={toolsEnabled}
       onClose={onClose}
     />
   );

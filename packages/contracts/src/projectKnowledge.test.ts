@@ -11,6 +11,7 @@ import {
   MemoryMaintenanceAction,
   MemoryMaintenanceInput,
   MemoryMaintenanceSettings,
+  MemoryMaintenanceState,
 } from "./projectKnowledge.ts";
 
 const id = "e8ab4449-82a1-4072-ad80-952b13a1ac36";
@@ -311,5 +312,50 @@ describe("memory maintenance wire settings", () => {
     ]) {
       expect(() => decodeAction({ ...action, confirmCaptureTransfer: true })).toThrow();
     }
+  });
+
+  it("accepts agent thread consent only on maintenance runs and settings", () => {
+    expect(() => decodeAction({ type: "run", allowAgentThread: true })).not.toThrow();
+    expect(() =>
+      decodeAction({
+        type: "settings",
+        settings: maintenanceSettings,
+        allowAgentThread: false,
+      }),
+    ).not.toThrow();
+    expect(() => decodeAction({ type: "run", allowAgentThread: "true" })).toThrow();
+    expect(() =>
+      decodeAction({ type: "settings", settings: maintenanceSettings, allowAgentThread: 1 }),
+    ).toThrow();
+    expect(() => decodeSettings({ ...maintenanceSettings, allowAgentThread: true })).toThrow();
+    for (const action of [
+      { type: "read" },
+      { type: "undo" },
+      { type: "dismiss" },
+      { type: "apply", indexes: [0] },
+      { type: "capture", settings: captureSettings },
+    ]) {
+      expect(() => decodeAction({ ...action, allowAgentThread: true })).toThrow();
+    }
+  });
+
+  it("carries an optional maintenance thread id outside stored settings", () => {
+    const decodeState = Schema.decodeUnknownSync(MemoryMaintenanceState);
+    const state = {
+      revision: "revision",
+      settings: maintenanceSettings,
+      suggestions: [],
+      originals: [],
+      lastRunAt: null,
+      error: null,
+      canUndo: false,
+      added: 0,
+      running: false,
+    };
+    expect(decodeState(state)).toEqual(state);
+    expect(decodeState({ ...state, threadId: "memory-maintenance:run-1" }).threadId).toBe(
+      "memory-maintenance:run-1",
+    );
+    expect(() => decodeState({ ...state, threadId: 1 })).toThrow();
   });
 });

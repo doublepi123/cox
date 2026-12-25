@@ -4,17 +4,20 @@ import {
   ModelServiceConfig,
   ModelServiceId,
   ProjectId,
+  type KnowledgeEntry,
   type MemoryAgent,
   type ModelSelection,
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureProject, maintainProject, type MemoryRuntime } from "./MemoryMaintenance.ts";
+import { maintenanceThreadId, type MaintenanceLaunch } from "./MemoryMaintenanceThread.ts";
+import { MemoryAnalysisError } from "./memoryAnalysisError.ts";
 import { testMemoryAgent, testMemoryRuntime } from "./memoryTestRuntime.ts";
 import {
   readKnowledge,
@@ -23,6 +26,7 @@ import {
   type KnowledgeScope,
 } from "./ProjectKnowledge.ts";
 
+const day = 86_400_000;
 const serviceId = ModelServiceId.make("local-models");
 const modelId = "model";
 const model = { serviceId, modelId };
@@ -179,14 +183,6 @@ async function tempProject() {
   };
 }
 
-async function writeRepositoryFact(workspaceRoot: string) {
-  await writeFile(
-    join(workspaceRoot, "package.json"),
-    `${JSON.stringify({ name: "memory-fixture", packageManager: "pnpm@10.0.0" }, null, 2)}\n`,
-    "utf8",
-  );
-}
-
 async function addMemory(scope: KnowledgeScope, title: string, body: string) {
   const before = await readKnowledge(scope);
   const after = await writeKnowledge(
@@ -200,11 +196,25 @@ async function addMemory(scope: KnowledgeScope, title: string, body: string) {
   return entry;
 }
 
+async function addProjectMemories(scope: KnowledgeScope, count = 10) {
+  const memories: KnowledgeEntry[] = [];
+  for (let index = 0; index < count; index++)
+    memories.push(
+      await addMemory(
+        scope,
+        `Project memory ${index + 1}`,
+        `Distinct durable project fact ${index + 1}.`,
+      ),
+    );
+  return memories;
+}
+
 async function selectAgent(
   scope: KnowledgeScope,
   runtime: MemoryRuntime,
   at: number,
   schedule: "off" | "daily" = "off",
+  allowAgentThread = false,
 ) {
   const current = await readMaintenance(scope);
   return Effect.runPromise(
@@ -216,6 +226,7 @@ async function selectAgent(
         action: {
           type: "settings",
           settings: { schedule, autoApply: false, agent },
+          ...(allowAgentThread ? { allowAgentThread: true } : {}),
         },
       },
       runtime,
@@ -225,111 +236,346 @@ async function selectAgent(
 }
 
 describe("memory agent integration", () => {
-  it("reads a repository fact during scheduled maintenance, then reviews, applies and undoes the terminal suggestion", async () => {
+  it("runs manual maintenance in an ordinary agent thread that writes knowledge directly", async () => {
     const now = Date.parse("2026-12-23T09:00:00.000Z");
     const { base, scope } = await tempProject();
-    let server: LoopbackServer | undefined;
     try {
-      await writeRepositoryFact(scope.workspaceRoot);
-      const original = await addMemory(scope, "Package manager", "The repository uses npm.");
-      const suggestion = {
-        kind: "distill",
-        ids: [original.id],
-        title: "Package manager",
-        body: "The repository uses pnpm@10.0.0 as recorded in package.json.",
-        reason: "Verified package.json.",
+      const memories = await addProjectMemories(scope, 10);
+      await writeKnowledge(
+        scope,
+        (await readKnowledge(scope)).revision,
+        { type: "create", fields: { kind: "note", title: "Release note", body: "Keep me." } },
+        "user",
+      );
+      await writeKnowledge(
+        scope,
+        (await readKnowledge(scope)).revision,
+        {
+          type: "create",
+          fields: {
+            kind: "memory",
+            title: "Personal preference",
+            body: "Keep replies brief.",
+            personal: true,
+          },
+        },
+        "user",
+      );
+      const endpoint = "https://example.test";
+      const launches: MaintenanceLaunch[] = [];
+      const runningIds = new Set<string>();
+      const runtime: MemoryRuntime = {
+        ...testMemoryRuntime(servicesWith(serviceConfig(endpoint))),
+        threads: {
+          launch: async (input) => {
+            launches.push(input);
+            const snapshot = await readKnowledge(scope);
+            await writeKnowledge(
+              scope,
+              snapshot.revision,
+              {
+                type: "update",
+                id: memories[0]!.id,
+                fields: {
+                  kind: "memory",
+                  title: "Project memory 1",
+                  body: "Distinct durable project fact 1, tidied in the agent thread.",
+                },
+              },
+              "agent",
+            );
+          },
+          running: async (runId) => runningIds.has(runId),
+        },
       };
-      server = await startLoopback((_request, response, round) => {
-        if (round === 0) {
-          sendJson(
-            response,
-            responseForToolCalls([
-              { id: "call_read", name: "read", arguments: { path: "package.json" } },
-              { id: "call_knowledge", name: "cox_project_knowledge_read", arguments: {} },
-            ]),
-          );
-          return;
-        }
-        sendJson(
-          response,
-          responseForToolCalls([
-            {
-              id: "call_propose",
-              name: "cox_project_knowledge_propose",
-              arguments: { suggestions: [suggestion] },
-            },
-          ]),
-        );
-      });
-      const runtime = testMemoryRuntime(servicesWith(serviceConfig(server.origin)));
-      await selectAgent(scope, runtime, now, "daily");
+      await selectAgent(scope, runtime, now);
       const stored = await readMaintenance(scope);
-      expect(stored.endpoint).toBe(server.origin);
-      expect("endpoint" in stored.state.settings).toBe(false);
-      expect(stored.state.settings.agent).toEqual(agent);
+      expect(stored.endpoint).toBe(endpoint);
+      expect(stored.toolsEnabled).toBe(true);
+      expect(stored.state.settings).toEqual({ schedule: "off", autoApply: false, agent });
+      expect(stored.state.threadId).toBeUndefined();
 
-      const reviewed = await Effect.runPromise(maintainProject(scope, null, runtime, now));
-      expect(reviewed.suggestions).toEqual([suggestion]);
-      expect(reviewed.originals).toEqual([original]);
-      expect(reviewed.lastRunAt).toBe("2026-12-23T09:00:00.000Z");
-      expect(reviewed.lastRunId).toEqual(expect.any(String));
-      expect(reviewed.error).toBeNull();
-      expect(reviewed.canUndo).toBe(false);
-      expect((await readKnowledge(scope)).entries).toEqual([original]);
-      expect(server.requests).toHaveLength(2);
-
-      const firstBody = JSON.parse(server.requests[0]!.body) as Record<string, unknown>;
-      expect(firstBody.model).toBe(modelId);
-      expect(firstBody.reasoning).toEqual({ effort: "high" });
-      expect(server.requests[0]!.body).toContain("cox_project_knowledge_propose");
-      expect(server.requests[0]!.body).toContain("cox_project_knowledge_read");
-      expect(server.requests[0]!.body).toContain(original.id);
-      expect(server.requests[0]!.body).not.toContain("sk-local-secret-key");
-      expect(server.requests[0]!.body).not.toContain("header-secret");
-      expect(server.requests[1]!.body).toContain("pnpm@10.0.0");
-      expect(server.requests[1]!.body).toContain("package.json");
-      expect(server.requests[1]!.url).toBe("/v1/responses");
-
-      const applied = await Effect.runPromise(
+      const result = await Effect.runPromise(
         maintainProject(
           scope,
           {
             projectId: scope.projectId,
-            revision: reviewed.revision,
-            action: { type: "apply", indexes: [0] },
+            revision: stored.state.revision,
+            action: { type: "run", allowAgentThread: true },
+          },
+          runtime,
+          now,
+        ),
+      );
+      expect(launches).toHaveLength(1);
+      const launch = launches[0]!;
+      expect(Object.keys(launch).sort()).toEqual([
+        "ids",
+        "modelSelection",
+        "projectId",
+        "runId",
+        "scheduled",
+      ]);
+      expect(launch).toEqual({
+        runId: result.lastRunId,
+        projectId: scope.projectId,
+        modelSelection: agent.modelSelection,
+        scheduled: false,
+        ids: memories.map((entry) => entry.id),
+      });
+      expect(JSON.stringify(launch)).not.toContain("Distinct durable project fact 1.");
+      expect(launch.modelSelection.options).toEqual(agentOptions);
+      expect(result.lastRunId).toEqual(expect.any(String));
+      expect(result).toMatchObject({
+        running: true,
+        threadId: maintenanceThreadId(result.lastRunId!),
+        lastRunAt: "2026-12-23T09:00:00.000Z",
+        error: null,
+        suggestions: [],
+        originals: [],
+        canUndo: false,
+      });
+      const saved = await readKnowledge(scope);
+      expect(saved.entries).toHaveLength(12);
+      expect(saved.entries.find((entry) => entry.id === memories[0]!.id)).toMatchObject({
+        kind: "memory",
+        title: "Project memory 1",
+        body: "Distinct durable project fact 1, tidied in the agent thread.",
+      });
+      const after = await readMaintenance(scope);
+      expect(after.state).toMatchObject({
+        lastRunId: result.lastRunId,
+        lastRunAt: result.lastRunAt,
+        running: false,
+        error: null,
+        suggestions: [],
+        originals: [],
+        canUndo: false,
+      });
+      expect(after.state.threadId).toBeUndefined();
+      expect(after.entries).toHaveLength(10);
+      expect(after.entries.find((entry) => entry.id === memories[0]!.id)).toMatchObject({
+        body: "Distinct durable project fact 1, tidied in the agent thread.",
+      });
+
+      runningIds.add(result.lastRunId!);
+      const running = await Effect.runPromise(
+        maintainProject(
+          scope,
+          { projectId: scope.projectId, revision: null, action: { type: "read" } },
+          runtime,
+          now,
+        ),
+      );
+      expect(running.running).toBe(true);
+      expect(running.threadId).toBe(maintenanceThreadId(result.lastRunId!));
+      runningIds.delete(result.lastRunId!);
+      const idle = await Effect.runPromise(
+        maintainProject(
+          scope,
+          { projectId: scope.projectId, revision: null, action: { type: "read" } },
+          runtime,
+          now,
+        ),
+      );
+      expect(idle.running).toBe(false);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("runs scheduled maintenance as a regular thread only when due", async () => {
+    const now = Date.parse("2026-12-23T09:00:00.000Z");
+    const { base, scope } = await tempProject();
+    try {
+      const memories = await addProjectMemories(scope, 10);
+      const endpoint = "https://example.test";
+      const launches: MaintenanceLaunch[] = [];
+      const runningIds = new Set<string>();
+      const runtime: MemoryRuntime = {
+        ...testMemoryRuntime(servicesWith(serviceConfig(endpoint))),
+        threads: {
+          launch: async (input) => {
+            launches.push(input);
+            const snapshot = await readKnowledge(scope);
+            await writeKnowledge(
+              scope,
+              snapshot.revision,
+              {
+                type: "update",
+                id: memories[9]!.id,
+                fields: {
+                  kind: "memory",
+                  title: "Project memory 10",
+                  body: `Distinct durable project fact 10, tidied in pass ${launches.length}.`,
+                },
+              },
+              "agent",
+            );
+          },
+          running: async (runId) => runningIds.has(runId),
+        },
+      };
+      await selectAgent(scope, runtime, now, "daily", true);
+      const stored = await readMaintenance(scope);
+      expect(stored.endpoint).toBe(endpoint);
+      expect(stored.toolsEnabled).toBe(true);
+      expect(stored.state.settings).toEqual({ schedule: "daily", autoApply: false, agent });
+      expect(launches).toEqual([]);
+
+      const result = await Effect.runPromise(maintainProject(scope, null, runtime, now));
+      expect(launches).toHaveLength(1);
+      const launch = launches[0]!;
+      expect(launch).toEqual({
+        runId: result.lastRunId,
+        projectId: scope.projectId,
+        modelSelection: agent.modelSelection,
+        scheduled: true,
+        ids: memories.map((entry) => entry.id),
+      });
+      expect(result).toMatchObject({
+        running: true,
+        threadId: maintenanceThreadId(result.lastRunId!),
+        lastRunAt: "2026-12-23T09:00:00.000Z",
+        error: null,
+        suggestions: [],
+        originals: [],
+        canUndo: false,
+      });
+      const saved = await readKnowledge(scope);
+      expect(saved.entries.find((entry) => entry.id === memories[9]!.id)?.body).toBe(
+        "Distinct durable project fact 10, tidied in pass 1.",
+      );
+
+      const skipped = await Effect.runPromise(maintainProject(scope, null, runtime, now + day - 1));
+      expect(skipped.running).toBe(false);
+      expect(launches).toHaveLength(1);
+
+      runningIds.add(result.lastRunId!);
+      const blocked = await Effect.runPromise(maintainProject(scope, null, runtime, now + day));
+      expect(blocked.running).toBe(true);
+      expect(blocked.threadId).toBe(maintenanceThreadId(result.lastRunId!));
+      expect(launches).toHaveLength(1);
+
+      const current = await readMaintenance(scope);
+      const duplicate = await Effect.runPromise(
+        maintainProject(
+          scope,
+          {
+            projectId: scope.projectId,
+            revision: current.state.revision,
+            action: { type: "run", allowAgentThread: true },
+          },
+          runtime,
+          now + day,
+        ),
+      );
+      expect(duplicate.running).toBe(true);
+      expect(duplicate.threadId).toBe(maintenanceThreadId(result.lastRunId!));
+      expect(launches).toHaveLength(1);
+      runningIds.delete(result.lastRunId!);
+
+      const next = await Effect.runPromise(maintainProject(scope, null, runtime, now + day));
+      expect(launches).toHaveLength(2);
+      expect(next.lastRunId).toEqual(expect.any(String));
+      expect(next.lastRunId).not.toBe(result.lastRunId);
+      expect(next.running).toBe(true);
+      expect(next.threadId).toBe(maintenanceThreadId(next.lastRunId!));
+
+      await selectAgent(scope, runtime, now + day + 1, "off", true);
+      const disabled = await Effect.runPromise(
+        maintainProject(scope, null, runtime, now + day * 2),
+      );
+      expect(disabled.running).toBe(false);
+      expect(launches).toHaveLength(2);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("stores sanitized launch failures with the launched run ID", async () => {
+    const now = Date.parse("2026-12-23T09:00:00.000Z");
+    const { base, scope } = await tempProject();
+    try {
+      const memories = await addProjectMemories(scope, 10);
+      const endpoint = "https://example.test";
+      const launches: MaintenanceLaunch[] = [];
+      let attempt = 0;
+      const runtime: MemoryRuntime = {
+        ...testMemoryRuntime(servicesWith(serviceConfig(endpoint))),
+        threads: {
+          launch: async (input) => {
+            launches.push(input);
+            attempt++;
+            if (attempt === 1)
+              throw new Error("Upstream rejected sk-local-secret-key header-secret");
+            throw new MemoryAnalysisError("source_changed");
+          },
+          running: async () => false,
+        },
+      };
+      await selectAgent(scope, runtime, now);
+      const first = await Effect.runPromise(
+        maintainProject(
+          scope,
+          {
+            projectId: scope.projectId,
+            revision: (await readMaintenance(scope)).state.revision,
+            action: { type: "run", allowAgentThread: true },
+          },
+          runtime,
+          now,
+        ),
+      );
+      expect(first.error).toBe("Memory maintenance failed: request_failed");
+      expect(first).toMatchObject({
+        suggestions: [],
+        originals: [],
+        canUndo: false,
+        running: false,
+        lastRunAt: "2026-12-23T09:00:00.000Z",
+      });
+      expect(first.lastRunId).toBe(launches[0]!.runId);
+      expect(JSON.stringify(first)).not.toContain("sk-local-secret-key");
+      expect(JSON.stringify(first)).not.toContain("header-secret");
+      expect(JSON.stringify(first)).not.toContain("Upstream rejected");
+      const stored = await readMaintenance(scope);
+      expect(stored.endpoint).toBe(endpoint);
+      expect(stored.state.error).toBe(first.error);
+      expect(stored.state.lastRunId).toBe(first.lastRunId);
+      expect(stored.state.lastRunAt).toBe(first.lastRunAt);
+      expect(stored.entries).toEqual(memories);
+      expect((await readKnowledge(scope)).entries).toEqual(memories);
+
+      const second = await Effect.runPromise(
+        maintainProject(
+          scope,
+          {
+            projectId: scope.projectId,
+            revision: stored.state.revision,
+            action: { type: "run", allowAgentThread: true },
           },
           runtime,
           now + 1000,
         ),
       );
-      expect(applied.suggestions).toEqual([]);
-      expect(applied.canUndo).toBe(true);
-      const afterApply = await readKnowledge(scope);
-      expect(afterApply.entries).toHaveLength(1);
-      expect(afterApply.entries[0]).toMatchObject({
-        id: original.id,
-        kind: "memory",
-        title: suggestion.title,
-        body: suggestion.body,
+      expect(second.error).toBe("Memory maintenance failed: source_changed");
+      expect(second.lastRunId).toBe(launches[1]!.runId);
+      expect(second.lastRunId).not.toBe(first.lastRunId);
+      expect(second.lastRunAt).toBe("2026-12-23T09:00:01.000Z");
+      expect(second).toMatchObject({
+        suggestions: [],
+        originals: [],
+        canUndo: false,
+        running: false,
       });
-      expect(server.requests).toHaveLength(2);
-
-      const undone = await Effect.runPromise(
-        maintainProject(
-          scope,
-          {
-            projectId: scope.projectId,
-            revision: applied.revision,
-            action: { type: "undo" },
-          },
-          runtime,
-          now + 2000,
-        ),
-      );
-      expect(undone.canUndo).toBe(false);
-      expect((await readKnowledge(scope)).entries).toEqual([original]);
+      const storedSecond = await readMaintenance(scope);
+      expect(storedSecond.state.error).toBe(second.error);
+      expect(storedSecond.state.lastRunId).toBe(second.lastRunId);
+      expect(storedSecond.entries).toEqual(memories);
+      expect((await readKnowledge(scope)).entries).toEqual(memories);
+      expect(launches).toHaveLength(2);
     } finally {
-      await server?.close();
       await rm(base, { recursive: true, force: true });
     }
   });
@@ -434,160 +680,6 @@ describe("memory agent integration", () => {
       });
       expect(current.capture?.view.lastRunId).toEqual(expect.any(String));
       expect(current.capture?.next).toEqual({ at: turn.at, id: turn.id });
-    } finally {
-      await server?.close();
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  it("stores sanitized maintenance failures with runId for HTTP and incomplete responses", async () => {
-    const now = Date.parse("2026-12-23T09:00:00.000Z");
-    const { base, scope } = await tempProject();
-    let server: LoopbackServer | undefined;
-    try {
-      const original = await addMemory(scope, "Package manager", "The repository uses pnpm.");
-      server = await startLoopback((_request, response, round) => {
-        if (round === 0) {
-          sendJson(
-            response,
-            {
-              error: {
-                message: "Upstream rejected sk-local-secret-key header-secret",
-                code: "invalid_api_key",
-              },
-            },
-            403,
-          );
-          return;
-        }
-        sendJson(response, {
-          id: "resp_incomplete",
-          object: "response",
-          status: "incomplete",
-          incomplete_details: { reason: "max_output_tokens" },
-          output: [],
-        });
-      });
-      const runtime = testMemoryRuntime(servicesWith(serviceConfig(server.origin)));
-      await selectAgent(scope, runtime, now);
-
-      const httpFailure = await Effect.runPromise(
-        maintainProject(
-          scope,
-          {
-            projectId: scope.projectId,
-            revision: (await readMaintenance(scope)).state.revision,
-            action: { type: "run" },
-          },
-          runtime,
-          now,
-        ),
-      );
-      expect(httpFailure.error).toBe("Memory maintenance failed: http_status (HTTP 403)");
-      expect(httpFailure.suggestions).toEqual([]);
-      expect(httpFailure.lastRunAt).toBe("2026-12-23T09:00:00.000Z");
-      expect(httpFailure.lastRunId).toEqual(expect.any(String));
-      expect(JSON.stringify(httpFailure)).not.toContain("sk-local-secret-key");
-      expect(JSON.stringify(httpFailure)).not.toContain("header-secret");
-      expect(JSON.stringify(httpFailure)).not.toContain("Upstream rejected");
-      const storedHttp = await readMaintenance(scope);
-      expect(storedHttp.endpoint).toBe(server.origin);
-      expect(storedHttp.state.error).toBe(httpFailure.error);
-      expect(storedHttp.state.lastRunId).toBe(httpFailure.lastRunId);
-      expect(storedHttp.entries).toEqual([original]);
-
-      const incompleteFailure = await Effect.runPromise(
-        maintainProject(
-          scope,
-          {
-            projectId: scope.projectId,
-            revision: httpFailure.revision,
-            action: { type: "run" },
-          },
-          runtime,
-          now + 1000,
-        ),
-      );
-      expect(incompleteFailure.error).toBe(
-        "Memory maintenance failed: incomplete_output (max_output_tokens)",
-      );
-      expect(incompleteFailure.suggestions).toEqual([]);
-      expect(incompleteFailure.lastRunAt).toBe("2026-12-23T09:00:01.000Z");
-      expect(incompleteFailure.lastRunId).toEqual(expect.any(String));
-      expect(incompleteFailure.lastRunId).not.toBe(httpFailure.lastRunId);
-      expect(JSON.stringify(incompleteFailure)).not.toContain("sk-local-secret-key");
-      expect(JSON.stringify(incompleteFailure)).not.toContain("header-secret");
-      expect(JSON.stringify(incompleteFailure)).not.toContain("Upstream rejected");
-      const storedIncomplete = await readMaintenance(scope);
-      expect(storedIncomplete.state.error).toBe(incompleteFailure.error);
-      expect(storedIncomplete.state.lastRunId).toBe(incompleteFailure.lastRunId);
-      expect(storedIncomplete.entries).toEqual([original]);
-      expect(server.requests).toHaveLength(2);
-    } finally {
-      await server?.close();
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  it("supports manual maintenance reading a repository fact and leaves knowledge unchanged for an empty proposal", async () => {
-    const now = Date.parse("2026-12-23T09:00:00.000Z");
-    const { base, scope } = await tempProject();
-    let server: LoopbackServer | undefined;
-    try {
-      await writeRepositoryFact(scope.workspaceRoot);
-      const original = await addMemory(scope, "Package manager", "The repository uses npm.");
-      server = await startLoopback((_request, response, round) => {
-        if (round === 0) {
-          sendJson(
-            response,
-            responseForToolCalls([
-              { id: "call_read", name: "read", arguments: { path: "package.json" } },
-              { id: "call_knowledge", name: "cox_project_knowledge_read", arguments: {} },
-            ]),
-          );
-          return;
-        }
-        sendJson(
-          response,
-          responseForToolCalls([
-            {
-              id: "call_propose",
-              name: "cox_project_knowledge_propose",
-              arguments: { suggestions: [] },
-            },
-          ]),
-        );
-      });
-      const runtime = testMemoryRuntime(servicesWith(serviceConfig(server.origin)));
-      const selected = await selectAgent(scope, runtime, now, "off");
-
-      const result = await Effect.runPromise(
-        maintainProject(
-          scope,
-          {
-            projectId: scope.projectId,
-            revision: selected.revision,
-            action: { type: "run" },
-          },
-          runtime,
-          now,
-        ),
-      );
-      expect(result.suggestions).toEqual([]);
-      expect(result.originals).toEqual([]);
-      expect(result.canUndo).toBe(false);
-      expect(result.error).toBeNull();
-      expect(result.lastRunAt).toBe("2026-12-23T09:00:00.000Z");
-      expect(result.lastRunId).toEqual(expect.any(String));
-      expect((await readKnowledge(scope)).entries).toEqual([original]);
-      expect(server.requests).toHaveLength(2);
-      const firstBody = JSON.parse(server.requests[0]!.body) as Record<string, unknown>;
-      expect(firstBody.reasoning).toEqual({ effort: "high" });
-      expect(server.requests[0]!.body).toContain("cox_project_knowledge_propose");
-      expect(server.requests[0]!.body).toContain("cox_project_knowledge_read");
-      expect(server.requests[0]!.body).toContain(original.id);
-      expect(server.requests[1]!.body).toContain("pnpm@10.0.0");
-      expect(server.requests[1]!.body).toContain("package.json");
     } finally {
       await server?.close();
       await rm(base, { recursive: true, force: true });

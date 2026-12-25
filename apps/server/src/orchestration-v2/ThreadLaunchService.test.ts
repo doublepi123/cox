@@ -58,6 +58,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
+import * as MemoryMaintenanceThread from "../project/MemoryMaintenanceThread.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
@@ -274,16 +275,17 @@ function makeHarness(options: HarnessOptions = {}) {
             });
           }),
         ).pipe(Layer.provide(layerThreadManagement));
+  const layerProjections = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(layerDatabase),
+  );
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerExternalServices,
         layerLaunchThreads,
         layerReceipts,
-        ProjectionStore.layer.pipe(
-          Layer.provide(NodeCrypto.layerDigest),
-          Layer.provide(layerDatabase),
-        ),
+        layerProjections,
         NodeServices.layer,
         IdAllocator.layer,
       ),
@@ -332,6 +334,7 @@ function makeHarness(options: HarnessOptions = {}) {
       layerTitleRegeneration,
       layerOutbox,
       layerDatabase,
+      layerProjections,
       layerExternalServices,
       NodeServices.layer,
     ),
@@ -1141,6 +1144,96 @@ const preparationSettled = (threadId: ThreadId) =>
     );
     return yield* threads.getThreadProjection(threadId);
   });
+
+const maintenanceEntryIds = Array.from(
+  { length: 10 },
+  (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+);
+const maintenanceModelSelection = {
+  ...modelSelection,
+  options: [{ id: "reasoningEffort", value: "high" }],
+} as const;
+
+it.effect.each([
+  { scheduled: false, mode: "manual" },
+  { scheduled: true, mode: "scheduled" },
+] as const)(
+  "launches $mode memory maintenance as an ordinary full-access root thread",
+  ({ scheduled, mode }) => {
+    const harness = makeHarness();
+    const runId = `maintenance-${mode}`;
+    const threadId = MemoryMaintenanceThread.maintenanceThreadId(runId);
+    return Effect.gen(function* () {
+      const maintenance = yield* MemoryMaintenanceThread.makeMaintenanceThreads;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* Effect.promise(() =>
+        maintenance.launch({
+          runId,
+          projectId,
+          modelSelection: maintenanceModelSelection,
+          scheduled,
+          ids: maintenanceEntryIds,
+        }),
+      );
+      assert.isTrue(yield* Effect.promise(() => maintenance.running(runId)));
+      assert.isFalse(yield* Effect.promise(() => maintenance.running(`${runId}:missing`)));
+
+      const projection = yield* preparationSettled(threadId);
+      const { thread, messages, runs } = projection;
+      assert.equal(thread.id, threadId);
+      assert.equal(thread.projectId, projectId);
+      assert.equal(thread.title, "Memory maintenance");
+      assert.equal(thread.createdBy, "system");
+      assert.equal(thread.creationSource, "server");
+      assert.equal(thread.runtimeMode, "full-access");
+      assert.equal(thread.interactionMode, "default");
+      assert.deepStrictEqual(thread.modelSelection, maintenanceModelSelection);
+      assert.isNull(thread.worktreePath);
+      assert.isNull(thread.branch);
+      assert.isNull(thread.lineage.parentThreadId);
+      assert.equal(thread.lineage.rootThreadId, threadId);
+      assert.equal(messages.length, 1);
+      const message = messages[0]!;
+      assert.equal(message.role, "user");
+      assert.equal(message.createdBy, "system");
+      assert.equal(message.creationSource, "server");
+      assert.deepEqual(message.attachments, []);
+      assert.isUndefined(message.scheduledTaskId);
+      assert.include(message.text, "cox_project_knowledge_read");
+      assert.include(message.text, "cox_project_knowledge_write");
+      assert.include(message.text, "revision");
+      assert.include(message.text, "personal");
+      assert.include(message.text, "files");
+      assert.include(message.text, "permissions");
+      assert.include(message.text, "data");
+      for (const id of maintenanceEntryIds) assert.include(message.text, id);
+      assert.notInclude(message.text, "Memory maintenance started");
+      assert.isFalse(messages.some((item) => item.role === "assistant"));
+      assert.isFalse(
+        projection.visibleTurnItems.some(({ item }) => item.type === "assistant_message"),
+      );
+
+      assert.equal(runs.length, 1);
+      const run = runs[0]!;
+      assert.equal(run.userMessageId, message.id);
+      assert.deepStrictEqual(run.modelSelection, maintenanceModelSelection);
+      assert.equal(run.status, "starting");
+      const shell = yield* projections.getThreadShell(threadId);
+      assert.equal(shell?.activeRunId, run.id);
+      assert.equal(shell?.activityRunStatus, "starting");
+      assert.isTrue(yield* Effect.promise(() => maintenance.running(runId)));
+
+      yield* threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`${runId}:stop`),
+        threadId,
+      });
+      assert.equal((yield* threads.getThreadProjection(threadId)).runs[0]?.status, "interrupted");
+      assert.isFalse(yield* Effect.promise(() => maintenance.running(runId)));
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 it.effect.each(["manual", "recommended", "failed", "collision", "invalid"] as const)(
   "chooses the %s worktree name before creating the checkout",

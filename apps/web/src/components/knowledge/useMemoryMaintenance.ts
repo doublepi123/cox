@@ -4,6 +4,7 @@ import {
   type MemoryMaintenanceAction,
   type MemoryMaintenanceState,
   type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { maintenance, projectKnowledgeQuery } from "./useProjectKnowledge";
@@ -11,7 +12,11 @@ import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { providersIgnoringCheckedAtAtom } from "~/state/server";
 
-export function useMemoryMaintenance(environmentId: EnvironmentId, projectId: ProjectId) {
+export function useMemoryMaintenance(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  openThread: (threadId: ThreadId) => void,
+) {
   const registry = useContext(RegistryContext);
   const environmentSettings = useEnvironmentSettings(environmentId);
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
@@ -29,7 +34,11 @@ export function useMemoryMaintenance(environmentId: EnvironmentId, projectId: Pr
   const request = useRef(0);
   const active = useRef(false);
   const execute = useCallback(
-    async (action: MemoryMaintenanceAction, revision: string | null) => {
+    async (
+      action: MemoryMaintenanceAction,
+      revision: string | null,
+      onOpenThread?: (threadId: ThreadId) => void,
+    ) => {
       if (active.current) return false;
       active.current = true;
       const id = ++request.current;
@@ -49,6 +58,9 @@ export function useMemoryMaintenance(environmentId: EnvironmentId, projectId: Pr
         return false;
       }
       setSnapshot({ environmentId, projectId, state: result.value });
+      if (action.type === "run" && action.allowAgentThread && result.value.threadId) {
+        onOpenThread?.(result.value.threadId);
+      }
       return true;
     },
     [environmentId, projectId, registry],
@@ -75,6 +87,6 @@ export function useMemoryMaintenance(environmentId: EnvironmentId, projectId: Pr
     environmentSettings,
     providers,
     refresh,
-    send: (action: MemoryMaintenanceAction) => execute(action, state?.revision ?? null),
+    send: (action: MemoryMaintenanceAction) => execute(action, state?.revision ?? null, openThread),
   };
 }

@@ -114,7 +114,12 @@ export function clientRpcRequiredScopes(
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
   if (method === WS_METHODS.projectsMemoryMaintenance)
-    return [AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthProvidersManageScope];
+    return [
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+      AuthProvidersManageScope,
+      AuthOrchestrationOperateScope,
+    ];
   if (
     method === WS_METHODS.scheduledTasksUpsert &&
     typeof input === "object" &&

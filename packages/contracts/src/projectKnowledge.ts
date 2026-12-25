@@ -215,6 +215,7 @@ export const MemoryMaintenanceState = knowledgeStruct({
   lastRunAt: Schema.NullOr(Timestamp),
   error: Schema.NullOr(Schema.String),
   lastRunId: Schema.optionalKey(Schema.String),
+  threadId: Schema.optionalKey(KnowledgeThreadId),
   canUndo: Schema.Boolean,
   added: Schema.Int,
   running: Schema.Boolean,
@@ -231,6 +232,7 @@ export const MemoryMaintenanceAction = Schema.Union([
     type: Schema.Literal("settings"),
     settings: MemoryMaintenanceSettings,
     confirmCaptureTransfer: Schema.optionalKey(Schema.Literal(true)),
+    allowAgentThread: Schema.optionalKey(Schema.Boolean),
   }),
   knowledgeStruct({
     type: Schema.Literal("apply"),
@@ -240,7 +242,10 @@ export const MemoryMaintenanceAction = Schema.Union([
     ),
   }),
   knowledgeStruct({ type: Schema.Literal("read") }),
-  knowledgeStruct({ type: Schema.Literal("run") }),
+  knowledgeStruct({
+    type: Schema.Literal("run"),
+    allowAgentThread: Schema.optionalKey(Schema.Boolean),
+  }),
   knowledgeStruct({ type: Schema.Literal("undo") }),
   knowledgeStruct({ type: Schema.Literal("dismiss") }),
 ]);

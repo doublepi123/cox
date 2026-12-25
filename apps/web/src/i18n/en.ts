@@ -9370,8 +9370,7 @@ export const en = {
   "Original memories are unavailable. Run maintenance again before applying this suggestion.":
     "Original memories are unavailable. Run maintenance again before applying this suggestion.",
   "Project memories only": "Project memories only",
-  "Review and tidy this project's memories. Personal memories are never included.":
-    "Review and tidy this project's memories. Personal memories are never included.",
+  "Review and tidy this project's memories.": "Review and tidy this project's memories.",
   "Could not load memory maintenance": "Could not load memory maintenance",
   "Loading maintenance settings…": "Loading maintenance settings…",
   "Maintenance in progress": "Maintenance in progress",
@@ -9384,8 +9383,7 @@ export const en = {
   "Not run yet": "Not run yet",
   "Running…": "Running…",
   "Automatic maintenance": "Automatic maintenance",
-  "Choose when Cox prepares suggestions. Automatic apply is a separate opt-in.":
-    "Choose when Cox prepares suggestions. Automatic apply is a separate opt-in.",
+  "Choose when Cox runs memory maintenance.": "Choose when Cox runs memory maintenance.",
   "Maintenance schedule": "Maintenance schedule",
   "Manual only": "Manual only",
   Weekly: "Weekly",
@@ -9395,8 +9393,8 @@ export const en = {
   "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.":
     "Cox compares project memories locally and only suggests exact duplicates. No memory text is sent to a model.",
   "Automatically apply suggestions": "Automatically apply suggestions",
-  "Only exact duplicates and eligible low-priority memories older than 90 days can be applied automatically. Semantic merges, distillation, and conflicts always require your approval.":
-    "Only exact duplicates and eligible low-priority memories older than 90 days can be applied automatically. Semantic merges, distillation, and conflicts always require your approval.",
+  "Only exact duplicates are merged automatically.":
+    "Only exact duplicates are merged automatically.",
   "Preview each change and choose what to apply.": "Preview each change and choose what to apply.",
   "Clear selection": "Clear selection",
   "Dismiss suggestions": "Dismiss suggestions",
@@ -9406,12 +9404,12 @@ export const en = {
   "Undo latest batch": "Undo latest batch",
   "Apply selected ({count})": "Apply selected ({count})",
   "Apply suggestions automatically?": "Apply suggestions automatically?",
-  "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.":
-    "Cox will automatically merge exact duplicates and archive eligible low-priority memories older than 90 days. Semantic merges, distillation, and conflicts always require manual review. You can turn this off at any time.",
+  "Cox will automatically merge exact duplicate project memories. You can turn this off at any time.":
+    "Cox will automatically merge exact duplicate project memories. You can turn this off at any time.",
   "Turn on automatic apply": "Turn on automatic apply",
   "Tidy up in a new chat": "Tidy up in a new chat",
-  "Review project memories. Agent reviews also appear in the project thread list with a summary.":
-    "Review project memories. Agent reviews also appear in the project thread list with a summary.",
+  "Review project memories locally or in a regular agent thread.":
+    "Review project memories locally or in a regular agent thread.",
   "Apply or dismiss all pending suggestions before running maintenance again.":
     "Apply or dismiss all pending suggestions before running maintenance again.",
   "Automatic memory capture": "Automatic memory capture",
@@ -9466,8 +9464,6 @@ export const en = {
   "Copy run ID": "Copy run ID",
   "Cox automatically saves only new project memories. Personal memories are excluded and no personal entries are created.":
     "Cox automatically saves only new project memories. Personal memories are excluded and no personal entries are created.",
-  "During maintenance, the memory agent can also search and read project source files with read-only tools. It cannot run commands, edit files, or use external tools.":
-    "During maintenance, the memory agent can also search and read project source files with read-only tools. It cannot run commands, edit files, or use external tools.",
   "Maintenance failed: {reason}": "Maintenance failed: {reason}",
   "Memory agent": "Memory agent",
   "Memory agent: {agent}": "Memory agent: {agent}",
@@ -9484,8 +9480,8 @@ export const en = {
     "No eligible Cox-bound agents are available. Bind an enabled provider instance to a model service, or use local duplicate checks only.",
   "No memory agent selected. Choose one above before enabling capture.":
     "No memory agent selected. Choose one above before enabling capture.",
-  "Only provider instances bound to a Cox model service can be selected. Cox does not launch native CLI agents or load their tools for memory maintenance or capture.":
-    "Only provider instances bound to a Cox model service can be selected. Cox does not launch native CLI agents or load their tools for memory maintenance or capture.",
+  "Maintenance and capture share the selected Cox-bound agent. Capture runs without tools.":
+    "Maintenance and capture share the selected Cox-bound agent. Capture runs without tools.",
   "Previously configured capture is paused until you choose a memory agent. Capture settings and quota are preserved.":
     "Previously configured capture is paused until you choose a memory agent. Capture settings and quota are preserved.",
   "Reconfirm agent": "Reconfirm agent",
@@ -9566,10 +9562,8 @@ export const en = {
     "the selected memory agent is unavailable. Choose an enabled Cox-bound agent or use local duplicate checks.",
   "the selected model is unavailable. Choose an enabled model and Cox-bound agent.":
     "the selected model is unavailable. Choose an enabled model and Cox-bound agent.",
-  "{agent} can check this project's source files with read-only tools and read eligible project memories during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.":
-    "{agent} can check this project's source files with read-only tools and read eligible project memories during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.",
-  "{agent} can read eligible project memories and project source files with read-only tools during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.":
-    "{agent} can read eligible project memories and project source files with read-only tools during maintenance. It cannot run commands, edit files, use external tools, browse, or change memories directly. The selected service receives memory text and any code the agent reads. Model charges and the provider's privacy terms apply. Personal memories are never included.",
+  "{agent} starts a regular full-access thread and edits project memories directly, without a preview or batch undo. Normal tools, including commands and file edits, are available. Scheduled runs start automatically and may incur charges.":
+    "{agent} starts a regular full-access thread and edits project memories directly, without a preview or batch undo. Normal tools, including commands and file edits, are available. Scheduled runs start automatically and may incur charges.",
   "{agent} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Capture runs as a single turn without tools. Model charges and the provider's privacy terms apply.":
     "{agent} receives regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Weekly history also includes older conversations when enabled. Capture runs as a single turn without tools. Model charges and the provider's privacy terms apply.",
   "{agent} will receive regular user text and final assistant text for up to 5 target turns per request. Each target includes the previous turn for context, plus existing project memories. Capture runs as a single turn without tools.":

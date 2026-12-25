@@ -122,8 +122,9 @@ describe("Local project memory maintenance storage", () => {
     });
     await save(scope, { type: "create", fields: { kind: "note", title: "Note" } });
 
-    const { state, entries } = await readMaintenance(scope);
+    const { state, entries, toolsEnabled } = await readMaintenance(scope);
     expect(entries.map((entry) => entry.title)).toEqual(["Eligible"]);
+    expect(toolsEnabled).toBe(true);
     expect(state).toMatchObject({
       settings: { schedule: "off", autoApply: false, agent: null },
       suggestions: [],
@@ -479,59 +480,88 @@ describe("Local project memory maintenance storage", () => {
     expect(enabled.entries.map((entry) => entry.title)).toEqual(["Project"]);
   });
 
-  it("reserves paid analysis before result or failure and preserves the result baseline", async ({
+  it("records thread launches before dispatch and keeps direct agent edits out of batch undo", async ({
     onTestFinished,
   }) => {
     const { scope } = await fixture(onTestFinished);
     await mutate(scope, {
       type: "settings",
-      settings: { schedule: "threshold", autoApply: false, agent: settings.agent },
+      settings: { schedule: "daily", autoApply: false, agent },
+      endpoint: "https://agent-a.example/v1",
     });
-    const before = await readMaintenance(scope);
-    const reserved = await writeMaintenance(scope, before.state.revision, {
-      type: "reserve",
+    const first = await addMemory(scope, "A", "a");
+    const second = await addMemory(scope, "B", "b");
+    const third = await addMemory(scope, "C", "c");
+    await mutate(scope, {
+      type: "result",
       at,
+      suggestions: [
+        suggestion("merge", [first.id, second.id], "AB", "merged"),
+        suggestion("distill", [third.id], "C short", "short"),
+      ],
     });
-    expect(reserved.revision).not.toBe(before.state.revision);
-    expect(reserved).toMatchObject({
-      lastRunAt: at,
-      error: "Memory analysis interrupted. Try again.",
+    const applied = await mutate(scope, { type: "apply", indexes: [0] });
+    expect(applied.canUndo).toBe(true);
+    expect(applied.suggestions).toHaveLength(1);
+    await mutate(scope, { type: "failure", at, error: "old error" });
+    const before = await readMaintenance(scope);
+    expect(before.state).toMatchObject({ error: "old error", canUndo: true });
+    expect(before.state.suggestions).toHaveLength(1);
+
+    const launched = await writeMaintenance(scope, before.state.revision, {
+      type: "thread",
+      at: later,
+      runId: "thread-run",
+    });
+    expect(launched.revision).not.toBe(before.state.revision);
+    expect(launched).toMatchObject({
+      lastRunAt: later,
+      lastRunId: "thread-run",
+      error: null,
+      suggestions: [],
+      originals: [],
+      canUndo: false,
       added: 0,
     });
-    expect(maintenanceDue({ ...reserved, added: 20 }, Date.parse(at) + 60_000)).toBe(false);
-    expect(maintenanceDue({ ...reserved, added: 20 }, Date.parse(at) + 86_400_000)).toBe(true);
-    await expect(
-      writeMaintenance(scope, before.state.revision, {
-        type: "result",
-        at: later,
-        suggestions: [],
-      }),
-    ).rejects.toThrow(/changed/);
-    const completed = await writeMaintenance(scope, reserved.revision, {
-      type: "result",
-      at: later,
-      suggestions: [],
-    });
-    expect(completed.error).toBeNull();
-    expect(completed.lastRunAt).toBe(later);
+    expect("threadId" in launched).toBe(false);
+    const stored = JSON.parse(await Fs.readFile(await localFile(scope), "utf8")) as {
+      maintenance: Record<string, unknown>;
+    };
+    expect("threadId" in stored.maintenance).toBe(false);
 
-    const baseline = await readMaintenance(scope);
-    await addMemory(scope, "Baseline memory");
-    const withNew = await readMaintenance(scope);
-    expect(withNew.state.added).toBe(1);
-    const reservedAgain = await writeMaintenance(scope, withNew.state.revision, {
-      type: "reserve",
-      at,
+    await addMemory(scope, "D", "d");
+    expect((await readMaintenance(scope)).state.added).toBe(1);
+    const current = await readKnowledge(scope);
+    const edited = await writeKnowledge(
+      scope,
+      current.revision,
+      { type: "update", id: first.id, fields: { kind: "memory", title: "AB edited" } },
+      "agent",
+    );
+    expect(edited.entries.find((entry) => entry.id === first.id)?.title).toBe("AB edited");
+    const afterAgent = await readMaintenance(scope);
+    expect(afterAgent.state.canUndo).toBe(false);
+    expect(afterAgent.state.lastRunId).toBe("thread-run");
+    await expect(mutate(scope, { type: "undo" })).rejects.toThrow(/Nothing to undo/);
+    expect((await readKnowledge(scope)).entries.find((entry) => entry.id === first.id)?.title).toBe(
+      "AB edited",
+    );
+
+    const failed = await mutate(scope, {
+      type: "failure",
+      error: "launch failed",
+      at: "2026-01-03T04:00:00.000Z",
     });
-    expect(reservedAgain.added).toBe(1);
-    await expect(
-      writeMaintenance(scope, reservedAgain.revision, {
-        type: "result",
-        at: later,
-        suggestions: [],
-      }),
-    ).resolves.toMatchObject({ added: 0 });
-    expect(baseline.state.added).toBe(0);
+    expect(failed).toMatchObject({
+      lastRunAt: "2026-01-03T04:00:00.000Z",
+      lastRunId: "thread-run",
+      error: "launch failed",
+      added: 1,
+      canUndo: false,
+    });
+    expect(maintenanceDue({ ...failed, added: 20 }, Date.parse("2026-01-04T04:00:00.000Z"))).toBe(
+      true,
+    );
   });
 
   it("hides stale suggestions and undo after edits and resumes scheduling", async ({
@@ -614,7 +644,9 @@ describe("Local project memory maintenance storage", () => {
     expect(disabled.state.suggestions).toEqual([]);
     expect(disabled.state.originals).toEqual([]);
     expect(disabled.state.canUndo).toBe(false);
-    await expect(mutate(scope, { type: "reserve", at })).rejects.toThrow(/disabled/);
+    await expect(mutate(scope, { type: "thread", at, runId: "thread-run" })).rejects.toThrow(
+      /disabled/,
+    );
     expect(disabled.state.settings.schedule).toBe("off");
     expect(disabled.state.settings.autoApply).toBe(settings.autoApply);
     expect(disabled.state.settings.agent).toEqual(settings.agent);
@@ -907,6 +939,140 @@ describe("Local project memory maintenance storage", () => {
     expect(migrated.entries.map((entry) => entry.title)).toEqual(["Local"]);
   });
 
+  it("normalizes unconsented agent schedules off while preserving state and serializes consent", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    await mutate(scope, {
+      type: "settings",
+      settings: { schedule: "threshold", autoApply: true, agent },
+      endpoint: "https://legacy-agent.example/v1",
+    });
+    const first = await addMemory(scope, "Alpha", "alpha");
+    const second = await addMemory(scope, "Beta", "beta");
+    await mutate(scope, {
+      type: "capture",
+      settings: { enabled: true, history: true, dailyLimit: 2 },
+      at,
+    });
+    await mutate(scope, {
+      type: "captureReserve",
+      direction: "new",
+      at,
+      runId: "capture-run",
+    });
+    await mutate(scope, {
+      type: "captureResult",
+      direction: "new",
+      at,
+      cursor: { at, id: "turn-1" },
+      facts: [{ title: "Captured", body: "fact" }],
+    });
+    await mutate(scope, {
+      type: "result",
+      at,
+      suggestions: [suggestion("merge", [first.id, second.id], "AB", "merged")],
+    });
+    const file = await localFile(scope);
+    const stored = JSON.parse(await Fs.readFile(file, "utf8")) as {
+      maintenance: Record<string, unknown>;
+      capture: {
+        view: {
+          settings: Record<string, unknown>;
+          usedToday: number;
+          saved: number;
+          lastTitles: string[];
+          lastRunId?: string;
+        };
+        next: unknown;
+      };
+    };
+    expect(stored.maintenance.settings).toMatchObject({ allowAgentThread: true });
+    await Fs.writeFile(
+      file,
+      JSON.stringify({
+        ...stored,
+        maintenance: {
+          ...stored.maintenance,
+          settings: {
+            schedule: "threshold",
+            autoApply: true,
+            agent,
+            endpoint: "https://legacy-agent.example/v1",
+          },
+          error: "Old maintenance error.",
+        },
+      }),
+    );
+
+    const migrated = await readMaintenance(scope);
+    expect(migrated.endpoint).toBe("https://legacy-agent.example/v1");
+    expect(migrated.toolsEnabled).toBe(true);
+    expect(migrated.state.settings).toEqual({ schedule: "off", autoApply: true, agent });
+    expect("allowAgentThread" in migrated.state.settings).toBe(false);
+    expect(migrated.state.error).toBe("Old maintenance error.");
+    expect(migrated.state.suggestions).toHaveLength(1);
+    expect(migrated.state.originals.map((entry) => entry.id)).toEqual([first.id, second.id]);
+    expect(migrated.capture?.view.lastRunId).toBe("capture-run");
+    expect(migrated.capture?.view.usedToday).toBe(1);
+    expect(migrated.capture?.view.saved).toBe(1);
+    expect(migrated.capture?.view.lastTitles).toEqual(["Captured"]);
+    expect(migrated.capture?.view.settings).toEqual({
+      enabled: true,
+      history: true,
+      dailyLimit: 2,
+    });
+    const nextBefore = migrated.capture?.next;
+
+    await save(scope, { type: "create", fields: { kind: "note", title: "Note" } });
+    const rewritten = JSON.parse(await Fs.readFile(file, "utf8")) as {
+      maintenance: {
+        settings: Record<string, unknown>;
+        suggestions: unknown[];
+        error?: string | null;
+      };
+      capture: {
+        view: { usedToday: number; saved: number; lastRunId?: string };
+        next: unknown;
+      };
+    };
+    expect(rewritten.maintenance.settings).toEqual({
+      schedule: "off",
+      autoApply: true,
+      agent,
+      endpoint: "https://legacy-agent.example/v1",
+    });
+    expect(rewritten.maintenance.suggestions).toHaveLength(1);
+    expect(rewritten.maintenance.error).toBe("Old maintenance error.");
+    expect(rewritten.capture.view.lastRunId).toBe("capture-run");
+    expect(rewritten.capture.view.usedToday).toBe(1);
+    expect(rewritten.capture.view.saved).toBe(1);
+    expect(rewritten.capture.next).toEqual(nextBefore);
+
+    const enabled = await mutate(scope, {
+      type: "settings",
+      settings: { schedule: "daily", autoApply: true, agent },
+      allowAgentThread: true,
+    });
+    expect(enabled.settings).toEqual({ schedule: "daily", autoApply: true, agent });
+    expect(enabled.suggestions).toHaveLength(1);
+    const consented = JSON.parse(await Fs.readFile(file, "utf8")) as {
+      maintenance: { settings: Record<string, unknown> };
+    };
+    expect(consented.maintenance.settings).toEqual({
+      schedule: "daily",
+      autoApply: true,
+      agent,
+      allowAgentThread: true,
+      endpoint: "https://legacy-agent.example/v1",
+    });
+    expect((await readMaintenance(scope)).state.settings).toEqual({
+      schedule: "daily",
+      autoApply: true,
+      agent,
+    });
+  });
+
   it("pins server-only endpoints, records run IDs and clears stale errors on agent switch", async ({
     onTestFinished,
   }) => {
@@ -962,12 +1128,14 @@ describe("Local project memory maintenance storage", () => {
     expect(current.capture?.view.lastRunId).toBe("capture-run");
     const nextBefore = current.capture?.next;
 
-    await mutate(scope, { type: "reserve", at: today, runId: "maint-run" });
+    await mutate(scope, { type: "thread", at: today, runId: "maint-run" });
     current = await readMaintenance(scope);
     expect(current.state.lastRunId).toBe("maint-run");
-    expect(current.state.error).toBe("Memory analysis interrupted. Try again.");
-    await mutate(scope, { type: "reserve", at: today });
-    expect((await readMaintenance(scope)).state.lastRunId).toBe("maint-run");
+    expect(current.state.error).toBeNull();
+    await mutate(scope, { type: "failure", at: today, error: "Memory analysis failed." });
+    current = await readMaintenance(scope);
+    expect(current.state.error).toBe("Memory analysis failed.");
+    expect(current.state.lastRunId).toBe("maint-run");
     await mutate(scope, {
       type: "captureReserve",
       direction: "new",
@@ -984,7 +1152,7 @@ describe("Local project memory maintenance storage", () => {
     });
     current = await readMaintenance(scope);
     expect(current.endpoint).toBe("https://agent-a.example/v1");
-    expect(current.state.error).toBe("Memory analysis interrupted. Try again.");
+    expect(current.state.error).toBe("Memory analysis failed.");
     expect(current.capture?.view.error).toBe("Memory capture interrupted.");
 
     await mutate(scope, {

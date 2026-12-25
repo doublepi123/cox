@@ -554,11 +554,6 @@ export function MemoryCapture({
               </p>
               <p>
                 {t(
-                  "During maintenance, the memory agent can also search and read project source files with read-only tools. It cannot run commands, edit files, or use external tools.",
-                )}
-              </p>
-              <p>
-                {t(
                   "Cox automatically saves only new project memories. Personal memories are excluded and no personal entries are created.",
                 )}
               </p>

@@ -186,12 +186,8 @@ it("starts collapsed and off, requires a shared memory agent, and confirms finis
     .toBeVisible();
   await expect.element(page.getByText(/Capture runs as a single turn without tools/)).toBeVisible();
   await expect
-    .element(
-      page.getByText(
-        /During maintenance, the memory agent can also search and read project source files with read-only tools/,
-      ),
-    )
-    .toBeVisible();
+    .element(page.getByText(/During maintenance, the memory agent/))
+    .not.toBeInTheDocument();
   await expect
     .element(
       page.getByText(

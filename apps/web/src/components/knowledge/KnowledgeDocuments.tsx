@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   isUnsafeKnowledgeMemory,
   type KnowledgeEntry,
@@ -286,12 +287,16 @@ function DocumentRow({
 
 export function KnowledgeDocuments(section: KnowledgeSectionProps) {
   const actions = useKnowledgeActions(section);
-  const canMaintainMemory = useEnvironmentScope(
-    section.kind === "memory" && section.canWrite ? section.environmentId : null,
-    AuthProvidersManageScope,
-  );
+  const permissionScope =
+    section.kind === "memory" && section.canWrite ? section.environmentId : null;
+  const canMaintainMemory = useEnvironmentScope(permissionScope, AuthProvidersManageScope);
+  const canOperate = useEnvironmentScope(permissionScope, AuthOrchestrationOperateScope);
   return (
-    <KnowledgeDocumentsView {...section} actions={actions} canMaintainMemory={canMaintainMemory} />
+    <KnowledgeDocumentsView
+      {...section}
+      actions={actions}
+      canMaintainMemory={canMaintainMemory && canOperate}
+    />
   );
 }
 
@@ -403,9 +408,7 @@ export function KnowledgeDocumentsView(
                 variant="ghost"
                 size="compact"
                 aria-haspopup="dialog"
-                title={t(
-                  "Review project memories. Agent reviews also appear in the project thread list with a summary.",
-                )}
+                title={t("Review project memories locally or in a regular agent thread.")}
                 onClick={() => setMaintenanceOpen(true)}
               >
                 <WandSparklesIcon />
@@ -475,6 +478,8 @@ export function KnowledgeDocumentsView(
           <MemoryMaintenance
             environmentId={environmentId}
             projectId={projectId}
+            openThread={actions.openThread}
+            toolsEnabled={data.toolsEnabled}
             onClose={() => setMaintenanceOpen(false)}
           />
         )}

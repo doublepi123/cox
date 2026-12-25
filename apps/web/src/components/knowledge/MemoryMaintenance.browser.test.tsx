@@ -355,17 +355,14 @@ it("uses one shared memory agent and reasoning across maintenance and capture", 
   await expect
     .element(
       page.getByText(
-        /Reasoner · Example AI can check this project's source files with read-only tools/,
+        "Reasoner · Example AI starts a regular full-access thread and edits project memories directly, without a preview or batch undo. Normal tools, including commands and file edits, are available. Scheduled runs start automatically and may incur charges.",
+        { exact: true },
       ),
     )
     .toBeVisible();
   await expect
-    .element(
-      page.getByText(
-        /The selected service receives memory text and any code the agent reads\. Model charges and the provider's privacy terms apply\. Personal memories are never included\./,
-      ),
-    )
-    .toBeVisible();
+    .element(page.getByRole("switch", { name: "Automatically apply suggestions" }))
+    .not.toBeInTheDocument();
   await page.getByText("Automatic memory capture", { exact: true }).click();
   await expect.element(page.getByText("Capture agent", { exact: true })).toBeVisible();
   await expect
@@ -392,6 +389,8 @@ it("uses one shared memory agent and reasoning across maintenance and capture", 
       },
     },
   });
+  await button("Run now").click();
+  expect(actions[2]).toEqual({ type: "run", allowAgentThread: true });
 });
 
 it("requires consent and discloses privacy before scheduling agent reviews", async () => {
@@ -406,19 +405,22 @@ it("requires consent and discloses privacy before scheduling agent reviews", asy
   await expect
     .element(
       page.getByText(
-        /Reasoner · Example AI can check this project's source files with read-only tools/,
+        "Reasoner · Example AI starts a regular full-access thread and edits project memories directly, without a preview or batch undo. Normal tools, including commands and file edits, are available. Scheduled runs start automatically and may incur charges.",
+        { exact: true },
       ),
     )
     .toBeVisible();
   const schedule = page.getByRole("combobox", { name: "Maintenance schedule" });
   await schedule.click();
   await page.getByRole("option", { name: "Daily", exact: true }).click();
-  await expect.element(page.getByRole("alertdialog")).toBeVisible();
-  await expect.element(page.getByText("Allow scheduled agent reviews?")).toBeVisible();
+  const consent = page.getByRole("alertdialog");
+  await expect.element(consent).toBeVisible();
+  await expect.element(consent.getByText("Allow scheduled agent reviews?")).toBeVisible();
   await expect
     .element(
-      page.getByText(
-        /Reasoner · Example AI can read eligible project memories and project source files with read-only tools during maintenance/,
+      consent.getByText(
+        "Reasoner · Example AI starts a regular full-access thread and edits project memories directly, without a preview or batch undo. Normal tools, including commands and file edits, are available. Scheduled runs start automatically and may incur charges.",
+        { exact: true },
       ),
     )
     .toBeVisible();
@@ -432,6 +434,7 @@ it("requires consent and discloses privacy before scheduling agent reviews", asy
     {
       type: "settings",
       settings: { ...initial.settings, schedule: "daily" },
+      allowAgentThread: true,
     },
   ]);
 
@@ -455,10 +458,12 @@ it("requires consent and discloses privacy before scheduling agent reviews", asy
     {
       type: "settings",
       settings: { ...initial.settings, schedule: "daily" },
+      allowAgentThread: true,
     },
     {
       type: "settings",
       settings: { ...scheduledState.settings, agent: secondaryAgent },
+      allowAgentThread: true,
     },
   ]);
 });
@@ -466,10 +471,21 @@ it("requires consent and discloses privacy before scheduling agent reviews", asy
 it("requires separate confirmation for automatic apply and preserves conflict review", async () => {
   const { props, actions } = fixture({ state: { ...state, suggestions: [] } });
   await using _screen = await render(<MemoryMaintenanceView {...props} />);
+  await expect
+    .element(page.getByText("Only exact duplicates are merged automatically.", { exact: true }))
+    .toBeVisible();
   const toggle = page.getByRole("switch", { name: "Automatically apply suggestions" });
   await toggle.click();
   await expect.element(page.getByRole("alertdialog")).toBeVisible();
   await expect.element(page.getByText("Apply suggestions automatically?")).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "Cox will automatically merge exact duplicate project memories. You can turn this off at any time.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
   expect(actions).toEqual([]);
   await button("Cancel").click();
   expect(actions).toEqual([]);
@@ -481,13 +497,6 @@ it("requires separate confirmation for automatic apply and preserves conflict re
       settings: { ...state.settings, autoApply: true },
     },
   ]);
-  await expect
-    .element(
-      page.getByText(
-        "Only exact duplicates and eligible low-priority memories older than 90 days can be applied automatically. Semantic merges, distillation, and conflicts always require your approval.",
-      ),
-    )
-    .toBeVisible();
 });
 
 it("confirms transfer of active capture, preserves quota, and only removes the agent after capture is off", async () => {
