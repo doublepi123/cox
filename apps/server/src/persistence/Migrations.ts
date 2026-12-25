@@ -476,13 +476,14 @@ const migrationEntries = [
   ],
   [159, "RefreshEscapeSearchText", () => import("./Migrations/159_RefreshEscapeSearchText.ts")],
   [160, "WorkflowStudio", () => import("./Migrations/160_WorkflowStudio.ts")],
+  [161, "OmpEvalHtmlRender", () => import("./Migrations/161_OmpEvalHtmlRender.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 74, 88, 99, 111, 117, 118, 121, 124, 132, 140, 142, 144, 147, 148,
-  159,
+  159, 161,
 ]);
 
 const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(

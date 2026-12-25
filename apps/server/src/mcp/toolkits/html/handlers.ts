@@ -93,7 +93,7 @@ const handlers = {
       return {
         htmlRender: reference,
         message:
-          "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.",
+          "Published for inline display in this thread above your reply. Don't mention or describe the page; reply with only what it doesn't already say.",
       };
     }),
   ),

@@ -166,7 +166,7 @@ it.skipIf(!nativeOmpLauncher)(
         launcher,
         [
           "--mode",
-          "rpc",
+          "rpc-ui",
           "--no-session",
           "--approval-mode",
           "yolo",
@@ -180,7 +180,7 @@ it.skipIf(!nativeOmpLauncher)(
           "--no-spotlight",
           "--no-prewalk",
           "--tools",
-          "bash,read,write",
+          "bash,read,write,eval",
           "--extension",
           join(extensions, OMP_T3_MCP_EXTENSION_FILENAME),
         ],
