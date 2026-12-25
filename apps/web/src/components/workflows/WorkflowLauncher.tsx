@@ -17,6 +17,7 @@ import { randomUUID } from "../../lib/utils";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -117,6 +118,7 @@ function WorkflowLauncherDialog({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [wake, setWake] = useState(false);
+  const [selectedPhases, setSelectedPhases] = useState<readonly string[]>([]);
   const [showMetadata, setShowMetadata] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const attemptRef = useRef<StartAttempt | null>(null);
@@ -180,6 +182,8 @@ function WorkflowLauncherDialog({
   }, [focusRequest]);
 
   const shownEntry = resolved?.entry ?? entry ?? null;
+  const availablePhases = shownEntry?.breakpointPhases ?? [];
+  const breakpoints = availablePhases.filter((phase) => selectedPhases.includes(phase));
   const current = useMemo(
     () =>
       resolved !== null && draft !== null
@@ -243,6 +247,7 @@ function WorkflowLauncherDialog({
       target.fingerprint,
       threadId ?? null,
       threadId === undefined ? false : wake,
+      breakpoints,
       current.value,
     ]);
     let attempt = attemptRef.current;
@@ -257,6 +262,7 @@ function WorkflowLauncherDialog({
       key: attempt.key,
       input: current.value,
       fingerprint: target.fingerprint,
+      ...(breakpoints.length === 0 ? {} : { breakpoints }),
       ...(threadId === undefined ? {} : { threadId, wake }),
     };
     setSubmitting(true);
@@ -289,6 +295,7 @@ function WorkflowLauncherDialog({
     setAttempted(false);
     setSubmitError(null);
     setWake(false);
+    setSelectedPhases([]);
     setLoading(true);
     setLoadError(null);
     setResolved(null);
@@ -390,6 +397,41 @@ function WorkflowLauncherDialog({
                   idPrefix={`${id}-workflow`}
                 />
               )}
+              {availablePhases.length > 0 ? (
+                <fieldset className="min-w-0 space-y-1.5" disabled={submitting}>
+                  <legend className="text-sm font-medium">{gt("Pause before these phases")}</legend>
+                  <p className="text-xs text-muted-foreground">
+                    {gt(
+                      "Choose where to wait for manual confirmation before starting the next step.",
+                    )}
+                  </p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1">
+                    {availablePhases.map((phase, index) => (
+                      <Label key={phase} htmlFor={`${id}-phase-${index}`}>
+                        <Checkbox
+                          id={`${id}-phase-${index}`}
+                          checked={breakpoints.includes(phase)}
+                          disabled={submitting}
+                          onCheckedChange={(checked) => {
+                            setSelectedPhases((selected) =>
+                              checked
+                                ? [...selected, phase]
+                                : selected.filter((item) => item !== phase),
+                            );
+                            setSubmitError(null);
+                          }}
+                        />
+                        <span
+                          dir="auto"
+                          className="flex min-h-11 min-w-0 cursor-pointer items-center wrap-anywhere sm:min-h-8"
+                        >
+                          {phase}
+                        </span>
+                      </Label>
+                    ))}
+                  </div>
+                </fieldset>
+              ) : null}
               {threadId === undefined ? null : (
                 <div className="flex min-w-0 items-start justify-between gap-4 rounded-lg border p-3">
                   <div className="min-w-0 space-y-1">

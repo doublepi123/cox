@@ -119,7 +119,15 @@ Open the Workflow library from **Library** on the Workflows page (the page is al
 - **Idempotency:** each submit gets an idempotency key. Retrying the same attempt after an error, without changing the workflow, version, file, input, chat, or wake choice, reuses that key, so a retry returns the same run instead of starting a duplicate. Changing any of those values makes a new key and a new run. The CLI and MCP tool use the `--key`/`idempotencyKey` you supply: the same key always names the same run of that workflow, even across versions, and a retry of a start that failed before creating a run can create it. If a skipped run under that key was later pruned, starting with that key asks for a new key.
 - **Reusable inputs and protection:** for manual, studio, and invoke runs, a sanitized inspection copy of the input is saved with the run so you can inspect it and reuse it with **Run again**. Cox drops keys named like headers, passwords, secrets, tokens, cookies, sessions, credentials, API keys, or private keys and redacts secret-looking strings before saving that copy. Those values are gone from the inspection copy and cannot be prefilled later; the running workflow still receives the input you sent, so never use inputs for secrets. Inputs from automatic triggers are not saved for inspection at all because their payloads can contain request headers and bodies.
 
-## Run again versus resume
+## Pause, resume and recover
+
+At launch, **Pause before these phases** lists phases that have named steps in `stepPhases`. Select any number. The run waits for **Resume** before the first step it reaches in each chosen phase. This is a gate, not a barrier between parallel branches. Use `ask` in the definition for a mandatory approval on every launch.
+
+Choose **Pause** in the run or chat to let active steps finish and stop before the next step starts. An open question still needs its answer. A final step can finish the run if there is nothing left to pause before. The request and the paused state survive a server restart. These pauses do not retry on a timer. Setting a pause, choosing breakpoints and recovering a cancelled run require terminal and thread operation permissions.
+
+After **Stop**, open the cancelled run and choose **Recover from checkpoint**. This starts a linked run with the original input, not an editable copy. It keeps completed step results, agent thread references, answered questions and pending phase gates. The original stays cancelled. A retry of the same recovery opens the same successor. Chat notification opt-in is not carried over. Recovery requires a checkpoint recorded by a supporting server, the same version and source (including helpers), valid project approval and finished cancellation cleanup. If you changed the workflow, use **Run again** instead.
+
+Inspect the workspace before recovering: unfinished steps start over and may repeat a side effect. Cancellation cleanup can also have removed resources that a completed step created. A retry of an agent job is not a continuation of a partially generated reply.
 
 **Run again** and **Resume** do different things:
 
@@ -129,7 +137,7 @@ Open the Workflow library from **Library** on the Workflows page (the page is al
 | Workflow version | Keeps the run's version; keep that version's body unchanged until unfinished runs end. Restoring a removed version makes a retired run resumable again. | Uses the newest registered version of the workflow when the dialog loads.                                                                                                                 |
 | File changes     | Do not rely on a resumed run picking up edits: raise `version` and start a new run for changed steps.                                                   | Loads the current accepted file; the launcher warns when the version or file fingerprint differs from the previous run. If the file changes after loading, the start is refused as stale. |
 | Inputs           | Not re-entered; the run already has its stored input and journal.                                                                                       | Prefills from the previous run's saved inspection input, keeps only fields the current payload schema allows, and fills current schema defaults. Re-enter anything that is missing.       |
-| Availability     | Only a paused run can be resumed; a cancelled run cannot be resumed.                                                                                    | Any ended run has **Run again** in its detail view. The workflow must still be registered and available.                                                                                  |
+| Availability     | Only a paused run can resume in place. Cancelled runs with a checkpoint have a separate recovery action.                                                | Any ended run has **Run again** in its detail view. The workflow must still be registered and available.                                                                                  |
 
 To rerun a run started by a trigger, open the ended run and choose **Run again**; trigger payloads have no saved inspection copy, so fill in the required inputs yourself. For a project workflow, that version must still be in the library; changing or deleting the project file removes it from the library and new runs are refused until you choose **Run** in the Projects panel to load the current file again. The old run stays in history; **Run again** does not resume it.
 
@@ -329,7 +337,7 @@ A plain code step runs once unless it asks for retries. When a step fails, the r
 - **Code step failures** retry automatically after 5, 20, and 80 minutes by default, or immediately when you resume; only that step runs again.
 - **Agent failures** — when an agent ran and gave up or timed out — pause and wait for you to resume rather than retrying automatically. An agent that could not be started at all, for example because its environment was offline, retries on its own like a failed step.
 
-Cancelling a run stops its active agent turns and cancels child runs it invoked. A cancelled run cannot be resumed.
+Cancelling a run stops its active agent turns and cancels child runs it invoked. For a new run using completed results, see [Pause, resume and recover](#pause-resume-and-recover).
 
 ## Included example: upstream-watch
 

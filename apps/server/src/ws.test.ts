@@ -2911,6 +2911,13 @@ it.effect(
         Effect.flip,
       );
       assert.equal(refusedStart._tag, "EnvironmentAuthorizationError");
+      for (const action of ["pause", "recover"] as const) {
+        const denied = yield* terminalOnly[WS_METHODS.workflowsStudio]({
+          action,
+          runId: "run-1",
+        }).pipe(Effect.flip);
+        assert.equal(denied._tag, "EnvironmentAuthorizationError");
+      }
       assert.deepEqual(calls, []);
 
       const operator = yield* makeStudioClient(

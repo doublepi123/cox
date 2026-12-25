@@ -192,6 +192,8 @@ it.effect("every studio action refuses while workflows are off", () =>
       { action: "inspect", runId: "run-1" },
       { action: "search", query: "release" },
       { action: "thread", threadId: "thread-1" },
+      { action: "pause", runId: "run-1" },
+      { action: "recover", runId: "run-1" },
       {
         action: "start",
         workflow: "release",

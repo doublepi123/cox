@@ -55,6 +55,8 @@ export class StepFailed extends Schema.TaggedError<StepFailed>()("StepFailed", {
   }
 }
 
+class BoundaryPause extends Error {}
+
 /** The workflow's own decision to end without a result. */
 export class WorkflowStop extends Schema.TaggedError<WorkflowStop>()("WorkflowStop", {
   reason: Schema.String,
@@ -73,6 +75,9 @@ export class RunContext extends Context.Service<
     readonly runId: string;
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
+    readonly inherited: (
+      name: string,
+    ) => ReturnType<WorkflowStore.WorkflowStore["Service"]["checkpoints"]["inherited"]>;
     /** The phases the workflow gives its named steps, in declaration order. */
     readonly stepPhases: Readonly<Record<string, string>>;
     /** Keeps the phase of a named step for this run, once. */
@@ -135,7 +140,22 @@ export const claim = (name: string, internal = false) =>
       );
     }
     run.names.add(name);
-    return Effect.succeed(run);
+    if (internal) return Effect.succeed(run);
+    return Effect.gen(function* () {
+      const boundary = yield* run.store.checkpoints.boundary(run.runId, name, run.stepPhases[name]);
+      if (boundary === undefined) return run;
+      const reason =
+        boundary === "blocked"
+          ? "The run is not active."
+          : boundary.kind === "breakpoint"
+            ? `Paused before phase ${boundary.phase}.`
+            : `Paused before step ${name}.`;
+      if (boundary !== "blocked") {
+        yield* run.store.runPaused(run.runId, reason, true, undefined, boundary);
+        yield* run.placesFreed;
+      }
+      return yield* Effect.die(new BoundaryPause(reason));
+    });
   });
 
 /** An error as one line for a person, with what caused it when the error only wraps something. */
@@ -361,36 +381,42 @@ const stepAs = <A, I, X, E>(
           : Effect.failCause(cause as Cause.Cause<E>),
       ),
     );
-    return journaled(
-      run,
-      name,
-      `step/${name}`,
-      options.returns,
-      settle(
-        // A step and its retry schedule are the workflow author's own work, never sampled.
-        withoutRoutineSpans(
-          retry.times === 0
-            ? execute
-            : Effect.retry(execute, {
-                times: retry.times,
-                ...(retry.schedule === undefined ? {} : { schedule: retry.schedule }),
-              }),
-        ),
-      ).pipe(
-        // A value that does not encode fails the step, so it is never marked done first.
-        Effect.tap((value) =>
-          Effect.flatMap(
-            Effect.catch(encodeResult(value), (error) => unstorable(error, value)),
-            (json) =>
-              Effect.andThen(
-                run.store.stepEnded(run.runId, name, "completed", null),
-                // For a person reading the run.
-                Effect.ignore(run.store.stepResult(run.runId, name, json as Schema.Json)),
-              ),
+    return Effect.flatMap(run.inherited(name), (saved) => {
+      if (saved !== undefined)
+        return Effect.orDie(Schema.decodeUnknownEffect(resultCodec)(saved.value));
+      return journaled(
+        run,
+        name,
+        `step/${name}`,
+        options.returns,
+        settle(
+          // A step and its retry schedule are the workflow author's own work, never sampled.
+          withoutRoutineSpans(
+            retry.times === 0
+              ? execute
+              : Effect.retry(execute, {
+                  times: retry.times,
+                  ...(retry.schedule === undefined ? {} : { schedule: retry.schedule }),
+                }),
+          ),
+        ).pipe(
+          // A value that does not encode fails the step, so it is never marked done first.
+          Effect.tap((value) =>
+            Effect.flatMap(
+              Effect.catch(encodeResult(value), (error) => unstorable(error, value)),
+              (json) =>
+                Effect.andThen(
+                  run.store.stepEnded(run.runId, name, "completed", null, {
+                    value: json as Schema.Json,
+                  }),
+                  // For a person reading the run.
+                  Effect.ignore(run.store.stepResult(run.runId, name, json as Schema.Json)),
+                ),
+            ),
           ),
         ),
-      ),
-    );
+      );
+    });
   });
 
 /** A sleep that survives a restart. */
@@ -405,6 +431,7 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
     );
   }
   const run = yield* claim(name);
+  if ((yield* run.inherited(name)) !== undefined) return;
   // Listed like any step, with when it wakes, so a run that sleeps for days says so.
   yield* Activity.make({
     name: `sleep/${name}/open`,
@@ -428,7 +455,7 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
   yield* Activity.make({
     name: `sleep/${name}/close`,
     execute: Effect.andThen(
-      run.store.stepEnded(run.runId, name, "completed", null),
+      run.store.stepEnded(run.runId, name, "completed", null, {}),
       run.store.runResumed(run.runId),
     ),
   });
@@ -585,6 +612,12 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
   };
   const codec = Schema.toCodecJson(options.returns);
   const decode = Schema.decodeEffect(codec);
+  const saved = yield* run.inherited(name);
+  if (saved !== undefined) {
+    return saved.value === undefined
+      ? Option.none()
+      : Option.some(yield* Effect.orDie(decode(saved.value)));
+  }
   const fits = (value: Schema.Json) => Effect.result(decode(value));
   const addresses: ReadonlyArray<WorkflowStore.SignalAddress> =
     options.channel === undefined
@@ -691,7 +724,13 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
       name: `wait/${name}/close`,
       execute: Effect.gen(function* () {
         yield* run.store.waitClosed(run.runId, name);
-        yield* run.store.stepEnded(run.runId, name, "completed", closedDetail(woke));
+        yield* run.store.stepEnded(
+          run.runId,
+          name,
+          "completed",
+          closedDetail(woke),
+          woke.expired ? {} : { value: woke.value },
+        );
         if (!woke.expired) yield* run.store.stepResult(run.runId, name, woke.value);
         // Kept as data, so the history can say who withdrew the question and why.
         else if (woke.withdrawn !== undefined) {
@@ -878,7 +917,7 @@ export const title = (
     let n = 0;
     while (current.names.has(`title/${n}`)) n++;
     const name = `title/${n}`;
-    return Effect.flatMap(claim(name), (run) =>
+    return Effect.flatMap(claim(name, true), (run) =>
       Activity.make({ name, execute: run.store.runTitle(run.runId, value) }),
     );
   }).pipe(Effect.orDie);
@@ -907,7 +946,7 @@ export const tags = (
     let n = 0;
     while (current.names.has(`tags/${n}`)) n++;
     const name = `tags/${n}`;
-    return Effect.flatMap(claim(name), (run) =>
+    return Effect.flatMap(claim(name, true), (run) =>
       Activity.make({ name, execute: run.store.runTags(run.runId, kept) }),
     );
   }).pipe(Effect.orDie);
@@ -931,7 +970,7 @@ export const subject = (
     let n = 0;
     while (current.names.has(`subject/${n}`)) n++;
     const name = `subject/${n}`;
-    return Effect.flatMap(claim(name), (run) =>
+    return Effect.flatMap(claim(name, true), (run) =>
       Activity.make({ name, execute: subjectSet(run.store, run.runId, reference) }),
     );
   }).pipe(Effect.orDie);
@@ -1382,6 +1421,10 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             runId,
             workflow: definition.name,
             store,
+            inherited: Effect.fn("RunContext.inherited")(function* (name: string) {
+              if (currentRun.recovered_from === null) return;
+              return yield* store.checkpoints.inherited(runId, name);
+            }),
             stepPhases,
             recordStepPhase: Effect.fn("RunContext.recordStepPhase")(function* (name: string) {
               const phase = stepPhases[name];
@@ -1424,7 +1467,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       // A failing step marked the run paused itself. What reaches here otherwise is the body
       // breaking outside a step: a duplicate name, a payload that no longer decodes.
       Effect.tapCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
+        Cause.hasInterruptsOnly(cause) || Cause.squash(cause) instanceof BoundaryPause
           ? Effect.void
           : Effect.gen(function* () {
               const store = yield* WorkflowStore.WorkflowStore;

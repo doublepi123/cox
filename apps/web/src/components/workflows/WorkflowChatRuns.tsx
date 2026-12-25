@@ -23,6 +23,7 @@ import {
   ExternalLinkIcon,
   FileTextIcon,
   MessageCircleQuestionIcon,
+  PauseIcon,
   PlayIcon,
   RefreshCwIcon,
   SquareIcon,
@@ -664,7 +665,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
     const liveById = new Map((live.data?.runs ?? []).map((run) => [run.runId, run]));
     return list.map((run) => {
       const liveRun = liveById.get(run.runId);
-      return liveRun === undefined ? run : { ...run, ...liveRun };
+      return liveRun ?? run;
     });
   }, [runs, live.data]);
 
@@ -710,6 +711,31 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
     const failure = commandFailure(result, gt("Could not stop the run."));
     if (failure !== null) {
       setRunErrors((current) => ({ ...current, [run.runId]: failure }));
+    }
+  };
+
+  const pauseRun = async (run: WorkflowRun) => {
+    const key = `pause:${run.runId}`;
+    if (busy.has(key)) return;
+    addBusy(key);
+    const scope = scopeRef.current;
+    setRunErrors((current) => {
+      const next = { ...current };
+      delete next[run.runId];
+      return next;
+    });
+    try {
+      await call({ action: "pause", runId: run.runId });
+      if (mountedRef.current && scope === scopeRef.current) void fetchRuns();
+    } catch (cause) {
+      if (mountedRef.current && scope === scopeRef.current) {
+        setRunErrors((current) => ({
+          ...current,
+          [run.runId]: cause instanceof Error ? cause.message : String(cause),
+        }));
+      }
+    } finally {
+      if (mountedRef.current) removeBusy(key);
     }
   };
 
@@ -896,8 +922,15 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
         const runQuestions = openQuestions.filter((question) => question.runId === run.runId);
         const stopBusy = busy.has(`stop:${run.runId}`);
         const resumeBusy = busy.has(`resume:${run.runId}`);
-        const runBusy = stopBusy || resumeBusy;
+        const runBusy = stopBusy || resumeBusy || busy.has(`pause:${run.runId}`);
         const error = runErrors[run.runId];
+        const detail = run.pausePhase
+          ? gt("Paused before {phase}", { phase: run.pausePhase })
+          : run.pauseKind === "manual"
+            ? gt("Paused by request")
+            : run.pauseRequested
+              ? gt("Active steps can finish. The run will pause before the next step.")
+              : run.detail;
         const progressParts = [
           step === null ? null : gt("On {step}", { step: step.name.replaceAll(/[-_]/g, " ") }),
           progress === undefined ? null : gt("{done} finished", { done: progress.done }),
@@ -937,6 +970,18 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0">
+                {run.status !== "paused" && allowed && canResume ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={runBusy || run.pauseRequested || run.retired}
+                    title={gt("Let active steps finish, then pause before the next step.")}
+                    onClick={() => void pauseRun(run)}
+                  >
+                    <PauseIcon aria-hidden />
+                    {run.pauseRequested ? gt("Pause requested") : gt("Pause")}
+                  </Button>
+                ) : null}
                 {run.status === "paused" ? (
                   <Button
                     size="xs"
@@ -979,9 +1024,9 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
                 <span className="flex min-w-0 items-start gap-1.5">
                   {run.status === "running" ? <Spinner size="xs" tone="muted" /> : null}
                   <span className="min-w-0 break-words">
-                    {run.detail === null || run.detail.trim() === ""
+                    {detail === null || detail.trim() === ""
                       ? gt("Waiting for the first step.")
-                      : run.detail}
+                      : detail}
                   </span>
                 </span>
               ) : (
@@ -999,8 +1044,8 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
                       </span>
                     ))}
                   </span>
-                  {run.detail !== null && run.detail.trim() !== "" ? (
-                    <p className="min-w-0 break-words">{run.detail}</p>
+                  {detail !== null && detail.trim() !== "" ? (
+                    <p className="min-w-0 break-words">{detail}</p>
                   ) : null}
                 </>
               )}

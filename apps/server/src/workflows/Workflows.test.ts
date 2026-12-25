@@ -53,6 +53,7 @@ import WorkflowRunTagIndexMigration from "../persistence/Migrations/104_Workflow
 import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/105_WorkflowRunReferenceLookup.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/115_WorkflowRunResultPreviews.ts";
 import WorkflowStudioMigration from "../persistence/Migrations/160_WorkflowStudio.ts";
+import WorkflowCheckpointsMigration from "../persistence/Migrations/162_WorkflowCheckpoints.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/095_WorkflowPools.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
@@ -1146,6 +1147,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
       Effect.andThen(WorkflowRunReferenceLookupMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
       Effect.andThen(WorkflowStudioMigration),
+      Effect.andThen(WorkflowCheckpointsMigration),
     ),
     database,
   );
@@ -1216,6 +1218,211 @@ const status =
   (...statuses: ReadonlyArray<WorkflowRunStatus>) =>
   (run: WorkflowRun) =>
     statuses.includes(run.status);
+
+const checkpointFixture = Effect.gen(function* () {
+  const { boot, latch } = yield* harness();
+  const calls = yield* Ref.make<string[]>([]);
+  const definition = {
+    ...workflow(
+      "checkpoint",
+      {
+        version: 1,
+        payload: Schema.Struct({ text: Schema.String }),
+        returns: Schema.String,
+        stepPhases: { prepare: "Build", publish: "Ship", finish: "Ship" },
+      },
+      ({ text }) =>
+        Effect.gen(function* () {
+          const artifact = yield* step(
+            "prepare",
+            { returns: Schema.String },
+            Effect.gen(function* () {
+              yield* Ref.update(calls, (list) => [...list, "prepare"]);
+              yield* Deferred.succeed(latch.entered, undefined);
+              yield* Deferred.await(latch.release);
+              return text.repeat(9000);
+            }),
+          );
+          yield* step(
+            "publish",
+            { returns: Schema.Void },
+            Ref.update(calls, (list) => [...list, "publish"]),
+          );
+          return yield* step(
+            "finish",
+            { returns: Schema.String },
+            Effect.succeed(artifact.slice(-4)),
+          );
+        }),
+    ),
+    fingerprint: "accepted",
+  };
+  const startRun = (breakpoints: string[]) =>
+    Effect.flatMap(Workflows.Workflows, (service) =>
+      service.start(
+        definition.name,
+        { text: "xy" },
+        {
+          idempotencyKey: "initial",
+          studio: { fingerprint: definition.fingerprint, breakpoints },
+        },
+      ),
+    );
+  return { boot, latch, calls, definition, startRun };
+});
+
+it.effect("a manual pause drains the active step and survives a restart until released", () =>
+  Effect.gen(function* () {
+    const { boot, latch, calls, definition, startRun } = yield* checkpointFixture;
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const { runId } = yield* startRun([]);
+        yield* Deferred.await(latch.entered);
+        yield* service.pause(runId);
+        assert.isTrue((yield* service.get(runId)).run.pauseRequested);
+        yield* Deferred.succeed(latch.release, undefined);
+        const paused = yield* service.waitFor(runId, status("paused", "completed"));
+        assert.include(paused, { status: "paused", pauseKind: "manual", resumesAt: null });
+        return runId;
+      }),
+      [definition],
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        assert.deepStrictEqual(yield* Ref.get(calls), ["prepare"]);
+        yield* service.resume(runId);
+        const done = yield* service.waitFor(runId, status("completed", "paused"));
+        assert.equal(done.result, "xyxy");
+        assert.deepStrictEqual(yield* Ref.get(calls), ["prepare", "publish"]);
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a phase breakpoint fires once before its first step and rejects unknown phases", () =>
+  Effect.gen(function* () {
+    const { boot, latch, calls, definition, startRun } = yield* checkpointFixture;
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        yield* Effect.flip(startRun(["missing"]));
+        yield* Deferred.succeed(latch.release, undefined);
+        const { runId } = yield* startRun(["Ship"]);
+        const paused = yield* service.waitFor(runId, status("paused", "completed"));
+        assert.include(paused, {
+          status: "paused",
+          pauseKind: "breakpoint",
+          pausePhase: "Ship",
+          resumesAt: null,
+        });
+        assert.deepStrictEqual(yield* Ref.get(calls), ["prepare"]);
+        yield* service.resume(runId);
+        const done = yield* service.waitFor(runId, status("completed", "paused"));
+        assert.include(done, { status: "completed", result: "xyxy" }, done.detail ?? "");
+        assert.deepStrictEqual(yield* Ref.get(calls), ["prepare", "publish"]);
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "cancelled recovery rejects changed code and reuses the full checkpoint once after journal pruning",
+  () =>
+    Effect.gen(function* () {
+      const { boot, latch, calls, definition, startRun } = yield* checkpointFixture;
+      const source = yield* boot(
+        Effect.gen(function* () {
+          const service = yield* Workflows.Workflows;
+          yield* Deferred.succeed(latch.release, undefined);
+          const { runId } = yield* startRun(["Ship"]);
+          assert.equal(
+            (yield* service.waitFor(runId, status("paused", "completed"))).status,
+            "paused",
+          );
+          yield* service.cancel(runId);
+          yield* TestClock.adjust("2 hours");
+          yield* service.sweep;
+          return runId;
+        }),
+        [definition],
+      );
+      yield* boot(
+        Effect.gen(function* () {
+          const service = yield* Workflows.Workflows;
+          yield* Effect.flip(service.recover(source));
+          assert.lengthOf(yield* service.list(), 1);
+        }),
+        [{ ...definition, fingerprint: "edited" }],
+      );
+      yield* boot(
+        Effect.gen(function* () {
+          const service = yield* Workflows.Workflows;
+          const [one, two] = yield* Effect.all([service.recover(source), service.recover(source)], {
+            concurrency: 2,
+          });
+          assert.equal(one.runId, two.runId);
+          assert.notEqual(one.runId, source);
+          const resumed = yield* service.waitFor(one.runId, status("completed", "paused"));
+          assert.equal(resumed.recoveredFrom, source);
+          if (resumed.status === "paused") {
+            assert.equal(resumed.pausePhase, "Ship");
+            yield* service.resume(one.runId);
+          }
+          assert.equal(
+            (yield* service.waitFor(one.runId, status("completed", "paused"))).result,
+            "xyxy",
+          );
+          assert.equal((yield* service.get(source)).run.status, "cancelled");
+          assert.deepStrictEqual(yield* Ref.get(calls), ["prepare", "publish"]);
+        }),
+        [definition],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "cancelled recovery keeps the answered question and agent output, not the interrupted turn",
+  () =>
+    Effect.gen(function* () {
+      const { boot, agents } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const service = yield* Workflows.Workflows;
+          const { runId } = yield* service.start(
+            "fix",
+            { project: "p1" },
+            { idempotencyKey: "agent-recovery" },
+          );
+          yield* agents.started(runId, "write/0");
+          yield* agents.end(runId, "write/0", { output: { branch: "fix/checkpoint" } });
+          yield* service.waitFor(runId, (run) => run.detail === "merge");
+          yield* service.answer(runId, "merge", { choice: "Merge" });
+          const original = yield* agents.started(runId, "land/0");
+          yield* service.waitFor(runId, (run) => run.detail === "agent land");
+          agents.refuseStops(1);
+          yield* service.cancel(runId);
+          const blocked = yield* Effect.flip(service.recover(runId));
+          assert.include(blocked.message, "cleanup");
+          yield* service.sweep;
+          assert.equal(agents.interrupted[0]?.turnId, original.key);
+          const recovered = yield* service.recover(runId);
+          const waiting = yield* service.waitFor(recovered.runId, status("waiting", "paused"));
+          assert.equal(waiting.detail, "agent land");
+          const next = yield* agents.started(recovered.runId, "land/0");
+          assert.equal(next.thread, original.thread);
+          assert.notEqual(next.key, original.key);
+          yield* agents.end(recovered.runId, "land/0", { reply: "landed" });
+          const done = yield* service.waitFor(recovered.runId, status("completed", "paused"));
+          assert.equal(done.result, "fix/checkpoint: landed");
+        }),
+        [{ ...fix, fingerprint: "agent-source" }],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("a paused run with an infinite retry delay stays readable and resumable", () =>
   Effect.gen(function* () {

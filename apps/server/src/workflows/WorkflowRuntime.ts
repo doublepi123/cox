@@ -780,6 +780,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     resume: Effect.fn("Workflows.resume")(function* (...input) {
       return yield* (yield* current).resume(...input);
     }),
+    pause: Effect.fn("Workflows.pause")(function* (...input) {
+      return yield* (yield* current).pause(...input);
+    }),
+    recover: Effect.fn("Workflows.recover")(function* (...input) {
+      return yield* (yield* current).recover(...input);
+    }),
     cancel: Effect.fn("Workflows.cancel")(function* (...input) {
       return yield* (yield* current).cancel(...input);
     }),
@@ -1057,6 +1063,12 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     }),
     resume: Effect.fn("Workflows.resume")(function* (...input) {
       return yield* (yield* current).resume(...input);
+    }),
+    pause: Effect.fn("Workflows.pause")(function* (...input) {
+      return yield* (yield* current).pause(...input);
+    }),
+    recover: Effect.fn("Workflows.recover")(function* (...input) {
+      return yield* (yield* current).recover(...input);
     }),
     cancel: Effect.fn("Workflows.cancel")(function* (...input) {
       return yield* (yield* current).cancel(...input);

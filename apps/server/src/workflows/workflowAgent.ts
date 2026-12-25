@@ -218,6 +218,20 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   const outputCodec =
     options.returns === undefined ? undefined : Schema.toCodecJson(options.returns);
   const decodeOutput = outputCodec === undefined ? undefined : Schema.decodeEffect(outputCodec);
+  const saved = yield* run.inherited(name);
+  if (saved !== undefined) {
+    if (saved.threadId === null || saved.value === undefined) {
+      return yield* Effect.die(new Error(`Incomplete agent checkpoint for ${name}.`));
+    }
+    return {
+      outcome: "done",
+      value:
+        decodeOutput === undefined
+          ? (saved.value as A)
+          : yield* Effect.orDie(decodeOutput(saved.value)),
+      thread: { threadId: saved.threadId, environment: saved.environment ?? undefined },
+    };
+  }
   const timeoutMs =
     options.timeout === undefined
       ? undefined
@@ -351,7 +365,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       Schema.Void,
       Effect.all(
         [
-          run.store.stepEnded(run.runId, name, "completed", null),
+          run.store.stepEnded(run.runId, name, "completed", null, { value: produced }),
           run.store.stepResult(run.runId, name, produced, said),
           run.store.runResumed(run.runId),
         ],

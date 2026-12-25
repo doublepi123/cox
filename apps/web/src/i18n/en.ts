@@ -3496,8 +3496,23 @@ export const en = {
   "2nd try": "2nd try",
   "3rd try": "3rd try",
   "Could not resume the run": "Could not resume the run",
-  "Cancel {title}? Its agents stop and the run cannot be resumed.":
-    "Cancel {title}? Its agents stop and the run cannot be resumed.",
+  "Stop {title}? Active agents and child runs will stop. Use Pause to continue this run later.":
+    "Stop {title}? Active agents and child runs will stop. Use Pause to continue this run later.",
+  "Pause before these phases": "Pause before these phases",
+  "Choose where to wait for manual confirmation before starting the next step.":
+    "Choose where to wait for manual confirmation before starting the next step.",
+  "Paused before {phase}": "Paused before {phase}",
+  "Paused by request": "Paused by request",
+  "Pause requested": "Pause requested",
+  "Let active steps finish, then pause before the next step.":
+    "Let active steps finish, then pause before the next step.",
+  "Active steps can finish. The run will pause before the next step.":
+    "Active steps can finish. The run will pause before the next step.",
+  "Recover from checkpoint": "Recover from checkpoint",
+  "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.":
+    "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.",
+  "View original run": "View original run",
+  "Retry step": "Retry step",
   "Could not cancel the run": "Could not cancel the run",
   Finished: "Finished",
   "Back to the list of runs": "Back to the list of runs",
@@ -3547,8 +3562,10 @@ export const en = {
   "about to try again by itself": "about to try again by itself",
   "Why it paused": "Why it paused",
   "Paused at {step}": "Paused at {step}",
-  "Only the failed step runs again; what finished before it is kept.":
-    "Only the failed step runs again; what finished before it is kept.",
+  "Completed steps kept: {count}. They won’t run again.":
+    "Completed steps kept: {count}. They won’t run again.",
+  "The agent will retry the whole step. Check any changes it already made.":
+    "The agent will retry the whole step. Check any changes it already made.",
   "Could not answer the question": "Could not answer the question",
   "Needs you": "Needs you",
   Asked: "Asked",

@@ -27,6 +27,7 @@ import {
   CircleAlertIcon,
   HourglassIcon,
   MoonIcon,
+  PauseIcon,
   RotateCcwIcon,
   SquareIcon,
 } from "lucide-react";
@@ -36,6 +37,7 @@ import {
   lazy,
   Suspense,
   useContext,
+  useEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -93,6 +95,7 @@ import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { WorkflowReport } from "./WorkflowReport";
 import { workflowModelName } from "./workflowModelName";
+import { useWorkflowStudio } from "./useWorkflowStudio";
 
 const WorkflowInsights = lazy(() =>
   import("./WorkflowInsights").then((module) => ({ default: module.WorkflowInsights })),
@@ -319,10 +322,45 @@ export function WorkflowRunFeed({
   const parent = listedParent ?? parentDetail.data?.run ?? null;
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
-  const canRerun = useAtomValue(serverEnvironment.workflowStudio.permissionAtom(environmentId));
+  const { allowed: canRerun, call } = useWorkflowStudio(environmentId);
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });
   const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, { label: "workflow cancel" });
   const [busy, setBusy] = useState(false);
+  const [controlError, setControlError] = useState<string | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const control = async (action: "pause" | "recover") => {
+    if (busy) return;
+    setBusy(true);
+    setControlError(null);
+    try {
+      if (
+        action === "recover" &&
+        !(await requestConfirmDialog(
+          gt(
+            "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.",
+            { title: run.title },
+          ),
+        ))
+      )
+        return;
+      if (!mounted.current) return;
+      const result = await call({ action, runId: run.runId });
+      if (action === "recover" && mounted.current) {
+        if (!result.runId) throw new Error(gt("The server did not return a new run."));
+        onSelect(result.runId);
+      }
+    } catch (cause) {
+      if (mounted.current) setControlError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
   const [rerunning, setRerunning] = useState(false);
   const target = { environmentId, input: { runId: run.runId } };
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -348,7 +386,10 @@ export function WorkflowRunFeed({
     // Busy while the dialog is up, so a second click does not open a second one.
     setBusy(true);
     const confirmed = await (requestConfirmDialog(
-      gt("Cancel {title}? Its agents stop and the run cannot be resumed.", { title: run.title }),
+      gt(
+        "Stop {title}? Active agents and child runs will stop. Use Pause to continue this run later.",
+        { title: run.title },
+      ),
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
     if (!confirmed) return setBusy(false);
@@ -400,7 +441,8 @@ export function WorkflowRunFeed({
   const loose = node.questions.filter(
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
-  const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
+  const pausedAt =
+    feed === null || run.pauseKind !== undefined ? null : workflowPausedBeat(feed, run.status);
   const pause = (name: string | null, attempts: number, reason: string | null) => (
     <WorkflowPauseCard
       run={run}
@@ -410,7 +452,10 @@ export function WorkflowRunFeed({
       nowMs={nowMs}
       disabled={busy || !canResume || run.retired}
       onResume={() => void resumeRun()}
-      kept={(steps ?? []).some((step) => step.status === "completed")}
+      kept={
+        (steps ?? []).filter((step) => step.status === "completed" && step.kind !== "queue").length
+      }
+      agent={pausedAt?.kind === "agent"}
     />
   );
   const stepCard = (beat: WorkflowBeat) => {
@@ -545,7 +590,7 @@ export function WorkflowRunFeed({
     (feed.length === 0 && run.status === "paused" && loose.length === 0);
   const firstErrorBeat = beats.find((beat) => beat.status === "failed") ?? null;
   const errorName = firstErrorBeat?.name ?? null;
-  const errorPause = errorName === null && pausedApart;
+  const errorPause = errorName === null && pausedApart && run.pauseKind === undefined;
   const hasStepsView = feed !== null && !withoutSteps;
   const backToOverview = () => {
     titleRef.current?.focus({ preventScroll: true });
@@ -598,11 +643,28 @@ export function WorkflowRunFeed({
             </h2>
             <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
               <WorkflowStateWord node={node} />
+              {!ended && run.status !== "paused" && canRerun && canResume ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy || run.pauseRequested || run.retired}
+                  title={gt("Let active steps finish, then pause before the next step.")}
+                  onClick={() => void control("pause")}
+                >
+                  <PauseIcon aria-hidden />
+                  {run.pauseRequested ? gt("Pause requested") : gt("Pause")}
+                </Button>
+              ) : null}
+              {run.status === "cancelled" && run.recoverable && canRerun && canResume ? (
+                <Button size="xs" disabled={busy} onClick={() => void control("recover")}>
+                  {gt("Recover from checkpoint")}
+                </Button>
+              ) : null}
               {ended ? (
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={!canRerun}
+                  disabled={busy || !canRerun}
                   title={
                     canRerun
                       ? undefined
@@ -653,6 +715,26 @@ export function WorkflowRunFeed({
               </>
             ) : null}
           </p>
+          {controlError ? (
+            <p role="alert" className="text-sm wrap-anywhere text-destructive">
+              {controlError}
+            </p>
+          ) : null}
+          {run.pauseRequested ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {gt("Active steps can finish. The run will pause before the next step.")}
+            </p>
+          ) : null}
+          {run.recoveredFrom ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => onSelect(run.recoveredFrom ?? null)}
+            >
+              <ArrowLeftIcon aria-hidden />
+              {gt("View original run")}
+            </Button>
+          ) : null}
           {references.length === 0 && referencesAfter === undefined ? null : (
             <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
               {references.length === 0 ? null : (
@@ -1360,7 +1442,7 @@ export function WorkflowTimeline({
       key: "pause",
       body: (
         <TimelineRow
-          tone="failed"
+          tone={node.run.pauseKind === undefined ? "failed" : "input"}
           enters={false}
           draw={false}
           name={gt("Paused")}
@@ -2064,6 +2146,7 @@ function WorkflowPauseCard({
   disabled,
   onResume,
   kept,
+  agent,
 }: {
   readonly run: WorkflowRun;
   /** The step it stopped at, when the steps say which. */
@@ -2074,7 +2157,8 @@ function WorkflowPauseCard({
   readonly disabled: boolean;
   readonly onResume: () => void;
   /** Steps before it finished, and resuming keeps them. */
-  readonly kept: boolean;
+  readonly kept: number;
+  readonly agent: boolean;
 }) {
   const { t: gt } = useTranslation();
   const { t: m } = useTranslation();
@@ -2088,27 +2172,49 @@ function WorkflowPauseCard({
             duration: formatWorkflowDuration(wholeSeconds(resumes - nowMs), m),
           })
         : gt("about to try again by itself");
+  const intentional = run.pauseKind !== undefined;
+  const heading =
+    run.pausePhase !== undefined
+      ? gt("Paused before {phase}", { phase: run.pausePhase })
+      : intentional
+        ? gt("Paused by request")
+        : name === null
+          ? gt("Paused")
+          : gt("Paused at {step}", { step: name });
   return (
-    <FeedCard tone="failed" label={gt("Why it paused")} reveal>
+    <FeedCard tone={intentional ? "quiet" : "failed"} label={gt("Why it paused")} reveal>
       <CardHead
-        mark={<CircleAlertIcon className="size-3.5 text-destructive" />}
-        name={name === null ? gt("Paused") : gt("Paused at {step}", { step: name })}
+        mark={
+          intentional ? (
+            <PauseIcon className="size-4 text-muted-foreground" />
+          ) : (
+            <CircleAlertIcon className="size-3.5 text-destructive" />
+          )
+        }
+        name={<span title={heading}>{heading}</span>}
         sub={
           <>
-            {attempts > 0 ? `${nthTry(attempts, m)} · ` : null}
+            {!intentional && attempts > 0 ? `${nthTry(attempts, m)} · ` : null}
             <RelativeLabel value={run.updatedAt} /> · {next}
           </>
         }
         action={
           <Button size="compact" disabled={disabled} onClick={onResume}>
-            {gt("Resume")}
+            {name === null ? gt("Resume") : gt("Retry step")}
           </Button>
         }
       />
-      {reason ? <p className="mt-3 text-sm break-words whitespace-pre-wrap">{reason}</p> : null}
-      {kept ? (
+      {!intentional && reason ? (
+        <p className="mt-3 text-sm wrap-anywhere whitespace-pre-wrap">{reason}</p>
+      ) : null}
+      {kept > 0 ? (
         <p className="mt-2 text-xs text-muted-foreground">
-          {gt("Only the failed step runs again; what finished before it is kept.")}
+          {gt("Completed steps kept: {count}. They won’t run again.", { count: kept })}
+        </p>
+      ) : null}
+      {agent ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {gt("The agent will retry the whole step. Check any changes it already made.")}
         </p>
       ) : null}
     </FeedCard>

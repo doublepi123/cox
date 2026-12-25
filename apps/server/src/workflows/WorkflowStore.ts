@@ -22,6 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { checkpointQueries, type Boundary, type ControlRow } from "./WorkflowCheckpoints.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -47,7 +48,7 @@ export interface RunParent {
 }
 
 /** A run as lists show it: everything but what it was started with, which can be a whole payload. */
-export interface RunSummaryRow {
+export interface RunSummaryRow extends ControlRow {
   readonly run_id: string;
   readonly workflow: string;
   readonly idempotency_key: string;
@@ -247,6 +248,8 @@ export class WorkflowStore extends Context.Service<
   WorkflowStore,
   {
     readonly changes: PubSub.PubSub<string>;
+    readonly checkpoints: ReturnType<typeof checkpointQueries>;
+    readonly requestPause: (runId: string) => Effect.Effect<boolean>;
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -255,6 +258,9 @@ export class WorkflowStore extends Context.Service<
       readonly idempotencyKey: string;
       readonly input: Schema.Json;
       readonly parent?: RunParent | undefined;
+      readonly breakpoints?: readonly string[] | undefined;
+      readonly fingerprint?: string | undefined;
+      readonly recoveredFrom?: string | undefined;
     }) => Effect.Effect<void>;
     readonly runStatus: (
       runId: string,
@@ -280,6 +286,7 @@ export class WorkflowStore extends Context.Service<
         readonly held?: number;
         readonly status?: WorkflowRunStatus;
       },
+      boundary?: Boundary,
     ) => Effect.Effect<boolean>;
     /**
      * A paused run is running again. With `current`, only while that is still the pause: the
@@ -320,6 +327,7 @@ export class WorkflowStore extends Context.Service<
       name: string,
       status: "completed" | "failed",
       detail: string | null,
+      checkpoint?: { readonly value?: Schema.Json | undefined },
     ) => Effect.Effect<void>;
     readonly waitOpened: (wait: {
       readonly runId: string;
@@ -602,7 +610,7 @@ export const make = Effect.gen(function* () {
           SELECT run_id FROM workflow_run_references
           WHERE kind = ${WorkflowReferenceKind.pullRequest} AND kind = ${subject.kind} AND key = ${subject.key}
         ))`;
-  const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
+  const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at, pause_requested, pause_kind, pause_phase, breakpoints_json, recovered_from, checkpoint_fingerprint`;
   const summaryColumns = sql`${runColumns}, result_json`;
   const previewColumns = sql`${runColumns}, COALESCE(
     (SELECT preview_json FROM workflow_run_result_previews WHERE run_id = workflow_runs.run_id),
@@ -816,6 +824,7 @@ export const make = Effect.gen(function* () {
     return given;
   });
 
+  const checkpoints = checkpointQueries(sql);
   return WorkflowStore.of({
     placeAsked: Effect.fn("WorkflowStore.placeAsked")(function* (place) {
       const asked = yield* sql
@@ -903,25 +912,47 @@ export const make = Effect.gen(function* () {
       FROM workflow_pool_places WHERE state = 'back'
     `.pipe(Effect.orDie),
     changes,
+    checkpoints,
+    requestPause: Effect.fn("WorkflowStore.requestPause")(function* (runId) {
+      const at = yield* now;
+      const rows = yield* sql`
+        UPDATE workflow_runs SET pause_requested = 1, updated_at = ${at}
+        WHERE run_id = ${runId} AND status IN ('running', 'waiting') AND ended_at IS NULL
+        RETURNING run_id
+      `.pipe(Effect.orDie);
+      if (rows.length === 0) return false;
+      yield* PubSub.publish(changes, runId);
+      return true;
+    }),
     runStarted: Effect.fn("WorkflowStore.runStarted")(function* (run) {
       const at = yield* now;
       // A start under a key that already has its run changes nothing, and tells nobody.
-      const inserted = yield* sql`
+      const insert = sql`
           INSERT INTO workflow_runs (
             run_id, workflow, version, engine_tag, idempotency_key, title, status, input_json,
-            parent_run_id, parent_wait, started_at, updated_at
+            parent_run_id, parent_wait, started_at, updated_at, breakpoints_json, checkpoint_fingerprint, recovered_from
           ) SELECT
             ${run.runId}, ${run.workflow}, ${run.version}, ${run.engineTag},
             ${run.idempotencyKey}, ${`${run.workflow} ${run.idempotencyKey}`}, 'running',
             ${jsonText(run.input)}, ${run.parent?.runId ?? null}, ${run.parent?.wait ?? null},
-            ${at}, ${at}
+            ${at}, ${at}, ${jsonText(run.breakpoints ?? [])}, ${run.fingerprint ?? null}, ${run.recoveredFrom ?? null}
           WHERE NOT EXISTS (
             SELECT 1 FROM workflow_pruned_run_receipts
             WHERE workflow = ${run.workflow} AND idempotency_key = ${run.idempotencyKey}
           )
           ON CONFLICT DO NOTHING
           RETURNING run_id
-        `.pipe(Effect.orDie);
+        `;
+      const source = run.recoveredFrom;
+      const inserted = yield* (
+        source === undefined
+          ? insert
+          : sql.withTransaction(
+              Effect.tap(insert, (rows) =>
+                rows.length === 0 ? Effect.void : checkpoints.inherit(source, run.runId),
+              ),
+            )
+      ).pipe(Effect.orDie);
       if (inserted.length === 0) return;
       yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
@@ -961,15 +992,17 @@ export const make = Effect.gen(function* () {
         `,
       );
     }),
-    runPaused: Effect.fn("WorkflowStore.runPaused")(function* (runId, detail, held, current) {
-      const at = yield* now;
-      const reason = detailCut(detail);
-      const paused = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const rows = yield* sql`
+    runPaused: Effect.fn("WorkflowStore.runPaused")(
+      function* (runId, detail, held, current, boundary) {
+        const at = yield* now;
+        const reason = detailCut(detail);
+        const paused = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql`
               UPDATE workflow_runs
               SET status = 'paused', detail = ${reason}, pauses = pauses + 1,
+                pause_requested = 0, pause_kind = ${boundary?.kind ?? null}, pause_phase = ${boundary?.phase ?? null},
                 held = ${held === undefined ? sql`held` : held ? 1 : 0}, updated_at = ${at}
               WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
                 AND (${current === undefined ? 1 : 0} = 1
@@ -983,26 +1016,30 @@ export const make = Effect.gen(function* () {
                     )))
               RETURNING run_id
             `;
-            // Nothing of a paused run goes on, so the places it holds go to the next in line.
-            if (rows.length > 0) {
-              yield* sql`
+              // Nothing of a paused run goes on, so the places it holds go to the next in line.
+              if (rows.length > 0) {
+                yield* sql`
                 UPDATE workflow_pool_places SET state = 'away'
                 WHERE run_id = ${runId} AND state IN ('held', 'back')
               `;
-            }
-            return rows;
-          }),
-        )
-        .pipe(Effect.orDie);
-      if (paused.length === 0) return false;
-      yield* PubSub.publish(changes, runId);
-      yield* tell(runId, `${runId}:${at}`, at, { type: "workflow.run_paused", reason });
-      return true;
-    }),
+              }
+              return rows;
+            }),
+          )
+          .pipe(Effect.orDie);
+        if (paused.length === 0) return false;
+        yield* PubSub.publish(changes, runId);
+        yield* tell(runId, `${runId}:${at}`, at, { type: "workflow.run_paused", reason });
+        return true;
+      },
+    ),
     runUnpaused: Effect.fn("WorkflowStore.runUnpaused")(function* (runId, current) {
       const at = yield* now;
       const rows = yield* sql`
-        UPDATE workflow_runs SET status = 'running', detail = NULL, updated_at = ${at}
+        UPDATE workflow_runs SET status = 'running', detail = NULL, updated_at = ${at},
+          breakpoints_json = CASE WHEN pause_phase IS NULL THEN breakpoints_json ELSE (
+            SELECT json_group_array(value) FROM json_each(breakpoints_json) WHERE value != pause_phase
+          ) END, pause_kind = NULL, pause_phase = NULL
         WHERE run_id = ${runId} AND ended_at IS NULL AND status = 'paused'
           AND (${current === undefined ? 1 : 0} = 1
             OR (pauses = ${current?.pauses ?? 0} AND updated_at = ${current?.updatedAt ?? ""}))
@@ -1041,6 +1078,7 @@ export const make = Effect.gen(function* () {
             const rows = yield* sql`
               UPDATE workflow_runs
               SET status = ${status}, detail = ${detail}, result_json = ${resultJson},
+                  pause_requested = 0, pause_kind = NULL, pause_phase = NULL,
                   pauses = 0, updated_at = ${at}, ended_at = ${at},
                   -- Only a cancelled run's cleanup reads it again; a skipped one has nothing to undo.
                   input_json = CASE
@@ -1064,6 +1102,10 @@ export const make = Effect.gen(function* () {
                 `;
               }
               yield* sql`DELETE FROM workflow_pool_places WHERE run_id = ${runId}`;
+              if (status !== "cancelled") {
+                yield* sql`UPDATE workflow_steps SET checkpoint_json = NULL
+                  WHERE run_id = ${runId} AND checkpoint_json IS NOT NULL`;
+              }
             }
             return { ended: rows.length > 0, closed };
           }),
@@ -1148,29 +1190,36 @@ export const make = Effect.gen(function* () {
         sql`UPDATE workflow_steps SET attempts = 0 WHERE run_id = ${runId} AND name = ${name}`,
       );
     }),
-    stepEnded: Effect.fn("WorkflowStore.stepEnded")(function* (runId, name, status, detail) {
-      const at = yield* now;
-      yield* write(
-        runId,
-        sql.withTransaction(
-          Effect.andThen(
-            sql`
+    stepEnded: Effect.fn("WorkflowStore.stepEnded")(
+      function* (runId, name, status, detail, checkpoint) {
+        const at = yield* now;
+        const saved =
+          checkpoint === undefined
+            ? null
+            : jsonText(checkpoint.value === undefined ? {} : { value: checkpoint.value });
+        yield* write(
+          runId,
+          sql.withTransaction(
+            Effect.andThen(
+              sql`
               UPDATE workflow_steps
-              SET status = ${status}, detail = ${detail === null ? null : detailCut(detail)}, ended_at = ${at}
+              SET status = ${status}, detail = ${detail === null ? null : detailCut(detail)}, ended_at = ${at},
+                checkpoint_json = ${saved}
               WHERE run_id = ${runId} AND name = ${name}
             `,
-            // A step that finished is progress: the next pause is the first in a row again.
-            status === "completed"
-              ? // Not while paused: a step beside the one that failed is no progress past it.
-                sql`
+              // A step that finished is progress: the next pause is the first in a row again.
+              status === "completed"
+                ? // Not while paused: a step beside the one that failed is no progress past it.
+                  sql`
                   UPDATE workflow_runs SET pauses = 0
                   WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
                 `
-              : Effect.void,
+                : Effect.void,
+            ),
           ),
-        ),
-      ).pipe(Effect.uninterruptible);
-    }),
+        ).pipe(Effect.uninterruptible);
+      },
+    ),
     waitOpened: Effect.fn("WorkflowStore.waitOpened")(function* (wait) {
       const at = yield* now;
       const opened = yield* sql`

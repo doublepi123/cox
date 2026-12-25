@@ -69,6 +69,12 @@ export const WorkflowRun = Schema.Struct({
   retired: Schema.Boolean,
   /** When a paused run is resumed without anyone asking; null when it waits for a person. */
   resumesAt: Schema.NullOr(Schema.String),
+  pauseRequested: Schema.optionalKey(Schema.Boolean),
+  pauseKind: Schema.optionalKey(Schema.Literals(["manual", "breakpoint"])),
+  pausePhase: Schema.optionalKey(Schema.String),
+  breakpoints: Schema.optionalKey(Schema.Array(Schema.String)),
+  recoveredFrom: Schema.optionalKey(Schema.String),
+  recoverable: Schema.optionalKey(Schema.Boolean),
   /** The run that invoked this one and waits for it; null for a run started by itself. */
   parentRunId: Schema.NullOr(Schema.String),
   /** The step of that run this one was invoked as. */
@@ -381,6 +387,7 @@ export const WorkflowStudioEntry = Schema.Struct({
   schema: Schema.Json,
   description: Schema.String,
   phases: Schema.Array(Schema.String),
+  breakpointPhases: Schema.optionalKey(Schema.Array(Schema.String)),
   triggers: Schema.Array(Schema.String),
   enabled: Schema.Boolean,
   projectId: Schema.optionalKey(Schema.String),
@@ -442,12 +449,15 @@ export const WorkflowStudioInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("inspect"), runId: Schema.String }),
   Schema.Struct({ action: Schema.Literal("search"), query: Schema.String }),
   Schema.Struct({ action: Schema.Literal("thread"), threadId: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("pause"), runId: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("recover"), runId: Schema.String }),
   Schema.Struct({
     action: Schema.Literal("start"),
     workflow: Schema.String,
     version: Schema.Number,
     key: Schema.String,
     input: Schema.Json,
+    breakpoints: Schema.optionalKey(Schema.Array(Schema.String)),
     fingerprint: Schema.String,
     threadId: Schema.optionalKey(Schema.String),
     wake: Schema.optionalKey(Schema.Boolean),

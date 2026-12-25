@@ -166,6 +166,11 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
     case "thread":
       yield* requireOn(workflows);
       return yield* WorkflowStudioStore.threadStudioRuns(input.threadId);
+    case "pause":
+      yield* workflows.pause(input.runId).pipe(Effect.mapError(toRequestError));
+      return {};
+    case "recover":
+      return yield* workflows.recover(input.runId).pipe(Effect.mapError(toRequestError));
     case "start": {
       const entries = yield* readCatalog(workflows);
       if (Option.isSome(entries)) yield* requireEntry(entries.value, input);
@@ -176,6 +181,7 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
           version: input.version,
           studio: {
             fingerprint: input.fingerprint,
+            ...(input.breakpoints === undefined ? {} : { breakpoints: input.breakpoints }),
             ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
             ...(input.wake === undefined ? {} : { wake: input.wake }),
           },

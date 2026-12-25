@@ -94,6 +94,7 @@ export class Workflows extends Context.Service<
         /** The accepted definition to run, for a start a person made after reading it. */
         readonly studio?: {
           readonly fingerprint: string;
+          readonly breakpoints?: readonly string[];
           readonly threadId?: string | undefined;
           readonly wake?: boolean | undefined;
         };
@@ -129,6 +130,8 @@ export class Workflows extends Context.Service<
     ) => Effect.Effect<void, WorkflowInputError>;
     /** Run a paused run's failed step again. */
     readonly resume: (runId: string) => Effect.Effect<void, WorkflowError>;
+    readonly pause: (runId: string) => Effect.Effect<void, WorkflowError>;
+    readonly recover: (runId: string) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
     readonly cancel: (runId: string, reason?: string) => Effect.Effect<void, WorkflowError>;
     /**
      * End a run's open question unanswered, as its timeout would: its `ask` returns `None` and the
@@ -236,6 +239,8 @@ export const disabled = Workflows.of({
   signal: refuse,
   answer: refuse,
   resume: refuse,
+  pause: refuse,
+  recover: refuse,
   cancel: refuse,
   withdraw: refuse,
   get: Effect.fn("Workflows.get")(function* (runId) {
@@ -297,6 +302,8 @@ export const off = Workflows.of({
   signal: refuseOff,
   answer: refuseOff,
   resume: refuseOff,
+  pause: refuseOff,
+  recover: refuseOff,
   cancel: refuseOff,
   withdraw: refuseOff,
   get: refuseOff,

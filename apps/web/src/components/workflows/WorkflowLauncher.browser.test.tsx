@@ -118,6 +118,39 @@ async function openRerun(title: string) {
 }
 
 describe("WorkflowLauncher", () => {
+  it("changes the start key when a retry changes the selected phase boundary", async () => {
+    const calls: WorkflowStudioInput[] = [];
+    const entry = releaseEntry({
+      schema: { type: "object", properties: {} },
+      breakpointPhases: ["ship"],
+    });
+    await using app = await openWorkflowApp({
+      studio: (input) => {
+        if (input.action === "catalog") return { entries: [entry] };
+        if (input.action === "start") {
+          calls.push(input);
+          if (calls.length === 1) throw new Error("Launch failed");
+          return { runId: "run-retried" };
+        }
+        return {};
+      },
+    });
+    const dialog = await openLauncherFromLibrary("Run release");
+    const box = dialog.getByRole("checkbox", { name: "ship" });
+    const submit = dialog.getByRole("button", { name: "Run", exact: true });
+    await userEvent.click(box);
+    await userEvent.click(submit);
+    await expect.element(dialog.getByText("Launch failed")).toBeVisible();
+    await expect.element(box).toBeChecked();
+    await userEvent.click(box);
+    await userEvent.click(submit);
+    await expect.poll(() => app.router.state.location.search).toMatchObject({ run: "run-retried" });
+    const [first, second] = startCalls(calls);
+    expect(first?.breakpoints).toEqual(["ship"]);
+    expect(second?.breakpoints).toBeUndefined();
+    expect(second?.key).not.toBe(first?.key);
+  });
+
   it("shows workflow metadata and fields, validates edits, and launches the typed payload", async () => {
     const calls: WorkflowStudioInput[] = [];
     await using app = await openWorkflowApp({

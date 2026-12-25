@@ -85,6 +85,7 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowAdmission from "./WorkflowAdmission.ts";
+import { controlsOf, phasesOf } from "./WorkflowCheckpoints.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
@@ -186,6 +187,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     row: WorkflowStore.RunSummaryRow,
     resumes: string | null,
   ): WorkflowStore.WorkflowRun => ({
+    ...controlsOf(row),
+    ...(row.status === "cancelled" &&
+    row.checkpoint_fingerprint &&
+    definitionByTag.get(row.engine_tag)?.fingerprint !== row.checkpoint_fingerprint
+      ? { recoverable: false }
+      : {}),
     runId: row.run_id,
     workflow: row.workflow,
     version: Number(row.version),
@@ -336,7 +343,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       problem: `The run of ${name} under this key was skipped and has since been deleted. Give the start a key of its own.`,
     });
 
-  type StartOptions = Parameters<Workflows["Service"]["start"]>[2];
+  type StartOptions = Parameters<Workflows["Service"]["start"]>[2] & {
+    readonly recoveredFrom?: string;
+  };
   const startRun = Effect.fn("Workflows.start")(function* (
     origin: WorkflowAdmission.WorkflowStartOrigin,
     name: string,
@@ -376,6 +385,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return { runId: earlier.run_id };
     });
     const earlier = yield* store.runByKey(name, options.idempotencyKey);
+    if (
+      earlier !== undefined &&
+      options.recoveredFrom !== undefined &&
+      earlier.recovered_from !== options.recoveredFrom
+    ) {
+      return yield* new WorkflowInputError({ problem: "The recovery key is already in use." });
+    }
     // An ended run's journal may be pruned, so executing it again would start the work over.
     if (
       earlier !== undefined &&
@@ -388,6 +404,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
     // Every new run is admitted, however it was asked for: CLI, studio, an invoke, or a trigger.
     if (earlier === undefined) {
+      const mapped = new Set(Object.values(definition.stepPhases ?? {}));
+      for (const phase of options.studio?.breakpoints ?? []) {
+        if (!mapped.has(phase)) {
+          return yield* new WorkflowInputError({
+            problem: `No steps belong to phase "${phase}" in this workflow.`,
+          });
+        }
+      }
       const decision = yield* withSql(
         WorkflowAdmission.admitStart({
           definition,
@@ -419,6 +443,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       idempotencyKey: options.idempotencyKey,
       input: payload.input,
       parent: options.parent,
+      breakpoints: [...new Set(options.studio?.breakpoints)],
+      fingerprint: definition.fingerprint,
+      recoveredFrom: options.recoveredFrom,
     });
     // The key is unique, so the row holding it is the run, even one another version started.
     const holder = yield* store.runByKey(name, options.idempotencyKey);
@@ -1103,6 +1130,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* send(wait, WorkflowStore.jsonValue(wait.woke_json ?? "null") as typeof Woke.Type);
     }
   });
+  const pause: Workflows["Service"]["pause"] = Effect.fn("WorkflowEngine.pause")(function* (runId) {
+    const row = yield* requireRun(runId);
+    if (row.status === "paused") return;
+    if (!(yield* store.requestPause(runId))) {
+      return yield* new WorkflowInputError({ problem: "Only an active workflow can be paused." });
+    }
+  });
   const resume: Workflows["Service"]["resume"] = (runId) => resumeRun(runId);
 
   /** A run the engine holds as failed while its row says it goes on: paused, after all. */
@@ -1775,6 +1809,75 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* cancelRun(yield* requireRun(runId), reason, true);
     },
   );
+  const recover: Workflows["Service"]["recover"] = Effect.fn("WorkflowEngine.recover")(function* (
+    runId: string,
+  ) {
+    const source = yield* requireRun(runId);
+    if (
+      source.status !== "cancelled" ||
+      !source.checkpoint_fingerprint ||
+      source.input_json === null
+    ) {
+      return yield* new WorkflowInputError({
+        problem: "This run has no recoverable cancellation checkpoint.",
+      });
+    }
+    const definition = definitionByTag.get(source.engine_tag);
+    if (!definition || definition.fingerprint !== source.checkpoint_fingerprint) {
+      return yield* new WorkflowInputError({
+        problem: "Restore the original workflow version and source before recovering this run.",
+      });
+    }
+    const steps = yield* store.steps(runId);
+    if (
+      cancelling.has(runId) ||
+      ending.has(runId) ||
+      link.inFlight.busy(runId) ||
+      steps.some((s) => s.status === "running") ||
+      (definition.onEnd && !steps.some((s) => s.name === END_STEP && s.status === "completed")) ||
+      (yield* store.children(runId, "unfinished")).length > 0
+    ) {
+      return yield* new WorkflowInputError({
+        problem: "Cancellation cleanup has not finished. Try again after it finishes.",
+      });
+    }
+    const [launch] = yield* sql<{ readonly origin: string; readonly thread_id: string | null }>`
+        SELECT origin, thread_id FROM workflow_studio_runs WHERE run_id = ${runId}
+      `.pipe(Effect.orDie);
+    const origin = launch?.origin;
+    if (
+      origin !== "manual" &&
+      origin !== "studio" &&
+      origin !== "invoke" &&
+      origin !== "webhook" &&
+      origin !== "schedule" &&
+      origin !== "pullRequest"
+    ) {
+      return yield* new WorkflowInputError({
+        problem: "The original launch information is unavailable.",
+      });
+    }
+    const payloadCodec = Schema.toCodecJson(definition.payload);
+    const decode = Schema.decodeEffect(payloadCodec);
+    const input = yield* decode(WorkflowStore.jsonValue(source.input_json)).pipe(
+      Effect.mapError(
+        (error) =>
+          new WorkflowInputError({
+            problem: `The stored input no longer matches this workflow: ${text(error)}`,
+          }),
+      ),
+    );
+    return yield* startAs(origin, source.workflow, input, {
+      idempotencyKey: `recover/${runId}`,
+      version: Number(source.version),
+      studio: {
+        fingerprint: source.checkpoint_fingerprint,
+        breakpoints: phasesOf(source),
+        threadId: launch?.thread_id ?? undefined,
+      },
+      recoveredFrom: runId,
+    });
+  }, recovery.withPermit);
 
   const repeatSweep = (work: Effect.Effect<void>, interval: Duration.Duration) =>
     work.pipe(
@@ -1845,6 +1948,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     deliver,
     signal,
     answer,
+    pause,
+    recover,
     resume,
     cancel,
     withdraw,

@@ -480,7 +480,7 @@ export function workflowRunState(
     case "paused":
       return {
         word: resolve("Paused"),
-        tone: "failed",
+        tone: run.pauseKind === undefined ? "failed" : "input",
       };
     case "running":
     case "waiting": {
@@ -542,6 +542,10 @@ export function workflowRunNow(
   );
   switch (run.status) {
     case "paused":
+      if (run.pauseKind === "breakpoint" && run.pausePhase) {
+        return resolve("Paused before {phase}", { phase: run.pausePhase });
+      }
+      if (run.pauseKind === "manual") return resolve("Paused by request");
       return detail === "" ? resolve("A step failed") : firstLine(detail);
     case "running":
       return resolve("Running its own steps");

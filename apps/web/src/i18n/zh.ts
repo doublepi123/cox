@@ -3318,8 +3318,23 @@ export const zh = {
   "{count}rd try": "第 {count} 次尝试",
   "{count}th try": "第 {count} 次尝试",
   "Could not resume the run": "无法恢复运行",
-  "Cancel {title}? Its agents stop and the run cannot be resumed.":
-    "取消 {title}？相关智能体将停止，此运行将无法恢复。",
+  "Stop {title}? Active agents and child runs will stop. Use Pause to continue this run later.":
+    "终止 {title}？正在执行的智能体和子工作流也会停止。如需稍后继续本次运行，请改用「暂停」。",
+  "Pause before these phases": "在以下阶段开始前暂停",
+  "Choose where to wait for manual confirmation before starting the next step.":
+    "勾选需要人工确认的阶段，确认后才会执行该阶段的第一步。",
+  "Paused before {phase}": "已在「{phase}」开始前暂停",
+  "Paused by request": "已按请求暂停",
+  "Pause requested": "已请求暂停",
+  "Let active steps finish, then pause before the next step.":
+    "允许当前步骤执行完毕，在下一步开始前暂停。",
+  "Active steps can finish. The run will pause before the next step.":
+    "当前步骤会继续执行，工作流将在下一步开始前暂停。",
+  "Recover from checkpoint": "从断点恢复",
+  "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.":
+    "新建一次运行，从断点恢复 {title}？已完成的步骤不会重跑，未完成的步骤可能重复执行部分操作。",
+  "View original run": "查看原运行记录",
+  "Retry step": "重试此步骤",
   "Could not cancel the run": "无法取消运行",
   Finished: "已结束",
   "Back to the list of runs": "返回运行列表",
@@ -3368,8 +3383,10 @@ export const zh = {
   "about to try again by itself": "即将自动重试",
   "Why it paused": "暂停原因",
   "Paused at {step}": "在 {step} 暂停",
-  "Only the failed step runs again; what finished before it is kept.":
-    "仅重新执行失败的步骤，先前已完成的步骤将保留。",
+  "Completed steps kept: {count}. They won’t run again.":
+    "已保留 {count} 个已完成步骤的结果，不会重复执行。",
+  "The agent will retry the whole step. Check any changes it already made.":
+    "智能体会从这一步的开头重试，请先检查它已经做过的修改。",
   "Could not answer the question": "无法回答问题",
   "Needs you": "需要你处理",
   Asked: "提问于",

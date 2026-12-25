@@ -15,6 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as WorkflowStepUsage from "./WorkflowStepUsage.ts";
+import { type ControlRow, controlsOf } from "./WorkflowCheckpoints.ts";
 import * as WorkflowsService from "./Workflows.ts";
 
 const INSPECTION_LOGS_KEPT = 2_000;
@@ -115,7 +116,7 @@ export const saveTriggerControl = Effect.fn("WorkflowStudioStore.saveTriggerCont
   `.pipe(Effect.orDie);
 });
 
-interface StudioRunListRow {
+interface StudioRunListRow extends ControlRow {
   readonly run_id: string;
   readonly workflow: string;
   readonly version: number | bigint;
@@ -140,6 +141,7 @@ const loadRuns = Effect.fn("loadRuns")(function* (
   if (runIds.length === 0) return [];
   const rows = yield* sql<StudioRunListRow>`
     SELECT r.run_id, r.workflow, r.version, r.title, r.status, r.detail,
+      r.pause_requested, r.pause_kind, r.pause_phase, r.breakpoints_json, r.recovered_from, r.checkpoint_fingerprint,
       COALESCE(p.preview_json, r.result_json) AS result_json,
       r.pauses, r.parent_run_id, r.parent_wait, r.tags_json, r.subject_json,
       r.started_at, r.updated_at, r.ended_at
@@ -162,6 +164,7 @@ const loadRuns = Effect.fn("loadRuns")(function* (
     const result = row.result_json === null ? undefined : parseJson(row.result_json);
     return [
       {
+        ...controlsOf(row),
         runId: row.run_id,
         workflow: row.workflow,
         version: Number(row.version),

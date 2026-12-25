@@ -68,7 +68,7 @@ export function groupWorkflowLibraryEntries(
 
 /** A run that failed a step, or is paused because a step failed, rather than waiting on a person. */
 export function workflowRunFailed(run: WorkflowRun): boolean {
-  return (run.progress?.failed ?? 0) > 0 || run.pauses > 0;
+  return (run.progress?.failed ?? 0) > 0 || (run.pauses > 0 && run.pauseKind === undefined);
 }
 
 const messageOf = (cause: unknown) =>

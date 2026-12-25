@@ -499,6 +499,7 @@ export const catalogEntry = Effect.fn("WorkflowAdmission.catalogEntry")(function
         problem: `The payload schema of workflow ${definition.name} cannot be shown: ${text(error)}`,
       }),
   });
+  const mapped = new Set(Object.values(definition.stepPhases ?? {}));
   const entry: WorkflowStudioEntry = {
     name: definition.name,
     version: definition.version,
@@ -507,6 +508,9 @@ export const catalogEntry = Effect.fn("WorkflowAdmission.catalogEntry")(function
     schema,
     description: definition.description ?? "",
     phases: [...(definition.phases ?? [])],
+    ...(mapped.size === 0
+      ? {}
+      : { breakpointPhases: definition.phases?.filter((phase) => mapped.has(phase)) ?? [] }),
     triggers: definition.triggers.map(triggerLabel),
     enabled: meta.enabled,
     ...(meta.projectId === undefined ? {} : { projectId: meta.projectId }),
