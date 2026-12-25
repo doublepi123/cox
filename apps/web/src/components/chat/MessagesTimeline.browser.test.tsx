@@ -1299,6 +1299,92 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  function assistantReply(text: string, driver = "omo", streaming = false) {
+    return deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("assistant_message", {
+          messageId: MessageId.make("reply"),
+          nativeItemRef: { driver, nativeId: "reply", strength: "strong" },
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          text,
+          streaming,
+          status: streaming ? "running" : "completed",
+        }),
+      ],
+      optimisticMessages: [],
+    });
+  }
+
+  it("puts the OMO progress first, folds the request and copies the original handoff", async () => {
+    setup();
+    const size = { width: window.innerWidth, height: window.innerHeight };
+    onTestFinished(() => page.viewport(size.width, size.height));
+    await page.viewport(1024, 768);
+    setLanguagePreference("zh");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    const text = [
+      "Ask: 给开发环境设计一个反向代理 - wanted: 提供可落地的工程设计。",
+      "For you: **7/7 已完成**，全部 3 项验收标准 PASS。见[设计笔记](https://example.com/notes)。",
+      "Now: 无剩余任务",
+      "Next: 无剩余任务",
+      "",
+      "## 完整方案",
+      "",
+      "保留原有路由。",
+    ].join("\n");
+    await using screen = await renderTimeline(assistantReply(text));
+    const progress = screen.getByRole("region", { name: "任务进展" });
+    await expect.element(progress.getByText("7/7 已完成")).toBeVisible();
+    await expect.element(progress.getByRole("link", { name: "设计笔记" })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "完整方案" })).toBeVisible();
+    expect(progress.element().textContent).not.toContain("完整方案");
+    expect(screen.text().split("无剩余任务")).toHaveLength(2);
+    expect(progress.element().textContent).not.toContain("给开发环境设计一个反向代理");
+    await userEvent.click(screen.getByRole("button", { name: "任务详情" }));
+    await expect.element(screen.getByText("给开发环境设计一个反向代理")).toBeVisible();
+    await expect.element(screen.getByText("提供可落地的工程设计。")).toBeVisible();
+    await act(() => setLanguagePreference("en"));
+    await expect.element(screen.getByText("Original request")).toBeVisible();
+    await expect.element(screen.getByText("Goal")).toBeVisible();
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await click(screen.button("Copy message"));
+    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(text));
+  });
+
+  it("wraps an inline OMO Task update and separates the current and next actions", async () => {
+    setup();
+    const task = `Review ${"long-path-".repeat(12)}`;
+    const text = `**Task:** ${task} — **For you**：Tests passed. Now: Checking logs Next: Publish`;
+    await using screen = await renderTimeline(assistantReply(text));
+    screen.container.style.width = "320px";
+    const progress = screen.getByRole("region", { name: "Task progress" });
+    await expect.element(progress.getByText("Tests passed.")).toBeVisible();
+    await expect.element(progress.getByText("Checking logs")).toBeVisible();
+    await expect.element(progress.getByText("Publish")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Task details" }));
+    await expect.element(progress.getByText(task)).toBeVisible();
+    const card = progress.element();
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+    expect(card.clientWidth).toBeLessThanOrEqual(320);
+  });
+
+  it.each([
+    ["omo", false, "Ask: Is this ready? Now: checking Next: publish"],
+    ["omo", false, "```text\nAsk: example For you: tests Now: ready Next: publish\n```"],
+    ["omo", true, "Ask: draft For you: tests Now: ready Next: publish"],
+    ["omp", false, "Task: example For you: tests Now: ready Next: publish"],
+  ] as const)(
+    "keeps ordinary Markdown for %s streaming=%s (#%#)",
+    async (driver, streaming, text) => {
+      setup();
+      await using screen = await renderTimeline(assistantReply(text, driver, streaming));
+      await expect.element(screen.getByText(/Next: publish/)).toBeVisible();
+      await expect
+        .element(screen.getByRole("region", { name: "Task progress" }))
+        .not.toBeInTheDocument();
+    },
+  );
+
   it("keeps the report and sign-off visible when OMP cleanup settles and on reopen", async () => {
     setup();
     const runId = RunId.make("run-1");

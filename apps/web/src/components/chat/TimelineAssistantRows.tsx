@@ -27,6 +27,7 @@ import { SaveKnowledgeButton } from "../knowledge/SaveKnowledgeButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { omoHistoryAssistantEntryId } from "./omoHistory.logic";
+import { OmoAssistantMarkdown } from "./OmoAssistantMarkdown";
 
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
@@ -42,6 +43,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
+  const ref = row.projectedItem?.item.nativeItemRef;
+  const Markdown =
+    ref?.driver === "omo" || (ref?.driver === "pi" && ref.fingerprint === "omo-session-entry")
+      ? OmoAssistantMarkdown
+      : ChatMarkdown;
   const messageText =
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? "(empty response)"
@@ -59,7 +65,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
           >
-            <ChatMarkdown
+            <Markdown
               text={messageText}
               previewMarkdownFences
               cwd={ctx.markdownCwd}
