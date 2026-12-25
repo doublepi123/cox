@@ -610,6 +610,7 @@ it.effect(
         ],
       });
       const plugin = snapshots.find((source) => source.label === "Plugin quota");
+      expect(snapshots.filter((source) => source.modelServiceId === quotaId)).toEqual([plugin]);
       expect(plugin).toMatchObject({
         id: UsageLimitSourceId.make("model-service:quota-plugin#1"),
         kind: "http",

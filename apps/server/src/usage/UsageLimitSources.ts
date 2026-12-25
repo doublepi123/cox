@@ -287,6 +287,7 @@ export const make = Effect.gen(function* () {
             const base = {
               id: sourceId,
               kind: "http" as const,
+              modelServiceId: serviceId,
               label: service.name.trim() || serviceId,
               checkedAt,
               accounts: [],

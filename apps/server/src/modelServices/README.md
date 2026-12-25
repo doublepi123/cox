@@ -461,6 +461,9 @@ session. Otherwise it returns an `HttpQuotaResponse`:
           "id": "session",
           "kind": "session",
           "label": "Session",
+          "badge": "Priority",
+          "status": "Active",
+          "detail": "375 requests left · 60 QPM",
           "usedPercent": 37.5,
           "resetsAt": "2026-12-25T18:00:00.000Z"
         }
@@ -474,6 +477,16 @@ session. Otherwise it returns an `HttpQuotaResponse`:
 with optional `providerInstanceId`. Windows require nonempty `id` and `label`,
 `kind` in `session`, `weekly`, `monthly` or `other`, `usedPercent` from `0` to
 `100`, and optional ISO `resetsAt`. Invalid results are rejected.
+
+Keep the window `label` short. Cox draws the bar from `usedPercent` and
+formats the reset time. Optional nonempty plain-text fields `badge` (tier or
+priority), `status` (current state) and `detail` (such as remaining requests
+or QPM) appear separately. They do not override the percentage or its warning color.
+
+For plugin accounts without `providerInstanceId`, thread details show the
+windows for every provider instance bound to that model service. Set
+`providerInstanceId` to limit an account to one instance. Cox derives the
+service identity from the plugin configuration, not from the account label.
 
 ### Static API authentication
 

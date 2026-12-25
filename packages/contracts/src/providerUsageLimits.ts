@@ -6,6 +6,7 @@ import {
   NonNegativeInt,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ModelServiceId } from "./modelServiceBinding.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
@@ -70,19 +71,24 @@ export const UsageLimitSourceAccount = Schema.Struct({
   usageLimits: ServerProviderUsageLimits,
 });
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
+
+export const HttpQuotaWindow = Schema.Struct({
+  id: ServerProviderUsageWindow.fields.id,
+  kind: ServerProviderUsageWindow.fields.kind,
+  label: ServerProviderUsageWindow.fields.label,
+  usedPercent: ServerProviderUsageWindow.fields.usedPercent,
+  resetsAt: ServerProviderUsageWindow.fields.resetsAt,
+  detail: Schema.optional(TrimmedNonEmptyString),
+  status: Schema.optional(TrimmedNonEmptyString),
+  badge: Schema.optional(TrimmedNonEmptyString),
+});
+export type HttpQuotaWindow = typeof HttpQuotaWindow.Type;
+
 export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   providerInstanceId: Schema.optional(ProviderInstanceId),
-  windows: Schema.Array(
-    Schema.Struct({
-      id: ServerProviderUsageWindow.fields.id,
-      kind: ServerProviderUsageWindow.fields.kind,
-      label: ServerProviderUsageWindow.fields.label,
-      usedPercent: ServerProviderUsageWindow.fields.usedPercent,
-      resetsAt: ServerProviderUsageWindow.fields.resetsAt,
-    }),
-  ),
+  windows: Schema.Array(HttpQuotaWindow),
 });
 
 export const HttpQuotaResponse = Schema.Struct({
@@ -94,6 +100,7 @@ export const UsageLimitSourceSnapshot = Schema.Struct({
   id: UsageLimitSourceId,
   kind: Schema.Literals(["cliproxy", "http"]),
   label: TrimmedNonEmptyString,
+  modelServiceId: Schema.optional(ModelServiceId),
   endpoint: Schema.optional(TrimmedNonEmptyString),
   checkedAt: IsoDateTime,
   accounts: ForwardCompatibleArray(UsageLimitSourceAccount),

@@ -180,6 +180,15 @@ lines.on("line", (line) => {
           label: "Enterprise plan",
           windows: [
             { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 42 },
+            {
+              id: "requests",
+              kind: "session",
+              label: "Requests",
+              usedPercent: 80,
+              detail: "60 QPM",
+              status: "Active",
+              badge: "Priority",
+            },
           ],
         },
       ],
@@ -696,7 +705,18 @@ describe("model service plugin host", () => {
               {
                 id: "account-1",
                 label: "Enterprise plan",
-                windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 42 }],
+                windows: [
+                  { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 42 },
+                  {
+                    id: "requests",
+                    kind: "session",
+                    label: "Requests",
+                    usedPercent: 80,
+                    detail: "60 QPM",
+                    status: "Active",
+                    badge: "Priority",
+                  },
+                ],
               },
             ]);
             const badUsage = config({
