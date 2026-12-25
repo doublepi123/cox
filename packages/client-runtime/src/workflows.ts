@@ -775,9 +775,51 @@ export const isOwnWorkflowAnswer = (
 export interface WorkflowTogether {
   readonly kind: "together";
   readonly beats: ReadonlyArray<WorkflowBeat>;
+  readonly running: number;
+  readonly waiting: number;
+  readonly peak: number;
 }
 
 export type WorkflowFeedRow = WorkflowTimelineRow | WorkflowTogether;
+
+function togetherCounts(beats: ReadonlyArray<WorkflowBeat>): {
+  readonly running: number;
+  readonly waiting: number;
+  readonly peak: number;
+} {
+  const ends: number[] = [];
+  let running = 0;
+  let waiting = 0;
+  for (const beat of beats) {
+    if (beat.kind === "agent" || beat.kind === "step" || beat.kind === "run") {
+      if (beat.status === "running") running += 1;
+      else if (beat.endMs > beat.startMs) ends.push(beat.endMs);
+    } else if (
+      beat.status === "running" &&
+      (beat.kind === "wait" ||
+        beat.kind === "sleep" ||
+        beat.kind === "ask" ||
+        beat.kind === "queue")
+    ) {
+      waiting += 1;
+    }
+  }
+  ends.sort((left, right) => left - right);
+  let active = 0;
+  let ended = 0;
+  let peak = 0;
+  for (const beat of beats) {
+    if (beat.kind !== "agent" && beat.kind !== "step" && beat.kind !== "run") continue;
+    if (beat.status !== "running" && beat.endMs <= beat.startMs) continue;
+    while (ended < ends.length && ends[ended]! <= beat.startMs) {
+      active -= 1;
+      ended += 1;
+    }
+    active += 1;
+    if (active > peak) peak = active;
+  }
+  return { running, waiting, peak };
+}
 
 /**
  * The timeline as it is read: beats that overlapped become one row, so two reviewers at once look
@@ -789,7 +831,9 @@ export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<Wor
   let until = 0;
   const flush = () => {
     if (together.length === 1) rows.push(together[0]!);
-    else if (together.length > 1) rows.push({ kind: "together", beats: together });
+    else if (together.length > 1) {
+      rows.push({ kind: "together", beats: together, ...togetherCounts(together) });
+    }
     together = [];
   };
   for (const row of timeline.rows) {

@@ -3334,7 +3334,10 @@ export const zh = {
   "What happened": "运行经过",
   "Nothing yet.": "暂无记录。",
   "{names} and {count} more": "{names} 等另外 {count} 项",
-  "{count} in parallel": "{count} 项并行",
+  "{count} started": "已启动 {count} 项",
+  "Peak concurrency: {count}": "峰值并行 {count} 项",
+  "Steps start as earlier ones finish, so more may appear.":
+    "随着前面的步骤完成，后续步骤会陆续启动，因此可能还会出现更多步骤。",
   "{count} running": "{count} 项运行中",
   "Asks you": "向你提问",
   "Steps so far": "当前步骤",

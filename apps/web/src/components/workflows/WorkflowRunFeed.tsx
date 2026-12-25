@@ -1101,14 +1101,14 @@ function Rail({ first, last }: { readonly first: boolean; readonly last: boolean
 }
 
 // A fork leaves the rail under its mark, runs through each step's dot, and rejoins the rail.
-// The rail's centre is 10px in and a step's dot 39px in; the mark ends 26px down, the first dot
-// sits 46px down, and each dot is 14px below its own row's top.
+// The rail's centre is 10px in and a step's dot 39px in; the fork starts 6px above the first
+// subrow and each dot sits 14px below its own row's top.
 function BranchOut() {
   return (
     <svg
       aria-hidden
       viewBox="0 0 32 20"
-      className="pointer-events-none absolute start-[9px] top-[26px] h-5 w-8 overflow-visible"
+      className="pointer-events-none absolute start-[9px] bottom-[-14px] h-5 w-8 overflow-visible"
     >
       <path
         d="M1 0V1Q1 7 7 7H24Q30 7 30 13V20"
@@ -1147,7 +1147,7 @@ function BranchBack() {
  * The run as it went, one line per step that took time or involved someone. Steps that ran at once
  * hang off a branch. It never draws what comes next: a run can branch, so the rail just goes on.
  */
-function WorkflowTimeline({
+export function WorkflowTimeline({
   environmentId,
   rows,
   node,
@@ -1242,15 +1242,8 @@ function WorkflowTimeline({
       continue;
     }
     if (row.kind === "together") {
-      const running = row.beats.filter((beat) => beat.status === "running").length;
-      // Steps that only sleep or wait are under way without working.
-      const working = row.beats.some(
-        (beat) =>
-          beat.status === "running" &&
-          beat.kind !== "sleep" &&
-          beat.kind !== "wait" &&
-          beat.kind !== "queue",
-      );
+      const working = row.running > 0;
+      const active = working || row.waiting > 0;
       const failed = row.beats.some((beat) => beat.status === "failed");
       const asks = row.beats.some(
         (beat) => beat.status === "running" && node.questions.some((q) => q.name === beat.name),
@@ -1263,44 +1256,58 @@ function WorkflowTimeline({
         branch: true,
         body: (
           <>
-            <div className="flex items-center gap-2.5 py-1.5 pe-2">
+            <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-x-2.5 py-1.5 pe-2">
+              <span
+                aria-hidden
+                className="pointer-events-none absolute start-[9px] top-[26px] bottom-1.5 w-0.5 bg-border"
+              />
               <StepMark
                 tone={
                   asks
                     ? "input"
                     : working
                       ? "working"
-                      : running > 0
+                      : row.waiting > 0
                         ? "quiet"
                         : failed
                           ? "failed"
                           : "done"
                 }
                 pulse={startMs > openedAtMs}
-                draw={running === 0 && endMs > openedAtMs}
+                draw={!active && endMs > openedAtMs}
               />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate text-sm",
-                  running > 0 ? "font-medium" : "text-muted-foreground",
-                )}
-              >
-                {gt("{count} in parallel", { count: row.beats.length })}
-              </span>
-              {working ? (
-                <span className="text-xs text-info-foreground">
-                  {gt("{count} running", { count: running })}
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                <span
+                  className={cn(
+                    "shrink-0 whitespace-nowrap text-sm",
+                    active ? "font-medium" : "text-muted-foreground",
+                  )}
+                  title={gt("Steps start as earlier ones finish, so more may appear.")}
+                >
+                  {gt("{count} started", { count: row.beats.length })}
                 </span>
-              ) : null}
-              <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-                {workflowStepTime(
-                  running > 0 ? wholeSeconds(endMs - startMs) : endMs - startMs,
-                  gt,
-                )}
-              </span>
-              <span aria-hidden className="hidden w-3 shrink-0 @2xl/feed:block" />
+                {row.peak > 1 ? (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {gt("Peak concurrency: {count}", { count: row.peak })}
+                  </span>
+                ) : null}
+                {row.running > 0 ? (
+                  <span className="shrink-0 text-xs text-info-foreground tabular-nums">
+                    {gt("{count} running", { count: row.running })}
+                  </span>
+                ) : null}
+                {row.waiting > 0 ? (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {gt("{count} waiting", { count: row.waiting })}
+                  </span>
+                ) : null}
+                <span className="ms-auto min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                  {workflowStepTime(active ? wholeSeconds(endMs - startMs) : endMs - startMs, gt)}
+                </span>
+                <span aria-hidden className="hidden w-3 shrink-0 @2xl/feed:block" />
+              </div>
+              <BranchOut />
             </div>
-            <BranchOut />
             <ol className="relative ms-[9px] ps-4">
               {row.beats.map((beat, index) => {
                 const firstBeat = index === 0;

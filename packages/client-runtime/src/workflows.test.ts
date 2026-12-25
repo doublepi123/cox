@@ -41,6 +41,7 @@ import {
   workflowRunAsksKind,
   workflowTriggerLine,
   WORKFLOW_OTHER_KIND,
+  type WorkflowFeedRow,
 } from "./workflows.ts";
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -566,6 +567,138 @@ describe("buildWorkflowTimeline", () => {
       buildWorkflowFeed(wide).map((row) => (row.kind === "together" ? row.beats.length : 1)),
     ).toEqual([6]);
     expect(wide.rows.every((row) => row.endMs >= row.startMs)).toBe(true);
+  });
+});
+
+describe("buildWorkflowFeed", () => {
+  const togetherRow = (
+    steps: ReadonlyArray<WorkflowStep>,
+    fields: Partial<WorkflowRun> = {},
+    now = at(10),
+  ) => {
+    const feed = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r", { startedAt: at(0), ...fields }),
+        children: [],
+        nowMs: Date.parse(now),
+        steps,
+      }),
+    );
+    expect(feed).toHaveLength(1);
+    return feed[0];
+  };
+
+  const expectTogether = (
+    row: WorkflowFeedRow | undefined,
+    expected: {
+      readonly beats: ReadonlyArray<string>;
+      readonly running: number;
+      readonly waiting: number;
+      readonly peak: number;
+    },
+  ) => {
+    expect(row).toMatchObject({
+      kind: "together",
+      beats: expected.beats.map((name) => ({ name })),
+      running: expected.running,
+      waiting: expected.waiting,
+      peak: expected.peak,
+    });
+  };
+
+  it("counts peak concurrency over rolling work and keeps groups and order", () => {
+    const row = togetherRow(
+      [
+        step("a", "agent", at(0), at(0, 2)),
+        step("b", "agent", at(0), at(0, 5)),
+        step("c", "agent", at(0), at(0, 9)),
+        step("d", "agent", at(0, 2), at(0, 4)),
+        step("e", "agent", at(0, 4), at(0, 6)),
+        step("f", "agent", at(0, 5), at(0, 7)),
+        step("g", "agent", at(0, 6), at(0, 8)),
+        step("h", "agent", at(0, 7), at(0, 9)),
+      ],
+      { endedAt: at(0, 9) },
+      at(0, 9),
+    );
+    expectTogether(row, {
+      beats: ["a", "b", "c", "d", "e", "f", "g", "h"],
+      running: 0,
+      waiting: 0,
+      peak: 3,
+    });
+  });
+
+  it("drains running work to one and then zero", () => {
+    const live = togetherRow([
+      step("a", "agent", at(0), at(0, 5)),
+      step("b", "agent", at(0), at(0, 5)),
+      step("c", "agent", at(0), null),
+    ]);
+    const done = togetherRow(
+      [
+        step("a", "agent", at(0), at(0, 5)),
+        step("b", "agent", at(0), at(0, 5)),
+        step("c", "agent", at(0), at(0, 5)),
+      ],
+      { endedAt: at(0, 5) },
+    );
+    expectTogether(live, { beats: ["a", "b", "c"], running: 1, waiting: 0, peak: 3 });
+    expectTogether(done, { beats: ["a", "b", "c"], running: 0, waiting: 0, peak: 3 });
+  });
+
+  it("counts waits separately, replaces work at the same instant, and keeps newest work open", () => {
+    const waits = togetherRow([
+      step("nap", "sleep", at(0), null),
+      step("ask", "ask", at(0), null),
+      step("hold", "wait", at(0), null),
+      step("spot", "queue", at(0), null),
+      step("work", "agent", at(0), null),
+    ]);
+    const replacement = togetherRow([
+      step("nap", "sleep", at(0), null),
+      step("first", "agent", at(0), at(0, 4)),
+      step("second", "agent", at(0, 4), null),
+    ]);
+    const newest = togetherRow([
+      step("nap", "sleep", at(0), null),
+      step("late", "agent", at(0, 10), null),
+    ]);
+    expectTogether(waits, {
+      beats: ["nap", "ask", "hold", "spot", "work"],
+      running: 1,
+      waiting: 4,
+      peak: 1,
+    });
+    expectTogether(replacement, {
+      beats: ["nap", "first", "second"],
+      running: 1,
+      waiting: 1,
+      peak: 1,
+    });
+    expectTogether(newest, {
+      beats: ["nap", "late"],
+      running: 1,
+      waiting: 1,
+      peak: 1,
+    });
+  });
+
+  it("skips zero-length finished beats", () => {
+    const row = togetherRow(
+      [
+        step("nap", "sleep", at(0), at(0, 10)),
+        step("blip", "agent", at(0, 5), at(0, 5)),
+        step("work", "agent", at(0, 5), at(0, 8)),
+      ],
+      { endedAt: at(0, 10) },
+    );
+    expectTogether(row, {
+      beats: ["nap", "blip", "work"],
+      running: 0,
+      waiting: 0,
+      peak: 1,
+    });
   });
 });
 

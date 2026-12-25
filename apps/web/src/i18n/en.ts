@@ -3512,7 +3512,10 @@ export const en = {
   "What happened": "What happened",
   "Nothing yet.": "Nothing yet.",
   "{names} and {count} more": "{names} and {count} more",
-  "{count} in parallel": "{count} in parallel",
+  "{count} started": "{count} started",
+  "Peak concurrency: {count}": "Peak concurrency: {count}",
+  "Steps start as earlier ones finish, so more may appear.":
+    "Steps start as earlier ones finish, so more may appear.",
   "{count} running": "{count} running",
   "Asks you": "Asks you",
   "Steps so far": "Steps so far",
