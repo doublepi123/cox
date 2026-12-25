@@ -40,6 +40,7 @@ import {
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const INSTALL_FAILURE =
   "Could not install DeepSeek Harness. Check your connection, disk space and Node.js/npm installation, then retry.";
+const encodeRuntimeLock = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export function dshRuntimeManifest(): string {
   return `${JSON.stringify(
@@ -184,7 +185,15 @@ export const makeDshInstallation = Effect.fn("makeDshInstallation")(function* (o
     const temporary = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".install-" });
     const staging = path.join(temporary, "runtime");
     yield* fs.makeDirectory(staging);
+    const runtimeLock: unknown = yield* Effect.tryPromise({
+      try: () => import("./runtime-lock.json", { with: { type: "json" } }),
+      catch: () => error("install", INSTALL_FAILURE),
+    }).pipe(Effect.map((module) => module.default));
     yield* fs.writeFileString(path.join(staging, "package.json"), dshRuntimeManifest());
+    const packageLock = yield* encodeRuntimeLock(runtimeLock).pipe(
+      Effect.mapError(() => error("install", INSTALL_FAILURE)),
+    );
+    yield* fs.writeFileString(path.join(staging, "package-lock.json"), packageLock);
     const npm = yield* resolveCommandPath(platform === "win32" ? "npm.cmd" : "npm", {
       env: environment,
     }).pipe(Effect.provideService(CommandResolutionCache, new Map()));
@@ -196,9 +205,12 @@ export const makeDshInstallation = Effect.fn("makeDshInstallation")(function* (o
     yield* command(
       npm,
       [
-        "install",
+        "ci",
         "--prefix",
         staging,
+        "--strict-peer-deps",
+        "--legacy-peer-deps=false",
+        "--force=false",
         "--no-audit",
         "--no-fund",
         "--include=optional",

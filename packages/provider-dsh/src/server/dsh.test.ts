@@ -48,6 +48,7 @@ import {
   makeDshInstallation,
   parseDshVersion,
 } from "./installation.ts";
+import runtimeLock from "./runtime-lock.json" with { type: "json" };
 import {
   DSH_CREDENTIALS_MESSAGE,
   checkDshProviderStatus,
@@ -506,27 +507,43 @@ const makeInstallHarness = Effect.fn("DshInstallation.test.harness")(function* (
   yield* fs.makeDirectory(bin);
   yield* fs.writeFileString(path.join(bin, "npm"), "stub");
   yield* fs.chmod(path.join(bin, "npm"), 0o755);
-  const installs: Array<{ readonly args: ReadonlyArray<string>; readonly manifest: string }> = [];
+  const installs: Array<{
+    readonly args: ReadonlyArray<string>;
+    readonly manifest: string;
+    readonly lock: string;
+  }> = [];
+  const npmCalls: Array<ReadonlyArray<string>> = [];
   let reportedVersion = DSH_VERSION;
+  let ciFailure: string | null = null;
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected pipeline");
       const args = command.args.map(String);
-      if (args[0] === "install") {
+      if (args[0] !== "--version") npmCalls.push(args);
+      let exitCode = 0;
+      let stderr = "";
+      if (args[0] === "ci") {
         const staging = args[2]!;
-        installs.push({
-          args,
-          manifest: yield* fs.readFileString(path.join(staging, "package.json")),
-        });
-        yield* fs.makeDirectory(path.join(staging, "node_modules", ".bin"), { recursive: true });
-        yield* fs.makeDirectory(path.join(staging, "node_modules", "dsh-acp-plus", "lib"), {
-          recursive: true,
-        });
-        yield* fs.writeFileString(path.join(staging, "node_modules", ".bin", "dsh"), "dsh");
+        const manifest = yield* fs.readFileString(path.join(staging, "package.json"));
+        const lock = yield* fs.readFileString(path.join(staging, "package-lock.json"));
+        installs.push({ args, manifest, lock });
+        if (ciFailure !== null) {
+          exitCode = 1;
+          stderr = ciFailure;
+        } else {
+          yield* fs.makeDirectory(path.join(staging, "node_modules", ".bin"), { recursive: true });
+          yield* fs.makeDirectory(path.join(staging, "node_modules", "dsh-acp-plus", "lib"), {
+            recursive: true,
+          });
+          yield* fs.writeFileString(path.join(staging, "node_modules", ".bin", "dsh"), "dsh");
+        }
+      } else if (args[0] !== "--version") {
+        exitCode = 1;
+        stderr = `unexpected command: ${args[0]}`;
       }
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -535,7 +552,7 @@ const makeInstallHarness = Effect.fn("DshInstallation.test.harness")(function* (
           args[0] === "--version"
             ? Stream.encodeText(Stream.make(`${reportedVersion}\n`))
             : Stream.empty,
-        stderr: Stream.empty,
+        stderr: stderr === "" ? Stream.empty : Stream.encodeText(Stream.make(`${stderr}\n`)),
         all: Stream.empty,
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
@@ -576,6 +593,10 @@ const makeInstallHarness = Effect.fn("DshInstallation.test.harness")(function* (
     installation,
     terminal,
     installs,
+    npmCalls,
+    setCiFailure: (detail: string | null) => {
+      ciFailure = detail;
+    },
     refreshed: () => refreshed,
     versionsSeenOnRefresh,
     refreshDone,
@@ -599,14 +620,54 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.strictEqual(state.installedVersion, DSH_VERSION);
         yield* Deferred.await(h.refreshDone);
         assert.deepStrictEqual(h.versionsSeenOnRefresh, [DSH_VERSION]);
-        const manifest = JSON.parse(h.installs[0]!.manifest) as {
+        const install = h.installs[0]!;
+        const manifest = JSON.parse(install.manifest) as {
           dependencies: Record<string, string>;
         };
         assert.deepStrictEqual(manifest.dependencies, {
           "@deepseek-ai/dsh": DSH_VERSION,
           "dsh-acp-plus": DSH_ACP_PLUS_TARBALL,
         });
-        assert.strictEqual(h.installs[0]!.manifest, dshRuntimeManifest());
+        assert.strictEqual(install.manifest, dshRuntimeManifest());
+        const lock = JSON.parse(install.lock) as {
+          packages: Record<
+            string,
+            {
+              readonly version?: string;
+              readonly resolved?: string;
+              readonly integrity?: string;
+              readonly dependencies?: Record<string, string>;
+              readonly peerDependencies?: Record<string, string>;
+            }
+          >;
+        };
+        assert.deepStrictEqual(lock, runtimeLock);
+        assert.strictEqual(install.args[0], "ci");
+        for (const flag of [
+          "--strict-peer-deps",
+          "--legacy-peer-deps=false",
+          "--force=false",
+          "--include=optional",
+        ]) {
+          assert.isTrue(install.args.includes(flag), flag);
+        }
+        assert.deepStrictEqual(h.npmCalls, [install.args]);
+        const packages = lock.packages;
+        assert.deepStrictEqual(packages[""]?.dependencies, {
+          "@deepseek-ai/dsh": DSH_VERSION,
+          "dsh-acp-plus": DSH_ACP_PLUS_TARBALL,
+        });
+        assert.strictEqual(packages["node_modules/@deepseek-ai/dsh"]?.version, DSH_VERSION);
+        const bridgePackage = packages["node_modules/dsh-acp-plus"];
+        assert.strictEqual(bridgePackage?.resolved, DSH_ACP_PLUS_TARBALL);
+        assert.match(bridgePackage?.integrity ?? "", /^sha512-[A-Za-z0-9+/]+={0,2}$/u);
+        const peers = Object.keys(bridgePackage?.peerDependencies ?? {}).filter((name) =>
+          name.startsWith("@deepseek-ai/dsh-"),
+        );
+        assert.isAbove(peers.length, 0);
+        for (const name of peers) {
+          assert.strictEqual(packages[`node_modules/${name}`]?.version, DSH_VERSION, name);
+        }
         const release = yield* fs.realPath(path.join(h.root, "tools", "dsh", "current"));
         assert.strictEqual(path.dirname(release), path.join(h.root, "tools", "dsh", "releases"));
         assert.isTrue(yield* fs.exists(h.installation.launch.executablePath));
@@ -650,6 +711,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.include(state.message ?? "", "unexpected version");
         assert.isFalse(yield* fs.exists(h.installation.launch.executablePath));
         assert.strictEqual(h.refreshed(), 0);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps the active release and never falls back on npm ci or version failure", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const h = yield* makeInstallHarness();
+        yield* h.installation.start;
+        assert.strictEqual((yield* h.terminal).phase, "succeeded");
+        const first = yield* fs.realPath(path.join(h.root, "tools", "dsh", "current"));
+        const releases = path.dirname(first);
+        h.setCiFailure("npm ERR! ERESOLVE could not resolve");
+        yield* h.installation.start;
+        const ciFailed = yield* h.terminal;
+        assert.strictEqual(ciFailed.phase, "failed");
+        assert.include(ciFailed.message ?? "", "ERESOLVE");
+        assert.deepStrictEqual(
+          h.npmCalls.map((args) => args[0]),
+          ["ci", "ci"],
+        );
+        assert.strictEqual(yield* fs.realPath(path.join(h.root, "tools", "dsh", "current")), first);
+        assert.deepStrictEqual(yield* fs.readDirectory(releases), [path.basename(first)]);
+        assert.strictEqual(h.refreshed(), 1);
+
+        h.setCiFailure(null);
+        h.report("0.2.1");
+        yield* h.installation.start;
+        const versionFailed = yield* h.terminal;
+        assert.strictEqual(versionFailed.phase, "failed");
+        assert.include(versionFailed.message ?? "", "unexpected version");
+        assert.deepStrictEqual(
+          h.npmCalls.map((args) => args[0]),
+          ["ci", "ci", "ci"],
+        );
+        assert.strictEqual(yield* fs.realPath(path.join(h.root, "tools", "dsh", "current")), first);
+        assert.deepStrictEqual(yield* fs.readDirectory(releases), [path.basename(first)]);
+        assert.strictEqual(h.refreshed(), 1);
       }).pipe(Effect.scoped),
     );
   },

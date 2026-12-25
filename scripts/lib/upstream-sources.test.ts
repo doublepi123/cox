@@ -417,16 +417,35 @@ describe("upstream sources", () => {
     const prereleaseIO = fakeIO({
       "npm view @deepseek-ai/dsh dist-tags.latest versions --json": JSON.stringify({
         "dist-tags.latest": "0.3.0-rc.4",
-        versions: ["0.2.2-rc.5", "0.2.3-alpha.1", "0.3.0-rc.4"],
+        "dist-tags.next": "0.3.0-rc.5",
+        versions: ["0.2.2-rc.5", "0.2.3-alpha.1", "0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-alpha.1"],
       }),
     });
     expect(await lookupRelease({ type: "npm", package: "@deepseek-ai/dsh" }, prereleaseIO)).toEqual(
       {
         source: "npm @deepseek-ai/dsh",
         latest: "0.3.0-rc.4",
-        versions: ["0.2.2-rc.5", "0.2.3-alpha.1", "0.3.0-rc.4"],
+        versions: ["0.2.2-rc.5", "0.2.3-alpha.1", "0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-alpha.1"],
       },
     );
+    expect(
+      newerVersions(
+        ["0.2.2-rc.5", "0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-alpha.1"],
+        "0.2.2-rc.5",
+        "0.3.0-rc.4",
+        true,
+      ),
+    ).toEqual(["0.3.0-rc.4"]);
+    const noLatestIO = fakeIO({
+      "npm view @deepseek-ai/dsh dist-tags.latest versions --json": JSON.stringify({
+        "dist-tags.next": "0.3.0-rc.5",
+        versions: ["0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-alpha.1"],
+      }),
+    });
+    expect(await lookupRelease({ type: "npm", package: "@deepseek-ai/dsh" }, noLatestIO)).toEqual({
+      source: "npm @deepseek-ai/dsh",
+      error: "no latest dist-tag",
+    });
   });
 
   it("reads the real default branch HEAD as a commit source and fails safely", async () => {
@@ -741,7 +760,7 @@ describe("upstream sources", () => {
     );
     NodeFS.writeFileSync(
       npm,
-      '#!/bin/sh\nprintf \'%s\\n\' \'{"dist-tags.latest":"0.3.0-rc.4","versions":["0.2.2-rc.5","0.2.3-alpha.1","0.3.0-rc.4"]}\'\n',
+      '#!/bin/sh\nprintf \'%s\\n\' \'{"dist-tags.latest":"0.3.0-rc.4","dist-tags.next":"0.3.0-rc.5","versions":["0.2.2-rc.5","0.2.3-alpha.1","0.3.0-rc.4","0.3.0-rc.5","0.4.0-alpha.1"]}\'\n',
     );
     NodeFS.writeFileSync(
       git,
@@ -797,6 +816,15 @@ describe("upstream sources", () => {
       "npm tool: latest 0.2.1-rc.9, 0 releases (including prereleases) after 0.2.2-rc.5",
     );
     expect(downgrade.stdout).toContain("latest is older than the review base, not an update");
+
+    NodeFS.writeFileSync(
+      npm,
+      '#!/bin/sh\nprintf \'%s\\n\' \'{"dist-tags.next":"0.3.0-rc.5","versions":["0.2.2-rc.5","0.3.0-rc.4","0.3.0-rc.5","0.4.0-alpha.1"]}\'\n',
+    );
+    const missingLatest = cliWithPath(root, bin, "status", "--upstream", "tool");
+    expect(missingLatest.status).toBe(0);
+    expect(missingLatest.stdout).toContain("npm tool: unavailable (no latest dist-tag)");
+    expect(missingLatest.stdout).not.toContain("releases (including prereleases)");
 
     NodeFS.writeFileSync(git, "#!/bin/sh\necho fatal: offline >&2\nexit 1\n");
     const failed = cliWithPath(root, bin, "status", "--upstream", "tool");
