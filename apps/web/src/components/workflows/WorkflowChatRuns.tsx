@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   readWorkflowQuestion,
+  workflowOutcomeLabel,
   workflowReferenceLabel,
   workflowReferenceThreadId,
+  workflowRunOutcome,
   type WorkflowQuestionChoice,
 } from "@t3tools/client-runtime/workflows";
 import {
@@ -71,16 +73,45 @@ const STATUS_LABEL: Record<WorkflowRun["status"], string> = {
   cancelled: "Cancelled",
 };
 
-const STATUS_VARIANT: Record<WorkflowRun["status"], "success" | "warning" | "info" | "secondary"> =
-  {
-    running: "info",
-    waiting: "info",
-    paused: "warning",
-    completed: "success",
-    stopped: "secondary",
-    skipped: "secondary",
-    cancelled: "secondary",
+type RunBadgeVariant = "success" | "warning" | "info" | "secondary" | "error";
+
+const STATUS_VARIANT: Record<WorkflowRun["status"], RunBadgeVariant> = {
+  running: "info",
+  waiting: "info",
+  paused: "warning",
+  completed: "success",
+  stopped: "secondary",
+  skipped: "secondary",
+  cancelled: "secondary",
+};
+
+const OUTCOME_VARIANT: Record<
+  "success" | "partial" | "blocked" | "failed" | "cancelled",
+  RunBadgeVariant
+> = {
+  success: "success",
+  partial: "warning",
+  blocked: "warning",
+  failed: "error",
+  cancelled: "secondary",
+};
+
+function runStatusBadge(
+  run: WorkflowRun,
+  translate: (key: string) => string,
+): { readonly label: string; readonly variant: RunBadgeVariant } {
+  const outcome = workflowRunOutcome(run);
+  if (outcome === null) {
+    return {
+      label: translate(STATUS_LABEL[run.status]),
+      variant: STATUS_VARIANT[run.status],
+    };
+  }
+  return {
+    label: translate(workflowOutcomeLabel(outcome.kind)),
+    variant: OUTCOME_VARIANT[outcome.kind],
   };
+}
 
 const questionKey = (question: Pick<WorkflowQuestion, "runId" | "name" | "askedAt">) =>
   JSON.stringify([question.runId, question.name, question.askedAt]);
@@ -341,6 +372,8 @@ function WorkflowChatReport({
     resolved !== null && resolved.status === "completed" && resolved.result !== null
       ? resolved
       : null;
+  const badge = runStatusBadge(run, gt);
+  const outcomeReason = workflowRunOutcome(run)?.reason?.trim() ?? "";
 
   const renderContents = (compact: boolean) => {
     if (!canRead) {
@@ -399,13 +432,21 @@ function WorkflowChatReport({
       <header className="flex min-w-0 flex-col gap-2 p-2.5 sm:flex-row sm:items-start sm:gap-3 sm:p-3">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
-              {gt(STATUS_LABEL[run.status])}
+            <Badge size="sm" variant={badge.variant}>
+              {badge.label}
             </Badge>
             <h3 dir="auto" className="min-w-0 text-sm font-semibold break-words">
               {runTitle}
             </h3>
           </div>
+          {outcomeReason === "" ? null : (
+            <p
+              dir="auto"
+              className="mt-1 text-xs break-words whitespace-pre-wrap text-muted-foreground"
+            >
+              {outcomeReason}
+            </p>
+          )}
           <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             <WorkflowIcon aria-hidden className="size-3 shrink-0" />
             <span dir="auto" className="min-w-0 break-words">
@@ -476,8 +517,8 @@ function WorkflowChatReport({
                     {gt("Workflow report: {title}", { title: runTitle })}
                   </span>
                 </DialogTitle>
-                <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
-                  {gt(STATUS_LABEL[run.status])}
+                <Badge size="sm" variant={badge.variant}>
+                  {badge.label}
                 </Badge>
               </div>
               <DialogDescription>
@@ -489,6 +530,14 @@ function WorkflowChatReport({
                   <span aria-hidden>·</span>
                   <span>{gt("Complete report")}</span>
                 </span>
+                {outcomeReason === "" ? null : (
+                  <span
+                    dir="auto"
+                    className="mt-1 block max-w-full min-w-0 break-words whitespace-pre-wrap"
+                  >
+                    {outcomeReason}
+                  </span>
+                )}
               </DialogDescription>
             </header>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-6">
@@ -937,6 +986,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
             ? null
             : gt("{count} failed", { count: progress.failed }),
         ].filter((part): part is string => part !== null);
+        const badge = runStatusBadge(run, gt);
         return (
           <article
             key={run.runId}
@@ -948,8 +998,8 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
             <header className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <Badge size="sm" variant={STATUS_VARIANT[run.status]}>
-                    {gt(STATUS_LABEL[run.status])}
+                  <Badge size="sm" variant={badge.variant}>
+                    {badge.label}
                   </Badge>
                   <h3 dir="auto" className="min-w-0 text-sm font-semibold break-words">
                     {run.title.trim() === "" ? run.workflow : run.title}

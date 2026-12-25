@@ -196,6 +196,125 @@ describe("WorkflowLibrary", () => {
       .not.toBeInTheDocument();
   });
 
+  it("labels classified terminal outcomes, shows their reason and filters failed and blocked runs", async () => {
+    const entries = [
+      entry({
+        name: "upstream-port",
+        file: "upstream-port.ts",
+        fingerprint: "upstream-v8",
+        description: "Port upstream changes.",
+        phases: ["Prepare", "Publish"],
+        triggers: [],
+      }),
+    ];
+    const ordinary = run("run-ordinary", "upstream-port", "Port ordinary", {
+      startedAt: at(4),
+      result: { summary: "Nothing structured" },
+    });
+    const blocked = run("run-blocked", "upstream-port", "Port blocked", {
+      startedAt: at(3),
+      result: {
+        workflow: "upstream-port",
+        status: "stopped",
+        reason: "Port stopped: merge conflict",
+      },
+    });
+    const failed = run("run-failed", "upstream-port", "Port failed", {
+      startedAt: at(2),
+      result: {
+        workflow: "upstream-port",
+        status: "merge-failed",
+        reason: "Merge failed: tests red",
+      },
+    });
+    const partial = run("run-partial", "upstream-port", "Port partial", {
+      startedAt: at(1),
+      result: {
+        workflow: "upstream-port",
+        status: "release-preflight-blocked",
+        outcome: "partial",
+        reason: "Release preflight blocked: tag exists",
+      },
+    });
+    await using app = await openWorkflowApp({
+      studio: (input) => (input.action === "catalog" ? { entries } : {}),
+      snapshot: {
+        workflows: [],
+        runs: [ordinary, blocked, failed, partial],
+        questions: [],
+      },
+    });
+    const dialog = await openLibrary();
+
+    await expect.element(dialog.getByRole("heading", { name: "upstream-port" })).toBeVisible();
+    await expect.element(dialog.getByText("Completed", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("Blocked", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("Failed", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("Partially completed", { exact: true })).toBeVisible();
+    await expect
+      .element(dialog.getByText("Port stopped: merge conflict", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByText("Merge failed: tests red", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByText("Release preflight blocked: tag exists", { exact: true }))
+      .toBeVisible();
+
+    await userEvent.click(dialog.getByRole("button", { name: /^Failed\s*2$/ }));
+    expect(dialog.getByText("Port ordinary").query()).toBeNull();
+    expect(dialog.getByText("Port partial").query()).toBeNull();
+    expect(dialog.getByText("Port blocked").query()).not.toBeNull();
+    expect(dialog.getByText("Port failed").query()).not.toBeNull();
+    void app;
+  });
+
+  it("keeps outcome labels and reasons on a narrow screen", async () => {
+    const entries = [
+      entry({
+        name: "upstream-port",
+        file: "upstream-port.ts",
+        fingerprint: "upstream-v8",
+        description: "Port upstream changes.",
+        phases: ["Prepare", "Publish"],
+        triggers: [],
+      }),
+    ];
+    await using app = await openWorkflowApp({
+      studio: (input) => (input.action === "catalog" ? { entries } : {}),
+      snapshot: {
+        workflows: [],
+        runs: [
+          run("run-ordinary", "upstream-port", "Port ordinary", {
+            startedAt: at(2),
+            result: { summary: "Nothing structured" },
+          }),
+          run("run-blocked", "upstream-port", "Port blocked", {
+            startedAt: at(1),
+            result: {
+              workflow: "upstream-port",
+              status: "stopped",
+              reason: "Port stopped: merge conflict",
+            },
+          }),
+        ],
+        questions: [],
+      },
+      width: 420,
+      height: 800,
+    });
+    const dialog = await openLibrary();
+
+    await userEvent.click(dialog.getByRole("button", { name: /upstream-port/i }));
+    await expect.element(dialog.getByRole("heading", { name: "upstream-port" })).toBeVisible();
+    await expect.element(dialog.getByText("Completed", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("Blocked", { exact: true })).toBeVisible();
+    await expect
+      .element(dialog.getByText("Port stopped: merge conflict", { exact: true }))
+      .toBeVisible();
+    void app;
+  });
+
   it("opens the deep search result and closes the library on the picked run", async () => {
     const calls: WorkflowStudioInput[] = [];
     await using app = await openWorkflowApp({

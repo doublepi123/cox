@@ -1120,6 +1120,78 @@ it.effect("search and thread lists read run rows and previews without loading ea
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+it.effect(
+  "studio search and thread lists recover legacy result previews and repair the cache",
+  () =>
+    Effect.gen(function* () {
+      const file = yield* databaseFile();
+      const reads = { get: 0 };
+      yield* Effect.provide(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const longText = "证据".repeat(900);
+          yield* insertRun(sql, {
+            runId: "legacy-preview",
+            workflow: "upstream-port",
+            title: "Recover legacy preview",
+            status: "completed",
+            result: {
+              workflow: "upstream-port",
+              status: "release-preflight-blocked",
+              stage: "release-preflight",
+              reason: "预检失败",
+              report: longText,
+              deferred: [{ upstream: "dsh", id: "x", reason: "optional" }],
+              evidence: [longText],
+            },
+            startedAt: "2026-01-03T00:00:00.000Z",
+            endedAt: "2026-01-03T00:05:00.000Z",
+          });
+          yield* insertStudioRun(sql, {
+            runId: "legacy-preview",
+            origin: "thread",
+            threadId: "origin-legacy-preview",
+          });
+          const setLegacy = () =>
+            sql`
+            INSERT INTO workflow_run_result_previews (run_id, preview_json)
+            VALUES ('legacy-preview', '{"workflow":"upstream-port"}')
+            ON CONFLICT (run_id) DO UPDATE SET preview_json = excluded.preview_json
+          `.pipe(Effect.orDie);
+          const cached = () =>
+            Effect.map(
+              sql<{ readonly preview_json: string }>`
+              SELECT preview_json FROM workflow_run_result_previews
+              WHERE run_id = 'legacy-preview'
+            `.pipe(Effect.orDie),
+              (rows) => JSON.parse(rows[0]?.preview_json ?? "null"),
+            );
+          const expected = {
+            workflow: "upstream-port",
+            status: "release-preflight-blocked",
+            stage: "release-preflight",
+            reason: "预检失败",
+            deferred: 1,
+          };
+
+          yield* setLegacy();
+          const searched = yield* WorkflowStudioStore.searchStudioRuns("recover legacy");
+          assert.equal(reads.get, 0);
+          assert.equal(searched.runs?.length, 1);
+          assert.deepStrictEqual(searched.runs?.[0]?.result, expected);
+          assert.deepStrictEqual(yield* cached(), expected);
+
+          yield* setLegacy();
+          const thread = yield* WorkflowStudioStore.threadStudioRuns("origin-legacy-preview");
+          assert.equal(reads.get, 0);
+          assert.equal(thread.runs?.length, 1);
+          assert.deepStrictEqual(thread.runs?.[0]?.result, expected);
+          assert.deepStrictEqual(yield* cached(), expected);
+        }),
+        stack(file, [], new Map<string, string>(), new Set(), reads),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("a thread lists the runs it started and the runs its agent steps ran in", () =>
   Effect.gen(function* () {

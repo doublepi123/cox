@@ -9810,4 +9810,7 @@ export const zh = {
   "every {interval}": "每 {interval}",
   "new pull requests in {project}": "{project} 的新拉取请求",
   "webhook {name}": "Webhook {name}",
+  "Partially completed": "部分完成",
+  "Run details were interrupted.": "运行详情已中断。",
+  "Loading result…": "正在加载结果…",
 } as const;

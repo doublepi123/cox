@@ -539,6 +539,99 @@ describe("WorkflowChatRuns", () => {
     }
   });
 
+  it("labels classified terminal outcomes with reasons and keeps unclassified statuses", async () => {
+    const threadId = "thread-runs-outcomes";
+    const blocked = run({
+      runId: "blocked",
+      workflow: "upstream-port",
+      title: "Blocked port",
+      status: "completed",
+      startedAt: at(1),
+      endedAt: at(5),
+      updatedAt: at(5),
+      result: {
+        workflow: "upstream-port",
+        status: "stopped",
+        reason: "Port stopped: merge conflict",
+      },
+    });
+    const failed = run({
+      runId: "failed",
+      workflow: "upstream-port",
+      title: "Failed port",
+      status: "completed",
+      startedAt: at(1),
+      endedAt: at(4),
+      updatedAt: at(4),
+      result: {
+        workflow: "upstream-port",
+        status: "merge-failed",
+        reason: "Merge failed: tests red",
+      },
+    });
+    const partial = run({
+      runId: "partial",
+      workflow: "upstream-port",
+      title: "Partial port",
+      status: "completed",
+      startedAt: at(1),
+      endedAt: at(3),
+      updatedAt: at(3),
+      result: {
+        workflow: "upstream-port",
+        status: "release-preflight-blocked",
+        outcome: "partial",
+        reason: "Release preflight blocked: tag exists",
+      },
+    });
+    const ordinary = run({
+      runId: "ordinary",
+      title: "Ordinary report",
+      status: "completed",
+      startedAt: at(1),
+      endedAt: at(2),
+      updatedAt: at(2),
+      result: { summary: "Ordinary summary" },
+    });
+    const runs = [blocked, failed, partial, ordinary];
+    await using app = await openWorkflowApp({
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      snapshot: snapshot(runs),
+      studio: (input) => (input.action === "thread" ? { runs } : {}),
+      detail: (runId) => {
+        const found = runs.find((candidate) => candidate.runId === runId) ?? blocked;
+        return { run: found, steps: [], references: [] };
+      },
+    });
+    const runsRegion = page.getByRole("region", { name: "Workflow runs in this chat" });
+
+    await expect.element(runsRegion.getByText("Blocked port", { exact: true })).toBeVisible();
+    await expect.element(runsRegion.getByText("Blocked", { exact: true })).toBeVisible();
+    await expect
+      .element(runsRegion.getByText("Port stopped: merge conflict", { exact: true }).first())
+      .toBeVisible();
+
+    await userEvent.click(runsRegion.getByRole("button", { name: /History/ }));
+    await expect.element(runsRegion.getByText("Failed port", { exact: true })).toBeVisible();
+    await expect.element(runsRegion.getByText("Failed", { exact: true })).toBeVisible();
+    await expect.element(runsRegion.getByText("Partial port", { exact: true })).toBeVisible();
+    await expect
+      .element(runsRegion.getByText("Partially completed", { exact: true }))
+      .toBeVisible();
+    await expect.element(runsRegion.getByText("Ordinary report", { exact: true })).toBeVisible();
+    await expect.element(runsRegion.getByText("Completed", { exact: true })).toBeVisible();
+    await expect
+      .element(runsRegion.getByText("Merge failed: tests red", { exact: true }).first())
+      .toBeVisible();
+    await expect
+      .element(
+        runsRegion.getByText("Release preflight blocked: tag exists", { exact: true }).first(),
+      )
+      .toBeVisible();
+    void app;
+  });
+
   it("shows pending questions first in the real sidebar badge and opens Workflows from it", async () => {
     const activeThreadId = "thread-runs-badge";
     {

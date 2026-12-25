@@ -20,6 +20,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   ThreadId,
+  type WorkflowRun,
   type WorkflowRunReference,
   type WorkflowRunSubject,
   WorkflowRequestError,
@@ -74,6 +75,7 @@ import {
   WorkflowRunFeed,
   type WorkflowThreadTarget,
 } from "./WorkflowRunFeed";
+import { useWorkflowRunDetail } from "./useWorkflowRunDetail";
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
@@ -182,6 +184,13 @@ const LETTER_WIDGETS =
 const KEY_AREAS: ReadonlySet<FocusArea> = new Set<FocusArea>(["list", "viewer", "control", "page"]);
 
 const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
+
+const terminalRun = (run: WorkflowRun) =>
+  run.endedAt !== null ||
+  run.status === "completed" ||
+  run.status === "stopped" ||
+  run.status === "skipped" ||
+  run.status === "cancelled";
 
 interface Answered {
   /** The question's row as Needs you lists it, so it keeps its place there once answered. */
@@ -316,9 +325,7 @@ export function WorkflowInbox({
   const wanted = named ?? picked?.runId ?? null;
   const lookUp =
     wanted !== null && live.data !== null && !live.data.runs.some((run) => run.runId === wanted);
-  const unlisted = useEnvironmentQuery(
-    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: wanted } }) : null,
-  );
+  const unlisted = useWorkflowRunDetail(environmentId, lookUp ? wanted : null);
   const snapshot =
     live.data === null ||
     (named !== null && lookUp && unlisted.data === null && unlisted.error === null)
@@ -441,29 +448,39 @@ export function WorkflowInbox({
   const runShown = selected !== null && (ask === null || runOpen);
   const runNode = selected === null ? undefined : nodeById.get(selected.runId);
   const detailRunId = ask?.question.runId ?? selected?.runId ?? null;
-  const detail = useEnvironmentQuery(
-    detailRunId === null
-      ? null
-      : serverEnvironment.workflowRun({ environmentId, input: { runId: detailRunId } }),
-  );
+  const detail = useWorkflowRunDetail(environmentId, detailRunId);
   // A question asked by a run the row's run invoked: the row's own run lists items too.
-  const rowDetail = useEnvironmentQuery(
-    selected === null || selected.runId === detailRunId
-      ? null
-      : serverEnvironment.workflowRun({ environmentId, input: { runId: selected.runId } }),
+  const rowDetail = useWorkflowRunDetail(
+    environmentId,
+    selected === null || selected.runId === detailRunId ? null : selected.runId,
   );
+  const listedRun = selected?.run ?? runNode?.run ?? null;
+  const detailData =
+    detail.data !== null &&
+    listedRun !== null &&
+    terminalRun(listedRun) &&
+    !terminalRun(detail.data.run)
+      ? null
+      : detail.data;
+  const rowDetailData =
+    rowDetail.data !== null &&
+    listedRun !== null &&
+    terminalRun(listedRun) &&
+    !terminalRun(rowDetail.data.run)
+      ? null
+      : rowDetail.data;
   const links =
     selected === null
       ? null
       : workflowInboxLinks(selected, [
-          ...(detail.data?.references ?? []),
-          ...(rowDetail.data?.references ?? []),
+          ...(detailData?.references ?? []),
+          ...(rowDetailData?.references ?? []),
         ]);
   // A saved link can name any item the run lists, not only those with a view of their own.
   const runReferences = [
     ...(selected?.run?.subject === undefined ? [] : [selected.run.subject]),
-    ...(detail.data?.references ?? []),
-    ...(rowDetail.data?.references ?? []),
+    ...(detailData?.references ?? []),
+    ...(rowDetailData?.references ?? []),
   ];
   // An item belongs to the run the link names; a link that names none shows no other run's.
   const shownReference =
@@ -471,8 +488,10 @@ export function WorkflowInbox({
       ? null
       : (runReferences.find((reference) => showsReference(shownTab, reference)) ?? null);
   const referencesError = detail.error ?? rowDetail.error ?? null;
+  const referencesRetry =
+    detail.error !== null ? detail.refresh : rowDetail.error !== null ? rowDetail.refresh : null;
   const referencesLoaded =
-    detail.data != null && (selected?.runId === detailRunId || rowDetail.data != null);
+    detailData != null && (selected?.runId === detailRunId || rowDetailData != null);
   const kindLabels = new Map(
     (snapshot?.workflows ?? []).flatMap((workflow) =>
       (workflow.asks ?? []).map(({ kind, label }) => [kind, label] as const),
@@ -1015,10 +1034,18 @@ export function WorkflowInbox({
       : runProblem !== null
         ? runProblem
         : referencesError !== null
-          ? String(referencesError)
+          ? referencesError
           : referencesLoaded
             ? t("This run no longer lists it.")
             : null;
+  const viewerRetry =
+    viewerProblem === null
+      ? null
+      : runProblem !== null
+        ? lookupFailed
+          ? unlisted.refresh
+          : null
+        : referencesRetry;
   const viewer =
     shownTab === null ? null : (
       <LinkedViewer
@@ -1027,6 +1054,7 @@ export function WorkflowInbox({
         reference={shownReference}
         problem={viewerProblem}
         runProblem={runProblem}
+        onRetry={viewerRetry}
         boxRef={viewerBox}
         scrollRef={attachViewerScroll}
         backTo={runShown ? "run" : "question"}
@@ -1055,6 +1083,13 @@ export function WorkflowInbox({
         ) : (
           <>
             {unlisted.error}{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={unlisted.refresh}
+            >
+              {t("Retry")}
+            </button>{" "}
             <button
               type="button"
               className="cursor-pointer underline underline-offset-2 hover:text-foreground"
@@ -1413,7 +1448,9 @@ export function WorkflowInbox({
               canAnswer={canAnswer}
               environmentId={environmentId}
               reasonRef={reasonInput}
-              steps={detail.data?.steps ?? []}
+              steps={detailData?.steps ?? []}
+              stepsError={detail.error}
+              onRetrySteps={detail.refresh}
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
@@ -1693,6 +1730,8 @@ function InboxPreview({
   environmentId,
   reasonRef,
   steps,
+  stepsError,
+  onRetrySteps,
   links,
   isShown,
   onOpenLink,
@@ -1719,6 +1758,8 @@ function InboxPreview({
   readonly environmentId: EnvironmentId;
   readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly steps: ReadonlyArray<WorkflowStep>;
+  readonly stepsError: string | null;
+  readonly onRetrySteps: () => void;
   readonly links: WorkflowInboxLinks;
   readonly isShown: (reference: WorkflowRunSubject) => boolean;
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
@@ -1835,6 +1876,16 @@ function InboxPreview({
             {view.body ? (
               <ChatMarkdown text={view.body} cwd={undefined} className="mt-1.5 text-sm" />
             ) : null}
+            {stepsError === null ? null : (
+              <div role="alert" className="mt-3 flex flex-wrap items-start gap-2">
+                <p className="min-w-0 flex-1 text-xs break-words whitespace-pre-wrap text-destructive">
+                  {stepsError}
+                </p>
+                <Button size="xs" variant="outline" onClick={onRetrySteps}>
+                  {t("Retry")}
+                </Button>
+              </div>
+            )}
             <Evidence steps={steps} />
           </div>
         </ScrollArea>
@@ -2064,6 +2115,7 @@ function LinkedViewer({
   reference,
   problem,
   runProblem,
+  onRetry,
   boxRef,
   scrollRef,
   backTo,
@@ -2079,6 +2131,7 @@ function LinkedViewer({
   readonly problem: string | null;
   /** The link names no run, or one that is not here: nothing it opens belongs to anything. */
   readonly runProblem: string | null;
+  readonly onRetry?: (() => void) | null;
   readonly boxRef: React.RefObject<HTMLDivElement | null>;
   /** The scrolling body, which takes focus so the item can be read and tabbed through. */
   readonly scrollRef: (element: HTMLDivElement | null) => void;
@@ -2136,9 +2189,18 @@ function LinkedViewer({
             )}
           />
         ) : full === null ? (
-          <p className="p-4 text-xs text-muted-foreground" role="status">
-            {problem ?? t("Loading…")}
-          </p>
+          <div className="p-4">
+            <p className="text-xs text-muted-foreground" role="status">
+              {problem ?? t("Loading…")}
+            </p>
+            {problem !== null && onRetry != null ? (
+              <div className="mt-2">
+                <Button size="xs" variant="outline" onClick={onRetry}>
+                  {t("Retry")}
+                </Button>
+              </div>
+            ) : null}
+          </div>
         ) : (
           <WorkflowReferencePanel
             key={`${full.kind}:${full.key}`}

@@ -4,6 +4,7 @@ import type {
   WorkflowRun,
   WorkflowStep,
 } from "@t3tools/contracts";
+import { workflowOutcomeLabel, workflowRunOutcome } from "@t3tools/client-runtime/workflows";
 import type * as Schema from "effect/Schema";
 import {
   ActivityIcon,
@@ -265,6 +266,7 @@ export function WorkflowInsights({
   run,
   steps,
   onOpenThread,
+  resultLoading = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly run: WorkflowRun;
@@ -273,6 +275,7 @@ export function WorkflowInsights({
     readonly threadId: string;
     readonly environmentId: string | null;
   }) => void;
+  readonly resultLoading?: boolean;
 }) {
   const { allowed, call } = useWorkflowStudio(environmentId);
   const inspect = useCallback(
@@ -292,6 +295,7 @@ export function WorkflowInsights({
       allowed={allowed}
       inspectRun={inspect}
       resultNote={resultNote}
+      resultLoading={resultLoading}
     />
   );
 }
@@ -304,6 +308,7 @@ export function WorkflowInsightsView({
   allowed,
   inspectRun,
   resultNote,
+  resultLoading = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly run: WorkflowRun;
@@ -315,11 +320,15 @@ export function WorkflowInsightsView({
   readonly allowed: boolean;
   readonly inspectRun: (runId: string) => Promise<WorkflowInspection | undefined>;
   readonly resultNote?: ReactNode | undefined;
+  readonly resultLoading?: boolean;
 }) {
   const { t: gt } = useTranslation();
   const baseId = useId();
   const ended = run.endedAt !== null;
   const runKey = `${environmentId}:${run.runId}`;
+  const outcome = workflowRunOutcome(run);
+  const outcomeFailed = outcome?.kind === "blocked" || outcome?.kind === "failed";
+  const outcomeReason = outcome === null ? null : (outcome.reason ?? run.detail ?? null);
   const [chosen, setChosen] = useState<{
     readonly key: string;
     readonly view: InsightsView;
@@ -539,6 +548,25 @@ export function WorkflowInsightsView({
           </Button>
         )}
       </div>
+      {outcome !== null && outcome.kind !== "success" ? (
+        <div
+          role="status"
+          className={cn(
+            "flex gap-1.5 rounded-lg border p-3 text-sm",
+            outcomeFailed
+              ? "border-destructive/30 bg-destructive/4 text-destructive-foreground"
+              : "border-warning/30 bg-warning-surface text-warning-foreground",
+          )}
+        >
+          <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <div className="min-w-0 space-y-0.5">
+            <p className="font-medium">{gt(workflowOutcomeLabel(outcome.kind))}</p>
+            {outcomeReason === null ? null : (
+              <p className="break-words whitespace-pre-wrap">{outcomeReason}</p>
+            )}
+          </div>
+        </div>
+      ) : null}
       <div id={panelId} role="tabpanel" aria-labelledby={tabId(view)} className="min-w-0">
         {view === "progress" ? (
           <WorkflowProgressView
@@ -551,18 +579,28 @@ export function WorkflowInsightsView({
         ) : null}
         {view === "result" ? (
           <div className="min-w-0 space-y-3">
-            {run.detail !== null && run.status !== "completed" && run.status !== "running" ? (
+            {outcome === null &&
+            run.detail !== null &&
+            run.status !== "completed" &&
+            run.status !== "running" ? (
               <p className="flex gap-1.5 rounded-lg border border-destructive/30 bg-destructive/4 p-3 text-sm text-destructive-foreground">
                 <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                 <span className="min-w-0 break-words whitespace-pre-wrap">{run.detail}</span>
               </p>
             ) : null}
             {run.result === null ? (
-              <p role="status" className="text-xs text-muted-foreground">
-                {run.endedAt === null
-                  ? gt("This run has no result yet.")
-                  : gt("This run ended without a result.")}
-              </p>
+              resultLoading ? (
+                <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Spinner size="sm" />
+                  {gt("Loading result…")}
+                </p>
+              ) : (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {run.endedAt === null
+                    ? gt("This run has no result yet.")
+                    : gt("This run ended without a result.")}
+                </p>
+              )
             ) : (
               <div className="min-w-0 space-y-2">
                 <div className="min-w-0 rounded-lg border bg-card/50 p-3">

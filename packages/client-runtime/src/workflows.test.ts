@@ -24,9 +24,12 @@ import {
   workflowFlowFocus,
   workflowPausedBeat,
   workflowResultLines,
+  workflowDisplayRun,
+  workflowOutcomeLabel,
   workflowRunInvolves,
   workflowRunLists,
   workflowRunNow,
+  workflowRunOutcome,
   workflowRunRefreshKey,
   workflowReferenceLabel,
   workflowReferencePullRequest,
@@ -1055,5 +1058,310 @@ describe("workflowWithdrawal", () => {
     });
     expect(workflowWithdrawal({ choice: "Ship" })).toBeNull();
     expect(workflowWithdrawal(null)).toBeNull();
+  });
+});
+
+describe("workflow outcomes", () => {
+  type Json = NonNullable<WorkflowRun["result"]>;
+  const withResult = (fields: Partial<WorkflowRun>, result: WorkflowRun["result"]): WorkflowRun =>
+    run("r", { status: "completed", endedAt: at(1), result, ...fields });
+  const nodeOf = (value: WorkflowRun) => ({ run: value, children: [], questions: [] });
+
+  it("gives structured outcomes their labels, tones and concrete reasons", () => {
+    const cases = [
+      ["success", "Done", "Done", "done"],
+      ["partial", "Partially completed", "Partially completed", "input"],
+      ["blocked", "Blocked", "Blocked", "failed"],
+      ["failed", "Failed", "Failed", "failed"],
+      ["cancelled", "Cancelled", "Cancelled", "quiet"],
+    ] as const;
+    for (const [kind, label, word, tone] of cases) {
+      const completed = withResult(
+        { workflow: "release" },
+        { outcome: kind, reason: "concrete reason", stage: "release", report: "long report" },
+      );
+      expect(workflowRunOutcome(completed)).toEqual({ kind, reason: "concrete reason" });
+      expect(workflowOutcomeLabel(kind)).toBe(label);
+      expect(workflowRunState(nodeOf(completed))).toEqual({ word, tone });
+      expect(workflowRunNow(nodeOf(completed))).toBe("concrete reason");
+    }
+    expect(
+      workflowRunOutcome(withResult({ workflow: "other" }, { outcome: "success", reason: "ok" })),
+    ).toEqual({ kind: "success", reason: "ok" });
+    const partial = nodeOf(withResult({}, { outcome: "partial", reason: "some done" }));
+    expect(workflowRunState(partial, (message) => `[${message}]`).word).toBe(
+      "[Partially completed]",
+    );
+  });
+
+  it("keeps reason, stage and report, preferring a concrete reason", () => {
+    const cases: ReadonlyArray<
+      readonly [WorkflowRun["result"], { readonly kind: string; readonly reason: string }]
+    > = [
+      [
+        { outcome: "failed", reason: "direct", report: "report" },
+        { kind: "failed", reason: "direct" },
+      ],
+      [
+        { outcome: "failed", stage: "review", report: "First line\nSecond line" },
+        { kind: "failed", reason: "First line\nSecond line" },
+      ],
+      [
+        { outcome: "blocked", stage: "review" },
+        { kind: "blocked", reason: "review" },
+      ],
+      [
+        {
+          workflow: "upstream-port",
+          status: "merge-blocked",
+          merge: { message: "conflict" },
+          report: "audit summary",
+        },
+        { kind: "blocked", reason: "conflict" },
+      ],
+      [
+        {
+          workflow: "upstream-port",
+          status: "release-blocked",
+          merge: { message: "merged" },
+          release: { problems: ["tag exists"] },
+          report: "failed",
+        },
+        { kind: "partial", reason: "tag exists" },
+      ],
+    ];
+    for (const [result, expected] of cases) {
+      expect(workflowRunOutcome(withResult({ workflow: "release" }, result))).toEqual(expected);
+    }
+    const reported = withResult(
+      { workflow: "release" },
+      { outcome: "failed", stage: "review", report: "First line\nSecond line" },
+    );
+    expect(workflowRunNow(nodeOf(reported))).toBe("First line");
+    for (const line of [
+      { label: "report", value: "First line\nSecond line" },
+      { label: "stage", value: "review" },
+    ]) {
+      expect(workflowResultLines(reported.result)).toContainEqual(line);
+    }
+  });
+
+  it("maps legacy upstream-port statuses, cancellation and unknowns", () => {
+    const legacy = (status: string, extra: Readonly<Record<string, Json>> = {}) =>
+      withResult({ workflow: "upstream-port" }, { workflow: "upstream-port", status, ...extra });
+    const groups = [
+      [["stopped", "merge-blocked", "no-port"], "blocked"],
+      [["merge-failed", "merge-unknown"], "failed"],
+      [
+        ["release-preflight-blocked", "release-blocked", "release-failed", "release-unknown"],
+        "partial",
+      ],
+      [["released", "already-released", "no-updates"], "success"],
+    ] as const;
+    for (const [statuses, kind] of groups) {
+      for (const status of statuses) {
+        expect(workflowRunOutcome(legacy(status, { reason: "why" }))).toEqual({
+          kind,
+          reason: "why",
+        });
+      }
+    }
+    expect(workflowRunOutcome(legacy("cancelled"))).toEqual({ kind: "cancelled", reason: null });
+    expect(workflowRunOutcome(legacy("mystery"))).toBeNull();
+    expect(
+      workflowRunOutcome(withResult({ workflow: "upstream-port" }, { status: "no-port" })),
+    ).toEqual({ kind: "blocked", reason: null });
+    expect(
+      workflowRunOutcome(
+        withResult({ workflow: "upstream-port" }, { workflow: "release", status: "released" }),
+      ),
+    ).toBeNull();
+  });
+
+  it("downgrades legacy success only for deferred or actually skipped work", () => {
+    const legacy = (
+      extra: Readonly<Record<string, Json>> = {},
+      options: { readonly status?: string; readonly report?: string | null } = {},
+    ) =>
+      withResult(
+        { workflow: "upstream-port" },
+        {
+          workflow: "upstream-port",
+          status: options.status ?? "no-updates",
+          ...(options.report === null ? {} : { report: options.report ?? "report" }),
+          ...extra,
+        },
+      );
+    const cases: ReadonlyArray<
+      readonly [Readonly<Record<string, Json>>, { readonly kind: string; readonly reason: string }]
+    > = [
+      [{}, { kind: "success", reason: "report" }],
+      [
+        { tracking: [{ upstream: "dsh", compatibility: "incompatible", reason: "wait" }] },
+        { kind: "success", reason: "report" },
+      ],
+      [{ tracking: 2 }, { kind: "success", reason: "report" }],
+      [
+        { deferred: [{ upstream: "t3", id: "x", reason: "optional" }] },
+        { kind: "partial", reason: "report" },
+      ],
+      [
+        { scope: { skipped: [{ upstream: "dsh", reason: "incompatible" }] } },
+        { kind: "partial", reason: "report" },
+      ],
+      [{ deferred: 2 }, { kind: "partial", reason: "report" }],
+      [{ scope: { skipped: 1 } }, { kind: "partial", reason: "report" }],
+      [{ skipped: 1 }, { kind: "partial", reason: "report" }],
+    ];
+    for (const [extra, expected] of cases) {
+      expect(workflowRunOutcome(legacy(extra))).toEqual(expected);
+    }
+    const released = { status: "released", report: null };
+    expect(
+      workflowRunOutcome(
+        legacy(
+          { details: { scope: { skipped: [{ upstream: "dsh", reason: "incompatible" }] } } },
+          released,
+        ),
+      ),
+    ).toEqual({ kind: "partial", reason: "incompatible" });
+    expect(workflowRunOutcome(legacy({ deferred: [{ reason: "late" }] }, released))).toEqual({
+      kind: "partial",
+      reason: "late",
+    });
+    expect(
+      workflowRunOutcome(
+        withResult(
+          { workflow: "upstream-port" },
+          { workflow: "upstream-port", outcome: "success", deferred: 1, report: "ok" },
+        ),
+      ),
+    ).toEqual({ kind: "success", reason: "ok" });
+  });
+
+  it("maps engine cancellation and stop, and leaves active and skipped runs to their states", () => {
+    const cases = [
+      [
+        run("r", { status: "cancelled", endedAt: at(1), detail: "superseded" }),
+        { kind: "cancelled", reason: "superseded" },
+        { word: "Cancelled", tone: "quiet" },
+        "superseded",
+      ],
+      [
+        run("r", { status: "stopped", endedAt: at(1), detail: "step failed" }),
+        { kind: "failed", reason: "step failed" },
+        { word: "Failed", tone: "failed" },
+        "step failed",
+      ],
+      [
+        run("r", {
+          status: "waiting",
+          detail: "agent review",
+          result: { outcome: "blocked", reason: "not done" },
+        }),
+        null,
+        { word: "Working", tone: "working" },
+        "review is working",
+      ],
+      [
+        run("r", {
+          status: "skipped",
+          endedAt: at(1),
+          result: { outcome: "failed", reason: "not ours" },
+        }),
+        null,
+        { word: "Skipped", tone: "quiet" },
+        "Ended early",
+      ],
+      [withResult({ workflow: "release" }, null), null, { word: "Done", tone: "done" }, "Finished"],
+    ] as const;
+    for (const [value, outcome, state, now] of cases) {
+      expect(workflowRunOutcome(value)).toEqual(outcome);
+      expect(workflowRunState(nodeOf(value))).toEqual(state);
+      expect(workflowRunNow(nodeOf(value))).toBe(now);
+    }
+  });
+
+  it("does not reclassify arbitrary result.status payloads of other workflows", () => {
+    for (const result of [
+      { workflow: "release", status: "released" },
+      { workflow: "release", status: "merge-blocked" },
+      { workflow: "release", status: "mystery" },
+      { outcome: "mystery" },
+      "text",
+      7,
+    ] as WorkflowRun["result"][]) {
+      expect(workflowRunOutcome(withResult({ workflow: "release" }, result))).toBeNull();
+    }
+    const plain = withResult({ workflow: "release" }, { status: "merge-blocked" });
+    expect(workflowRunState(nodeOf(plain))).toEqual({ word: "Done", tone: "done" });
+    expect(workflowRunNow(nodeOf(plain))).toBe("status: merge-blocked");
+  });
+});
+
+describe("workflowDisplayRun", () => {
+  const listed = run("r", {
+    status: "completed",
+    endedAt: at(5),
+    updatedAt: at(5),
+    result: { workflow: "upstream-port" },
+  });
+  const stale = run("r", {
+    status: "waiting",
+    detail: "agent correct-dsh-r1",
+    updatedAt: at(4),
+  });
+  const full = run("r", {
+    status: "completed",
+    endedAt: at(5),
+    updatedAt: at(5),
+    result: { workflow: "upstream-port", outcome: "success", reason: "done" },
+  });
+
+  it("keeps the listed terminal row over missing, mismatched or stale detail", () => {
+    for (const detail of [
+      null,
+      undefined,
+      stale,
+      run("other", { status: "completed", endedAt: at(9), updatedAt: at(9) }),
+      run("r", { status: "completed", updatedAt: at(4) }),
+    ]) {
+      expect(workflowDisplayRun(listed, detail)).toBe(listed);
+    }
+  });
+
+  it("takes matching fresh and equally fresh full detail", () => {
+    expect(workflowDisplayRun(listed, full)).toBe(full);
+    const newer = run("r", {
+      status: "completed",
+      endedAt: at(6),
+      updatedAt: at(6),
+      result: { workflow: "upstream-port", outcome: "partial", reason: "later" },
+    });
+    expect(workflowDisplayRun(listed, newer)).toBe(newer);
+    const running = run("r", { detail: "agent work", updatedAt: at(6) });
+    expect(workflowDisplayRun(run("r", { detail: "queue pool", updatedAt: at(5) }), running)).toBe(
+      running,
+    );
+  });
+
+  it("never regresses a terminal listed row to a nonterminal detail", () => {
+    const later = run("r", {
+      status: "waiting",
+      detail: "agent correct-dsh-r1",
+      updatedAt: at(6),
+    });
+    expect(workflowDisplayRun(listed, later)).toBe(listed);
+    expect(workflowDisplayRun(run("r", { status: "waiting", updatedAt: at(5) }), later)).toBe(
+      later,
+    );
+  });
+
+  it("compares updatedAt as instants, not strings", () => {
+    const local = run("r", { status: "completed", updatedAt: "2026-11-01T08:00:00+08:00" });
+    const utc = run("r", { status: "completed", updatedAt: at(0) });
+    expect(workflowDisplayRun(local, utc)).toBe(utc);
+    const earlier = run("r", { status: "completed", updatedAt: "2026-10-31T23:00:00Z" });
+    expect(workflowDisplayRun(local, earlier)).toBe(local);
   });
 });

@@ -141,6 +141,28 @@ export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Sche
 // A list shows a run's result as one line, so a larger one is sent as that line alone.
 const LISTED_RESULT_BYTES = 2_000;
 const LISTED_LINE_KEPT = 300;
+const PREVIEW_TEXT_CHARS = {
+  workflow: 120,
+  outcome: 32,
+  status: 160,
+  stage: 160,
+  reason: LISTED_LINE_KEPT,
+} as const;
+const PREVIEW_TEXT_BYTES: Readonly<Record<keyof typeof PREVIEW_TEXT_CHARS, number>> = {
+  workflow: 120,
+  outcome: 32,
+  status: 180,
+  stage: 180,
+  reason: 1_200,
+};
+export const legacyResultPreviewJson = jsonText({ workflow: "upstream-port" });
+const STRUCTURED_OUTCOMES: Record<string, true> = {
+  success: true,
+  partial: true,
+  blocked: true,
+  failed: true,
+  cancelled: true,
+};
 const listedLine = (text: string, kept = LISTED_LINE_KEPT) => {
   const line = text
     .trim()
@@ -165,10 +187,136 @@ const shortenResult = (result: Schema.Json): Schema.Json => {
     : { [label]: listedLine(text, room) };
 };
 
-const resultPreviewJson = (json: string | null) =>
-  json === null || Buffer.byteLength(json) <= LISTED_RESULT_BYTES
-    ? null
-    : jsonText(shortenResult(jsonValue(json)));
+const recordOf = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+const nonEmptyText = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return text === "" ? undefined : text;
+};
+const problemsText = (value: unknown): string | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const problems = value.flatMap((entry) => {
+    const text = nonEmptyText(entry);
+    return text === undefined ? [] : [text];
+  });
+  return problems.length === 0 ? undefined : problems.join("; ");
+};
+const indicatorOf = (values: ReadonlyArray<unknown>): number | undefined => {
+  for (const value of values) {
+    if (Array.isArray(value) && value.length > 0) return value.length;
+  }
+  return undefined;
+};
+const previewReasonOf = (result: Record<string, unknown>): string | undefined => {
+  const direct = nonEmptyText(result.reason);
+  if (direct !== undefined) return direct;
+  const release = recordOf(result.release);
+  const releaseMessage = nonEmptyText(release?.message);
+  if (releaseMessage !== undefined) return releaseMessage;
+  const releaseProblems = problemsText(release?.problems);
+  if (releaseProblems !== undefined) return releaseProblems;
+  const merge = recordOf(result.merge);
+  const mergeMessage = nonEmptyText(merge?.message);
+  if (mergeMessage !== undefined) return mergeMessage;
+  const mergeProblems = problemsText(merge?.problems);
+  if (mergeProblems !== undefined) return mergeProblems;
+  return nonEmptyText(result.report);
+};
+const jsonStringBytes = (text: string) => Buffer.byteLength(jsonText(text)) - 2;
+const fitJsonText = (text: string, maxBytes: number): string => {
+  if (jsonStringBytes(text) <= maxBytes) return text;
+  const marker = "…";
+  const budget = maxBytes - jsonStringBytes(marker);
+  let low = 0;
+  let high = text.length;
+  let kept = "";
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = graphemePrefix(text, mid);
+    if (jsonStringBytes(candidate) <= budget) {
+      kept = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return `${kept}${marker}`;
+};
+const fitStructuredPreview = (preview: Record<string, Schema.Json>): Schema.Json => {
+  if (Buffer.byteLength(jsonText(preview)) <= LISTED_RESULT_BYTES) return preview;
+  const fitted: Record<string, Schema.Json> = { ...preview };
+  for (const key of Object.keys(PREVIEW_TEXT_BYTES) as Array<keyof typeof PREVIEW_TEXT_CHARS>) {
+    const value = fitted[key];
+    if (typeof value === "string") fitted[key] = fitJsonText(value, PREVIEW_TEXT_BYTES[key]);
+  }
+  return fitted;
+};
+const structuredPreview = (value: Schema.Json): Schema.Json | null => {
+  const result = recordOf(value);
+  if (result === undefined) return null;
+  const outcome = nonEmptyText(result.outcome);
+  const marked = outcome !== undefined && Object.hasOwn(STRUCTURED_OUTCOMES, outcome);
+  if (!marked && result.workflow !== "upstream-port") return null;
+  const preview: Record<string, Schema.Json> = {};
+  const workflow = nonEmptyText(result.workflow);
+  if (workflow !== undefined) {
+    preview.workflow = listedLine(workflow, PREVIEW_TEXT_CHARS.workflow);
+  }
+  if (marked && outcome !== undefined) {
+    preview.outcome = listedLine(outcome, PREVIEW_TEXT_CHARS.outcome);
+  }
+  const status = nonEmptyText(result.status);
+  if (status !== undefined) preview.status = listedLine(status, PREVIEW_TEXT_CHARS.status);
+  const stage = nonEmptyText(result.stage);
+  if (stage !== undefined) preview.stage = listedLine(stage, PREVIEW_TEXT_CHARS.stage);
+  const reason = previewReasonOf(result);
+  if (reason !== undefined) preview.reason = listedLine(reason, PREVIEW_TEXT_CHARS.reason);
+  const details = recordOf(result.details);
+  const scope = recordOf(result.scope);
+  const detailScope = recordOf(details?.scope);
+  const deferred = indicatorOf([result.deferred, details?.deferred, scope?.deferred]);
+  if (deferred !== undefined) preview.deferred = deferred;
+  const skipped = indicatorOf([scope?.skipped, detailScope?.skipped, result.skipped]);
+  if (skipped !== undefined) preview.skipped = skipped;
+  const tracking = indicatorOf([result.tracking, scope?.tracking, detailScope?.tracking]);
+  if (tracking !== undefined) preview.tracking = tracking;
+  return fitStructuredPreview(preview);
+};
+const resultPreviewJson = (json: string | null): string | null => {
+  if (json === null || Buffer.byteLength(json) <= LISTED_RESULT_BYTES) return null;
+  const value = jsonValue(json);
+  return jsonText(structuredPreview(value) ?? shortenResult(value));
+};
+export const cacheResultPreviews = <
+  Row extends { readonly run_id: string; readonly result_json: string | null },
+>(
+  sql: SqlClient.SqlClient,
+  rows: ReadonlyArray<Row>,
+): Effect.Effect<ReadonlyArray<Row>> =>
+  Effect.gen(function* () {
+    const missing: Array<[runId: string, preview: string]> = [];
+    const listed = rows.map((row) => {
+      const preview = resultPreviewJson(row.result_json);
+      if (preview === null) return row;
+      missing.push([row.run_id, preview]);
+      return { ...row, result_json: preview } as Row;
+    });
+    if (missing.length > 0) {
+      yield* sql`
+        INSERT INTO workflow_run_result_previews (run_id, preview_json)
+        SELECT run.run_id, entry.value ->> 1
+        FROM json_each(${jsonText(missing)}) AS entry
+        JOIN workflow_runs AS run ON run.run_id = entry.value ->> 0
+        WHERE run.ended_at IS NOT NULL
+        ON CONFLICT (run_id) DO UPDATE SET preview_json = excluded.preview_json
+        WHERE workflow_run_result_previews.preview_json = ${legacyResultPreviewJson}
+      `.pipe(Effect.orDie);
+    }
+    return listed;
+  });
 
 /** A `subject_json` as this store wrote it. */
 export const subjectOf = (text: string) => JSON.parse(text) as WorkflowRunSubject;
@@ -613,32 +761,10 @@ export const make = Effect.gen(function* () {
   const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at, pause_requested, pause_kind, pause_phase, breakpoints_json, recovered_from, checkpoint_fingerprint`;
   const summaryColumns = sql`${runColumns}, result_json`;
   const previewColumns = sql`${runColumns}, COALESCE(
-    (SELECT preview_json FROM workflow_run_result_previews WHERE run_id = workflow_runs.run_id),
+    (SELECT CASE WHEN preview_json = ${legacyResultPreviewJson} THEN NULL ELSE preview_json END
+     FROM workflow_run_result_previews WHERE run_id = workflow_runs.run_id),
     result_json
   ) AS result_json`;
-  // Fill in previews for older results as they are listed, so upgrading never scans the history.
-  const cacheResultPreviews = Effect.fn("WorkflowStore.cacheResultPreviews")(function* (
-    rows: ReadonlyArray<RunSummaryRow>,
-  ) {
-    const missing: Array<[runId: string, preview: string]> = [];
-    const listed = rows.map((row) => {
-      const preview = resultPreviewJson(row.result_json);
-      if (preview === null) return row;
-      missing.push([row.run_id, preview]);
-      return { ...row, result_json: preview };
-    });
-    if (missing.length > 0) {
-      yield* sql`
-        INSERT INTO workflow_run_result_previews (run_id, preview_json)
-        SELECT run.run_id, entry.value ->> 1
-        FROM json_each(${jsonText(missing)}) AS entry
-        JOIN workflow_runs AS run ON run.run_id = entry.value ->> 0
-        WHERE run.ended_at IS NOT NULL
-        ON CONFLICT (run_id) DO NOTHING
-      `.pipe(Effect.orDie);
-    }
-    return listed;
-  });
   const openQuestionRuns = sql`
     SELECT run_id FROM workflow_waits WHERE request_json IS NOT NULL AND signalled_at IS NULL
   `;
@@ -1461,7 +1587,7 @@ export const make = Effect.gen(function* () {
         SELECT ${columns} FROM workflow_runs WHERE parent_run_id = ${runId}
         ${state === "unfinished" ? sql`AND ended_at IS NULL` : sql``}
       `.pipe(Effect.orDie);
-      return result === "preview" ? yield* cacheResultPreviews(rows) : rows;
+      return result === "preview" ? yield* cacheResultPreviews(sql, rows) : rows;
     }),
     stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(
       function* (runId, except, stopped, closeAgentSteps) {
@@ -1750,7 +1876,10 @@ export const make = Effect.gen(function* () {
         WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
           AND (status = 'paused' OR run_id IN (${openQuestionRuns}))
         ORDER BY started_at DESC, rowid DESC
-      `.pipe(Effect.orDie, Effect.flatMap(cacheResultPreviews));
+      `.pipe(
+        Effect.orDie,
+        Effect.flatMap((rows) => cacheResultPreviews(sql, rows)),
+      );
     }),
     waitingOnPerson: sql<{ runs: number; questions: number }>`
       SELECT
@@ -1964,7 +2093,7 @@ export const make = Effect.gen(function* () {
               ORDER BY started_at DESC, rowid DESC LIMIT 500
             `
       ).pipe(Effect.orDie);
-      return result === "preview" ? yield* cacheResultPreviews(rows) : rows;
+      return result === "preview" ? yield* cacheResultPreviews(sql, rows) : rows;
     }),
     triggerNext: Effect.fn("WorkflowStore.triggerNext")(function* (triggerId) {
       const rows = yield* sql<{ next_at: string }>`

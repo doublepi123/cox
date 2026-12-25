@@ -290,6 +290,8 @@ A run can hold several places in one pool by calling `within` side by side, as i
 
 To cap whole runs, give the workflow `concurrency: 4` in its options: its runs share a pool named after the workflow, and each keeps its place until it ends, `onEnd` included.
 
+A workflow can also run its own independent work concurrently inside one launch. The `upstream-port` project workflow runs up to 8 lanes, checks, or per-round corrections at once inside a single run while keeping its own whole-run `concurrency: 1`. That workflow-defined concurrency does not change server-wide run limits, pools, queues, or other workflows' limits.
+
 ## Triggers
 
 - **Schedules:** `every` runs on an interval, starting one interval after the workflow loads; `daily` runs at a local time of day (a time missed by more than 10 minutes while the server is down is skipped).
@@ -304,7 +306,9 @@ Open the Workflows page from the sidebar **Workflows** entry, from the command p
 
 **May be stalled** means the runs list has seen no progress for more than 15 minutes. For an active agent, Cox also checks the latest update from its thread when available. The hint clears when activity resumes. It does not stop the agent or change any time limit set by the workflow.
 
-The Workflow library shows each workflow's description, phases, versions, triggers, edit path, and recent runs, with a **Failed** filter for runs that failed a step or paused. **Modify with agent** hands a global workflow file to the authoring dialog; project workflow snapshots link to the project panel instead.
+The Workflow library shows each workflow's description, phases, versions, triggers, edit path, and recent runs, with a **Failed** filter for runs that failed, were blocked, failed a step, or paused because a step failed. **Modify with agent** hands a global workflow file to the authoring dialog; project workflow snapshots link to the project panel instead.
+
+Runs that report a business outcome—the `upstream-port` project workflow and any workflow whose result has a top-level `outcome`—show **Done**, **Partially completed**, **Blocked**, **Failed**, or **Cancelled** with a concrete reason in run lists and detail views instead of raw engine status or a stale previous success. This business outcome is separate from the engine's run status: an engine cancellation shows **Cancelled**, an engine stop shows **Failed**, and other workflows' own result statuses are not reinterpreted. If loading run details is interrupted, the detail view shows **Run details were interrupted.** with an explicit **Retry** and does not keep showing stale details; while a result is loading it shows **Loading result…**.
 
 Opening the library from a chat passes the chat's current project to the **Projects** tab, which selects it and follows changes to the chat project. In the command palette, **Open workflows** opens the Workflows page scoped to the active chat or draft environment when workflows are enabled there; **Project knowledge** opens knowledge for the current saved chat or draft project when it is registered and you can read files, and is hidden otherwise.
 

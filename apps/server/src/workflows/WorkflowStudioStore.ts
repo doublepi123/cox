@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as WorkflowStepUsage from "./WorkflowStepUsage.ts";
 import { type ControlRow, controlsOf } from "./WorkflowCheckpoints.ts";
+import { cacheResultPreviews, legacyResultPreviewJson } from "./WorkflowStore.ts";
 import * as WorkflowsService from "./Workflows.ts";
 
 const INSPECTION_LOGS_KEPT = 2_000;
@@ -142,14 +143,18 @@ const loadRuns = Effect.fn("loadRuns")(function* (
   const rows = yield* sql<StudioRunListRow>`
     SELECT r.run_id, r.workflow, r.version, r.title, r.status, r.detail,
       r.pause_requested, r.pause_kind, r.pause_phase, r.breakpoints_json, r.recovered_from, r.checkpoint_fingerprint,
-      COALESCE(p.preview_json, r.result_json) AS result_json,
+      CASE
+        WHEN p.preview_json = ${legacyResultPreviewJson} THEN r.result_json
+        ELSE COALESCE(p.preview_json, r.result_json)
+      END AS result_json,
       r.pauses, r.parent_run_id, r.parent_wait, r.tags_json, r.subject_json,
       r.started_at, r.updated_at, r.ended_at
     FROM workflow_runs r
     LEFT JOIN workflow_run_result_previews p ON p.run_id = r.run_id
     WHERE ${sql.in("r.run_id", runIds)}
   `.pipe(Effect.orDie);
-  const byId = new Map(rows.map((row) => [row.run_id, row]));
+  const listed = yield* cacheResultPreviews(sql, rows);
+  const byId = new Map(listed.map((row) => [row.run_id, row]));
   return runIds.flatMap((runId): Array<WorkflowRun> => {
     const row = byId.get(runId);
     if (row === undefined) return [];

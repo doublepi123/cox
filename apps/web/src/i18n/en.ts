@@ -10183,4 +10183,7 @@ export const en = {
   "every {interval}": "every {interval}",
   "new pull requests in {project}": "new pull requests in {project}",
   "webhook {name}": "webhook {name}",
+  "Partially completed": "Partially completed",
+  "Run details were interrupted.": "Run details were interrupted.",
+  "Loading result…": "Loading result…",
 } as const;

@@ -109,6 +109,38 @@ export function workflowRunRefreshKey(
   const run = snapshot?.runs.find((candidate) => candidate.runId === runId);
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
 }
+const TERMINAL_RUN_STATUSES: Readonly<Record<WorkflowRun["status"], boolean>> = {
+  running: false,
+  waiting: false,
+  paused: false,
+  completed: true,
+  stopped: true,
+  skipped: true,
+  cancelled: true,
+};
+
+const compareUpdatedAt = (left: string, right: string): number => {
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  if (!Number.isNaN(leftMs) && !Number.isNaN(rightMs)) return leftMs - rightMs;
+  return left === right ? 0 : left < right ? -1 : 1;
+};
+
+/**
+ * The run to show from the live list and a detail query: a matching fresh detail wins, including
+ * one as fresh as the listed copy since it carries the whole result, but a stale nonterminal read
+ * never replaces a terminal row.
+ */
+export function workflowDisplayRun(
+  listed: WorkflowRun,
+  detail: WorkflowRun | null | undefined,
+): WorkflowRun {
+  if (detail === null || detail === undefined || detail.runId !== listed.runId) return listed;
+  const listedTerminal = TERMINAL_RUN_STATUSES[listed.status] || listed.endedAt !== null;
+  const detailTerminal = TERMINAL_RUN_STATUSES[detail.status] || detail.endedAt !== null;
+  if (listedTerminal && !detailTerminal) return listed;
+  return compareUpdatedAt(detail.updatedAt, listed.updatedAt) < 0 ? listed : detail;
+}
 
 /**
  * The list with a run it leaves out, as read on its own, so a link to an old run still opens on
@@ -457,6 +489,173 @@ export function workflowChip(name: string): { readonly letters: string; readonly
 }
 
 export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
+export type WorkflowRunOutcomeKind = "success" | "partial" | "blocked" | "failed" | "cancelled";
+
+export interface WorkflowRunOutcome {
+  readonly kind: WorkflowRunOutcomeKind;
+  readonly reason: string | null;
+}
+
+const RUN_OUTCOME_KINDS: Readonly<Record<WorkflowRunOutcomeKind, true>> = {
+  success: true,
+  partial: true,
+  blocked: true,
+  failed: true,
+  cancelled: true,
+};
+
+const OUTCOME_TONES: Readonly<Record<WorkflowRunOutcomeKind, WorkflowRunTone>> = {
+  success: "done",
+  partial: "input",
+  blocked: "failed",
+  failed: "failed",
+  cancelled: "quiet",
+};
+
+const LEGACY_OUTCOMES: Readonly<Record<string, WorkflowRunOutcomeKind>> = {
+  stopped: "blocked",
+  "merge-blocked": "blocked",
+  "no-port": "blocked",
+  "merge-failed": "failed",
+  "merge-unknown": "failed",
+  "release-preflight-blocked": "partial",
+  "release-blocked": "partial",
+  "release-failed": "partial",
+  "release-unknown": "partial",
+  released: "success",
+  "already-released": "success",
+  "no-updates": "success",
+  cancelled: "cancelled",
+};
+
+const listReason = (lists: ReadonlyArray<unknown>): string | null => {
+  for (const list of lists) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const parts: string[] = [];
+    for (const item of list) {
+      const reason = text(typeof item === "string" ? item : field(item, "reason"));
+      if (reason !== null) parts.push(reason);
+    }
+    if (parts.length > 0) return parts.join("; ");
+  }
+  return null;
+};
+
+const resultWork = (
+  result: unknown,
+): { readonly pending: boolean; readonly reason: string | null } => {
+  const details = field(result, "details");
+  const scope = field(result, "scope");
+  const lists = [
+    field(scope, "skipped"),
+    field(field(details, "scope"), "skipped"),
+    field(result, "skipped"),
+    field(details, "skipped"),
+    field(result, "deferred"),
+    field(details, "deferred"),
+    field(scope, "deferred"),
+  ];
+  const pending = lists.some(
+    (value) =>
+      (typeof value === "number" && value > 0) || (Array.isArray(value) && value.length > 0),
+  );
+  return { pending, reason: pending ? listReason(lists) : null };
+};
+
+const nestedResultReason = (result: unknown): string | null => {
+  for (const key of ["release", "merge"] as const) {
+    const nested = field(result, key);
+    const message = text(field(nested, "message"));
+    if (message !== null) return message;
+    const problems = listReason([field(nested, "problems")]);
+    if (problems !== null) return problems;
+  }
+  return null;
+};
+
+const resultReason = (
+  run: WorkflowRun,
+  result: unknown,
+  options: { readonly concrete?: boolean; readonly work?: string | null } = {},
+): string | null => {
+  if (result !== null && result !== undefined) {
+    const direct = text(field(result, "reason"));
+    if (direct !== null) return direct;
+    if (options.concrete === true) {
+      const nested = nestedResultReason(result);
+      if (nested !== null) return nested;
+    }
+    const report = text(field(result, "report"));
+    if (report !== null) return report;
+    const stage = text(field(result, "stage"));
+    if (stage !== null) return stage;
+  }
+  if (options.work !== null && options.work !== undefined) return options.work;
+  return text(run.detail);
+};
+
+const isUpstreamPortResult = (run: WorkflowRun, result: unknown): boolean => {
+  const owner = text(field(result, "workflow"));
+  return owner === "upstream-port" || (owner === null && run.workflow === "upstream-port");
+};
+
+/** What a completed or engine-ended run came to, as the workflow marked it or as its legacy status says. */
+export function workflowRunOutcome(run: WorkflowRun): WorkflowRunOutcome | null {
+  const result =
+    typeof run.result === "object" && run.result !== null && !Array.isArray(run.result)
+      ? run.result
+      : null;
+  if (run.status === "cancelled") {
+    return { kind: "cancelled", reason: resultReason(run, result) };
+  }
+  if (run.status === "stopped") {
+    return { kind: "failed", reason: resultReason(run, result) };
+  }
+  if (run.status !== "completed" || result === null) return null;
+  const upstream = isUpstreamPortResult(run, result);
+  const markedValue = field(result, "outcome");
+  const marked =
+    typeof markedValue === "string" && Object.hasOwn(RUN_OUTCOME_KINDS, markedValue)
+      ? (markedValue as WorkflowRunOutcomeKind)
+      : null;
+  const status = field(result, "status");
+  const legacy =
+    marked === null &&
+    upstream &&
+    typeof status === "string" &&
+    Object.hasOwn(LEGACY_OUTCOMES, status)
+      ? LEGACY_OUTCOMES[status]!
+      : null;
+  const kind = marked ?? legacy;
+  if (kind === null) return null;
+  if (marked === null && kind === "success") {
+    const work = resultWork(result);
+    if (work.pending) {
+      return {
+        kind: "partial",
+        reason: resultReason(run, result, { work: work.reason }),
+      };
+    }
+  }
+  return { kind, reason: resultReason(run, result, { concrete: kind !== "success" }) };
+}
+
+export function workflowOutcomeLabel(
+  kind: WorkflowRunOutcomeKind,
+): "Done" | "Partially completed" | "Blocked" | "Failed" | "Cancelled" {
+  switch (kind) {
+    case "success":
+      return "Done";
+    case "partial":
+      return "Partially completed";
+    case "blocked":
+      return "Blocked";
+    case "failed":
+      return "Failed";
+    case "cancelled":
+      return "Cancelled";
+  }
+}
 
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
@@ -506,16 +705,21 @@ export function workflowRunState(
       return { word: resolve("Waiting"), tone: "quiet" };
     }
     case "completed":
-      return { word: resolve("Done"), tone: "done" };
     case "stopped":
+    case "cancelled": {
+      const outcome = workflowRunOutcome(run);
+      if (outcome !== null) {
+        return {
+          word: resolve(workflowOutcomeLabel(outcome.kind)),
+          tone: OUTCOME_TONES[outcome.kind],
+        };
+      }
+      if (run.status === "completed") return { word: resolve("Done"), tone: "done" };
+      if (run.status === "cancelled") return { word: resolve("Cancelled"), tone: "quiet" };
       return { word: resolve("Stopped"), tone: "quiet" };
+    }
     case "skipped":
       return { word: resolve("Skipped"), tone: "quiet" };
-    case "cancelled":
-      return {
-        word: resolve("Cancelled"),
-        tone: "quiet",
-      };
   }
 }
 
@@ -540,6 +744,8 @@ export function workflowRunNow(
   const holding = below.find(
     (child) => child.questions.length > 0 || child.run.status === "paused",
   );
+  const outcome = workflowRunOutcome(run);
+  if (outcome !== null && outcome.reason !== null) return firstLine(outcome.reason);
   switch (run.status) {
     case "paused":
       if (run.pauseKind === "breakpoint" && run.pausePhase) {

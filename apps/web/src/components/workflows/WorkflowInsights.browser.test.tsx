@@ -1,21 +1,29 @@
 import {
   EnvironmentId,
+  WS_METHODS,
   type WorkflowInspection,
   type WorkflowRun,
+  type WorkflowRunDetail,
   type WorkflowStep,
   type WorkflowStudioInput,
   type WorkflowStudioResult,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
-import { render } from "../../../test/render";
-import { ENVIRONMENT_ID, openWorkflowApp } from "../../../test/workflowApp";
+import { setLanguagePreference } from "../../i18n";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
+import { act, render } from "../../../test/render";
+import { answerRpc, ENVIRONMENT_ID, openWorkflowApp } from "../../../test/workflowApp";
 
 // Loaded after the harness registers its driver mock; a static import would load the driver first.
 const { WorkflowInsightsView } = await import("./WorkflowInsights");
+// App runtime modules load after the harness registers its driver mock.
+const { serverEnvironment } = await import("../../state/server");
 
 type InspectRun = (runId: string) => Promise<WorkflowInspection | undefined>;
 
@@ -81,6 +89,11 @@ const snapshotOf = (...runs: WorkflowRun[]) => ({
 });
 
 const runRoute = (runId: string) => `/workflows?env=${ENVIRONMENT_ID}&run=${runId}`;
+
+function language(next: "en" | "zh") {
+  setLanguagePreference(next);
+  return { [Symbol.dispose]: () => setLanguagePreference("system") };
+}
 
 function insightsView({
   environmentId = ENVIRONMENT_ID,
@@ -500,5 +513,237 @@ describe("WorkflowInsights", () => {
     expect(document.activeElement).toBe(failedRow.element());
     expect(app.router.state.location.search).toEqual(search);
     expect(app.router.state.location.pathname).toBe(pathname);
+  });
+});
+
+describe("WorkflowInsights outcomes", () => {
+  const inspectRun: InspectRun = async () => inspection();
+
+  it("shows partial and cancelled outcomes with their reasons and leaves ordinary completed results unchanged", async () => {
+    const partialReason = "Independent lanes shipped; the DSH lane was skipped as incompatible.";
+    const partial = run({
+      workflow: "upstream-port",
+      title: "Upstream port partial",
+      result: {
+        workflow: "upstream-port",
+        status: "release-blocked",
+        outcome: "partial",
+        stage: "release",
+        reason: partialReason,
+        report: "Push completed; the release is partial because DSH was excluded.",
+      },
+    });
+    {
+      await using screen = await render(
+        insightsView({ run: partial, steps: [step("ship")], inspectRun }),
+        { router: false },
+      );
+      await expect.element(screen.getByText("Partially completed")).toBeVisible();
+      await expect.element(screen.getByText(/Independent lanes shipped/).first()).toBeVisible();
+      await expect
+        .element(screen.getByText(/Push completed; the release is partial/).first())
+        .toBeVisible();
+      expect(screen.getByText("Done", { exact: true }).query()).toBeNull();
+    }
+
+    const cancelledReason = "Stopped after the incompatible DSH lane was excluded.";
+    const cancelled = run({
+      workflow: "upstream-port",
+      title: "Upstream port cancelled",
+      result: {
+        workflow: "upstream-port",
+        status: "stopped",
+        outcome: "cancelled",
+        reason: cancelledReason,
+      },
+    });
+    {
+      await using screen = await render(
+        insightsView({ run: cancelled, steps: [step("ship")], inspectRun }),
+        { router: false },
+      );
+      await expect.element(screen.getByText("Cancelled").first()).toBeVisible();
+      await expect
+        .element(screen.getByText(/Stopped after the incompatible DSH lane/).first())
+        .toBeVisible();
+      expect(screen.getByText("Done", { exact: true }).query()).toBeNull();
+    }
+
+    const ordinary = run({ result: { summary: "Shipped unchanged." } });
+    {
+      await using screen = await render(
+        insightsView({ run: ordinary, steps: [step("ship")], inspectRun }),
+        { router: false },
+      );
+      await expect.element(screen.getByText("Shipped unchanged.").first()).toBeVisible();
+      for (const label of ["Partially completed", "Blocked", "Failed", "Cancelled"]) {
+        expect(screen.getByText(label, { exact: true }).query()).toBeNull();
+      }
+    }
+  });
+
+  it("keeps the failure reason and report of a failed completed result", async () => {
+    const reason = "Merge failed because origin/main moved.";
+    const report = "No merge or push happened; origin/main stayed at 2222222.";
+    const failed = run({
+      workflow: "upstream-port",
+      title: "Upstream port failed",
+      result: {
+        workflow: "upstream-port",
+        status: "merge-failed",
+        outcome: "failed",
+        stage: "merge",
+        reason,
+        report,
+      },
+    });
+    await using screen = await render(
+      insightsView({ run: failed, steps: [step("prepare")], inspectRun }),
+      { router: false },
+    );
+    await expect.element(screen.getByText("Failed").first()).toBeVisible();
+    await expect
+      .element(screen.getByText(/Merge failed because origin\/main moved/).first())
+      .toBeVisible();
+    await expect.element(screen.getByText(/No merge or push happened/).first()).toBeVisible();
+    expect(screen.getByText("Done", { exact: true }).query()).toBeNull();
+    expect(screen.getByText("Blocked", { exact: true }).query()).toBeNull();
+    expect(screen.getByText("Partially completed", { exact: true }).query()).toBeNull();
+  });
+});
+
+describe("WorkflowInsights run details", () => {
+  const blockedReason =
+    "DSH peer dependency is incompatible with this release; the port was blocked before merge.";
+  const blockedRun = run({
+    runId: "port-blocked",
+    workflow: "upstream-port",
+    title: "Upstream port 7",
+    result: {
+      workflow: "upstream-port",
+      status: "stopped",
+      reason: blockedReason,
+    },
+  });
+  const staleWaitingRun = run({
+    runId: "port-blocked",
+    workflow: "upstream-port",
+    title: "Upstream port 7",
+    status: "waiting",
+    detail: "agent correct-dsh-r1",
+    result: null,
+    updatedAt: "2026-01-01T00:00:30.000Z",
+    endedAt: null,
+  });
+  const staleDetail: WorkflowRunDetail = {
+    run: staleWaitingRun,
+    steps: [
+      {
+        ...step("correct-dsh-r1", "failed"),
+        kind: "agent",
+        detail: "agent correct-dsh-r1 failed",
+      },
+    ],
+    references: [],
+  };
+  const recoveredDetail: WorkflowRunDetail = {
+    run: blockedRun,
+    steps: [step("scope-check")],
+    references: [],
+  };
+  const blockedSnapshot = snapshotOf(blockedRun);
+  const blockedRoute = runRoute(blockedRun.runId);
+
+  it("shows a completed block with its reason and retry instead of stale interrupted details", async () => {
+    using _language = language("en");
+    let initialCalls = 0;
+    let mode: "interrupt" | "fresh" = "interrupt";
+    await using app = await openWorkflowApp({
+      width: 390,
+      height: 760,
+      route: blockedRoute,
+      snapshot: blockedSnapshot,
+      detail: (runId) => {
+        initialCalls += 1;
+        if (runId !== blockedRun.runId) throw new Error(`unexpected run ${runId}`);
+        return staleDetail;
+      },
+    });
+    const detailAtom = serverEnvironment.workflowRun({
+      environmentId: ENVIRONMENT_ID,
+      input: { runId: blockedRun.runId },
+    });
+    await expect.poll(() => initialCalls).toBeGreaterThan(0);
+    await expect.poll(() => AsyncResult.isSuccess(appAtomRegistry.get(detailAtom))).toBe(true);
+    using _get = answerRpc(WS_METHODS.workflowsGet, (() =>
+      mode === "fresh"
+        ? Effect.succeed(recoveredDetail)
+        : Effect.failCause(Cause.interrupt())) as never);
+    await act(() => {
+      appAtomRegistry.refresh(detailAtom);
+    });
+
+    const runRegion = app.screen.getByRole("region", { name: "The run" });
+    const retry = app.screen.getByRole("button", { name: "Retry", exact: true }).first();
+    await expect.element(retry).toBeVisible();
+    await expect.element(runRegion.getByText("Blocked", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(runRegion.getByText(/DSH peer dependency is incompatible/).first())
+      .toBeVisible();
+    await expect
+      .element(runRegion.getByText("Run details were interrupted.", { exact: true }).first())
+      .toBeVisible();
+    expect(runRegion.getByText("Done", { exact: true }).query()).toBeNull();
+    expect(runRegion.getByText("Cancelled", { exact: true }).query()).toBeNull();
+    expect(runRegion.getByText("This run ended without a result.").query()).toBeNull();
+    expect(runRegion.getByText("This run has no result yet.").query()).toBeNull();
+    expect(app.screen.getByText(/correct-dsh-r1/).query()).toBeNull();
+    expect(
+      app.screen.getByText(/All fibers interrupted|environment request failed/i).query(),
+    ).toBeNull();
+
+    mode = "fresh";
+    await userEvent.click(retry);
+    await expect
+      .element(app.screen.getByText("scope-check", { exact: true }).first())
+      .toBeVisible();
+    await expect
+      .element(runRegion.getByText("Run details were interrupted.", { exact: true }))
+      .not.toBeInTheDocument();
+  });
+
+  it("keeps a real read failure's details and retries without hiding the completed result", async () => {
+    using _language = language("en");
+    const permissionError = "Permission denied for this run.";
+    let recovered = false;
+    await using app = await openWorkflowApp({
+      route: blockedRoute,
+      snapshot: blockedSnapshot,
+      detail: (runId) => {
+        if (runId !== blockedRun.runId) throw new Error(`unexpected run ${runId}`);
+        if (!recovered) throw new Error(permissionError);
+        return recoveredDetail;
+      },
+    });
+    const runRegion = app.screen.getByRole("region", { name: "The run" });
+    const retry = app.screen.getByRole("button", { name: "Retry", exact: true }).first();
+    await expect.element(retry).toBeVisible();
+    await expect
+      .element(runRegion.getByText(/Permission denied for this run/).first())
+      .toBeVisible();
+    await expect
+      .element(runRegion.getByText(/DSH peer dependency is incompatible/).first())
+      .toBeVisible();
+    expect(app.screen.getByText("Run details were interrupted.").query()).toBeNull();
+    expect(runRegion.getByText("Done", { exact: true }).query()).toBeNull();
+
+    recovered = true;
+    await userEvent.click(retry);
+    await expect
+      .element(app.screen.getByText("scope-check", { exact: true }).first())
+      .toBeVisible();
+    await expect
+      .element(runRegion.getByText(/Permission denied for this run/))
+      .not.toBeInTheDocument();
   });
 });

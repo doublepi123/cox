@@ -1781,3 +1781,241 @@ it.effect("keeps new runs in start order when the list and watch share a timesta
     }),
   ),
 );
+it.effect("lists bounded structured previews for upstream-port and marked outcomes", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const longText = "背景说明".repeat(900);
+      const startAndEnd = (runId: string, workflow: string, result: Schema.Json) =>
+        Effect.gen(function* () {
+          yield* store.runStarted({
+            runId,
+            workflow,
+            version: 1,
+            engineTag: `${workflow}@1`,
+            idempotencyKey: runId,
+            input: {},
+          });
+          yield* store.runEnded(runId, "completed", null, result);
+        });
+      yield* startAndEnd("legacy", "upstream-port", {
+        workflow: "upstream-port",
+        runId: "legacy",
+        root: "/tmp/root",
+        status: "merge-blocked",
+        report: `审计摘要\n\n${longText}`,
+        merge: {
+          status: "blocked",
+          message: "远端 main 已变化",
+          problems: ["p1"],
+          evidence: [longText],
+        },
+        release: null,
+        deferred: [{ upstream: "dsh", id: "x", reason: "optional" }],
+        tracking: [{ upstream: "t3", reason: "only track" }],
+        scope: { skipped: [{ upstream: "dsh", reason: "incompatible" }] },
+        details: { checks: longText },
+        evidence: [longText],
+      });
+      yield* startAndEnd("marked", "release", {
+        workflow: "other",
+        outcome: "partial",
+        status: "release-blocked",
+        stage: "release",
+        reason: "发布预检失败：检查项不可用",
+        report: longText,
+        evidence: [longText],
+        deferred: [{}, {}],
+        tracking: [{}],
+      });
+      yield* startAndEnd("release", "upstream-port", {
+        workflow: "upstream-port",
+        status: "release-failed",
+        report: longText,
+        merge: { status: "merged-pushed", message: "merged" },
+        release: { problems: ["npm 发布失败", "标签校验失败"], evidence: [longText] },
+      });
+      yield* startAndEnd("release-message", "upstream-port", {
+        workflow: "upstream-port",
+        status: "release-failed",
+        report: longText,
+        merge: { status: "merged-pushed", message: "merged" },
+        release: { message: "发布消息", problems: [], evidence: [longText] },
+      });
+      yield* startAndEnd("report", "upstream-port", {
+        workflow: "upstream-port",
+        status: "no-updates",
+        report: `本轮没有新更新\n${longText}`,
+        scope: {
+          deferred: [{ upstream: "t3", id: "y", reason: "optional" }],
+          tracking: [{ upstream: "t3" }, { upstream: "dsh" }],
+        },
+      });
+      yield* startAndEnd("ordinary", "other", {
+        alpha: "甲".repeat(400),
+        second: longText,
+      });
+      yield* startAndEnd("unicode", "upstream-port", {
+        workflow: "upstream-port",
+        status: "stopped",
+        stage: "scope",
+        reason: `${"a".repeat(298)}🇺🇸${"b".repeat(400)}`,
+        report: longText,
+      });
+      yield* startAndEnd("wide", "upstream-port", {
+        workflow: "upstream-port",
+        status: "\u0001".repeat(400),
+        stage: "\u0002".repeat(400),
+        reason: "\u0003".repeat(400),
+        report: longText,
+      });
+
+      const listed = yield* store.runs(undefined, "preview");
+      const previewOf = (runId: string) =>
+        JSON.parse(listed.find((row) => row.run_id === runId)?.result_json ?? "null") as Record<
+          string,
+          Schema.Json
+        >;
+      const previewJsonOf = (runId: string) =>
+        listed.find((row) => row.run_id === runId)?.result_json ?? "";
+
+      assert.deepStrictEqual(previewOf("legacy"), {
+        workflow: "upstream-port",
+        status: "merge-blocked",
+        reason: "远端 main 已变化",
+        deferred: 1,
+        skipped: 1,
+        tracking: 1,
+      });
+      assert.deepStrictEqual(previewOf("marked"), {
+        workflow: "other",
+        outcome: "partial",
+        status: "release-blocked",
+        stage: "release",
+        reason: "发布预检失败：检查项不可用",
+        deferred: 2,
+        tracking: 1,
+      });
+      assert.deepStrictEqual(previewOf("release"), {
+        workflow: "upstream-port",
+        status: "release-failed",
+        reason: "npm 发布失败; 标签校验失败",
+      });
+      assert.deepStrictEqual(previewOf("release-message"), {
+        workflow: "upstream-port",
+        status: "release-failed",
+        reason: "发布消息",
+      });
+      assert.deepStrictEqual(previewOf("report"), {
+        workflow: "upstream-port",
+        status: "no-updates",
+        reason: "本轮没有新更新",
+        deferred: 1,
+        tracking: 2,
+      });
+      assert.deepStrictEqual(previewOf("ordinary"), { alpha: `${"甲".repeat(292)}…` });
+      assert.equal(previewOf("unicode").reason, `${"a".repeat(298)}…`);
+      assert.isTrue(String(previewOf("unicode").reason).isWellFormed());
+      assert.isAtMost(Buffer.byteLength(previewJsonOf("wide")), 2_000);
+      assert.equal(previewOf("wide").workflow, "upstream-port");
+      assert.isTrue(String(previewOf("wide").status).isWellFormed());
+      assert.isTrue(String(previewOf("wide").stage).isWellFormed());
+      assert.isTrue(String(previewOf("wide").reason).isWellFormed());
+      assert.equal(
+        (yield* sql<{ readonly preview_json: string }>`
+          SELECT preview_json FROM workflow_run_result_previews WHERE run_id = 'legacy'
+        `.pipe(Effect.orDie))[0]?.preview_json,
+        previewJsonOf("legacy"),
+      );
+      const raw = yield* store.run("legacy");
+      assert.isAbove(Buffer.byteLength(raw?.result_json ?? ""), 2_000);
+      assert.equal(
+        (JSON.parse(raw?.result_json ?? "null") as Record<string, Schema.Json>).status,
+        "merge-blocked",
+      );
+      assert.equal(
+        (JSON.parse(raw?.result_json ?? "null") as Record<string, Schema.Json>).report,
+        `审计摘要\n\n${longText}`,
+      );
+    }),
+  ),
+);
+
+it.effect("recovers cached legacy previews on list and watch and repairs the cache", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const longText = "检查结果".repeat(900);
+      const result: Schema.Json = {
+        workflow: "upstream-port",
+        status: "merge-blocked",
+        report: `审计摘要\n\n${longText}`,
+        merge: { status: "blocked", message: "远端 main 已变化", problems: [], evidence: [] },
+        deferred: [{ upstream: "dsh", id: "x", reason: "optional" }],
+        evidence: [longText],
+      };
+      for (const runId of ["parent", "child"]) {
+        yield* store.runStarted({
+          runId,
+          workflow: "upstream-port",
+          version: 1,
+          engineTag: "upstream-port@1",
+          idempotencyKey: runId,
+          input: {},
+          ...(runId === "child" ? { parent: { runId: "parent", wait: "port" } } : {}),
+        });
+        yield* store.runEnded(runId, "completed", null, result);
+      }
+      const setPreview = (runId: string, preview: string) =>
+        sql`
+          UPDATE workflow_run_result_previews SET preview_json = ${preview}
+          WHERE run_id = ${runId}
+        `.pipe(Effect.orDie);
+      const cachedPreview = (runId: string) =>
+        Effect.map(
+          sql<{ readonly preview_json: string }>`
+            SELECT preview_json FROM workflow_run_result_previews WHERE run_id = ${runId}
+          `.pipe(Effect.orDie),
+          (rows) => rows[0]?.preview_json,
+        );
+      const expected = {
+        workflow: "upstream-port",
+        status: "merge-blocked",
+        reason: "远端 main 已变化",
+        deferred: 1,
+      };
+      const listedRun = (rows: ReadonlyArray<WorkflowStore.RunSummaryRow>, runId: string) =>
+        rows.find((row) => row.run_id === runId);
+
+      yield* setPreview("parent", WorkflowStore.legacyResultPreviewJson);
+      const listed = yield* store.runs(undefined, "preview");
+      const parentRow = listedRun(listed, "parent");
+      assert.deepStrictEqual(JSON.parse(parentRow?.result_json ?? "null"), expected);
+      assert.equal(yield* cachedPreview("parent"), parentRow?.result_json);
+
+      yield* setPreview("parent", WorkflowStore.legacyResultPreviewJson);
+      const completed = yield* store.runs("completed", "preview");
+      const completedParent = listedRun(completed, "parent");
+      assert.deepStrictEqual(JSON.parse(completedParent?.result_json ?? "null"), expected);
+      assert.equal(yield* cachedPreview("parent"), completedParent?.result_json);
+
+      yield* setPreview("child", WorkflowStore.legacyResultPreviewJson);
+      const children = yield* store.children("parent", "all", "preview");
+      const childRow = listedRun(children, "child");
+      assert.deepStrictEqual(JSON.parse(childRow?.result_json ?? "null"), expected);
+      assert.equal(yield* cachedPreview("child"), childRow?.result_json);
+
+      const sentinel = WorkflowStore.jsonText({
+        workflow: "upstream-port",
+        status: "blocked",
+        reason: "kept",
+      });
+      yield* setPreview("parent", sentinel);
+      const kept = listedRun(yield* store.runs(undefined, "preview"), "parent");
+      assert.equal(kept?.result_json, sentinel);
+      assert.equal(yield* cachedPreview("parent"), sentinel);
+    }),
+  ),
+);

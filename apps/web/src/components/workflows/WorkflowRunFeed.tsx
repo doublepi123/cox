@@ -53,7 +53,6 @@ import { cn } from "../../lib/utils";
 import { visibleClock } from "../../lib/visibleClock";
 import { useQuietThreadShellSelector, useThreadModelSelection } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
-import { useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -67,7 +66,10 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowDisplayRun,
+  workflowOutcomeLabel,
   workflowRunChildren,
+  workflowRunOutcome,
   readWorkflowQuestion,
   workflowAgentSummary,
   isOwnWorkflowAnswer,
@@ -95,6 +97,7 @@ import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { WorkflowReport } from "./WorkflowReport";
 import { workflowModelName } from "./workflowModelName";
+import { useWorkflowRunDetail } from "./useWorkflowRunDetail";
 import { useWorkflowStudio } from "./useWorkflowStudio";
 
 const WorkflowInsights = lazy(() =>
@@ -149,6 +152,13 @@ const focusAndScroll = (target: HTMLElement | null) => {
 const revealOnMount = (element: HTMLElement | null) => {
   scrollWithinRun(element, "nearest");
 };
+
+const terminalRun = (run: WorkflowRun) =>
+  run.endedAt !== null ||
+  run.status === "completed" ||
+  run.status === "stopped" ||
+  run.status === "skipped" ||
+  run.status === "cancelled";
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -266,7 +276,7 @@ const AnswerDrafts = createContext<{
 
 export function WorkflowRunFeed({
   environmentId,
-  node,
+  node: listedNode,
   parent: listedParent,
   shownTab,
   onSelect,
@@ -297,11 +307,19 @@ export function WorkflowRunFeed({
   /** Beside the run's linked items, the host's actions for them. */
   readonly referencesAfter?: ReactNode;
 }) {
-  const { run } = node;
   const { t: gt } = useTranslation();
-  const clockMs = useRunNowMs(node.run.endedAt === null);
+  const listedRun = listedNode.run;
+  const detail = useWorkflowRunDetail(environmentId, listedRun.runId);
+  const detailData =
+    detail.data !== null && terminalRun(listedRun) && !terminalRun(detail.data.run)
+      ? null
+      : detail.data;
+  const run = workflowDisplayRun(listedRun, detailData?.run);
+  const node = run === listedRun ? listedNode : { ...listedNode, run };
+  const outcome = workflowRunOutcome(run);
+  const clockMs = useRunNowMs(run.endedAt === null);
   // An ended run's last step can still read as running for a moment; it ran until the run ended.
-  const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
+  const nowMs = run.endedAt === null ? clockMs : Date.parse(run.endedAt);
   const overviewRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const stepsRef = useRef<HTMLElement | null>(null);
@@ -310,15 +328,8 @@ export function WorkflowRunFeed({
   const [picked, setPicked] = useState<string | null>(null);
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
   const [openedAtMs] = useState(() => Date.now());
-  const detail = useEnvironmentQuery(
-    serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
-  );
   const parentId = listedParent === null ? run.parentRunId : null;
-  const parentDetail = useEnvironmentQuery(
-    parentId === null
-      ? null
-      : serverEnvironment.workflowRun({ environmentId, input: { runId: parentId } }),
-  );
+  const parentDetail = useWorkflowRunDetail(environmentId, parentId);
   const parent = listedParent ?? parentDetail.data?.run ?? null;
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
@@ -405,8 +416,8 @@ export function WorkflowRunFeed({
   const ranMs = ended
     ? Date.parse(run.endedAt) - Date.parse(run.startedAt)
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
-  const steps = detail.data?.steps;
-  const references = detail.data?.references ?? [];
+  const steps = detailData?.steps;
+  const references = detailData?.references ?? [];
   // An open transcript is one thread in one environment; `env` is absent for the run's own.
   const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
   const chip = (reference: WorkflowRunReference, small = false) => (
@@ -430,7 +441,7 @@ export function WorkflowRunFeed({
           buildWorkflowTimeline({
             run,
             steps,
-            children: workflowRunChildren(node, detail.data),
+            children: workflowRunChildren(node, detailData),
             nowMs,
           }),
         );
@@ -491,8 +502,7 @@ export function WorkflowRunFeed({
       card
     );
   };
-  // A list sends a large result cut short; the run itself has all of it.
-  const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
+  const resultLines = workflowResultLines(run.result);
   const pausedApart = run.status === "paused" && pausedAt === null;
   const keys = new Set([
     ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
@@ -516,8 +526,9 @@ export function WorkflowRunFeed({
   const lastAgent = latest(
     beats.filter((beat) => beat.kind === "agent" && beat.status === "completed"),
   );
+  const outcomeNeedsEnd = outcome !== null && outcome.kind !== "success";
   const finishedFocus =
-    run.status !== "completed" || resultSaysMore || lastAgent === undefined
+    run.status !== "completed" || outcomeNeedsEnd || resultSaysMore || lastAgent === undefined
       ? "end"
       : `step:${lastAgent.name}`;
   const focus =
@@ -542,14 +553,16 @@ export function WorkflowRunFeed({
     // question is answered where it is, so the page stays put.
     if (!asks) scrollWithinRun(panel.current, "nearest");
   };
+  const outcomeLabel = outcome === null ? null : gt(workflowOutcomeLabel(outcome.kind));
   const endWord =
-    run.status === "completed"
+    outcomeLabel ??
+    (run.status === "completed"
       ? gt("Finished")
       : run.status === "stopped"
         ? gt("Stopped")
         : run.status === "skipped"
           ? gt("Skipped")
-          : gt("Cancelled");
+          : gt("Cancelled"));
   // A question is answered where it was asked, so beside it is what led up to it.
   const asking =
     focus !== null &&
@@ -589,9 +602,35 @@ export function WorkflowRunFeed({
   );
 
   const withoutSteps =
-    Boolean(detail.error) ||
-    feed === null ||
-    (feed.length === 0 && run.status === "paused" && loose.length === 0);
+    feed === null || (feed.length === 0 && run.status === "paused" && loose.length === 0);
+  const outcomeFailed = outcome?.kind === "blocked" || outcome?.kind === "failed";
+  const endReason = outcome?.reason ?? (run.status !== "completed" ? run.detail : null);
+  const endMark = outcomeFailed ? (
+    <CircleAlertIcon className="size-3.5 text-destructive" />
+  ) : outcome?.kind === "partial" ? (
+    <HourglassIcon className="size-3.5 text-warning-foreground" />
+  ) : outcome?.kind === "success" || (outcome === null && run.status === "completed") ? (
+    <CheckIcon className="size-3.5 text-success-foreground" />
+  ) : null;
+  const endTone = outcomeFailed
+    ? "failed"
+    : outcome?.kind === "success" || (outcome === null && run.status === "completed")
+      ? "done"
+      : "plain";
+  const endCard = (
+    <FeedCard tone={endTone}>
+      <CardHead
+        mark={endMark}
+        name={endWord}
+        sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
+      />
+      {endReason === null ? null : outcomeFailed ? (
+        <FailureReason detail={endReason} />
+      ) : (
+        <p className="mt-3 text-sm break-words whitespace-pre-wrap">{endReason}</p>
+      )}
+    </FeedCard>
+  );
   const firstErrorBeat = beats.find((beat) => beat.status === "failed") ?? null;
   const errorName = firstErrorBeat?.name ?? null;
   const errorPause = errorName === null && pausedApart && run.pauseKind === undefined;
@@ -776,16 +815,22 @@ export function WorkflowRunFeed({
           ) : null}
         </header>
 
-        {withoutSteps ? (
-          <>
-            {detail.error ? (
-              <p className="mt-4 text-xs text-destructive">{detail.error}</p>
-            ) : feed === null ? (
-              <p className="mt-4 text-xs text-muted-foreground" role="status">
-                {gt("Loading steps…")}
-              </p>
-            ) : null}
-          </>
+        {detail.error !== null ? (
+          <div role="alert" className="mt-4 flex flex-wrap items-start gap-2">
+            <p className="min-w-0 flex-1 text-xs break-words whitespace-pre-wrap text-destructive">
+              {detail.error}
+            </p>
+            <Button size="xs" variant="outline" onClick={detail.refresh}>
+              {gt("Retry")}
+            </Button>
+          </div>
+        ) : withoutSteps ? (
+          <p className="mt-4 text-xs text-muted-foreground" role="status">
+            {gt("Loading steps…")}
+          </p>
+        ) : null}
+        {feed === null && ended && (outcome !== null || run.detail !== null) ? (
+          <div className="mt-4 max-w-3xl">{endCard}</div>
         ) : null}
         {/* Above the steps, so a waiting question is read at full width without scrolling to it.
             One element whether or not the steps are there: a card made again when they arrive
@@ -823,9 +868,10 @@ export function WorkflowRunFeed({
             >
               <WorkflowInsights
                 environmentId={environmentId}
-                run={detail.data?.run ?? run}
+                run={run}
                 steps={steps ?? []}
                 onOpenThread={onOpenThread}
+                resultLoading={run.result === null && (detail.data === null || detail.isPending)}
               />
             </Suspense>
           </div>
@@ -887,20 +933,7 @@ export function WorkflowRunFeed({
               ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
                 <WorkflowQuickStepsCard row={shownQuick} />
               ) : asking || focus === "pause" ? null : focus === "end" ? (
-                <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
-                  <CardHead
-                    mark={
-                      run.status === "completed" ? (
-                        <CheckIcon className="size-3.5 text-success-foreground" />
-                      ) : null
-                    }
-                    name={endWord}
-                    sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
-                  />
-                  {run.status !== "completed" && run.detail ? (
-                    <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
-                  ) : null}
-                </FeedCard>
+                endCard
               ) : (
                 <p className="text-xs text-muted-foreground">{gt("Nothing yet.")}</p>
               )}
@@ -1274,7 +1307,9 @@ export function WorkflowTimeline({
   readonly errorRef: RefObject<HTMLButtonElement | null>;
 }) {
   const { t: gt } = useTranslation();
-  const completed = node.run.status === "completed";
+  const outcome = workflowRunOutcome(node.run);
+  const completed =
+    node.run.status === "completed" && (outcome === null || outcome.kind === "success");
   const beatRow = (beat: WorkflowBeat, sub = false) => (
     <WorkflowBeatRow
       environmentId={environmentId}
@@ -1462,15 +1497,17 @@ export function WorkflowTimeline({
   // A finished run needs no closing row: the header says so, and the last step is the end.
   if (end !== null && !completed) {
     const endedMs = Date.parse(node.run.endedAt ?? node.run.updatedAt);
+    const failed = outcome?.kind === "blocked" || outcome?.kind === "failed";
     items.push({
       key: "end",
       body: (
         <TimelineRow
-          tone="ended"
+          tone={failed ? "failed" : outcome?.kind === "partial" ? "input" : "ended"}
           enters={endedMs > openedAtMs}
           draw={false}
           name={end}
-          aside={node.run.detail}
+          aside={outcome?.reason ?? node.run.detail}
+          {...(failed ? { asideTone: "failed" as const } : {})}
           selected={focus === "end"}
           current={current === "end"}
           onPick={() => onPick("end")}

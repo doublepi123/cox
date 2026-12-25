@@ -1,3 +1,4 @@
+import { workflowOutcomeLabel, workflowRunOutcome } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRun, WorkflowStudioEntry } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -66,9 +67,15 @@ export function groupWorkflowLibraryEntries(
     .toSorted((left, right) => left.name.localeCompare(right.name));
 }
 
-/** A run that failed a step, or is paused because a step failed, rather than waiting on a person. */
+/** A run that failed, was blocked, failed a step, or is paused because a step failed. */
 export function workflowRunFailed(run: WorkflowRun): boolean {
-  return (run.progress?.failed ?? 0) > 0 || (run.pauses > 0 && run.pauseKind === undefined);
+  const outcome = workflowRunOutcome(run);
+  return (
+    outcome?.kind === "failed" ||
+    outcome?.kind === "blocked" ||
+    (run.progress?.failed ?? 0) > 0 ||
+    (run.pauses > 0 && run.pauseKind === undefined)
+  );
 }
 
 const messageOf = (cause: unknown) =>
@@ -838,8 +845,26 @@ export function WorkflowLibrary({
                             ) : (
                               <ul className="divide-y overflow-hidden rounded-lg border">
                                 {shownRuns.map((run) => {
+                                  const outcome = workflowRunOutcome(run);
                                   const failed = workflowRunFailed(run);
                                   const failedCount = run.progress?.failed ?? 0;
+                                  const outcomeLabel =
+                                    outcome === null
+                                      ? null
+                                      : gt(workflowOutcomeLabel(outcome.kind));
+                                  const outcomeReason = outcome?.reason?.trim() ?? "";
+                                  const failureBadge =
+                                    failedCount > 0
+                                      ? {
+                                          variant:
+                                            outcome?.kind === "blocked"
+                                              ? ("warning" as const)
+                                              : ("error" as const),
+                                          label: gt("{count} failed", { count: failedCount }),
+                                        }
+                                      : outcome === null && failed
+                                        ? { variant: "error" as const, label: gt("Failed") }
+                                        : null;
                                   return (
                                     <li key={run.runId}>
                                       <button
@@ -855,16 +880,22 @@ export function WorkflowLibrary({
                                             >
                                               {run.title.trim() || run.runId}
                                             </span>
-                                            {failed ? (
-                                              <Badge size="sm" variant="error">
-                                                {failedCount > 0
-                                                  ? gt("{count} failed", { count: failedCount })
-                                                  : gt("Failed")}
+                                            {failureBadge === null ? null : (
+                                              <Badge size="sm" variant={failureBadge.variant}>
+                                                {failureBadge.label}
                                               </Badge>
-                                            ) : null}
+                                            )}
                                           </span>
+                                          {outcomeReason === "" ? null : (
+                                            <span
+                                              dir="auto"
+                                              className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground"
+                                            >
+                                              {outcomeReason}
+                                            </span>
+                                          )}
                                           <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-                                            <span>{statusLabel(run.status)}</span>
+                                            <span>{outcomeLabel ?? statusLabel(run.status)}</span>
                                             <span>·</span>
                                             <span>
                                               {gt("v{version}", { version: run.version })}

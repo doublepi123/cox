@@ -1,5 +1,6 @@
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import {
   EnvironmentId,
   WorkflowRequestError,
@@ -15,7 +16,7 @@ import { page as browserPage, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { WorkflowInbox } from "./WorkflowInbox";
@@ -66,22 +67,104 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<unknown>,
   fail: null as string | null,
   references: {} as Record<string, ReadonlyArray<unknown>>,
+  details: {} as Record<string, unknown>,
   // What the live subscription says once an answer lands.
   onAnswer: null as (() => void) | null,
   // Holds the answer's reply until it settles, as on a slow connection.
   reply: null as Promise<void> | null,
+  workflowRuns: new Map<
+    string,
+    {
+      readonly snapshot: unknown;
+      readonly references: unknown;
+      readonly detail: unknown;
+      readonly unlisted: unknown;
+      readonly lookupError: string | null;
+      readonly atom: unknown;
+    }
+  >(),
 }));
 const canOperate = Atom.make(true);
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
+  const workflowRunResult = (runId: string) => {
+    const detail = state.details[runId] as
+      | { readonly _tag?: string; readonly data?: unknown; readonly error?: string | null }
+      | undefined;
+    if (detail !== undefined) {
+      if (detail._tag !== undefined) return detail;
+      if (detail.data !== undefined && typeof detail.error === "string") {
+        return AsyncResult.failure(Cause.interrupt(), {
+          previousSuccess: Option.some(AsyncResult.success(detail.data)),
+        });
+      }
+      if (detail.data !== undefined) return AsyncResult.success(detail.data);
+    }
+    const listed = state.snapshot.runs.find(
+      (candidate) =>
+        typeof candidate === "object" &&
+        candidate !== null &&
+        "runId" in candidate &&
+        candidate.runId === runId,
+    );
+    if (listed !== undefined) {
+      return AsyncResult.success({
+        run: listed,
+        steps: [],
+        references: state.references[runId] ?? [],
+      });
+    }
+    // A run the list leaves out is read on its own; the server has no run a stale link names.
+    const unlisted = state.unlisted[runId];
+    if (unlisted !== undefined) {
+      return AsyncResult.success({
+        ...unlisted,
+        steps: [],
+        references: state.references[runId] ?? [],
+      });
+    }
+    const message = `Workflow run ${runId} was not found.`;
+    return state.lookupError === null
+      ? AsyncResult.fail(new WorkflowRequestError({ message }))
+      : AsyncResult.failure(Cause.fail(new Error(state.lookupError)));
+  };
+  const workflowRunAtom = (target: {
+    readonly environmentId: unknown;
+    readonly input: { readonly runId: string };
+  }) => {
+    const runId = target.input.runId;
+    const key = `${String(target.environmentId)}:${runId}`;
+    const detail = state.details[runId];
+    const unlisted = state.unlisted[runId];
+    const cached = state.workflowRuns.get(key);
+    if (
+      cached !== undefined &&
+      cached.snapshot === state.snapshot &&
+      cached.references === state.references &&
+      cached.detail === detail &&
+      cached.unlisted === unlisted &&
+      cached.lookupError === state.lookupError
+    ) {
+      return cached.atom;
+    }
+    const atom = Atom.make(() => workflowRunResult(runId));
+    state.workflowRuns.set(key, {
+      snapshot: state.snapshot,
+      references: state.references,
+      detail,
+      unlisted,
+      lookupError: state.lookupError,
+      atom,
+    });
+    return atom;
+  };
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
       workflowsLive: (() => state.live) as never,
-      workflowRun: ((target: { readonly input: { readonly runId: string } }) =>
-        target.input) as never,
+      workflowRun: workflowRunAtom as never,
       answerWorkflowQuestion: {
         ...actual.serverEnvironment.answerWorkflowQuestion,
         permissionAtom: () => canOperate,
@@ -95,24 +178,7 @@ vi.mock(import("../../state/query"), async (original) => ({
     const answered = (data: unknown) => ({ data, error: null, isPending: false, refresh: vi.fn() });
     if (request === null) return answered(null);
     if (request === state.live) return answered(state.snapshot);
-    const runId = (request as { runId?: string }).runId ?? "";
-    if (state.snapshot.runs.some((listed) => (listed as { runId?: string }).runId === runId)) {
-      return answered({ run: null, steps: [], references: state.references[runId] ?? [] });
-    }
-    // A run the list leaves out is read on its own; the server has no run a stale link names.
-    const unlisted = state.unlisted[runId];
-    if (unlisted !== undefined) {
-      return answered({ ...unlisted, steps: [], references: state.references[runId] ?? [] });
-    }
-    const message = `Workflow run ${runId} was not found.`;
-    return {
-      data: null,
-      error: state.lookupError ?? message,
-      failure:
-        state.lookupError === null ? new WorkflowRequestError({ message }) : new Error("offline"),
-      isPending: false,
-      refresh: vi.fn(),
-    };
+    return answered(null);
   }) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
@@ -212,8 +278,10 @@ function setup() {
   state.commands = [];
   state.fail = null;
   state.references = {};
+  state.details = {};
   state.onAnswer = null;
   state.reply = null;
+  state.workflowRuns.clear();
 }
 
 describe("WorkflowInbox", () => {
@@ -1044,6 +1112,8 @@ describe("WorkflowInbox all runs", () => {
 
 describe("WorkflowInbox all runs rows", () => {
   it("reads a run row on two lines without overlap, including on a phone", async () => {
+    using _timers = fakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(at(5)));
     setup();
     const width = window.innerWidth;
     const height = window.innerHeight;
@@ -1296,5 +1366,171 @@ describe("WorkflowInbox numbers off the list", () => {
     } finally {
       await browserPage.viewport(width, height);
     }
+  });
+});
+
+describe("WorkflowInbox outcomes", () => {
+  it("shows completed port stops, partials, cancellations and ordinary completions truthfully on a phone", async () => {
+    setup();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    await browserPage.viewport(390, 760);
+    try {
+      state.snapshot = {
+        workflows: [],
+        runs: [
+          {
+            ...run("blocked", "Upstream port blocked"),
+            workflow: "upstream-port",
+            status: "completed",
+            result: {
+              workflow: "upstream-port",
+              status: "stopped",
+              reason: "DSH peer dependency is incompatible with this release.",
+            },
+            updatedAt: at(5),
+            endedAt: at(5),
+          },
+          {
+            ...run("partial", "Upstream port partial"),
+            workflow: "upstream-port",
+            status: "completed",
+            result: {
+              workflow: "upstream-port",
+              status: "release-blocked",
+              outcome: "partial",
+              reason: "Only the independent lanes shipped.",
+            },
+            updatedAt: at(4),
+            endedAt: at(4),
+          },
+          {
+            ...run("cancelled", "Upstream port cancelled"),
+            workflow: "upstream-port",
+            status: "cancelled",
+            detail: "Stopped at the operator's request.",
+            updatedAt: at(3),
+            endedAt: at(3),
+          },
+          {
+            ...run("failed", "Upstream port failed"),
+            workflow: "upstream-port",
+            status: "stopped",
+            detail: "The engine stopped the run.",
+            updatedAt: at(2),
+            endedAt: at(2),
+          },
+          {
+            ...run("ordinary", "Ordinary completed run"),
+            status: "completed",
+            result: { summary: "Everything shipped." },
+            updatedAt: at(1),
+            endedAt: at(1),
+          },
+        ],
+        questions: [],
+      };
+      await using screen = await render(<QueueWithPane scope="all" />);
+      const row = (title: string) => screen.getByRole("option", { name: new RegExp(title) });
+
+      const blocked = row("Upstream port blocked");
+      await expect.element(blocked).toBeVisible();
+      expect(blocked.element().textContent).toContain("Blocked");
+      expect(blocked.element().textContent).not.toContain("Done");
+      expect(blocked.element().textContent).not.toContain("Cancelled");
+
+      const partial = row("Upstream port partial");
+      await expect.element(partial).toBeVisible();
+      expect(partial.element().textContent).toContain("Partially completed");
+      expect(partial.element().textContent).not.toContain("Done");
+
+      const cancelled = row("Upstream port cancelled");
+      await expect.element(cancelled).toBeVisible();
+      expect(cancelled.element().textContent).toContain("Cancelled");
+
+      const failed = row("Upstream port failed");
+      await expect.element(failed).toBeVisible();
+      expect(failed.element().textContent).toContain("Failed");
+
+      const ordinary = row("Ordinary completed run");
+      await expect.element(ordinary).toBeVisible();
+      expect(ordinary.element().textContent).toContain("Done");
+      expect(ordinary.element().textContent).not.toContain("Blocked");
+    } finally {
+      await browserPage.viewport(width, height);
+    }
+  });
+});
+
+describe("WorkflowInbox interrupted live details", () => {
+  it("keeps a completed port stop truthful when its detail query is interrupted over stale waiting data", async () => {
+    setup();
+    await using _ = await desktop();
+    const blockedReason = "DSH peer dependency is incompatible with this release.";
+    const previous = {
+      ...run("blocked", "Upstream port blocked"),
+      workflow: "upstream-port",
+      status: "waiting",
+      detail: "agent correct-dsh-r1",
+      result: null,
+      updatedAt: at(4),
+      endedAt: null,
+    };
+    state.snapshot = {
+      workflows: [],
+      runs: [
+        {
+          ...run("blocked", "Upstream port blocked"),
+          workflow: "upstream-port",
+          status: "completed",
+          result: {
+            workflow: "upstream-port",
+            status: "stopped",
+            reason: blockedReason,
+          },
+          updatedAt: at(5),
+          endedAt: at(5),
+        },
+      ],
+      questions: [],
+    };
+    state.details = {
+      blocked: {
+        data: {
+          run: previous,
+          steps: [
+            {
+              name: "correct-dsh-r1",
+              kind: "agent",
+              status: "failed",
+              attempts: 1,
+              detail: "agent correct-dsh-r1 failed",
+              threadId: null,
+              environmentId: null,
+              result: null,
+              said: null,
+              startedAt: at(0),
+              endedAt: at(1),
+            },
+          ],
+          references: [],
+        },
+        error: "All fibers interrupted without error",
+        failure: null,
+        isPending: false,
+        refresh: vi.fn(),
+      },
+    };
+
+    await using screen = await render(<QueueWithPane scope="all" deepLink="blocked" />);
+    const row = screen.getByRole("option", { name: /Upstream port blocked/ });
+    await expect.element(row).toBeVisible();
+    expect(row.element().textContent).toContain("Blocked");
+    expect(row.element().textContent).not.toContain("Done");
+    await expect.element(screen.getByText("Run detail Upstream port blocked")).toBeVisible();
+    expect(screen.getByText(/correct-dsh-r1/).query()).toBeNull();
+    expect(screen.getByText(/All fibers interrupted/i).query()).toBeNull();
+    expect(screen.getByText("This run has no result yet.").query()).toBeNull();
+    expect(screen.getByText("This run ended without a result.").query()).toBeNull();
   });
 });
