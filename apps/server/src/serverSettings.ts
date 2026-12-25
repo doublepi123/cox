@@ -672,12 +672,26 @@ const ServerSettingsJson = fromLenientJson(
 );
 const decodeNormalizedSettingsExit = Schema.decodeExit(ServerSettingsJson);
 const parseSettingsJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
+function disableRetiredModelServices(file: unknown): unknown {
+  if (!Predicate.isObject(file) || !Predicate.isObject(file.modelServices)) return file;
+  const modelServices = Object.fromEntries(
+    Object.entries(file.modelServices).map(([id, service]) => {
+      if (!Predicate.isObject(service) || !Object.hasOwn(service, "authCommand"))
+        return [id, service];
+      const { authCommand: _removed, ...rest } = service;
+      return [id, { ...rest, enabled: false }];
+    }),
+  );
+  return { ...file, modelServices };
+}
 const decodeServerSettingsJsonExit = (raw: string) => {
   const parsed = parseSettingsJsonExit(raw);
   return parsed._tag === "Failure"
     ? parsed
     : decodeNormalizedSettingsExit(
-        JSON.stringify(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        JSON.stringify(
+          disableRetiredModelServices(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        ),
       );
 };
 const LegacySettingsJson = fromLenientJson(

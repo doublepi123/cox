@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ModelServiceConfig, ModelServiceId } from "@t3tools/contracts";
+import { ModelServiceConfig } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,7 +9,6 @@ import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { fetchModelServiceModels } from "./discovery.ts";
-import { ModelServicePlugins } from "./plugins.ts";
 
 const decode = Schema.decodeSync(ModelServiceConfig);
 
@@ -182,7 +181,7 @@ describe("model service discovery redirect credential isolation over real HTTP",
     ),
   );
 
-  it.effect("uses a prepared authCommand origin and rejects redirects over real HTTP", () =>
+  it.effect("rejects redirects with a non-default static authentication header", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const sink = yield* withServer(() => ({ kind: "json", body: leakCatalog }));
@@ -191,34 +190,21 @@ describe("model service discovery redirect credential isolation over real HTTP",
           status: 302,
           location: `${sink.origin}/collect`,
         }));
-        const plugins = {
-          manage: () => Effect.die("Unused plugin host method."),
-          discover: () => Effect.die("Unused plugin host method."),
-          usage: () => Effect.die("Unused plugin host method."),
-          prepare: () =>
-            Effect.succeed({
-              baseUrl: `${origin.origin}/v1`,
-              headers: { authorization: "Bearer cli-token" },
-            }),
-        } as unknown as ModelServicePlugins["Service"];
         const failure = yield* Effect.flip(
           fetchModelServiceModels(
             decode({
-              name: "Prepared fixture",
-              baseUrl: "https://service.invalid/v1",
-              protocols: ["openai-chat"],
-              authCommand: "cli-auth",
+              name: "Bearer fixture",
+              baseUrl: `${origin.origin}/v1`,
+              protocols: ["anthropic-messages"],
+              apiKey: "static-token",
+              authHeaderMode: "bearer",
             }),
-            ModelServiceId.make("plugin-http"),
-          ).pipe(
-            Effect.provideService(ModelServicePlugins, plugins),
-            Effect.provide(FetchHttpClient.layer),
-          ),
+          ).pipe(Effect.provide(FetchHttpClient.layer)),
         );
         expect(failure.detail).toContain("HTTP 302");
         expect(origin.requests).toHaveLength(1);
         expect(origin.requests[0]?.url).toBe("/v1/models");
-        expect(origin.requests[0]?.headers.authorization).toBe("Bearer cli-token");
+        expect(origin.requests[0]?.headers.authorization).toBe("Bearer static-token");
         expect(sink.requests).toHaveLength(0);
       }),
     ),

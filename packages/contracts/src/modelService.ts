@@ -107,7 +107,7 @@ export const ModelServiceDriver = Schema.Struct({
 });
 export type ModelServiceDriver = typeof ModelServiceDriver.Type;
 
-export const ModelServiceConfig = Schema.Struct({
+const ModelServiceFields = Schema.Struct({
   name: TrimmedNonEmptyString,
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
     Schema.withDecodingDefault(Effect.succeed(0)),
@@ -119,7 +119,6 @@ export const ModelServiceConfig = Schema.Struct({
     Schema.annotateKey({ settingsSecret: true }),
   ),
   authHeaderMode: Schema.optionalKey(ModelServiceAuthHeaderMode),
-  authCommand: Schema.optionalKey(ModelServicePluginId),
   driver: Schema.optionalKey(ModelServiceDriver),
   protocol: Schema.optionalKey(ModelServiceProtocol),
   protocols: Schema.optionalKey(Schema.NonEmptyArray(ModelServiceProtocol)),
@@ -131,15 +130,18 @@ export const ModelServiceConfig = Schema.Struct({
   recovery: ModelServiceRecovery.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MODEL_SERVICE_RECOVERY)),
   ),
-}).check(
+});
+const retiredCredential = Schema.String.check(Schema.makeFilter((key) => key === "authCommand"));
+export const ModelServiceConfig = ModelServiceFields.rebuild(
+  Schema.StructWithRest(ModelServiceFields, [Schema.Record(retiredCredential, Schema.Never)]).ast,
+).check(
   Schema.makeFilter((service) => {
     const hasDriver = service.driver !== undefined;
     const hasProtocol = service.protocol !== undefined;
     const hasProtocols = service.protocols !== undefined;
     return (
       (service.baseUrl !== "" || hasDriver) &&
-      (hasDriver ? !(hasProtocol && hasProtocols) : hasProtocol !== hasProtocols) &&
-      !(hasDriver && service.authCommand !== undefined)
+      (hasDriver ? !(hasProtocol && hasProtocols) : hasProtocol !== hasProtocols)
     );
   }),
 );

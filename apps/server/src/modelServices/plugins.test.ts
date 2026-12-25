@@ -225,37 +225,8 @@ lines.on("line", (line) => {
 });
 `;
 
-const AUTH_COMMAND_SOURCE = String.raw`
-import { appendFileSync } from "node:fs";
-
-const logPath = process.argv[2];
-const mode = process.argv[3] ?? "ok";
-appendFileSync(logPath, JSON.stringify({ event: "authCommand", pid: process.pid }) + "\n");
-if (mode === "empty") {
-  process.stdout.write(JSON.stringify({ token: "", ttlSeconds: 120 }) + "\n");
-} else if (mode === "short-ttl") {
-  process.stdout.write(JSON.stringify({ token: "cli-token", ttlSeconds: 0 }) + "\n");
-} else if (mode === "bad-json") {
-  process.stdout.write("not json\n");
-} else {
-  process.stdout.write(JSON.stringify({ token: "cli-token", ttlSeconds: 120 }) + "\n");
-}
-`;
-
 const decodeConfig = Schema.decodeUnknownSync(ModelServiceConfig);
 const serviceId = (value: string) => ModelServiceId.make(value);
-
-const authCommandConfig = (patch: Partial<ModelServiceConfig> = {}): ModelServiceConfig =>
-  decodeConfig({
-    name: "CLI auth service",
-    revision: 0,
-    baseUrl: "https://models.test/v1",
-    protocols: ["openai-chat"],
-    authCommand: "cli-auth",
-    enabled: true,
-    models: [],
-    ...patch,
-  });
 
 const config = (patch: Partial<ModelServiceConfig> = {}): ModelServiceConfig => {
   const raw: Record<string, unknown> = {
@@ -341,8 +312,6 @@ const installPlugin = (
       readonly required?: ReadonlyArray<string>;
       readonly properties: Readonly<Record<string, ModelServicePluginField>>;
     };
-    readonly source?: string;
-    readonly args?: ReadonlyArray<string>;
   },
 ) =>
   Effect.gen(function* () {
@@ -360,8 +329,8 @@ const installPlugin = (
       "auth.loginBegin",
       "auth.loginComplete",
     ];
-    yield* fs.writeFileString(script, options.source ?? FIXTURE_SOURCE);
-    const args = options.args ?? [script, log, JSON.stringify(capabilities)];
+    yield* fs.writeFileString(script, FIXTURE_SOURCE);
+    const args = [script, log, JSON.stringify(capabilities)];
     const manifest = {
       id: options.id,
       name: options.name ?? "Fixture Plugin",
@@ -450,6 +419,7 @@ describe("model service plugin host", () => {
           },
         });
         yield* installPlugin(baseDir, { id: "bad id", capabilities: ["request.prepare"] });
+        yield* installPlugin(baseDir, { id: "retired", capabilities: ["auth.command"] });
         const mismatch = yield* installPlugin(baseDir, {
           id: "mismatch",
           capabilities: ["request.prepare"],
@@ -908,101 +878,6 @@ describe("model service plugin host", () => {
             }
             entries = yield* readLog(plugin.log);
             expect(entries.filter((entry) => entry.event === "initialize")).toHaveLength(2);
-          }),
-        );
-      }).pipe(Effect.provide(NodeServices.layer)),
-    ),
-  );
-
-  it.live("runs authCommand one-shots, caches routes, and validates results and hosts", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const baseDir = yield* testBase;
-        const auth = yield* installPlugin(baseDir, {
-          id: "cli-auth",
-          capabilities: ["auth.command"],
-          source: AUTH_COMMAND_SOURCE,
-          args: [],
-          permissions: { allowedHosts: ["models.test"], allowedEnv: [] },
-        });
-        const path = yield* Path.Path;
-        const fs = yield* FileSystem.FileSystem;
-        const authScript = path.join(auth.directory, "plugin.mjs");
-        const authManifestPath = path.join(auth.directory, "manifest.json");
-        yield* fs.writeFileString(
-          authManifestPath,
-          JSON.stringify({
-            id: "cli-auth",
-            name: "CLI auth",
-            command: globalThis.process.execPath,
-            args: [authScript, auth.log],
-            permissions: { allowedHosts: ["models.test"], allowedEnv: [] },
-            capabilities: ["auth.command"],
-          }),
-        );
-        const badAuth = yield* installPlugin(baseDir, {
-          id: "bad-cli",
-          capabilities: ["auth.command"],
-          source: AUTH_COMMAND_SOURCE,
-          args: [path.join(baseDir, "desktop", "plugins", "bad-cli", "plugin.mjs"), ""],
-          permissions: { allowedHosts: ["models.test"], allowedEnv: [] },
-        });
-        yield* fs.writeFileString(
-          path.join(badAuth.directory, "manifest.json"),
-          JSON.stringify({
-            id: "bad-cli",
-            name: "Bad CLI",
-            command: globalThis.process.execPath,
-            args: [path.join(badAuth.directory, "plugin.mjs"), badAuth.log, "empty"],
-            permissions: { allowedHosts: ["models.test"], allowedEnv: [] },
-            capabilities: ["auth.command"],
-          }),
-        );
-        yield* runWithPlugins(
-          baseDir,
-          ServerSettings.ServerSettingsService.layerTest({}),
-          Effect.gen(function* () {
-            const plugins = yield* ModelServicePlugins;
-            const id = serviceId("cli-service");
-            const service = authCommandConfig({
-              authCommand: "cli-auth",
-              models: [{ id: "plugin-model", capabilities: null }],
-            });
-            const input = prepareInput(id, service);
-            const first = yield* plugins.prepare(input);
-            expect(first).toEqual({
-              baseUrl: "https://models.test/v1",
-              headers: { authorization: "Bearer cli-token" },
-            });
-            const cached = yield* plugins.prepare(input);
-            expect(cached).toBe(first);
-            expect(
-              (yield* readLog(auth.log)).filter((entry) => entry.event === "authCommand"),
-            ).toHaveLength(1);
-            const refreshed = yield* plugins.prepare({ ...input, previous: first });
-            expect(refreshed).not.toBe(first);
-            expect(refreshed.headers.authorization).toBe("Bearer cli-token");
-            expect(
-              (yield* readLog(auth.log)).filter((entry) => entry.event === "authCommand"),
-            ).toHaveLength(2);
-
-            const badService = authCommandConfig({
-              authCommand: "bad-cli",
-              models: [{ id: "plugin-model", capabilities: null }],
-            });
-            const badError = yield* plugins
-              .prepare(prepareInput(serviceId("bad-cli-service"), badService))
-              .pipe(Effect.flip);
-            expect(badError.detail).toContain("token");
-
-            const disallowed = authCommandConfig({
-              baseUrl: "https://evil.test/v1",
-              authCommand: "cli-auth",
-            });
-            const disallowedError = yield* plugins
-              .prepare(prepareInput(serviceId("disallowed"), disallowed))
-              .pipe(Effect.flip);
-            expect(disallowedError.detail).toContain("not allowed");
           }),
         );
       }).pipe(Effect.provide(NodeServices.layer)),

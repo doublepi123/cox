@@ -11,7 +11,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const CALL_TIMEOUT = "10 seconds";
 const MAX_STDOUT_LINE_LENGTH = 1024 * 1024;
-const MAX_OUTPUT_LENGTH = 1024 * 1024;
 const FORCE_KILL_AFTER = "1 second";
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -24,16 +23,11 @@ const DETAILS = {
   pluginInvalidResponse: "The model service plugin returned an invalid response.",
   pluginTimedOut: "The model service plugin did not respond in time.",
   pluginRequestInvalid: "The model service plugin request is invalid.",
-  authStartFailed: "The model service plugin authentication command could not be started.",
-  authFailed: "The model service plugin authentication command failed.",
-  authInvalidOutput: "The model service plugin authentication command returned invalid output.",
-  authTimedOut: "The model service plugin authentication command did not finish in time.",
 } as const;
 
 const buildCommand = (
   manifest: ModelServicePluginManifest,
   directory: string,
-  stdin: "pipe" | "ignore",
 ): { readonly command: ChildProcess.Command } | { readonly error: ModelServiceError } => {
   try {
     if (
@@ -72,7 +66,7 @@ const buildCommand = (
       env,
       extendEnv: false,
       shell: false,
-      stdin,
+      stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       forceKillAfter: FORCE_KILL_AFTER,
@@ -98,7 +92,7 @@ export function openPlugin(
   Scope.Scope | ChildProcessSpawner.ChildProcessSpawner
 > {
   return Effect.gen(function* () {
-    const built = buildCommand(manifest, directory, "pipe");
+    const built = buildCommand(manifest, directory);
     if ("error" in built) return yield* built.error;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const child = yield* spawner.spawn(built.command).pipe(
@@ -309,73 +303,5 @@ export function openPlugin(
         return result.value;
       });
     return { call, isAlive };
-  });
-}
-
-export function runAuthCommand(
-  manifest: ModelServicePluginManifest,
-  directory: string,
-): Effect.Effect<unknown, ModelServiceError, ChildProcessSpawner.ChildProcessSpawner> {
-  return Effect.gen(function* () {
-    const built = buildCommand(manifest, directory, "ignore");
-    if ("error" in built) return yield* built.error;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        const child = yield* spawner.spawn(built.command).pipe(
-          Effect.mapError(
-            (error) => new ModelServiceError({ detail: DETAILS.authStartFailed, cause: error }),
-          ),
-          Effect.catchDefect(() =>
-            Effect.fail(new ModelServiceError({ detail: DETAILS.authStartFailed })),
-          ),
-        );
-        yield* Effect.addFinalizer(() =>
-          child.kill({ forceKillAfter: FORCE_KILL_AFTER }).pipe(Effect.ignore),
-        );
-        yield* child.stderr.pipe(Stream.runDrain, Effect.ignoreCause, Effect.forkScoped);
-        let stdout = "";
-        const stdoutRead = child.stdout.pipe(
-          Stream.decodeText(),
-          Stream.mapError(() => new ModelServiceError({ detail: DETAILS.authInvalidOutput })),
-          Stream.runForEach((chunk) =>
-            Effect.suspend(() => {
-              if (stdout.length + chunk.length > MAX_OUTPUT_LENGTH) {
-                return Effect.fail(new ModelServiceError({ detail: DETAILS.authInvalidOutput }));
-              }
-              stdout += chunk;
-              return Effect.void;
-            }),
-          ),
-        );
-        const exitCode = child.exitCode.pipe(
-          Effect.map(Number),
-          Effect.mapError(
-            (error) => new ModelServiceError({ detail: DETAILS.authFailed, cause: error }),
-          ),
-          Effect.catchDefect(() =>
-            Effect.fail(new ModelServiceError({ detail: DETAILS.authFailed })),
-          ),
-        );
-        const result = yield* Effect.all(
-          { stdout: stdoutRead, exitCode },
-          { concurrency: "unbounded" },
-        );
-        if (result.exitCode !== 0) {
-          return yield* new ModelServiceError({ detail: DETAILS.authFailed });
-        }
-        const parsed = decodeJson(stdout);
-        if (Option.isNone(parsed)) {
-          return yield* new ModelServiceError({ detail: DETAILS.authInvalidOutput });
-        }
-        return parsed.value;
-      }),
-    ).pipe(
-      Effect.timeoutOption(CALL_TIMEOUT),
-      Effect.flatMap((result) =>
-        Effect.fromOption(result, () => new ModelServiceError({ detail: DETAILS.authTimedOut })),
-      ),
-      Effect.catchDefect(() => Effect.fail(new ModelServiceError({ detail: DETAILS.authFailed }))),
-    );
   });
 }

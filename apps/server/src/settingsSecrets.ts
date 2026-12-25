@@ -70,13 +70,6 @@ const retainsSavedSecret = (secret: unknown, saved: unknown) =>
     isSecretReference(saved) &&
     secret.provider === saved.provider &&
     secret.reference === saved.reference);
-const modelServiceCredentialScope = (service: ModelServiceConfig) =>
-  service.driver !== undefined
-    ? `driver:${service.driver.kind}`
-    : service.authCommand !== undefined
-      ? `auth:${service.authCommand}`
-      : "static";
-
 export interface SettingsSecret {
   readonly secretName: string;
   readonly kind: "field" | "environment";
@@ -474,7 +467,7 @@ export function withoutRedirectedSecrets(
           const headers = clearRetainedHeaders(updated.headers, previous.headers);
           if (headers !== updated.headers) updated = { ...updated, headers };
         }
-        if (modelServiceCredentialScope(previous) !== modelServiceCredentialScope(service)) {
+        if (previous.driver?.kind !== service.driver?.kind) {
           if (retainsSavedSecret(updated.apiKey, previous.apiKey)) {
             updated = { ...updated, apiKey: "" };
           }

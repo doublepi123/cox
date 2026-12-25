@@ -185,8 +185,8 @@ Plugins live under `<ServerConfig.baseDir>/desktop/plugins/<id>/manifest.json`:
   directory that does not escape it. It runs in that directory with literal
   `args`, no shell, and only `permissions.allowedEnv` variables.
 
-Set `driver.kind` to `plugin:<id>`, for example `plugin:acme-sso`; `manifest.id`
-and `authCommand` use the bare installed id (`acme-sso`):
+Set `driver.kind` to `plugin:<id>`, for example `plugin:acme-sso`. The manifest
+uses the bare installed id (`acme-sso`):
 
 ```json
 {
@@ -202,10 +202,11 @@ and `authCommand` use the bare installed id (`acme-sso`):
 With `driver`, `baseUrl` and both protocol selectors may be omitted (all
 protocols, with per-model metadata honored); supplying both `protocol` and
 `protocols` is always invalid. Without `driver`, `baseUrl` and exactly one
-protocol selector are required. `driver` and `authCommand` are mutually
-exclusive; `authCommand` is a bare id, never a shell command.
+protocol selector are required. Settings shows the service type selector only
+when an installed driver can prepare requests. If a saved driver goes missing,
+its configuration is retained.
 
-To unbind, clear `driver` or `authCommand`, restore the static fields or remove
+To unbind, clear `driver`, restore the static fields or remove
 the service. To uninstall, delete the plugin directory; bound settings remain
 and a service bound to a missing, disabled or unhealthy plugin fails closed.
 Running sessions close on later use or shutdown.
@@ -245,14 +246,12 @@ inherited unless listed in `permissions.allowedEnv`.
 `allowedHosts` contains exact URL hosts, including any non-default port, without
 scheme, path or wildcard; matching is case-insensitive. Plugin URLs must use
 HTTPS, or loopback HTTP for `localhost`, `127.0.0.0/8` or `[::1]`, and cannot
-contain credentials. This covers prepared routes, discovered model `baseUrl`
-values and the static URL used with `authCommand`.
+contain credentials. This covers prepared routes and discovered model `baseUrl` values.
 
 `capabilities` lists permitted method names, excluding implicit
 `plugin.initialize`; duplicates are invalid. A driver plugin must declare
 `request.prepare`, and must declare `models.discover` to provide the catalog.
-Other methods are optional; absent capabilities fail calls. `auth.command` must
-be the only capability when declared and is not initialized.
+Other methods are optional; absent capabilities fail calls.
 
 `configSchema` is optional. Properties have type `string`, `boolean`, `integer`
 or `number`; `required` names only declared properties and is enforced; `enum`
@@ -389,8 +388,7 @@ every served method, and have `healthy: true`.
 For a driver service, catalog discovery calls `models.discover`; it does not
 call `request.prepare`. Model ids must be unique, any model `baseUrl` must pass
 the allowlist, and omitted `baseUrl` falls back to the configured model or
-service URL. Static and `authCommand` services discover through the HTTP
-model-list request, allowing at most one refresh after a `401`.
+service URL. Static services discover through the HTTP model-list request.
 
 For driver services, `request.prepare` handles model requests. Its `baseUrl`
 overrides a discovered model `baseUrl`, which overrides the service `baseUrl`,
@@ -440,8 +438,8 @@ Login actions accept `serviceId`; `auth.loginComplete` also accepts optional
 ```
 
 `auth.status`, `auth.loginBegin` and `auth.loginComplete` work only for an
-enabled `driver` service with the matching capability; `authCommand` services do
-not implement them. They return `ModelServicePluginAuth` with `status`
+enabled `driver` service with the matching capability. They return
+`ModelServicePluginAuth` with `status`
 `authenticated`, `expired` or `unauthenticated`, plus optional `expiresAt`,
 `verificationUrl`, `userCode` and `message`. `verificationUrl` must be HTTPS
 without credentials. The plugin owns the login exchange; `auth.loginBegin` and
@@ -477,68 +475,17 @@ with optional `providerInstanceId`. Windows require nonempty `id` and `label`,
 `kind` in `session`, `weekly`, `monthly` or `other`, `usedPercent` from `0` to
 `100`, and optional ISO `resetsAt`. Invalid results are rejected.
 
-### One-shot `authCommand` CLI
+### Static API authentication
 
-An installed plugin can provide only a one-shot authentication command, with
-`auth.command` as its sole capability:
-
-```json
-{
-  "id": "acme-token",
-  "name": "Acme SSO token command",
-  "command": "/usr/bin/node",
-  "args": ["token.mjs"],
-  "permissions": {
-    "allowedHosts": ["models.acme.example"],
-    "allowedEnv": ["ACME_SSO_TOKEN_FILE"]
-  },
-  "capabilities": ["auth.command"]
-}
-```
-
-Save this as `<baseDir>/desktop/plugins/acme-token/token.mjs`:
-
-```js
-import { readFileSync } from "node:fs";
-
-const source = JSON.parse(readFileSync(process.env.ACME_SSO_TOKEN_FILE ?? "", "utf8"));
-const ttlSeconds = Math.floor((Date.parse(source.expiresAt) - Date.now()) / 1000);
-if (
-  typeof source.token !== "string" ||
-  !source.token ||
-  !Number.isFinite(ttlSeconds) ||
-  ttlSeconds <= 0
-)
-  process.exit(1);
-process.stdout.write(`${JSON.stringify({ token: source.token, ttlSeconds })}\n`);
-```
-
-Bind it to a static service whose `baseUrl` host is allowed by the manifest:
-
-```json
-{
-  "name": "Acme enterprise responses",
-  "baseUrl": "https://models.acme.example/enterprise/acme/openai/v1",
-  "protocol": "openai-responses",
-  "authCommand": "acme-token",
-  "models": [{ "id": "acme-reasoner" }]
-}
-```
-
-`authCommand` does not run `plugin.initialize` and has no JSON-RPC session. On a
-cache miss or early refresh it runs with no stdin for up to 10 seconds with at
-most 1 MiB stdout, must exit zero, and must print only
-`{ "token": nonempty string, "ttlSeconds": positive finite number }`. Tokens are
-cached in memory per model, protocol and effective service configuration using
-the same early-refresh margin; they are never persisted. Failures return a
-generic authentication error without surfacing stderr or output.
+Services using the retired `authCommand` setting load disabled. Configure a
+plugin driver for dynamic credentials or supply a static API key before
+re-enabling the service.
 
 `authHeaderMode` controls token placement: `default` uses Bearer `Authorization`
 for OpenAI Responses/Chat, `x-api-key` for Anthropic Messages and
 `x-goog-api-key` for Gemini; `bearer` always uses Bearer `Authorization`;
-`x-api-key` always uses `x-api-key`. Existing static authentication headers are
-replaced while other service headers remain. The same setting controls static
-`apiKey` injection.
+`x-api-key` always uses `x-api-key`. The static `apiKey` takes precedence over
+a custom header of the same name.
 
 ### Trust boundary
 

@@ -178,7 +178,6 @@ const sameModelServiceRoute = (
   Equal.equals(current.headers, selected.headers) &&
   Equal.equals(modelServiceProtocols(current), modelServiceProtocols(selected)) &&
   Equal.equals(current.driver, selected.driver) &&
-  current.authCommand === selected.authCommand &&
   current.authHeaderMode === selected.authHeaderMode;
 const readRejectedBody = <E>(stream: Stream.Stream<Uint8Array, E>) => {
   let errorBytes = 0;
@@ -1758,8 +1757,7 @@ export const make = Effect.gen(function* () {
       cooldownUntil: 0,
     };
     loads.set(serviceId, load);
-    const routeHost =
-      service.driver !== undefined || service.authCommand !== undefined ? plugins : undefined;
+    const routeHost = service.driver !== undefined ? plugins : undefined;
     const dynamicRoute = routeHost !== undefined;
     const routeSecrets = new Set<string>();
     const rememberRoute = (route: PreparedRoute | undefined) => {

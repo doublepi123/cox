@@ -201,12 +201,6 @@ const otherAuthPlugin: ModelServicePluginInfo = {
   ...otherPlugin,
   capabilities: ["request.prepare", "models.discover", "auth.status", "auth.loginBegin"],
 };
-const cliPlugin: ModelServicePluginInfo = {
-  id: "cli-auth",
-  name: "CLI Auth",
-  permissions: { allowedHosts: ["auth.cli.test"], allowedEnv: ["CLI_TOKEN"] },
-  capabilities: ["auth.command"],
-};
 const routedService = decodeService({
   name: "Acme API",
   baseUrl: "",
@@ -2437,6 +2431,60 @@ it("previews a legacy protocol split before sending its saved revision", async (
 });
 
 describe("model service plugins", () => {
+  it.each(["empty", "quota-only"])("hides plugin controls for a %s catalog", async (catalog) => {
+    setup();
+    const plugins = catalog === "empty" ? [] : [{ ...plugin, capabilities: ["usage.snapshot"] }];
+    state.plugin.mockResolvedValue({ _tag: "Success", value: { plugins } });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await screen.getByRole("button", { name: "Add model service", exact: true }).click();
+    await expect.element(screen.getByLabelText("API key", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByLabelText("Service type", { exact: true }))
+      .not.toBeInTheDocument();
+    expect(state.plugin).toHaveBeenCalledWith({ environmentId, input: { action: "list" } });
+  });
+
+  it("keeps missing driver settings without offering an empty picker", async () => {
+    setup({ [id]: routedService });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await expect
+      .element(
+        screen.getByText(
+          "This installed plugin is not available. Its saved settings will be kept.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByLabelText("Service type", { exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByLabelText("Installed plugin", { exact: true }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+    expect(state.save.mock.calls[0]?.[0].input.patch.modelServices[id].driver).toEqual(
+      routedService.driver,
+    );
+  });
+
+  it("retries a failed plugin list without losing static edits", async () => {
+    setup();
+    state.plugin
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ _tag: "Success", value: { plugins: [plugin] } });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    await screen.getByRole("button", { name: "Add model service", exact: true }).click();
+    const name = screen.getByLabelText("Service name", { exact: true });
+    await name.fill("My service");
+    await expect
+      .element(screen.getByLabelText("Service type", { exact: true }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect
+      .element(screen.getByLabelText("Service type", { exact: true }))
+      .toHaveValue("static");
+    await expect.element(name).toHaveValue("My service");
+  });
+
   it("selects an installed plugin, shows permissions and schema fields, and saves the driver", async () => {
     setup();
     state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
@@ -2957,36 +3005,25 @@ describe("model service plugins", () => {
     expect(screen.container.querySelector("img")).toBeNull();
   });
 
-  it("localizes CLI authentication", async () => {
+  it("offers only static APIs and installed plugins and preserves header mode across languages", async () => {
     setup();
-    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
-      if (input.action === "list") return { _tag: "Success", value: { plugins: [cliPlugin] } };
-      return { _tag: "Success", value: {} };
-    });
+    state.plugin.mockResolvedValue({ _tag: "Success", value: { plugins: [plugin] } });
     const preference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
     try {
       setLanguagePreference("zh");
       await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
       await screen.getByRole("button", { name: "添加模型服务", exact: true }).click();
-      await screen.getByLabelText("服务名称", { exact: true }).fill("CLI API");
+      await screen.getByLabelText("服务名称", { exact: true }).fill("Example API");
       const type = screen.getByLabelText("服务类型", { exact: true });
+      await expect.element(type).toHaveValue("static");
       await expect
-        .element(type.getByRole("option", { name: "CLI 鉴权命令", exact: true }))
-        .toHaveValue("cli");
-      await type.selectOptions("cli");
-      const command = screen.getByLabelText("鉴权命令", { exact: true });
+        .element(type.getByRole("option", { name: "静态 API", exact: true }))
+        .toHaveValue("static");
       await expect
-        .element(command.getByRole("option", { name: "CLI Auth", exact: true }))
-        .toHaveValue("cli-auth");
-      await command.selectOptions("cli-auth");
-      await expect
-        .element(screen.getByRole("checkbox", { name: "auth.cli.test", exact: true }))
-        .toBeChecked();
-      await expect
-        .element(screen.getByRole("checkbox", { name: "CLI_TOKEN", exact: true }))
-        .toBeVisible();
-      await expect.element(screen.getByText("插件权限", { exact: true })).toBeVisible();
-      await screen.getByLabelText("API 地址", { exact: true }).fill("https://models.cli.test/v1");
+        .element(type.getByRole("option", { name: "已安装插件", exact: true }))
+        .toHaveValue("plugin");
+      expect(type.element().querySelectorAll("option")).toHaveLength(2);
+      await screen.getByLabelText("API 地址", { exact: true }).fill("https://models.test/v1");
       const header = screen.getByLabelText("鉴权请求头", { exact: true });
       await expect
         .element(header.getByRole("option", { name: "默认（按协议决定）", exact: true }))
@@ -2995,36 +3032,22 @@ describe("model service plugins", () => {
       await act(() => setLanguagePreference("en"));
       await expect
         .element(screen.getByLabelText("Service name", { exact: true }))
-        .toHaveValue("CLI API");
+        .toHaveValue("Example API");
       await expect
         .element(screen.getByLabelText("Service type", { exact: true }))
-        .toHaveValue("cli");
-      const englishCommand = screen.getByLabelText("Auth command", { exact: true });
-      await expect.element(englishCommand).toHaveValue("cli-auth");
-      await expect
-        .element(englishCommand.getByRole("option", { name: "CLI Auth", exact: true }))
-        .toHaveValue("cli-auth");
+        .toHaveValue("static");
       await expect
         .element(screen.getByLabelText("API URL", { exact: true }))
-        .toHaveValue("https://models.cli.test/v1");
+        .toHaveValue("https://models.test/v1");
       await expect
         .element(screen.getByLabelText("Authentication header", { exact: true }))
         .toHaveValue("x-api-key");
-      await expect
-        .element(screen.getByRole("checkbox", { name: "auth.cli.test", exact: true }))
-        .toBeChecked();
-      await expect
-        .element(screen.getByRole("checkbox", { name: "CLI_TOKEN", exact: true }))
-        .toBeVisible();
-      await expect
-        .element(screen.getByLabelText("API key", { exact: true }))
-        .not.toBeInTheDocument();
+      await expect.element(screen.getByLabelText("API key", { exact: true })).toBeVisible();
       await screen.getByRole("button", { name: "Save and fetch models", exact: true }).click();
       const saved = Object.values(state.save.mock.calls[0]![0].input.patch.modelServices)[0]!;
       expect(saved).toMatchObject({
-        name: "CLI API",
-        baseUrl: "https://models.cli.test/v1",
-        authCommand: "cli-auth",
+        name: "Example API",
+        baseUrl: "https://models.test/v1",
         authHeaderMode: "x-api-key",
         protocol: "openai-chat",
       });

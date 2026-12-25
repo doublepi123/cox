@@ -38,7 +38,7 @@ import {
   type PrepareInput,
   type PreparedRoute,
 } from "./pluginRouting.ts";
-import { openPlugin, runAuthCommand } from "./pluginProcess.ts";
+import { openPlugin } from "./pluginProcess.ts";
 
 const HOST_VERSION = packageJson.version;
 const PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -183,8 +183,8 @@ const validateManifest = (manifest: ModelServicePluginManifest): string | undefi
   }
   if (new Set(manifest.capabilities).size !== manifest.capabilities.length)
     return "The plugin declares duplicate capabilities.";
-  if (manifest.capabilities.includes("auth.command") && manifest.capabilities.length !== 1)
-    return "The plugin capability auth.command must be declared alone.";
+  if (manifest.capabilities.includes("auth.command"))
+    return "The plugin declares a retired capability.";
   if (manifest.configSchema !== undefined) {
     const problem = validateConfigSchema(manifest.configSchema);
     if (problem !== undefined) return problem;
@@ -268,13 +268,6 @@ interface SessionEntry {
   readonly rawKey: string;
   readonly pluginId: string;
   readonly session: Session;
-}
-
-interface AuthPrepareEntry {
-  readonly pluginId: string;
-  readonly fingerprint: string;
-  readonly rawKey: string;
-  readonly prepare: (input: PrepareInput) => Effect.Effect<PreparedRoute, ModelServiceError>;
 }
 
 export class ModelServicePlugins extends Context.Service<
@@ -416,7 +409,6 @@ export const make = Effect.gen(function* () {
     });
 
   const sessions = new Map<ModelServiceId, SessionEntry>();
-  const authPrepares = new Map<ModelServiceId, AuthPrepareEntry>();
   const locks = new Map<ModelServiceId, Semaphore.Semaphore>();
 
   const lockFor = Effect.fn("lockFor")(function* (id: ModelServiceId) {
@@ -456,9 +448,6 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
-    for (const [id, entry] of authPrepares) {
-      if (entry.pluginId === pluginId) authPrepares.delete(id);
-    }
   });
 
   const requireManifest = (pluginId: string) =>
@@ -470,7 +459,6 @@ export const make = Effect.gen(function* () {
       enabled: service.enabled !== false,
       baseUrl: service.baseUrl,
       authHeaderMode: service.authHeaderMode,
-      authCommand: service.authCommand,
       apiKey: service.apiKey,
       headers: service.headers,
       protocol: service.protocol,
@@ -778,44 +766,6 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  const prepareAuthCommand = (
-    serviceId: ModelServiceId,
-    service: ModelServiceConfig,
-    manifest: LoadedManifest["manifest"],
-    fingerprint: string,
-    directory: string,
-  ): Effect.Effect<
-    (input: PrepareInput) => Effect.Effect<PreparedRoute, ModelServiceError>,
-    ModelServiceError
-  > =>
-    withServiceLock(
-      serviceId,
-      Effect.sync(() => {
-        const rawKey = rawServiceKey(service);
-        const cached = authPrepares.get(serviceId);
-        if (
-          cached !== undefined &&
-          cached.pluginId === manifest.id &&
-          cached.fingerprint === fingerprint &&
-          cached.rawKey === rawKey
-        )
-          return cached.prepare;
-        const prepare = makePrepare(manifest, () =>
-          runAuthCommand(manifest, directory).pipe(
-            Effect.mapError(sanitizeModelServiceError),
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          ),
-        );
-        authPrepares.set(serviceId, {
-          pluginId: manifest.id,
-          fingerprint,
-          rawKey,
-          prepare,
-        });
-        return prepare;
-      }),
-    );
-
   const reconcileService = (serviceId: ModelServiceId, current: ModelServiceConfig | undefined) =>
     withServiceLock(
       serviceId,
@@ -831,22 +781,12 @@ export const make = Effect.gen(function* () {
             yield* closeSession(entry.session);
           }
         }
-        const auth = authPrepares.get(serviceId);
-        if (
-          auth !== undefined &&
-          (current === undefined ||
-            current.enabled === false ||
-            current.authCommand === undefined ||
-            current.authCommand !== auth.pluginId ||
-            rawServiceKey(current) !== auth.rawKey)
-        ) {
-          authPrepares.delete(serviceId);
-        }
       }),
     );
 
   const reconcile = Effect.fn("reconcile")(function* (next: ServerSettings) {
-    for (const id of new Set([...sessions.keys(), ...authPrepares.keys()])) {
+    const activeIds = Array.from(sessions.keys());
+    for (const id of activeIds) {
       yield* reconcileService(id, next.modelServices[id]);
     }
   });
@@ -859,7 +799,6 @@ export const make = Effect.gen(function* () {
         sessions.delete(id);
         yield* closeSession(entry.session);
       }
-      authPrepares.clear();
     }),
   );
 
@@ -918,8 +857,6 @@ export const make = Effect.gen(function* () {
       yield* reconcileService(serviceId, undefined);
       return yield* failure("This model service is missing or disabled.", 400);
     }
-    if (current.driver !== undefined && current.authCommand !== undefined)
-      return yield* failure("The model service plugin configuration is invalid.", 422);
     if (current.driver === undefined)
       return yield* failure("This model service does not use an installed plugin driver.", 422);
     const pluginId = yield* pluginIdFromDriver(current.driver.kind);
@@ -981,8 +918,6 @@ export const make = Effect.gen(function* () {
     id: ModelServiceId,
     service: ModelServiceConfig,
   ) {
-    if (service.driver !== undefined && service.authCommand !== undefined)
-      return yield* failure("The model service plugin configuration is invalid.", 422);
     if (service.enabled === false)
       return yield* failure("This model service is missing or disabled.", 400);
     if (service.driver === undefined)
@@ -1031,8 +966,6 @@ export const make = Effect.gen(function* () {
     id: ModelServiceId,
     service: ModelServiceConfig,
   ) {
-    if (service.driver !== undefined && service.authCommand !== undefined)
-      return yield* failure("The model service plugin configuration is invalid.", 422);
     if (service.enabled === false) return null;
     if (service.driver === undefined) return null;
     const pluginId = yield* pluginIdFromDriver(service.driver.kind);
@@ -1066,32 +999,10 @@ export const make = Effect.gen(function* () {
     input: PrepareInput,
   ) {
     const service = input.service;
-    if (service.driver !== undefined && service.authCommand !== undefined)
-      return yield* failure("The model service plugin configuration is invalid.", 422);
     if (service.enabled === false)
       return yield* failure("This model service is missing or disabled.", 400);
-    if (service.driver === undefined && service.authCommand === undefined)
-      return yield* prepareRoute(undefined, input);
-    if (service.authCommand !== undefined) {
-      const pluginId = service.authCommand;
-      const loaded = yield* requireManifest(pluginId);
-      if (!loaded.manifest.capabilities.includes("auth.command"))
-        return yield* failure(
-          `The plugin "${pluginId}" does not declare the auth.command capability.`,
-          501,
-        );
-      const prepared = yield* prepareAuthCommand(
-        input.serviceId,
-        service,
-        loaded.manifest,
-        loaded.fingerprint,
-        loaded.directory,
-      );
-      return yield* prepared(input);
-    }
     const driver = service.driver;
-    if (driver === undefined)
-      return yield* failure("The model service plugin configuration is invalid.", 422);
+    if (driver === undefined) return yield* prepareRoute(undefined, input);
     const pluginId = yield* pluginIdFromDriver(driver.kind);
     const loaded = yield* requireManifest(pluginId);
     if (!loaded.manifest.capabilities.includes("request.prepare"))

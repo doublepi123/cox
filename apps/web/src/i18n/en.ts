@@ -4691,15 +4691,9 @@ export const en = {
   "Service type": "Service type",
   "Static API": "Static API",
   "Installed plugin": "Installed plugin",
-  "CLI auth command": "CLI auth command",
   "Select an installed plugin": "Select an installed plugin",
   "Not available": "Not available",
   "Loading installed plugins…": "Loading installed plugins…",
-  "No installed model service plugins are available.":
-    "No installed model service plugins are available.",
-  "Auth command": "Auth command",
-  "Select an installed auth command": "Select an installed auth command",
-  "No installed auth commands are available.": "No installed auth commands are available.",
   "This installed plugin is not available. Its saved settings will be kept.":
     "This installed plugin is not available. Its saved settings will be kept.",
   "Plugin sign-in": "Plugin sign-in",

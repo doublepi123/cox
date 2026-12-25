@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import { TestClock } from "effect/testing";
-import { openPlugin, runAuthCommand } from "./pluginProcess.ts";
+import { openPlugin } from "./pluginProcess.ts";
 
 const FIXTURE_SOURCE = `
 import { readFileSync } from "node:fs";
@@ -24,89 +24,72 @@ const reply = (id, result) => write({ jsonrpc: "2.0", id, result });
 const replyError = (id, message) =>
   write({ jsonrpc: "2.0", id, error: { code: -32000, message } });
 
-if (mode === "cli") {
-  process.stderr.write("raw stderr secret\\n");
-  process.stdout.write(
-    JSON.stringify({
-      token: "cli-token",
-      ttlSeconds: 120,
+let loginCode = "";
+let slowRequest = null;
+const lines = createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  if (!line) return;
+  const request = JSON.parse(line);
+  const { id, method, params } = request;
+  if (mode === "crash" && method === "test.crash") {
+    process.stderr.write("raw crash secret\\n");
+    process.exit(9);
+  }
+  if (mode === "malformed" && method === "test.malformed") {
+    process.stdout.write("not json\\n");
+    return;
+  }
+  if (mode === "oversized" && method === "test.oversized") {
+    process.stdout.write("x".repeat(2 * 1024 * 1024) + "\\n");
+    return;
+  }
+  if (mode === "hang" && method === "test.hang") return;
+  if (method === "test.echo") {
+    if (params && params.slow === true) {
+      slowRequest = { id, value: params.value };
+      return;
+    }
+    reply(id, { value: params ? params.value : null });
+    if (slowRequest !== null) {
+      reply(slowRequest.id, { value: slowRequest.value });
+      slowRequest = null;
+    }
+    return;
+  }
+  if (method === "test.mismatch") {
+    reply(id + 1000, { value: "wrong" });
+    reply(id, { value: params ? params.value : null });
+    return;
+  }
+  if (method === "test.environment") {
+    reply(id, {
       env: process.env,
       argv: process.argv.slice(2),
-    }) + "\\n",
-  );
-} else if (mode === "cli-fail") {
-  process.stderr.write("raw stderr secret\\n");
-  process.exitCode = 3;
-} else if (mode === "cli-bad-json") {
-  process.stdout.write("not json\\n");
-} else {
-  let loginCode = "";
-  let slowRequest = null;
-  const lines = createInterface({ input: process.stdin });
-  lines.on("line", (line) => {
-    if (!line) return;
-    const request = JSON.parse(line);
-    const { id, method, params } = request;
-    if (mode === "crash" && method === "test.crash") {
-      process.stderr.write("raw crash secret\\n");
-      process.exit(9);
-    }
-    if (mode === "malformed" && method === "test.malformed") {
-      process.stdout.write("not json\\n");
-      return;
-    }
-    if (mode === "oversized" && method === "test.oversized") {
-      process.stdout.write("x".repeat(2 * 1024 * 1024) + "\\n");
-      return;
-    }
-    if (mode === "hang" && method === "test.hang") return;
-    if (method === "test.echo") {
-      if (params && params.slow === true) {
-        slowRequest = { id, value: params.value };
-        return;
-      }
-      reply(id, { value: params ? params.value : null });
-      if (slowRequest !== null) {
-        reply(slowRequest.id, { value: slowRequest.value });
-        slowRequest = null;
-      }
-      return;
-    }
-    if (method === "test.mismatch") {
-      reply(id + 1000, { value: "wrong" });
-      reply(id, { value: params ? params.value : null });
-      return;
-    }
-    if (method === "test.environment") {
-      reply(id, {
-        env: process.env,
-        argv: process.argv.slice(2),
-        marker: readFileSync("marker.txt", "utf8"),
-      });
-      return;
-    }
-    if (method === "auth.loginBegin") {
-      loginCode = "login-code";
-      reply(id, {
-        status: "unauthenticated",
-        verificationUrl: "https://example.test/login",
-        userCode: loginCode,
-      });
-      return;
-    }
-    if (method === "auth.loginComplete") {
-      reply(id, {
-        status: params && params.code === loginCode ? "authenticated" : "unauthenticated",
-      });
-      return;
-    }
-    if (method === "test.error") {
-      replyError(id, "raw secret error");
-      return;
-    }
-    reply(id, { method });
-  });
-}
+      marker: readFileSync("marker.txt", "utf8"),
+    });
+    return;
+  }
+  if (method === "auth.loginBegin") {
+    loginCode = "login-code";
+    reply(id, {
+      status: "unauthenticated",
+      verificationUrl: "https://example.test/login",
+      userCode: loginCode,
+    });
+    return;
+  }
+  if (method === "auth.loginComplete") {
+    reply(id, {
+      status: params && params.code === loginCode ? "authenticated" : "unauthenticated",
+    });
+    return;
+  }
+  if (method === "test.error") {
+    replyError(id, "raw secret error");
+    return;
+  }
+  reply(id, { method });
+});
 `;
 
 const withEnv = (updates: Readonly<Record<string, string>>) =>
@@ -296,51 +279,6 @@ it.effect("times out a hung call after ten seconds and stops the child", () =>
       expect(plugin.isAlive()).toBe(false);
       const nextResult = yield* plugin.call("test.echo", { value: "later" }).pipe(Effect.result);
       expect(Result.isFailure(nextResult)).toBe(true);
-    }),
-  ).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.live("runs the auth CLI once with restricted environment and returns parsed JSON", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      yield* withEnv({
-        PLUGIN_AUTH_VISIBLE: "auth-visible",
-        PLUGIN_AUTH_SECRET: "auth-secret",
-      });
-      const { directory, manifest } = yield* makeFixture("cli", {
-        allowedEnv: ["PLUGIN_AUTH_VISIBLE"],
-        extraArgs: ["cli-literal"],
-      });
-      const result = record(yield* runAuthCommand(manifest, directory));
-      expect(result.token).toBe("cli-token");
-      expect(result.ttlSeconds).toBe(120);
-      expect(result.argv).toEqual(["cli", "cli-literal"]);
-      expect(result.env).toEqual({ PLUGIN_AUTH_VISIBLE: "auth-visible" });
-    }),
-  ).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.live("rejects failed or invalid auth CLI output without leaking stderr", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const failed = yield* makeFixture("cli-fail");
-      const failedResult = yield* runAuthCommand(failed.manifest, failed.directory).pipe(
-        Effect.result,
-      );
-      expect(Result.isFailure(failedResult)).toBe(true);
-      if (!Result.isFailure(failedResult)) return;
-      const failedError = failedResult.failure;
-      expect(failedError._tag).toBe("ModelServiceError");
-      expect(failedError.detail).not.toContain("raw stderr secret");
-      const invalid = yield* makeFixture("cli-bad-json");
-      const invalidResult = yield* runAuthCommand(invalid.manifest, invalid.directory).pipe(
-        Effect.result,
-      );
-      expect(Result.isFailure(invalidResult)).toBe(true);
-      if (!Result.isFailure(invalidResult)) return;
-      const invalidError = invalidResult.failure;
-      expect(invalidError._tag).toBe("ModelServiceError");
-      expect(invalidError.detail).not.toContain("not json");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );

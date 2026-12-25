@@ -808,6 +808,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);
     }).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("disables retired command credentials without losing the model catalog", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const id = ModelServiceId.make("retired-command");
+      const api = {
+        name: "Enterprise",
+        baseUrl: "https://models.test/v1",
+        protocol: "openai-chat",
+        models: [{ id: "kept" }],
+      };
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ modelServices: { [id]: { ...api, authCommand: "old", enabled: true } } }),
+      );
+      const saved = (yield* service.getSettings).modelServices[id];
+      assert.isFalse(saved?.enabled);
+      assert.equal(saved?.baseUrl, api.baseUrl);
+      assert.equal(saved?.models[0]?.id, "kept");
+      assert.notProperty(saved, "authCommand");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

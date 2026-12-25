@@ -103,7 +103,7 @@ export const testModelService = Effect.fn("testModelService")(
     const http = yield* HttpClient.HttpClient;
     const host = Option.getOrUndefined(yield* Effect.serviceOption(ModelServicePlugins));
     const started = yield* Clock.currentTimeMillis;
-    const dynamic = service.driver !== undefined || service.authCommand !== undefined;
+    const dynamic = service.driver !== undefined;
     let result: Pick<ModelServiceTestResult, "ok" | "protocol" | "message"> = {
       ok: false,
       protocol: null,

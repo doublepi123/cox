@@ -130,10 +130,6 @@ export function parseModelServiceModel(
 export const fetchModelServiceModels = Effect.fn("fetchModelServiceModels")(
   function* (service: ModelServiceConfig, serviceId?: ModelServiceId) {
     const http = yield* HttpClient.HttpClient;
-    const host = Option.getOrUndefined(yield* Effect.serviceOption(ModelServicePlugins));
-    const dynamic = service.driver !== undefined || service.authCommand !== undefined;
-    if (dynamic && serviceId === undefined)
-      return yield* new ModelServiceError({ detail: "The model service plugin is unavailable." });
     const protocols =
       service.protocol !== undefined ? [service.protocol] : (service.protocols ?? []);
     const protocol = protocols[0];
@@ -141,16 +137,13 @@ export const fetchModelServiceModels = Effect.fn("fetchModelServiceModels")(
       return yield* new ModelServiceError({
         detail: "This model service has no configured protocol.",
       });
-    const metadataServiceId = serviceId ?? ModelServiceId.make("model-list");
-    const prepare = (attempt: number, previous?: PreparedRoute) =>
-      prepareRoute(host, {
-        serviceId: metadataServiceId,
-        service,
-        modelId: "",
-        protocol,
-        attempt,
-        ...(previous === undefined ? {} : { previous }),
-      });
+    const route = yield* prepareRoute(undefined, {
+      serviceId: serviceId ?? ModelServiceId.make("model-list"),
+      service,
+      modelId: "",
+      protocol,
+      attempt: 1,
+    });
     type Cursor = { readonly name: string; readonly value: string };
     const modelsUrl = Effect.fn("modelsUrl")(function* (baseUrl: string, cursor?: Cursor) {
       const base = URL.canParse(baseUrl) ? new URL(baseUrl) : null;
@@ -211,18 +204,9 @@ export const fetchModelServiceModels = Effect.fn("fetchModelServiceModels")(
     });
     const found = new Map<string, ModelServiceModel>();
     const cursors = new Set<string>();
-    let route = yield* prepare(1);
-    let attempt = 1;
-    let refreshed = false;
     let cursor: Cursor | undefined;
     for (let page = 0; page < 100; page++) {
-      let response = yield* send(route, cursor);
-      if (response.status === 401 && dynamic && !refreshed) {
-        refreshed = true;
-        attempt += 1;
-        route = yield* prepare(attempt, route);
-        response = yield* send(route, cursor);
-      }
+      const response = yield* send(route, cursor);
       if (!response.ok)
         return yield* new ModelServiceError({
           detail: `Model discovery failed (HTTP ${response.status}).`,

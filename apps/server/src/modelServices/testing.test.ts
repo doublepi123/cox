@@ -302,7 +302,7 @@ describe("explicit model tests", () => {
     ),
   );
 
-  it.effect("prepares authCommand routes for connectivity tests", () =>
+  it.effect("prepares plugin routes for connectivity tests", () =>
     Effect.gen(function* () {
       const prepareInputs: PrepareInput[] = [];
       const http = HttpClient.make((request) =>
@@ -327,7 +327,7 @@ describe("explicit model tests", () => {
                 prepareInputs.push(input);
                 return {
                   baseUrl: "https://auth-route.test/v1",
-                  headers: { authorization: "Bearer cli-token" },
+                  headers: { authorization: "Bearer plugin-token" },
                 };
               }),
           }),
@@ -346,10 +346,10 @@ describe("explicit model tests", () => {
         ServerSettingsService.layerTest({
           modelServices: {
             [id]: decodeConfig({
-              name: "Auth command test",
+              name: "Plugin route test",
               baseUrl: "https://model.test/v1",
               protocols: ["openai-chat"],
-              authCommand: "cli-auth",
+              driver: { kind: "plugin:test" },
               models: [{ id: "test", capabilities: null }],
             }),
           },
@@ -403,7 +403,7 @@ describe("explicit model tests", () => {
               name: "Replay test",
               baseUrl: "https://model.test/v1",
               protocols: ["openai-chat", "openai-responses"],
-              authCommand: "cli-auth",
+              driver: { kind: "plugin:test" },
               models: [{ id: "test", capabilities: null }],
             }),
           },

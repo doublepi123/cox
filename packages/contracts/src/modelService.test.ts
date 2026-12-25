@@ -254,7 +254,7 @@ describe("model service contracts", () => {
     expect(decodeUnknownService(encodeService(service))).toEqual(service);
   });
 
-  it("rejects incomplete static services, empty static URLs and mixed command and driver", () => {
+  it("rejects incomplete static services, conflicting protocols and retired credentials", () => {
     expect(() => decodeUnknownService({ name: "No URL", protocols: ["openai-chat"] })).toThrow();
     expect(() =>
       decodeUnknownService({ name: "Empty URL", baseUrl: "", protocols: ["openai-chat"] }),
@@ -287,16 +287,17 @@ describe("model service contracts", () => {
         protocols: ["openai-chat"],
       }),
     ).toThrow();
-    const commandService = decodeUnknownService({
-      name: "Auth command",
+    const staticService = decodeUnknownService({
+      name: "Static API",
       baseUrl: "https://api.test",
       protocols: ["openai-chat"],
       authHeaderMode: "x-api-key",
-      authCommand: "installed-auth",
     });
-    expect(commandService.authHeaderMode).toBe("x-api-key");
-    expect(commandService.authCommand).toBe("installed-auth");
-    expect(decodeUnknownService(encodeService(commandService))).toEqual(commandService);
+    expect(staticService.authHeaderMode).toBe("x-api-key");
+    expect(decodeUnknownService(encodeService(staticService))).toEqual(staticService);
+    expect(() =>
+      decodeUnknownService({ ...staticService, authCommand: "installed-auth" }),
+    ).toThrow();
     const driverService = decodeUnknownService({
       name: "Explicit driver protocol",
       driver: { kind: "future-driver" },

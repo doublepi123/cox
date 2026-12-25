@@ -45,7 +45,7 @@ const manifest = (patch: Partial<ModelServicePluginManifest> = {}): ModelService
     command: "/usr/bin/plugin-test",
     args: [],
     permissions: {
-      allowedHosts: ["plugin.test", "service.test", "model.test", "cli.test", "127.0.0.1:8080"],
+      allowedHosts: ["plugin.test", "service.test", "model.test", "127.0.0.1:8080"],
       allowedEnv: [],
     },
     capabilities: ["request.prepare"],
@@ -243,11 +243,6 @@ describe("plugin routing headers", () => {
         ),
       ).pipe(Effect.flip);
       expect(dynamic.detail).toContain("plugin");
-      const command = yield* prepareRoute(
-        undefined,
-        prepareInput(config({ authCommand: "cli-auth", models: [] }), { modelId: "model-a" }),
-      ).pipe(Effect.flip);
-      expect(command.detail).toContain("plugin");
       const badModelBase = yield* prepareRoute(
         undefined,
         prepareInput(
@@ -801,151 +796,6 @@ describe("plugin prepare", () => {
       });
       expect(staleLate).not.toBe(staleRefreshed);
       expect(staleCalls).toBe(3);
-    }),
-  );
-});
-
-describe("auth command prepare", () => {
-  const cliManifest = (patch: Partial<ModelServicePluginManifest> = {}) =>
-    manifest({ capabilities: ["auth.command"], ...patch });
-
-  it.effect("applies authentication header modes and strips static credentials", () =>
-    Effect.gen(function* () {
-      let token = 0;
-      const prepare = makePrepare(cliManifest(), () =>
-        Effect.sync(() => {
-          token++;
-          return { token: `cli-token-${token}`, ttlSeconds: 10 };
-        }),
-      );
-      const anthropic = config({
-        protocols: ["anthropic-messages"],
-        baseUrl: "https://cli.test/v1",
-        apiKey: "static-key",
-        headers: { "x-extra": "1" },
-        models: [],
-      });
-      const route = yield* prepare(prepareInput(anthropic));
-      expect(route.baseUrl).toBe("https://cli.test/v1");
-      expect(route.headers).toEqual({
-        "anthropic-version": "2023-06-01",
-        "x-extra": "1",
-        "x-api-key": "cli-token-1",
-      });
-      const cached = yield* prepare(prepareInput(anthropic));
-      expect(cached).toBe(route);
-      yield* TestClock.adjust(Duration.seconds(9));
-      const refreshed = yield* prepare(prepareInput(anthropic));
-      expect(refreshed.headers["x-api-key"]).toBe("cli-token-2");
-      expect(token).toBe(2);
-
-      const bearer = yield* prepare(prepareInput({ ...anthropic, authHeaderMode: "bearer" }));
-      expect(bearer.headers.authorization).toBe("Bearer cli-token-3");
-      expect(bearer.headers["x-api-key"]).toBeUndefined();
-      const geminiDefault = yield* prepare(
-        prepareInput({
-          ...anthropic,
-          protocols: ["gemini"],
-          baseUrl: "https://cli.test/v1",
-        }),
-      );
-      expect(geminiDefault.headers["x-goog-api-key"]).toBe("cli-token-4");
-      const geminiXApiKey = yield* prepare(
-        prepareInput({
-          ...anthropic,
-          protocols: ["gemini"],
-          authHeaderMode: "x-api-key",
-        }),
-      );
-      expect(geminiXApiKey.headers["x-api-key"]).toBe("cli-token-5");
-      expect(geminiXApiKey.headers["x-goog-api-key"]).toBeUndefined();
-    }),
-  );
-
-  it.effect("checks the final URL and validates the auth command result", () =>
-    Effect.gen(function* () {
-      const service = config({
-        baseUrl: "https://service.test/v1",
-        authCommand: "cli-auth",
-        models: [],
-      });
-      const value = yield* makePrepare(
-        cliManifest({ permissions: { allowedHosts: ["cli.test"], allowedEnv: [] } }),
-        () => Effect.succeed({ token: "cli-token", ttlSeconds: 60 }),
-      )(prepareInput(service)).pipe(Effect.flip);
-      expect(value.detail).toBe("The plugin URL is not allowed.");
-      const allowed = yield* makePrepare(
-        cliManifest({ permissions: { allowedHosts: ["service.test"], allowedEnv: [] } }),
-        () => Effect.succeed({ token: "cli-token", ttlSeconds: 60 }),
-      )(prepareInput(service));
-      expect(allowed.baseUrl).toBe("https://service.test/v1");
-      const modelService = config({
-        baseUrl: "https://service.test/v1",
-        authCommand: "cli-auth",
-        models: [{ id: "model-a", capabilities: null, baseUrl: "https://cli.test/v1" }],
-      });
-      const fromModel = yield* makePrepare(
-        cliManifest({ permissions: { allowedHosts: ["cli.test"], allowedEnv: [] } }),
-        () => Effect.succeed({ token: "cli-token", ttlSeconds: 60 }),
-      )(prepareInput(modelService));
-      expect(fromModel.baseUrl).toBe("https://cli.test/v1");
-
-      for (const result of [
-        null,
-        { token: "", ttlSeconds: 60 },
-        { token: "cli-token", ttlSeconds: 0 },
-        { token: "cli-token", ttlSeconds: -1 },
-        { token: "cli-token", ttlSeconds: Number.NaN },
-        { token: "cli-token", ttlSeconds: "60" },
-        { token: "secret-token\r\nX-Evil: injected", ttlSeconds: 60 },
-      ]) {
-        const error = yield* makePrepare(cliManifest(), () => Effect.succeed(result))(
-          prepareInput(service),
-        ).pipe(Effect.flip);
-        expect(error.detail).not.toContain("secret-token");
-      }
-      let calls: Array<Readonly<Record<string, unknown>>> = [];
-      const forced = makePrepare(cliManifest(), (params) =>
-        Effect.sync(() => {
-          calls = [...calls, params];
-          return {
-            token: params.previousError ? "refreshed-token" : "initial-token",
-            ttlSeconds: 60,
-          };
-        }),
-      );
-      const initial = yield* forced(prepareInput(service));
-      const next = yield* forced({ ...prepareInput(service), attempt: 2, previous: initial });
-      expect(next.headers.authorization).toBe("Bearer refreshed-token");
-      expect(calls[1]).toMatchObject({ previousError: { status: 401 } });
-      const late = yield* forced({ ...prepareInput(service), attempt: 2, previous: initial });
-      expect(late).toBe(next);
-      expect(calls).toHaveLength(2);
-    }),
-  );
-
-  it.effect("caches auth command tokens by model with TTL expiration", () =>
-    Effect.gen(function* () {
-      const service = config({
-        baseUrl: "https://cli.test/v1",
-        authCommand: "cli-auth",
-        models: [{ id: "model-b", capabilities: null }],
-      });
-      let calls = 0;
-      const prepare = makePrepare(cliManifest(), () =>
-        Effect.sync(() => {
-          calls++;
-          return { token: `token-${calls}`, ttlSeconds: 5 };
-        }),
-      );
-      const a = yield* prepare(prepareInput(service));
-      const b = yield* prepare(prepareInput(service, { modelId: "model-b" }));
-      expect(b).not.toBe(a);
-      expect(calls).toBe(2);
-      yield* TestClock.adjust(Duration.seconds(5));
-      const next = yield* prepare(prepareInput(service));
-      expect(next).not.toBe(a);
-      expect(calls).toBe(3);
     }),
   );
 });

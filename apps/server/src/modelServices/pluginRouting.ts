@@ -272,7 +272,6 @@ const prepareKeys = (
     service.baseUrl,
     service.authHeaderMode ?? "default",
     service.apiKey ?? null,
-    service.authCommand ?? null,
     driver,
     JSON.stringify(
       Object.keys(headers)
@@ -354,45 +353,9 @@ const parsePluginResult = (
     );
   });
 
-const parseAuthCommandResult = (
-  manifest: ModelServicePluginManifest,
-  input: PrepareInput,
-  raw: unknown,
-  completedAt: number,
-): Effect.Effect<InternalRoute, ModelServiceError> =>
-  Effect.gen(function* () {
-    if (!record(raw))
-      return yield* failure("The authentication command returned an invalid result.");
-    const token = raw.token;
-    if (typeof token !== "string" || token.length === 0)
-      return yield* failure("The authentication command did not return a token.");
-    const ttlSeconds = raw.ttlSeconds;
-    if (typeof ttlSeconds !== "number" || !Number.isFinite(ttlSeconds) || ttlSeconds <= 0)
-      return yield* failure("The authentication command returned an invalid lifetime.");
-    const ttlMs = ttlSeconds * 1000;
-    const expiresAt = completedAt + ttlMs;
-    if (!Number.isFinite(ttlMs) || !Number.isFinite(expiresAt))
-      return yield* failure("The authentication command returned an invalid lifetime.");
-    const baseUrl = fallbackBaseUrl(input);
-    yield* assertPluginUrl(manifest, baseUrl);
-    const staticHeaders = yield* staticHeaderMap(input.service, input.protocol);
-    const auth = validateHeaderLayer(
-      authHeaderRecord(input.service, input.protocol, token),
-      "The authentication command returned an invalid token.",
-    );
-    if (!auth.ok) return yield* auth.error;
-    const headers = mergeHeaderMaps(stripAuthHeaders(staticHeaders), auth.headers);
-    return internalRoute(
-      { baseUrl, headers: headerRecord(headers) },
-      "model",
-      refreshAtFor(expiresAt, completedAt),
-      prepareKeys(input),
-    );
-  });
-
 const prepareStaticRoute = (input: PrepareInput): Effect.Effect<PreparedRoute, ModelServiceError> =>
   Effect.gen(function* () {
-    if (input.service.driver !== undefined || input.service.authCommand !== undefined)
+    if (input.service.driver !== undefined)
       return yield* failure("The model service plugin is unavailable.", 503);
     const baseUrl = fallbackBaseUrl(input);
     const baseError = staticBaseUrlError(baseUrl);
@@ -467,13 +430,11 @@ export function makePrepare(
   const modelCache = new Map<string, InternalRoute>();
   const inflight = new Map<string, Inflight>();
   const superseded = new WeakMap<PreparedRoute, InternalRoute>();
-  const capabilities = manifest.capabilities ?? [];
-  const supportsPrepare = capabilities.includes("request.prepare");
-  const usesAuthCommand = !supportsPrepare && capabilities.includes("auth.command");
+  const supportsPrepare = manifest.capabilities.includes("request.prepare");
 
   return (input) =>
     Effect.gen(function* () {
-      if (!supportsPrepare && !usesAuthCommand)
+      if (!supportsPrepare)
         return yield* failure("The plugin does not support request preparation.", 501);
       while (true) {
         const now = yield* Clock.currentTimeMillis;
@@ -525,9 +486,7 @@ export function makePrepare(
         const compute = Effect.gen(function* () {
           const raw = yield* Effect.suspend(() => invoke(params));
           const completedAt = yield* Clock.currentTimeMillis;
-          return supportsPrepare
-            ? yield* parsePluginResult(manifest, input, raw, completedAt)
-            : yield* parseAuthCommandResult(manifest, input, raw, completedAt);
+          return yield* parsePluginResult(manifest, input, raw, completedAt);
         });
         const internal = yield* compute.pipe(
           Effect.onExit((exit) =>

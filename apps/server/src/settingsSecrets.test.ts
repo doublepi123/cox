@@ -264,16 +264,12 @@ describe("model service driver secrets", () => {
     expect(handed?.apiKey).toBe("");
     expect(handed?.headers).toEqual({ "x-key": "", "x-plain": "plain" });
     expect(handed?.driver?.secrets).toEqual({ token: "", fresh: "new" });
-    const auth = decodeModelService({
-      ...legacy,
-      authCommand: "installed-auth",
-    });
-    const authed = withoutRedirectedSecrets(
+    const restored = withoutRedirectedSecrets(
+      { ...DEFAULT_SERVER_SETTINGS, modelServices: { [serviceId]: handoff } },
       { ...DEFAULT_SERVER_SETTINGS, modelServices: { [serviceId]: legacy } },
-      { ...DEFAULT_SERVER_SETTINGS, modelServices: { [serviceId]: auth } },
     ).modelServices[serviceId];
-    expect(authed?.apiKey).toBe("");
-    expect(authed?.headers).toEqual({ "x-key": "", "x-plain": "plain" });
+    expect(restored?.apiKey).toBe("");
+    expect(restored?.headers).toEqual({ "x-key": "", "x-plain": "plain" });
   });
 });
 
