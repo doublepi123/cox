@@ -13,7 +13,6 @@ import {
   type WorkflowRun,
   type WorkflowStep,
 } from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatWorkflowDuration } from "@t3tools/shared/orchestrationTiming";
 import {
   ArrowUpRightIcon,
@@ -44,6 +43,7 @@ import {
   type WorkflowActivityUsageSummary,
   type WorkflowThreadOperation,
 } from "./workflowActivity.logic";
+import { workflowModelName } from "./workflowModelName";
 
 type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
 
@@ -99,10 +99,7 @@ const useWorkflowAgentThreadState = (
   return {
     threadRef,
     threadEnvironmentId,
-    model:
-      typeof modelSlug === "string" && modelSlug.trim() !== ""
-        ? formatModelSlugName(modelSlug)
-        : null,
+    model: workflowModelName(modelSlug),
     liveState,
   };
 };
@@ -282,11 +279,6 @@ const operationActionText = (operation: WorkflowThreadOperation, gt: Translate):
   }
 };
 
-const usageModelName = (model: string | null): string | null => {
-  const value = model?.trim() ?? "";
-  return value === "" ? null : formatModelSlugName(value);
-};
-
 const usageTokensText = (
   amount: ThreadUsageAmount | null,
   locale: string | undefined,
@@ -329,7 +321,7 @@ function AgentUsageAtAGlance({ item }: { readonly item: WorkflowActivityStep }) 
   const { t: gt } = useTranslation();
   const locale = useFormattingLocale();
   const amount = item.usage?.amount ?? null;
-  const model = usageModelName(item.usage?.model ?? null) ?? gt("Model unknown");
+  const model = workflowModelName(item.usage?.model) ?? gt("Model unknown");
   return (
     <span
       data-workflow-agent-usage
@@ -360,7 +352,7 @@ function RunUsageSummary({ usage }: { readonly usage: WorkflowActivityUsageSumma
   const models = Array.from(
     new Set(
       usage.models
-        .map((model) => usageModelName(model))
+        .map((model) => workflowModelName(model))
         .filter((model): model is string => model !== null),
     ),
   );
@@ -627,8 +619,9 @@ function ParallelAgentPill({
     operation === null || operation.action === "using"
       ? null
       : (operation.target ?? operation.files[0] ?? null);
-  const usageModel = usageModelName(item.usage?.model ?? null);
+  const usageModel = workflowModelName(item.usage?.model);
   const displayModel = usageModel ?? model;
+  const displayModelText = displayModel ?? gt("Model unknown");
   const queue = queueLabelOf(item, gt);
   const duration =
     item.elapsedMs === null ? gt("Unknown") : formatWorkflowDuration(item.elapsedMs, gt);
@@ -643,9 +636,9 @@ function ParallelAgentPill({
       </span>
       <span
         className="min-w-0 max-w-[12rem] truncate text-muted-foreground"
-        title={displayModel ?? undefined}
+        title={displayModelText}
       >
-        {displayModel ?? gt("Model unknown")}
+        {displayModelText}
       </span>
       <span className="text-muted-foreground">{liveStateLabel(liveState, gt)}</span>
       {operation === null ? null : (

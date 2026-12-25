@@ -227,12 +227,13 @@ const liveShell = (
   id: ThreadId,
   title: string,
   pendingApproval: boolean,
+  shellModelSelection: OrchestrationV2ThreadShell["modelSelection"] = modelSelection,
 ): OrchestrationV2ThreadShell => ({
   id,
   projectId: PROJECT_ID,
   title,
-  providerInstanceId: modelSelection.instanceId,
-  modelSelection,
+  providerInstanceId: shellModelSelection.instanceId,
+  modelSelection: shellModelSelection,
   runtimeMode: "full-access",
   interactionMode: "default",
   branch: "main",
@@ -282,7 +283,10 @@ const renderProject: OrchestrationProjectShell = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
-const shellStream = (): Stream.Stream<OrchestrationV2ShellStreamItem> => {
+const shellStream = (
+  selectionFor: (id: ThreadId) => OrchestrationV2ThreadShell["modelSelection"] = () =>
+    modelSelection,
+): Stream.Stream<OrchestrationV2ShellStreamItem> => {
   const snapshot: OrchestrationV2ShellStreamItem = {
     kind: "snapshot",
     snapshot: {
@@ -290,8 +294,8 @@ const shellStream = (): Stream.Stream<OrchestrationV2ShellStreamItem> => {
       snapshotSequence: 1,
       projects: [renderProject],
       threads: [
-        liveShell(writeThreadId, "Write thread", false),
-        liveShell(verifyThreadId, "Verify thread", true),
+        liveShell(writeThreadId, "Write thread", false, selectionFor(writeThreadId)),
+        liveShell(verifyThreadId, "Verify thread", true, selectionFor(verifyThreadId)),
       ],
       archivedThreads: [],
     },
@@ -435,5 +439,104 @@ describe("WorkflowActivity", () => {
       .toBeVisible();
     await expect.element(overview.getByText("Editing", { exact: true })).toBeVisible();
     await expect.element(overview.getByText("src/app.ts", { exact: true })).toBeVisible();
+  });
+
+  it("shows Cox model names on a phone", async () => {
+    const deepseek = "cox/deepseek-v4.1-flash~82538bff7a";
+    const astra = "cox/gpt-6.3-astra~642f5fba95";
+    const selection = (model: string) => ({
+      instanceId: modelSelection.instanceId,
+      model,
+    });
+    using _shells = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
+      shellStream((id) => selection(id === writeThreadId ? deepseek : astra)),
+    );
+    const coxInspection: WorkflowInspection = {
+      ...inspection,
+      agentUsage: [
+        {
+          step: "review",
+          model: astra,
+          turns: [
+            {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              inputTokens: 2000,
+              outputTokens: 1000,
+              hasSubagents: false,
+            },
+          ],
+        },
+        {
+          step: "write",
+          model: deepseek,
+          turns: [
+            {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              inputTokens: 1000,
+              outputTokens: 200,
+              hasSubagents: false,
+            },
+          ],
+        },
+      ],
+    };
+    await using app = await openWorkflowApp({
+      route: `/workflows?env=${ENVIRONMENT_ID}&run=${run.runId}`,
+      snapshot: { workflows: [], runs: [run], questions: [] },
+      detail: () => ({ run, steps, references: [] }),
+      studio: (input) => (input.action === "inspect" ? { inspection: coxInspection } : {}),
+      threads: [writeThread],
+      settings: {
+        usagePriceOverrides: {
+          [deepseek]: {
+            inputCostPerMillionTokens: 1,
+            outputCostPerMillionTokens: 2,
+          },
+        },
+      },
+      width: 390,
+      height: 844,
+    });
+    const { screen } = app;
+
+    const runUsage = screen.getByRole("region", { name: "Run usage" });
+    await expect
+      .element(runUsage.getByText("GPT-6.3 Astra, DeepSeek V4.1 Flash", { exact: true }))
+      .toBeVisible();
+
+    const activity = screen.getByRole("region", { name: "Phase activity" });
+    const writeToggle = activity.getByRole("button", { name: /^write\b/ });
+    await expect
+      .element(writeToggle.getByText("DeepSeek V4.1 Flash", { exact: true }))
+      .toBeVisible();
+    await expect.element(writeToggle.getByText("≈$0.0014", { exact: true })).toBeVisible();
+    await expect.element(writeToggle.getByText("Estimated", { exact: true })).toBeVisible();
+    const reviewToggle = activity.getByRole("button", { name: /^review\b/ });
+    await expect.element(reviewToggle.getByText("GPT-6.3 Astra", { exact: true })).toBeVisible();
+
+    const overview = screen.getByRole("region", { name: "Live agent overview" });
+    await expect.element(overview.getByText("DeepSeek V4.1 Flash", { exact: true })).toBeVisible();
+    await expect.element(overview.getByText("GPT-6.3 Astra", { exact: true })).toBeVisible();
+
+    const timeline = screen.getByRole("navigation", { name: "Steps so far" });
+    const writeTimeline = timeline.getByRole("button", { name: /^write\b/ });
+    await expect
+      .element(writeTimeline.getByText("DeepSeek V4.1 Flash", { exact: true }))
+      .toBeVisible();
+    const verifyTimeline = timeline.getByRole("button", { name: /^verify\b/ });
+    await expect.element(verifyTimeline.getByText("GPT-6.3 Astra", { exact: true })).toBeVisible();
+
+    const detail = screen.getByRole("region", { name: "What happened" });
+    await userEvent.click(writeTimeline);
+    await expect.element(writeTimeline).toHaveAttribute("aria-current", "true");
+    await expect.element(detail.getByText(/^DeepSeek V4\.1 Flash/u)).toBeVisible();
+    await userEvent.click(verifyTimeline);
+    await expect.element(verifyTimeline).toHaveAttribute("aria-current", "true");
+    await expect.element(detail.getByText(/^GPT-6\.3 Astra/u)).toBeVisible();
+
+    expect(screen.container.textContent).not.toContain(deepseek);
+    expect(screen.container.textContent).not.toContain(astra);
   });
 });

@@ -13,7 +13,6 @@ import {
   type WorkflowRun,
   type WorkflowRunReference,
 } from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatWorkflowDuration } from "@t3tools/shared/orchestrationTiming";
 import { useTranslation } from "../../i18n";
 import {
@@ -89,6 +88,7 @@ import {
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { WorkflowReport } from "./WorkflowReport";
+import { workflowModelName } from "./workflowModelName";
 
 const WorkflowInsights = lazy(() =>
   import("./WorkflowInsights").then((module) => ({ default: module.WorkflowInsights })),
@@ -939,6 +939,7 @@ function TimelineRow({
         {note || aside ? (
           <span
             dir="auto"
+            title={aside ?? note ?? undefined}
             className={cn(
               "min-w-0 truncate text-xs",
               asideTone === "failed" ? "text-destructive" : "text-muted-foreground",
@@ -1356,7 +1357,7 @@ function WorkflowBeatRow({
   // A question waits on a person until its step ends, answered or not; the list of open
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;
-  const model = modelSlug === null ? null : formatModelSlugName(modelSlug);
+  const model = workflowModelName(modelSlug);
   const verb = (() => {
     if (!under) return null;
     if (agentAsks !== null) return agentAsks;
@@ -1518,7 +1519,12 @@ function CardHead({
         {action === undefined || action === null ? null : <div className="shrink-0">{action}</div>}
       </div>
       {sub === undefined || sub === null || sub === "" ? null : (
-        <div className="mt-0.5 text-xs break-words text-muted-foreground">{sub}</div>
+        <div
+          title={typeof sub === "string" ? sub : undefined}
+          className="mt-0.5 text-xs break-words text-muted-foreground"
+        >
+          {sub}
+        </div>
       )}
     </div>
   );
@@ -1829,7 +1835,7 @@ function WorkflowAgentCard({
           ? gt("starting")
           : gt("working");
   const sub = [
-    modelSlug === null ? null : formatModelSlugName(modelSlug),
+    workflowModelName(modelSlug),
     liveWord,
     length,
     beat.attempts > 1 ? nthTry(beat.attempts, m) : null,
