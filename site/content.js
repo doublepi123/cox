@@ -107,7 +107,9 @@ export const messages = {
     "caps.local.point3": "无需 Cox 云端账号",
     "caps.local.caveat": "模型推理仍使用你配置的服务。",
     "caps.more.title": "为长时间工作​准备的细节",
-    "caps.more.workflows": "持久化 TypeScript 工作流：串接智能体、Webhook、PR 与人工审批，重启续跑",
+    "caps.more.workflows": "用 TypeScript 串接智能体、Webhook 和人工审批，重启后从断点继续",
+    "caps.more.memory": "项目记忆可在本地查重，也可交给有完全访问权限的智能体在普通对话中直接整理",
+    "caps.more.omp": "在 Oh My Pi 任务图中按轮次查看依赖，定位失败任务并打开执行记录",
     "caps.more.notify": "端到端加密 Web Push 与 Webhook 通知",
     "caps.more.language": "中英双语界面，切换不丢草稿",
     "caps.more.mcp": "按对话和项目配置 MCP 与技能，已删对话可从回收站恢复",
@@ -161,14 +163,14 @@ export const messages = {
     "feature.terminal.worktree": "工作树",
     "feature.automation.title": "持久化工作流与 PR 审阅",
     "feature.automation.description":
-      "用 TypeScript 串接智能体、Webhook、CI 与人工审批，重启后自动续跑；在工作台内直接审阅多平台 PR。",
+      "从描述、模板或代码创建工作流。审阅源码后保存，即可从工作流库运行。回到原对话确认发布、查看报告。",
     "feature.automation.viewTitle": "持久化工作流 · release-gate.ts",
     "feature.automation.step1": "拉取 PR 差异与 CI 日志",
     "feature.automation.step1detail": "行级评审草稿已保存 · 命中步骤缓存 14s",
     "feature.automation.step2": "隔离工作树回归测试",
     "feature.automation.step2detail": "pnpm test · 38 项通过 · 结果已落盘",
     "feature.automation.step3": 'ask("ship") · 等待人工确认',
-    "feature.automation.step3detail": "服务重启后从当前步骤续跑，不重复执行已完成节点",
+    "feature.automation.step3detail": "已在原对话中提问，确认后从这一步继续",
     "feature.automation.prompt": "CI 已全绿，是否合并 PR #142 并触发发布？",
     "feature.automation.approve": "批准继续",
     "mobile.title": "离开桌前，驾驶舱​仍在掌心",
@@ -253,7 +255,7 @@ export const messages = {
       "桌面端的本地后端仅监听回环地址。更新会校验安装包并备份设置，失败时恢复旧版本。Linux 上由 systemd 管理的 Cox 服务同样可以在“关于”中升级。",
     "desktop.feature4.title": "macOS 与 Windows 电脑操控",
     "desktop.feature4.description":
-      "在设置的“工具”中启用后，智能体可在后台截屏、操作窗口和关联 Chrome，不打断前台工作；受保护的多步桌面工作流支持检查点验证与断点恢复，所有操作按线程隔离并可随时统一停止。",
+      "从对话顶栏打开内置浏览器或关联 Chrome。在设置的“工具”中启用电脑操控后，智能体还可截屏、操作窗口。你可以在悬浮条上随时暂停、接管或停止。",
     "desktop.feature3.title": "HTTPS 与 Cloudflare Access 远程连接",
     "desktop.feature3.description":
       "连接自建 Cox 服务器要求 HTTPS 与密码，兼容 Cloudflare Access 身份验证。每个服务器拥有独立浏览器配置，可同时连接与单独断开。",
@@ -428,7 +430,11 @@ export const messages = {
     "caps.local.caveat": "Model inference still uses the services you configure.",
     "caps.more.title": "Details for long sessions",
     "caps.more.workflows":
-      "Durable TypeScript workflows chaining agents, webhooks, PRs, and approvals across restarts",
+      "Connect agents, webhooks, and approvals in TypeScript. Resume after a restart.",
+    "caps.more.memory":
+      "Check project memories for duplicates locally, or let a full-access agent edit them directly in a regular chat.",
+    "caps.more.omp":
+      "Filter the Oh My Pi task graph by turn, trace dependencies, and open transcripts for failed tasks.",
     "caps.more.notify": "End-to-end encrypted Web Push and webhooks",
     "caps.more.language": "Chinese and English UI, drafts kept on switch",
     "caps.more.mcp":
@@ -485,14 +491,14 @@ export const messages = {
     "feature.terminal.worktree": "Worktree",
     "feature.automation.title": "Durable workflows and PR review",
     "feature.automation.description":
-      "Chain agents, webhooks, CI, and human approvals in TypeScript scripts that resume across restarts, and review PRs inline.",
+      "Start with a description, template, or code. Review the source, save it, and run it from the workflow library. Approve the release and read the report in the original chat.",
     "feature.automation.viewTitle": "Durable workflow · release-gate.ts",
     "feature.automation.step1": "Pull PR diff and CI logs",
     "feature.automation.step1detail": "Inline review drafts saved · cached step 14s",
     "feature.automation.step2": "Isolated worktree regression suite",
     "feature.automation.step2detail": "pnpm test · 38 passed · persisted",
     "feature.automation.step3": 'ask("ship") · waiting for your approval',
-    "feature.automation.step3detail": "Resumes from this step across restarts without rerunning",
+    "feature.automation.step3detail": "Question sent to the original chat. Approval resumes this step.",
     "feature.automation.prompt": "Checks are green. Merge PR #142 and ship the release?",
     "feature.automation.approve": "Approve & continue",
     "mobile.title": "Away from your desk. Still in the cockpit.",
@@ -580,7 +586,7 @@ export const messages = {
       "The desktop backend listens on loopback. Updates verify the package, back up settings, and roll back on failure. Linux servers managed by systemd upgrade from About the same way.",
     "desktop.feature4.title": "macOS and Windows computer control",
     "desktop.feature4.description":
-      "Turn it on in Settings under Tools so agents can capture screenshots, work with windows, and drive linked Chrome in the background without interrupting your foreground work. Guarded multi-step workflows verify checkpoints and resume safely; every action stays scoped to its thread with one-click stop.",
+      "Open the built-in browser or Linked Chrome from the chat header. Enable computer control under Tools in Settings to let agents take screenshots and operate windows. Pause, take over, or stop from the floating controls.",
     "desktop.feature3.title": "HTTPS and Cloudflare Access remote servers",
     "desktop.feature3.description":
       "Connect to self-hosted Cox servers over HTTPS with a password and optional Cloudflare Access SSO. Each server stays in an isolated profile and disconnects independently.",

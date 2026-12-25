@@ -363,13 +363,13 @@
             </p>
             <div class="release-strip" aria-label="当前发布版本" data-i18n-aria="releases.label">
               <a href="https://github.com/doublepi123/cox/releases/latest"
-                ><span>Cox</span><code data-version="cox">v0.2.79</code></a
+                ><span>Cox</span><code data-version="cox">v0.2.116</code></a
               >
               <a href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
-                ><span>Desktop</span><code data-version="desktop">v0.2.49</code></a
+                ><span>Desktop</span><code data-version="desktop">v0.2.58</code></a
               >
               <a href="https://github.com/doublepi123/cox/releases/tag/cox-mobile-latest"
-                ><span>Mobile</span><code data-version="mobile">v0.1.16</code></a
+                ><span>Mobile</span><code data-version="mobile">v0.1.20</code></a
               >
               <a href="https://github.com/doublepi123/co_code/releases/latest"
                 ><span>CoCode</span><code data-version="cocode">v1.0.13</code></a
@@ -858,7 +858,19 @@
                 <li>
                   <svg class="icon" aria-hidden="true"><use href="#i-graph" /></svg
                   ><span data-i18n="caps.more.workflows"
-                    >持久化 TypeScript 工作流：串接智能体、Webhook、PR 与人工审批，重启续跑</span
+                    >用 TypeScript 串接智能体、Webhook 和人工审批，重启后从断点继续</span
+                  >
+                </li>
+                <li>
+                  <svg class="icon" aria-hidden="true"><use href="#i-database" /></svg
+                  ><span data-i18n="caps.more.memory"
+                    >项目记忆可在本地查重，也可交给有完全访问权限的智能体在普通对话中直接整理</span
+                  >
+                </li>
+                <li>
+                  <svg class="icon" aria-hidden="true"><use href="#i-layers" /></svg
+                  ><span data-i18n="caps.more.omp"
+                    >在 Oh My Pi 任务图中按轮次查看依赖，定位失败任务并打开执行记录</span
                   >
                 </li>
                 <li>
@@ -1008,8 +1020,7 @@
                 ><span class="workflow-tab-copy"
                   ><strong data-i18n="feature.automation.title">持久化工作流与 PR 审阅</strong
                   ><span data-i18n="feature.automation.description"
-                    >用 TypeScript 串接智能体、Webhook、CI
-                    与人工审批，重启后自动续跑；在工作台内直接审阅多平台 PR。</span
+                    >从描述、模板或代码创建工作流。审阅源码后保存，即可从工作流库运行。回到原对话确认发布、查看报告。</span
                   ></span
                 >
               </button>
@@ -1255,7 +1266,7 @@
                         <strong data-i18n="feature.automation.step3"
                           >ask("ship") · 等待人工确认</strong
                         ><small data-i18n="feature.automation.step3detail"
-                          >服务重启后从当前步骤续跑，不重复执行已完成节点</small
+                          >已在原对话中提问，确认后从这一步继续</small
                         >
                       </div>
                       <svg class="icon checkpoint-mark"><use href="#i-restore" /></svg>
@@ -1739,8 +1750,8 @@
               <div>
                 <h3 data-i18n="desktop.feature4.title">macOS 与 Windows 电脑操控</h3>
                 <p data-i18n="desktop.feature4.description">
-                  在设置的“工具”中启用后，智能体可在后台截屏、操作窗口和关联
-                  Chrome，不打断前台工作；受保护的多步桌面工作流支持检查点验证与断点恢复，所有操作按线程隔离并可随时统一停止。
+                  从对话顶栏打开内置浏览器或关联
+                  Chrome。在设置的“工具”中启用电脑操控后，智能体还可截屏、操作窗口。你可以在悬浮条上随时暂停、接管或停止。
                 </p>
               </div>
             </article>

@@ -3576,8 +3576,18 @@ h3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .card-omo,
-  .card-git {
+  .card-git,
+  .card-local,
+  .card-more {
     grid-column: span 2;
+  }
+  .more-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-6);
+  }
+  .more-list li:nth-last-child(2):nth-child(odd) {
+    padding-bottom: 0;
+    border-bottom: 0;
   }
   .workflow-tabs {
     display: grid;
@@ -3727,6 +3737,13 @@ h3 {
   .hero-side {
     padding-bottom: var(--space-2);
   }
+  .release-strip {
+    display: grid;
+    grid-template-columns: repeat(2, max-content);
+  }
+  .release-strip a {
+    justify-content: space-between;
+  }
   .hero-stage {
     grid-column: 1 / -1;
     margin-top: var(--space-4);
@@ -3735,18 +3752,13 @@ h3 {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
   .card-omo,
-  .card-git {
+  .card-git,
+  .card-more {
     grid-column: span 4;
     padding: var(--space-8);
   }
   .card-gateway,
   .card-queue {
-    grid-column: span 2;
-  }
-  .card-local {
-    grid-column: span 4;
-  }
-  .card-more {
     grid-column: span 2;
   }
   .card-omo .fact-list {

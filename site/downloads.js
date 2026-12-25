@@ -1,8 +1,8 @@
 export const releaseVersions = {
-  cox: "0.2.79",
-  desktop: "0.2.49",
-  desktopBundledCox: "0.2.78",
-  mobile: "0.1.16",
+  cox: "0.2.116",
+  desktop: "0.2.58",
+  desktopBundledCox: "0.2.115",
+  mobile: "0.1.20",
   cocode: "1.0.13",
   cocodeIos: "1.0.4",
 };
