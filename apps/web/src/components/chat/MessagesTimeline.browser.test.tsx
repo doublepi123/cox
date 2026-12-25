@@ -1368,9 +1368,91 @@ describe("MessagesTimeline messages", () => {
     expect(card.clientWidth).toBeLessThanOrEqual(320);
   });
 
+  it("shows embedded OMO handoff between prose", async () => {
+    setup();
+    const size = { width: window.innerWidth, height: window.innerHeight };
+    onTestFinished(() => page.viewport(size.width, size.height));
+    await page.viewport(900, 700);
+    setLanguagePreference("zh");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    const after = "完成后会重新运行验证并汇报结果。";
+    const text = [
+      "ULTRAWORK MODE ENABLED!",
+      "",
+      "本次任务先确认本机 `Cox` 的路径与 `main` 分支，再检查登录状态，避免改动其他项目。",
+      "",
+      "Ask: 安装插件 - wanted: 为本机 `Cox` 安装插件。",
+      "For you: 0/7 已完成；已确认 `main`。",
+      "Now: verify-cox: 核实路径 — 避免误差",
+      "Next: verify-auth: 检查登录 — 确认可用",
+      "",
+      after,
+    ].join("\n");
+    await using screen = await renderTimeline(assistantReply(text));
+    const progress = screen.getByRole("region", { name: "任务进展" });
+    await expect.element(progress).toBeVisible();
+    const card = progress.element();
+    const intro = screen.getByText(/本次任务先确认本机/).element();
+    await expect.element(screen.getByText("ULTRAWORK MODE ENABLED!")).toBeVisible();
+    await expect.element(screen.getByText(after)).toBeVisible();
+    expect([...intro.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+      "Cox",
+      "main",
+    ]);
+    expect(screen.text()).toMatch(
+      /ULTRAWORK MODE ENABLED![\s\S]*本次任务先确认本机[\s\S]*任务进展[\s\S]*完成后/,
+    );
+    for (const label of ["Ask:", "wanted:", "For you:", "Now:", "Next:"])
+      expect(screen.text()).not.toContain(label);
+    for (const hidden of ["ULTRAWORK", "本次任务先确认本机", after, "原始需求", "目标", "安装插件"])
+      expect(card.textContent).not.toContain(hidden);
+    for (const visible of [
+      "任务进展",
+      "当前",
+      "下一步",
+      "verify-cox: 核实路径 — 避免误差",
+      "verify-auth: 检查登录 — 确认可用",
+    ])
+      await expect.element(progress.getByText(visible, { exact: true })).toBeVisible();
+    await expect.element(progress.getByText(/0\/7 已完成/)).toBeVisible();
+    await userEvent.click(progress.getByRole("button", { name: "任务详情" }));
+    for (const visible of ["原始需求", "目标", "安装插件"])
+      await expect.element(progress.getByText(visible, { exact: true })).toBeVisible();
+    await expect.element(progress.getByText(/为本机/)).toBeVisible();
+    expect(card.textContent).toContain("为本机 Cox 安装插件。");
+    expect([...card.querySelectorAll("code")].map((code) => code.textContent)).toEqual(
+      expect.arrayContaining(["Cox", "main"]),
+    );
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await click(screen.button("复制消息"));
+    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(text));
+  });
+
+  it("fits OMO handoff at 320px", async () => {
+    setup();
+    const long = "verify-".repeat(16);
+    const text = [
+      "确认本机 `Cox` 的路径。",
+      "",
+      "Ask: 安装插件 - wanted: 为本机 `Cox` 安装插件。",
+      "For you: 0/7 已完成；已确认 `main`。",
+      `Now: ${long}`,
+      "Next: verify-auth: 检查登录 — 确认可用",
+    ].join("\n");
+    await using screen = await renderTimeline(assistantReply(text));
+    screen.container.style.width = "320px";
+    const progress = screen.getByRole("region", { name: "Task progress" });
+    await expect.element(progress.getByText(/0\/7 已完成/)).toBeVisible();
+    await expect.element(progress.getByText(long)).toBeVisible();
+    const card = progress.element();
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+    expect(card.clientWidth).toBeLessThanOrEqual(320);
+  });
+
   it.each([
     ["omo", false, "Ask: Is this ready? Now: checking Next: publish"],
     ["omo", false, "```text\nAsk: example For you: tests Now: ready Next: publish\n```"],
+    ["omo", false, "说明：\n\n```text\nAsk: example For you: tests Now: ready Next: publish\n```"],
     ["omo", true, "Ask: draft For you: tests Now: ready Next: publish"],
     ["omp", false, "Task: example For you: tests Now: ready Next: publish"],
   ] as const)(

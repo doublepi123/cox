@@ -5,59 +5,8 @@ import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { findRevealRef } from "./markdownFindContext";
+import { parseHandoff, type Handoff } from "./omoHandoff.logic";
 import { TimelineRowCtx } from "./timelineRowContext";
-
-const fields = ["ask", "task", "wanted", "for you", "now", "next"] as const;
-type Field = (typeof fields)[number];
-
-interface Handoff {
-  ask: string | undefined;
-  task: string | undefined;
-  goal: string | undefined;
-  progress: string;
-  now: string;
-  next: string;
-  body: string;
-}
-
-function parseHandoff(text: string): Handoff | null {
-  const source = text.trimStart();
-  if (!/^(?:[-*] +)?(?:\*\*)?(?:ask|task)\b/i.test(source)) return null;
-  const labels =
-    /(?:^|\s)(?:[-*–—•|][ \t]+)?(\*\*)?(ask|task|wanted|for you|now|next)(?:\1[ \t]*[:：]|[ \t]*[:：]\1)/gi;
-  const values: Partial<Record<Field, string>> = {};
-  let previous: Field | undefined;
-  let start = 0;
-  for (const label of source.matchAll(labels)) {
-    const field = label[2]!.toLowerCase() as Field;
-    if (previous === undefined) {
-      if (label.index !== 0) return null;
-    } else {
-      if (fields.indexOf(field) <= fields.indexOf(previous)) return null;
-      const value = source.slice(start, label.index).trim();
-      if (!value || /^(?:```|~~~|#{1,6} )/m.test(value)) return null;
-      values[previous] = value;
-    }
-    start = label.index + label[0].length;
-    if (field === "next") {
-      const newline = source.indexOf("\n", start);
-      const next = source.slice(start, newline === -1 ? undefined : newline).trim();
-      const progress = values["for you"] ?? values.task;
-      if (!progress || !values.now || !next) return null;
-      return {
-        ask: values.ask,
-        task: values["for you"] ? values.task : undefined,
-        goal: values.wanted,
-        progress,
-        now: values.now,
-        next,
-        body: newline === -1 ? "" : source.slice(newline + 1),
-      };
-    }
-    previous = field;
-  }
-  return null;
-}
 
 type MarkdownProps = ComponentProps<typeof ChatMarkdown>;
 
@@ -74,7 +23,7 @@ function TaskProgress({ handoff, markdown }: { handoff: Handoff; markdown: Markd
   const { t } = useTranslation();
   const { findActive, citationRequest } = use(TimelineRowCtx);
   const [expanded, setExpanded] = useState(false);
-  const { ask, task, goal, progress, now, next, body } = handoff;
+  const { before, ask, task, goal, progress, now, next, body } = handoff;
   const hasDetails = ask || task || goal;
   const cited = citationRequest?.citation.messageId === markdown.streamingId;
   const row = (label: string, text: string) => (
@@ -89,6 +38,7 @@ function TaskProgress({ handoff, markdown }: { handoff: Handoff; markdown: Markd
   );
   return (
     <>
+      {before && <ChatMarkdown {...markdown} text={before} className="mb-3" />}
       <section
         className="min-w-0 rounded-xl border border-border/70 bg-muted/20 px-3 py-2"
         aria-label={t("Task progress")}
