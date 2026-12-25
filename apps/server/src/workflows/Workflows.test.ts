@@ -5474,6 +5474,52 @@ it.effect("a watcher refreshes progress only for runs that change", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a watcher refreshes cached agent progress when the step's thread binds", () =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    const proceed = yield* Deferred.make<void>();
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          stepThread: (runId, name, threadId, environment, turnId) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(reached, undefined);
+              yield* Deferred.await(proceed);
+              yield* real.stepThread(runId, name, threadId, environment, turnId);
+            }),
+        }),
+      ),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "/work/app", environment: "env-b" },
+          { idempotencyKey: "bind" },
+        );
+        yield* Deferred.await(reached);
+        const pull = yield* Stream.toPull(Workflows.wholeLists(workflows.watch));
+        const stepOf = (list: { readonly runs: ReadonlyArray<WorkflowRun> }) =>
+          list.runs.find((run) => run.runId === runId)?.progress?.step;
+        const [cached] = yield* pull;
+        assert.equal(stepOf(cached)?.name, "write");
+        assert.equal(stepOf(cached)?.status, "running");
+        assert.isUndefined(stepOf(cached)?.thread);
+        yield* Deferred.succeed(proceed, undefined);
+        const [bound] = yield* pull;
+        assert.deepStrictEqual(stepOf(bound)?.thread, {
+          threadId: "thread-1",
+          environmentId: "env-b",
+        });
+      }).pipe(Effect.scoped),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("one run moving sends a watcher an update about that run, not the whole list", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
@@ -5645,6 +5691,165 @@ it.effect("the cleanup sweep reads no cancelled run whose version has no onEnd",
           "each sweep loads the input of a cancelled run it can never clean up",
         );
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a workflow body gets its stored origin, not its payload or key", () =>
+  Effect.gen(function* () {
+    const reader = {
+      ...workflow(
+        "originReader",
+        {
+          version: 1,
+          payload: Schema.Struct({ origin: Schema.optional(Schema.String) }),
+          returns: Schema.Struct({ id: Schema.String, origin: Schema.String }),
+        },
+        (_payload, run) => Effect.succeed({ id: run.id, origin: run.origin ?? "missing" }),
+      ),
+      fingerprint: "fp-origin",
+    };
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const manual = yield* workflows.start(
+          "originReader",
+          { origin: "studio" },
+          { idempotencyKey: "studio" },
+        );
+        assert.deepStrictEqual(
+          (yield* workflows.waitFor(manual.runId, status("completed"))).result,
+          { id: manual.runId, origin: "manual" },
+        );
+        const studio = yield* workflows.start(
+          "originReader",
+          { origin: "manual" },
+          { idempotencyKey: "manual", studio: { fingerprint: "fp-origin" } },
+        );
+        assert.deepStrictEqual(
+          (yield* workflows.waitFor(studio.runId, status("completed"))).result,
+          { id: studio.runId, origin: "studio" },
+        );
+      }),
+      [reader],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an internal start and an invoke are invoke origins", () =>
+  Effect.gen(function* () {
+    const child = workflow(
+      "originChild",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      (_payload, run) => Effect.succeed(run.origin ?? "missing"),
+    );
+    const spawner = workflow(
+      "originSpawner",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      () =>
+        step(
+          "spawn",
+          { returns: Schema.String, ...once },
+          Effect.map(start(child, {}, { key: "originChild" }), ({ runId }) => runId),
+        ),
+    );
+    const invoker = workflow(
+      "originInvoker",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      () =>
+        Effect.map(invoke("originChild", child, {}), (ended) =>
+          ended.outcome === "completed" ? ended.value : ended.outcome,
+        ),
+    );
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const spawned = yield* workflows.start("originSpawner", {}, { idempotencyKey: "spawn" });
+        const childId = (yield* workflows.waitFor(spawned.runId, status("completed"))).result;
+        assert.isString(childId);
+        assert.equal(
+          (yield* workflows.waitFor(childId as string, status("completed"))).result,
+          "invoke",
+        );
+        const invoked = yield* workflows.start("originInvoker", {}, { idempotencyKey: "invoke" });
+        assert.equal(
+          (yield* workflows.waitFor(invoked.runId, status("completed"))).result,
+          "invoke",
+        );
+      }),
+      [child, spawner, invoker],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a workflow body gets no origin when none is stored", () =>
+  Effect.gen(function* () {
+    const reader = workflow(
+      "originMissing",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      (_payload, run) => Effect.succeed(run.origin ?? "missing"),
+    );
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          runOrigin: (): Effect.Effect<string | undefined> => Effect.sync(() => undefined),
+        }),
+      ),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "originMissing",
+          {},
+          { idempotencyKey: "missing" },
+        );
+        assert.equal((yield* workflows.waitFor(runId, status("completed"))).result, "missing");
+      }),
+      [reader],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a duplicate start does not record an origin the run never had", () =>
+  Effect.gen(function* () {
+    const waiter = workflow(
+      "originWaiter",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      (_payload, run) =>
+        Effect.gen(function* () {
+          yield* wait("done", { returns: Schema.String });
+          return run.origin ?? "missing";
+        }),
+    );
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const first = yield* workflows.start("originWaiter", {}, { idempotencyKey: "waiter" });
+        yield* workflows.waitFor(first.runId, status("waiting"));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DELETE FROM workflow_studio_runs WHERE run_id = ${first.runId}`;
+        }).pipe(Effect.provide(database));
+        const again = yield* workflows.start("originWaiter", {}, { idempotencyKey: "waiter" });
+        assert.equal(again.runId, first.runId);
+        const rows = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql<{ readonly origin: string }>`
+            SELECT origin FROM workflow_studio_runs WHERE run_id = ${first.runId}
+          `;
+        }).pipe(Effect.provide(database));
+        assert.lengthOf(rows, 0);
+        yield* workflows.cancel(first.runId, "done");
+        yield* workflows.waitFor(first.runId, status("cancelled"));
+      }),
+      [waiter],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

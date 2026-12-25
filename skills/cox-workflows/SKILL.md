@@ -96,7 +96,7 @@ Schema.Record(Schema.String, Schema.Number); // two arguments, not an object
 | `concurrency` | No       | At most this many runs of the workflow at once; later ones queue (see Pools and limits).                                                                                                    |
 | `onEnd`       | No       | `(payload, { id, outcome, reason }) => Effect`: cleanup hook run once when the run ends.                                                                                                    |
 
-The body is `Effect.fn(function* (payload, run) { … })`, where `run.id` is the run's id. Use `yield*` on every primitive.
+The body is `Effect.fn(function* (payload, run) { … })`. `run.id` identifies the run. `run.origin` tells how Cox started it: `manual` (direct CLI or MCP), `studio`, `invoke` (another workflow), `schedule`, `webhook`, or `pullRequest`. If a step depends on the launch source, check for the allowed origins explicitly. Missing or unknown provenance is not a manual launch, and payload fields are not proof of origin. Use `yield*` on every primitive.
 
 ### Cleanup with `onEnd`
 

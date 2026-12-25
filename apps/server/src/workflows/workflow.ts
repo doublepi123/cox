@@ -41,6 +41,7 @@ import {
   WorkflowForge,
 } from "./WorkflowForge.ts";
 import { subjectSet } from "./runReferences.ts";
+import type { WorkflowStartOrigin } from "./WorkflowAdmission.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
@@ -1056,8 +1057,13 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   // The registry holds workflows of every payload type; `workflow` is where the types are checked.
   readonly body: (
     payload: never,
-    run: { readonly id: string },
+    run: WorkflowRunContext,
   ) => Effect.Effect<unknown, StepFailed | WorkflowStop, InRun>;
+}
+
+export interface WorkflowRunContext {
+  readonly id: string;
+  readonly origin: WorkflowStartOrigin | undefined;
 }
 
 /** How a run ended, as its `onEnd` is told. A paused run has not ended. */
@@ -1183,10 +1189,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
      */
     readonly onEnd?: (payload: P, end: RunEnd) => Effect.Effect<unknown, EndError, InStep>;
   },
-  body: (
-    payload: P,
-    run: { readonly id: string },
-  ) => Effect.Effect<A, StepFailed | WorkflowStop, InRun>,
+  body: (payload: P, run: WorkflowRunContext) => Effect.Effect<A, StepFailed | WorkflowStop, InRun>,
 ): WorkflowDefinition<P, A> => {
   checkOptions(`workflow("${name}")`, options, [
     "version",
@@ -1272,6 +1275,15 @@ export const engineWorkflow = (definition: WorkflowDefinition) =>
   }).annotate(Workflow.SuspendOnFailure, true);
 export type EngineWorkflow = ReturnType<typeof engineWorkflow>;
 
+const knownOrigins: Record<string, true> = {
+  manual: true,
+  studio: true,
+  invoke: true,
+  schedule: true,
+  pullRequest: true,
+  webhook: true,
+};
+
 export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWorkflow) => {
   const payloadCodec = Schema.toCodecJson(definition.payload);
   const decodePayload = Schema.decodeEffect(payloadCodec);
@@ -1301,7 +1313,12 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
         return { outcome: "stopped" as const, value: null };
       }
       const input = (yield* Effect.orDie(decodePayload(payload.input))) as never;
-      const body = definition.body(input, { id: runId });
+      const storedOrigin = yield* store.runOrigin(runId);
+      const origin =
+        storedOrigin !== undefined && knownOrigins[storedOrigin] === true
+          ? (storedOrigin as WorkflowStartOrigin)
+          : undefined;
+      const body = definition.body(input, { id: runId, origin });
       const stepPhases = definition.stepPhases ?? {};
       const recordedPhases = new Set<string>();
       const logs = logsFor(keyValues, runId);

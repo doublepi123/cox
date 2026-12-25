@@ -425,9 +425,24 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
 
       assert.deepStrictEqual(yield* store.latestThreads(["r1", "r2"]), new Map());
       yield* store.stepStarted("r2", "write", "agent");
+      const unbound = (yield* store.progress(["r2"])).get("r2");
+      assert.strictEqual(unbound?.step?.name, "write");
+      assert.notProperty(unbound?.step, "thread");
       yield* store.stepThread("r2", "write", "thread-1", null, "turn-1");
+      assert.deepStrictEqual((yield* store.progress(["r2"])).get("r2")?.step?.thread, {
+        threadId: "thread-1",
+        environmentId: null,
+      });
+      yield* TestClock.adjust("1 second");
       yield* store.stepStarted("r2", "review", "agent");
+      const parallelUnbound = (yield* store.progress(["r2"])).get("r2");
+      assert.strictEqual(parallelUnbound?.step?.name, "review");
+      assert.notProperty(parallelUnbound?.step, "thread");
       yield* store.stepThread("r2", "review", "thread-2", "env-b", "turn-2");
+      assert.deepStrictEqual((yield* store.progress(["r2"])).get("r2")?.step?.thread, {
+        threadId: "thread-2",
+        environmentId: "env-b",
+      });
       yield* store.stepStarted("r3", "write", "agent");
       yield* store.stepThread("r3", "write", "thread-3", null, "turn-3");
       yield* store.stepStarted("r3", "check", "step");
@@ -448,17 +463,45 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
         {
           done: 1,
           failed: 0,
-          step: { name: "review", kind: "agent", status: "running", startedAt: "" },
+          step: {
+            name: "review",
+            kind: "agent",
+            status: "running",
+            startedAt: "",
+            thread: { threadId: "thread-2", environmentId: "env-b" },
+          },
         },
       );
       assert.isFalse(progress.has("r1"));
 
       // A parallel step that started later and already finished is not the current one.
+      yield* TestClock.adjust("1 second");
       yield* store.stepStarted("r2", "tags/verify", "step");
+      yield* store.stepThread("r2", "tags/verify", "thread-x", null, "turn-x");
+      const nonAgent = (yield* store.progress(["r2"])).get("r2");
+      assert.strictEqual(nonAgent?.step?.name, "tags/verify");
+      assert.notProperty(nonAgent?.step, "thread");
       yield* store.stepEnded("r2", "tags/verify", "completed", null);
       const parallel = (yield* store.progress(["r2"])).get("r2");
       assert.strictEqual(parallel?.step?.name, "review");
       assert.strictEqual(parallel?.done, 2);
+
+      yield* TestClock.adjust("1 second");
+      yield* store.stepStarted("r2", "review", "agent");
+      const retried = (yield* store.progress(["r2"])).get("r2");
+      assert.strictEqual(retried?.step?.name, "review");
+      assert.notProperty(retried?.step, "thread");
+      yield* store.stepThread("r2", "review", "thread-4", "env-c", "turn-4");
+      assert.deepStrictEqual((yield* store.progress(["r2"])).get("r2")?.step?.thread, {
+        threadId: "thread-4",
+        environmentId: "env-c",
+      });
+
+      yield* store.stepEnded("r2", "review", "completed", null);
+      const ended = (yield* store.progress(["r2"])).get("r2");
+      assert.strictEqual(ended?.step?.name, "review");
+      assert.strictEqual(ended?.step?.status, "completed");
+      assert.notProperty(ended?.step, "thread");
     }),
   ),
 );

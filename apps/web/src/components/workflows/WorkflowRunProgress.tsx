@@ -1,18 +1,25 @@
-import type {
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
   EnvironmentId,
-  WorkflowInspection,
-  WorkflowRun,
-  WorkflowStep,
+  ThreadId,
+  type WorkflowInspection,
+  type WorkflowRun,
+  type WorkflowStep,
 } from "@t3tools/contracts";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   workflowRunState,
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
+import { Atom } from "effect/reactivity";
 import { lazy, Suspense } from "react";
 
 import { useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
+import { environmentThreadShells } from "../../state/threads";
 
 const WorkflowActivity = lazy(() =>
   import("./WorkflowActivity").then((module) => ({ default: module.WorkflowActivity })),
@@ -21,6 +28,18 @@ const WorkflowActivity = lazy(() =>
 const SLOTS = 8;
 // Past this long without a change, a run that says it is working is worth a second look.
 const QUIET_MS = 15 * 60_000;
+const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
+
+function threadHeld(shell: EnvironmentThreadShell): boolean {
+  return (
+    shell.hasPendingUserInput ||
+    shell.hasPendingApprovals ||
+    shell.pendingSubagentRequest != null ||
+    shell.runtime?.status === "queued" ||
+    shell.blockedOnThreadWait === true ||
+    backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
+  );
+}
 
 const DOT_TONE: Record<WorkflowRunTone, string> = {
   input: "bg-warning border-warning",
@@ -79,6 +98,7 @@ export function WorkflowRunTrack({
 export function useWorkflowRunPhase(
   node: WorkflowRunNode,
   nowMs: number,
+  environmentId: EnvironmentId,
 ): {
   readonly text: string;
   readonly tone: WorkflowRunTone;
@@ -96,7 +116,23 @@ export function useWorkflowRunPhase(
     Date.parse(run.updatedAt),
     step === null ? 0 : Date.parse(step.startedAt),
   );
-  const stalled = !ended && state.tone === "working" && nowMs - changedMs > QUIET_MS;
+  const working = !ended && state.tone === "working";
+  const thread = step?.thread ?? null;
+  const threadRef =
+    working && thread !== null
+      ? scopeThreadRef(
+          thread.environmentId == null ? environmentId : EnvironmentId.make(thread.environmentId),
+          ThreadId.make(thread.threadId),
+        )
+      : null;
+  const threadStalled = useAtomValue(
+    threadRef === null ? NO_THREAD_SHELL : environmentThreadShells.threadShellAtom(threadRef),
+    (shell) =>
+      shell !== null &&
+      !threadHeld(shell) &&
+      nowMs - Math.max(changedMs, Date.parse(shell.updatedAt)) > QUIET_MS,
+  );
+  const stalled = working && (threadRef === null ? nowMs - changedMs > QUIET_MS : threadStalled);
   const text = onStep ? step.name.replaceAll(/[-_]/g, " ") : state.word;
   return {
     text: stalled ? `${text} · ${gt("may be stalled")}` : text,

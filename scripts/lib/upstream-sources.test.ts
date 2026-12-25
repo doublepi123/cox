@@ -174,6 +174,113 @@ describe("upstream sources", () => {
     ).toThrow("must be a string");
   });
 
+  it("keeps older registries safe and validates capability reviews", () => {
+    expect(parseUpstreamSources(JSON.stringify(sources())).capabilityReviews).toEqual([]);
+    const sha = "b".repeat(40);
+    const record = parseUpstreamSources(
+      JSON.stringify({
+        ...sources(),
+        capabilityReviews: [
+          {
+            id: "tool-feature",
+            source: "npm tool",
+            target: "1.2.4",
+            decision: "adopt",
+            reason: "new feature",
+            evidence: "checks/tool/evidence.md",
+          },
+          {
+            id: "other-control",
+            source: "head other/repo",
+            target: sha,
+            decision: "unchanged",
+            reason: "no upstream change",
+            evidence: "checks/other/diff.txt",
+          },
+          {
+            id: "tool-deferred",
+            source: "head example/tool",
+            target: sha,
+            decision: "defer",
+            reason: "incompatible",
+            evidence: "checks/tool/defer.md",
+          },
+          {
+            id: "tool-not-applicable",
+            source: "npm tool",
+            target: "v1.3.0",
+            decision: "not-applicable",
+            reason: "unsupported",
+            evidence: "checks/tool/notes.md",
+          },
+        ],
+      }),
+    );
+    expect(record.capabilityReviews.map((review) => `${review.id}:${review.decision}`)).toEqual([
+      "tool-feature:adopt",
+      "other-control:unchanged",
+      "tool-deferred:defer",
+      "tool-not-applicable:not-applicable",
+    ]);
+  });
+
+  it("rejects malformed capability reviews instead of dropping them", () => {
+    const sha = "c".repeat(40);
+    const review = {
+      id: "tool-feature",
+      source: "npm tool",
+      target: "1.2.4",
+      decision: "adopt",
+      reason: "new feature",
+      evidence: "checks/tool/evidence.md",
+    };
+    const reject = (capabilityReviews: unknown, message: string) => {
+      expect(() =>
+        parseUpstreamSources(JSON.stringify({ ...sources(), capabilityReviews })),
+      ).toThrow(message);
+    };
+    reject({}, "capabilityReviews must be an array.");
+    reject([null], "capabilityReviews[0] must be an object.");
+    reject(
+      [{ ...review, extra: true }],
+      "capabilityReviews[0].extra is not a capability review field.",
+    );
+    reject([{ id: "tool-feature" }], "capabilityReviews[0].source is required.");
+    reject([{ ...review, id: "" }], "capabilityReviews[0].id must be a string.");
+    reject(
+      [{ ...review, id: "Tool_Feature" }],
+      "capabilityReviews[0].id must be a lowercase kebab id.",
+    );
+    reject([review, { ...review }], "capability review id tool-feature is used more than once.");
+    reject(
+      [{ ...review, source: "tags unknown/repo" }],
+      "source must be a canonical source label or head owner/repo.",
+    );
+    reject(
+      [{ ...review, source: "head other/repo; rm" }],
+      "source must be a canonical source label or head owner/repo.",
+    );
+    reject([{ ...review, target: sha }], "target must be a strict SemVer version for npm tool.");
+    reject([{ ...review, target: "1.2" }], "target must be a strict SemVer version for npm tool.");
+    reject(
+      [{ ...review, source: "head other/repo", target: "1.2.4" }],
+      "target must be a full 40-character lowercase commit SHA for head other/repo.",
+    );
+    reject(
+      [{ ...review, source: "head other/repo", target: sha.toUpperCase() }],
+      "target must be a full 40-character lowercase commit SHA for head other/repo.",
+    );
+    reject(
+      [{ ...review, decision: "approved" }],
+      "decision must be one of adopt, defer, not-applicable, unchanged.",
+    );
+    reject([{ ...review, reason: " " }], "capabilityReviews[0].reason must be a nonblank string.");
+    reject(
+      [{ ...review, evidence: "\n\t" }],
+      "capabilityReviews[0].evidence must be a nonblank string.",
+    );
+  });
+
   it("fails verification when a pin in code differs from the record", () => {
     const { root, write } = workspace();
     const record = parseUpstreamSources(JSON.stringify(withFingerprint(root)));

@@ -494,6 +494,7 @@ export class WorkflowStore extends Context.Service<
     readonly mailDelete: (signalId: string) => Effect.Effect<void>;
     readonly mailExpire: Effect.Effect<void>;
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
+    readonly runOrigin: (runId: string) => Effect.Effect<string | undefined>;
     readonly runExists: (runId: string) => Effect.Effect<boolean>;
     /** The run a workflow was started as under `key`, of whichever version. */
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
@@ -1122,7 +1123,8 @@ export const make = Effect.gen(function* () {
         VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
         ON CONFLICT (run_id, name) DO UPDATE
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at
+            started_at = excluded.started_at, thread_id = NULL, environment_id = NULL,
+            turn_id = NULL
         RETURNING attempts
       `.pipe(
         Effect.orDie,
@@ -1598,6 +1600,8 @@ export const make = Effect.gen(function* () {
         kind: string;
         status: string;
         started_at: string;
+        thread_id: string | null;
+        environment_id: string | null;
         done: number;
         failed: number;
       }>`
@@ -1608,7 +1612,8 @@ export const make = Effect.gen(function* () {
             AND kind != 'queue'
           GROUP BY run_id
         )
-        SELECT s.run_id, s.name, s.kind, s.status, s.started_at, counts.done, counts.failed
+        SELECT s.run_id, s.name, s.kind, s.status, s.started_at, s.thread_id, s.environment_id,
+          counts.done, counts.failed
         FROM counts CROSS JOIN workflow_steps s
         WHERE s.rowid = COALESCE(
           -- With steps in parallel, one still running is the current one, not the last started.
@@ -1631,6 +1636,14 @@ export const make = Effect.gen(function* () {
               kind: row.kind,
               status: row.status,
               startedAt: row.started_at,
+              ...(row.kind === "agent" && row.status === "running" && row.thread_id !== null
+                ? {
+                    thread: {
+                      threadId: row.thread_id,
+                      environmentId: row.environment_id,
+                    },
+                  }
+                : {}),
             },
           },
         ]),
@@ -1773,6 +1786,12 @@ export const make = Effect.gen(function* () {
         Effect.orDie,
       );
       return rows[0];
+    }),
+    runOrigin: Effect.fn("WorkflowStore.runOrigin")(function* (runId) {
+      const rows = yield* sql<{ readonly origin: string }>`
+        SELECT origin FROM workflow_studio_runs WHERE run_id = ${runId}
+      `.pipe(Effect.orDie);
+      return rows[0]?.origin;
     }),
     runExists: Effect.fn("WorkflowStore.runExists")(function* (runId) {
       const rows = yield* sql`SELECT 1 FROM workflow_runs WHERE run_id = ${runId}`.pipe(

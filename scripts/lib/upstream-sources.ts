@@ -77,8 +77,21 @@ export interface DataSource {
 
 export type UpstreamSource = LedgerUpstream | VersionUpstream | DataSource;
 
+export const CAPABILITY_DECISIONS = ["adopt", "defer", "not-applicable", "unchanged"] as const;
+export type CapabilityDecision = (typeof CAPABILITY_DECISIONS)[number];
+
+export interface CapabilityReview {
+  readonly id: string;
+  readonly source: string;
+  readonly target: string;
+  readonly decision: CapabilityDecision;
+  readonly reason: string;
+  readonly evidence: string;
+}
+
 export interface UpstreamSources {
   readonly upstreams: ReadonlyArray<UpstreamSource>;
+  readonly capabilityReviews: ReadonlyArray<CapabilityReview>;
 }
 
 type Raw = Record<string, unknown>;
@@ -87,6 +100,9 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
+const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const HEAD_SOURCE = /^head [A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const CAPABILITY_REVIEW_FIELDS = ["id", "source", "target", "decision", "reason", "evidence"];
 
 function text(raw: Raw, key: string, at: string): string {
   const value = raw[key];
@@ -97,6 +113,13 @@ function text(raw: Raw, key: string, at: string): string {
 
 function optionalText(raw: Raw, key: string, at: string): string | undefined {
   return raw[key] === undefined ? undefined : text(raw, key, at);
+}
+
+function nonBlank(raw: Raw, key: string, at: string): string {
+  const value = raw[key];
+  if (typeof value !== "string" || value.trim().length === 0)
+    throw new Error(`${at}.${key} must be a nonblank string.`);
+  return value;
 }
 
 function nullableText(raw: Raw, key: string, at: string): string | null {
@@ -254,6 +277,51 @@ function parseEntry(raw: Raw, at: string): UpstreamSource {
   throw new Error(`${at}.kind must be one of ${SOURCE_KINDS.join(", ")}.`);
 }
 
+function parseCapabilityReview(
+  raw: unknown,
+  at: string,
+  sourceKinds: ReadonlyMap<string, "commit" | "version">,
+): CapabilityReview {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error(`${at} must be an object.`);
+  const entry = raw as Raw;
+  for (const key of Object.keys(entry)) {
+    if (!CAPABILITY_REVIEW_FIELDS.includes(key))
+      throw new Error(`${at}.${key} is not a capability review field.`);
+  }
+  for (const key of CAPABILITY_REVIEW_FIELDS) {
+    if (!(key in entry)) throw new Error(`${at}.${key} is required.`);
+  }
+  const id = matching(entry, "id", at, KEBAB, "a lowercase kebab id");
+  const source = text(entry, "source", at);
+  const kind = sourceKinds.get(source) ?? (HEAD_SOURCE.test(source) ? "commit" : undefined);
+  if (kind === undefined) {
+    throw new Error(`${at}.source must be a canonical source label or head owner/repo.`);
+  }
+  const target = text(entry, "target", at);
+  if (kind === "commit") {
+    if (!SHA.test(target)) {
+      throw new Error(
+        `${at}.target must be a full 40-character lowercase commit SHA for ${source}.`,
+      );
+    }
+  } else if (target !== target.trim() || parseVersion(target) === undefined) {
+    throw new Error(`${at}.target must be a strict SemVer version for ${source}.`);
+  }
+  const decision = text(entry, "decision", at);
+  if (!(CAPABILITY_DECISIONS as ReadonlyArray<string>).includes(decision)) {
+    throw new Error(`${at}.decision must be one of ${CAPABILITY_DECISIONS.join(", ")}.`);
+  }
+  return {
+    id,
+    source,
+    target,
+    decision: decision as CapabilityDecision,
+    reason: nonBlank(entry, "reason", at),
+    evidence: nonBlank(entry, "evidence", at),
+  };
+}
+
 export function parseUpstreamSources(source: string): UpstreamSources {
   const raw = JSON.parse(source) as Raw;
   const upstreams = list(raw, "upstreams", "upstreams.json").map((entry, index) =>
@@ -274,7 +342,38 @@ export function parseUpstreamSources(source: string): UpstreamSources {
       );
     }
   }
-  return { upstreams };
+  const sourceKinds = new Map<string, "commit" | "version">();
+  for (const entry of upstreams) {
+    if (entry.kind === "version") {
+      for (const registry of entry.sources) {
+        const kind = registry.type === "git-head" ? "commit" : "version";
+        const label = registryLabel(registry);
+        const existing = sourceKinds.get(label);
+        if (existing !== undefined && existing !== kind) {
+          throw new Error(`capability source ${label} has conflicting kinds.`);
+        }
+        sourceKinds.set(label, kind);
+      }
+    } else if (entry.kind === "git-ledger") {
+      sourceKinds.set("github main", "commit");
+    }
+  }
+  const capabilityReviews: CapabilityReview[] = [];
+  if (raw.capabilityReviews !== undefined) {
+    if (!Array.isArray(raw.capabilityReviews)) {
+      throw new Error("capabilityReviews must be an array.");
+    }
+    const ids = new Set<string>();
+    for (const [index, entry] of raw.capabilityReviews.entries()) {
+      const review = parseCapabilityReview(entry, `capabilityReviews[${index}]`, sourceKinds);
+      if (ids.has(review.id)) {
+        throw new Error(`capability review id ${review.id} is used more than once.`);
+      }
+      ids.add(review.id);
+      capabilityReviews.push(review);
+    }
+  }
+  return { upstreams, capabilityReviews };
 }
 
 function escapeRegExp(value: string): string {

@@ -424,20 +424,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const holder = yield* store.runByKey(name, options.idempotencyKey);
     if (holder === undefined) return yield* prunedRunError(name);
     if (holder.run_id !== runId) return yield* other(holder);
-    yield* withSql(
-      WorkflowAdmission.persistRunSnapshot({
-        runId,
-        origin,
-        definition,
-        input: payload.input,
-        ...(options.studio?.threadId === undefined ? {} : { threadId: options.studio.threadId }),
-        ...(options.studio?.wake === undefined ? {} : { wake: options.studio.wake }),
-      }),
-    ).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Could not keep a workflow run's studio record", Cause.pretty(cause)),
-      ),
-    );
+    if (earlier === undefined) {
+      yield* withSql(
+        WorkflowAdmission.persistRunSnapshot({
+          runId,
+          origin,
+          definition,
+          input: payload.input,
+          ...(options.studio?.threadId === undefined ? {} : { threadId: options.studio.threadId }),
+          ...(options.studio?.wake === undefined ? {} : { wake: options.studio.wake }),
+        }),
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not keep a workflow run's studio record", Cause.pretty(cause)),
+        ),
+      );
+    }
     if (earlier === undefined && options.subject !== undefined) {
       yield* subjectSet(store, runId, options.subject);
     }
@@ -455,15 +457,23 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   });
   const publicOrigin = (options: StartOptions): WorkflowAdmission.WorkflowStartOrigin =>
     options.studio !== undefined ? "studio" : options.parent !== undefined ? "invoke" : "manual";
+  const startAs = Effect.fn("Workflows.start")(function* (
+    origin: WorkflowAdmission.WorkflowStartOrigin,
+    name: string,
+    input: unknown,
+    options: StartOptions,
+  ) {
+    return yield* startRun(origin, name, input, options).pipe(
+      Effect.mapError((error): WorkflowError =>
+        error._tag === "WorkflowAdmissionBlocked"
+          ? new WorkflowInputError({ problem: error.problem })
+          : error,
+      ),
+    );
+  });
   const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
     function* (name, input, options) {
-      return yield* startRun(publicOrigin(options), name, input, options).pipe(
-        Effect.mapError((error): WorkflowError =>
-          error._tag === "WorkflowAdmissionBlocked"
-            ? new WorkflowInputError({ problem: error.problem })
-            : error,
-        ),
-      );
+      return yield* startAs(publicOrigin(options), name, input, options);
     },
   );
 
@@ -1785,7 +1795,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         delivery === "already_delivered" ? "delivered" : delivery,
       ),
     signalAll,
-    start,
+    start: (name, input, options) => startAs("invoke", name, input, options),
     ended,
     watchTurn,
     placeAsked: Effect.fn("WorkflowEngine.placeAsked")(function* (place) {

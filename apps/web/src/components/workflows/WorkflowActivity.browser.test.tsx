@@ -17,11 +17,14 @@ import {
   type WorkflowStep,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { fakeTimers } from "../../../test/render";
 import {
   answerRpc,
   ENVIRONMENT_ID,
@@ -31,6 +34,8 @@ import {
 } from "../../../test/workflowApp";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
+const NOW = new Date("2026-01-01T00:45:00.000Z");
+const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
 const instant = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
 const run: WorkflowRun = {
@@ -50,6 +55,28 @@ const run: WorkflowRun = {
   updatedAt: at(0),
   endedAt: null,
 };
+
+const activeAgentRun = (
+  runQuietMinutes: number,
+  stepQuietMinutes: number,
+  thread?: { readonly threadId: string; readonly environmentId: string | null },
+): WorkflowRun => ({
+  ...run,
+  status: "running",
+  startedAt: ago(Math.max(runQuietMinutes, stepQuietMinutes)),
+  updatedAt: ago(runQuietMinutes),
+  progress: {
+    done: 0,
+    failed: 0,
+    step: {
+      name: "write",
+      kind: "agent",
+      status: "running",
+      startedAt: ago(stepQuietMinutes),
+      ...(thread === undefined ? {} : { thread }),
+    },
+  },
+});
 
 const step = (name: string, overrides: Partial<WorkflowStep> = {}): WorkflowStep => ({
   name,
@@ -228,6 +255,7 @@ const liveShell = (
   title: string,
   pendingApproval: boolean,
   shellModelSelection: OrchestrationV2ThreadShell["modelSelection"] = modelSelection,
+  updatedAt: OrchestrationV2ThreadShell["updatedAt"] = instant,
 ): OrchestrationV2ThreadShell => ({
   id,
   projectId: PROJECT_ID,
@@ -262,7 +290,7 @@ const liveShell = (
   itemCount: 1,
   visibleItemCount: 1,
   createdAt: instant,
-  updatedAt: instant,
+  updatedAt,
   archivedAt: null,
   settledOverride: null,
   settledAt: null,
@@ -283,25 +311,50 @@ const renderProject: OrchestrationProjectShell = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
+const shellSnapshot = (
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  sequence = 1,
+): OrchestrationV2ShellStreamItem => ({
+  kind: "snapshot",
+  snapshot: {
+    schemaVersion: 1,
+    snapshotSequence: sequence,
+    projects: [renderProject],
+    threads,
+    archivedThreads: [],
+  },
+});
+const shellSynchronized: OrchestrationV2ShellStreamItem = { kind: "synchronized" };
+
 const shellStream = (
   selectionFor: (id: ThreadId) => OrchestrationV2ThreadShell["modelSelection"] = () =>
     modelSelection,
-): Stream.Stream<OrchestrationV2ShellStreamItem> => {
-  const snapshot: OrchestrationV2ShellStreamItem = {
-    kind: "snapshot",
-    snapshot: {
-      schemaVersion: 1,
-      snapshotSequence: 1,
-      projects: [renderProject],
-      threads: [
-        liveShell(writeThreadId, "Write thread", false, selectionFor(writeThreadId)),
-        liveShell(verifyThreadId, "Verify thread", true, selectionFor(verifyThreadId)),
-      ],
-      archivedThreads: [],
+): Stream.Stream<OrchestrationV2ShellStreamItem> =>
+  Stream.make(
+    shellSnapshot([
+      liveShell(writeThreadId, "Write thread", false, selectionFor(writeThreadId)),
+      liveShell(verifyThreadId, "Verify thread", true, selectionFor(verifyThreadId)),
+    ]),
+    shellSynchronized,
+  ).pipe(Stream.concat(Stream.never));
+
+const updatingShellStream = (initial: ReadonlyArray<OrchestrationV2ShellStreamItem>) => {
+  const queues = new Set<Queue.Queue<OrchestrationV2ShellStreamItem>>();
+  const stream = Stream.unwrap(
+    Effect.gen(function* () {
+      const queue = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+      yield* Queue.offerAll(queue, initial);
+      queues.add(queue);
+      yield* Effect.addFinalizer(() => Effect.sync(() => queues.delete(queue)));
+      return Stream.fromQueue(queue);
+    }),
+  );
+  return {
+    stream,
+    send: (item: OrchestrationV2ShellStreamItem) => {
+      for (const queue of queues) Effect.runSync(Queue.offer(queue, item));
     },
   };
-  const synchronized: OrchestrationV2ShellStreamItem = { kind: "synchronized" };
-  return Stream.make(snapshot, synchronized).pipe(Stream.concat(Stream.never));
 };
 
 const priceOverrides = {
@@ -538,5 +591,120 @@ describe("WorkflowActivity", () => {
 
     expect(screen.container.textContent).not.toContain(deepseek);
     expect(screen.container.textContent).not.toContain(astra);
+  });
+});
+
+describe("WorkflowInbox run progress", () => {
+  it("leaves an old active agent unstalled while its thread reports recent activity", async () => {
+    using _timers = fakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const active = activeAgentRun(45, 45, { threadId: writeThreadId, environmentId: null });
+    const recentShell = liveShell(
+      writeThreadId,
+      "Write thread",
+      false,
+      modelSelection,
+      DateTime.makeUnsafe(ago(2)),
+    );
+    using _shells = answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+      () => updatingShellStream([shellSnapshot([recentShell]), shellSynchronized]).stream,
+    );
+    await using app = await openWorkflowApp({
+      route: `/workflows?env=${ENVIRONMENT_ID}`,
+      snapshot: { workflows: [], runs: [active], questions: [] },
+      threads: [writeThread],
+    });
+    const row = app.screen
+      .getByRole("listbox", { name: "Runs" })
+      .getByRole("option", { name: /Release/u });
+    await expect.element(row.getByText("write", { exact: true })).toBeVisible();
+    await expect.element(row.getByText(/may be stalled/u)).not.toBeInTheDocument();
+  });
+
+  it("warns once a bound agent thread goes quiet and clears on later shell activity", async () => {
+    using _timers = fakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const active = activeAgentRun(45, 45, { threadId: writeThreadId, environmentId: null });
+    const quietShell = liveShell(
+      writeThreadId,
+      "Write thread",
+      false,
+      modelSelection,
+      DateTime.makeUnsafe(ago(20)),
+    );
+    const shells = updatingShellStream([shellSnapshot([quietShell]), shellSynchronized]);
+    using _shells = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () => shells.stream);
+    await using app = await openWorkflowApp({
+      route: `/workflows?env=${ENVIRONMENT_ID}`,
+      snapshot: { workflows: [], runs: [active], questions: [] },
+      threads: [writeThread],
+    });
+    const row = app.screen
+      .getByRole("listbox", { name: "Runs" })
+      .getByRole("option", { name: /Release/u });
+    await expect.element(row.getByText(/may be stalled/u)).toBeVisible();
+
+    shells.send({
+      kind: "thread.updated",
+      sequence: 2,
+      location: "active",
+      thread: { ...quietShell, updatedAt: DateTime.makeUnsafe(ago(1)) },
+    });
+    await expect.element(row.getByText(/may be stalled/u)).not.toBeInTheDocument();
+    await expect.element(row.getByText("write", { exact: true })).toBeVisible();
+  });
+
+  it("does not warn while the agent is waiting on approval", async () => {
+    using _timers = fakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const active = activeAgentRun(60, 60, { threadId: writeThreadId, environmentId: null });
+    const approvalShell = liveShell(
+      writeThreadId,
+      "Write thread",
+      true,
+      modelSelection,
+      DateTime.makeUnsafe(ago(30)),
+    );
+    using _shells = answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+      () => updatingShellStream([shellSnapshot([approvalShell]), shellSynchronized]).stream,
+    );
+    await using app = await openWorkflowApp({
+      route: `/workflows?env=${ENVIRONMENT_ID}`,
+      snapshot: { workflows: [], runs: [active], questions: [] },
+      threads: [writeThread],
+    });
+    const row = app.screen
+      .getByRole("listbox", { name: "Runs" })
+      .getByRole("option", { name: /Release/u });
+    await expect.element(row.getByText("Release", { exact: true })).toBeVisible();
+    await expect.element(row.getByText(/may be stalled/u)).not.toBeInTheDocument();
+  });
+
+  it("keeps the timestamp fallback for a step with no bound thread", async () => {
+    using _timers = fakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const active = activeAgentRun(45, 45);
+    const recentShell = liveShell(
+      writeThreadId,
+      "Write thread",
+      false,
+      modelSelection,
+      DateTime.makeUnsafe(ago(2)),
+    );
+    using _shells = answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+      () => updatingShellStream([shellSnapshot([recentShell]), shellSynchronized]).stream,
+    );
+    await using app = await openWorkflowApp({
+      route: `/workflows?env=${ENVIRONMENT_ID}`,
+      snapshot: { workflows: [], runs: [active], questions: [] },
+      threads: [writeThread],
+    });
+    const row = app.screen
+      .getByRole("listbox", { name: "Runs" })
+      .getByRole("option", { name: /Release/u });
+    await expect.element(row.getByText(/may be stalled/u)).toBeVisible();
   });
 });

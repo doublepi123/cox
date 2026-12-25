@@ -29,6 +29,11 @@ export const WorkflowRunSubject = Schema.Struct({
 });
 export type WorkflowRunSubject = typeof WorkflowRunSubject.Type;
 
+const WorkflowThread = Schema.Struct({
+  threadId: Schema.String,
+  environmentId: Schema.NullOr(Schema.String),
+});
+
 /**
  * Where a run is, in a line: how many of its steps finished and failed, and the step it is on
  * now. Lists draw progress from it without reading each run's steps.
@@ -43,6 +48,7 @@ export const WorkflowRunProgress = Schema.Struct({
       kind: Schema.String,
       status: Schema.String,
       startedAt: Schema.String,
+      thread: Schema.optional(WorkflowThread),
     }),
   ),
 });
@@ -111,9 +117,7 @@ export const WorkflowQuestion = Schema.Struct({
   kind: Schema.optional(Schema.String),
   askedAt: Schema.String,
   /** The run's latest agent thread, for talking it through before answering. */
-  thread: Schema.NullOr(
-    Schema.Struct({ threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) }),
-  ),
+  thread: Schema.NullOr(WorkflowThread),
 });
 export type WorkflowQuestion = typeof WorkflowQuestion.Type;
 

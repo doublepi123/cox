@@ -291,6 +291,8 @@ To cap whole runs, give the workflow `concurrency: 4` in its options: its runs s
 
 Open the Workflows page from the sidebar **Workflows** entry, from the command palette, or from **Workflows** above the message box in a chat. The sidebar entry and its badge show open questions first, then active runs, across connected servers with workflows enabled; new questions can also raise an in-app notification when notifications are enabled and the window is focused. Switch between **Needs you** (open questions and paused runs) and **All runs**; filter, sort newest or oldest, and show skipped runs when you want them. Open child runs from their parent, and answer questions, resume paused runs, or cancel active runs (requires permission to operate threads). The pull requests a run touched show as chips under its title and on the steps that touched them; a chip opens the item beside the run, in a tab next to any agent transcripts you opened.
 
+**May be stalled** means the runs list has seen no progress for more than 15 minutes. For an active agent, Cox also checks the latest update from its thread when available. The hint clears when activity resumes. It does not stop the agent or change any time limit set by the workflow.
+
 The Workflow library shows each workflow's description, phases, versions, triggers, edit path, and recent runs, with a **Failed** filter for runs that failed a step or paused. **Modify with agent** hands a global workflow file to the authoring dialog; project workflow snapshots link to the project panel instead.
 
 ### Run views, reports, and phases

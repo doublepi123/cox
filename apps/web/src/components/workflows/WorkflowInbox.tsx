@@ -1302,6 +1302,7 @@ export function WorkflowInbox({
                       index={index}
                       count={queue.length}
                       nowMs={nowMs}
+                      environmentId={environmentId}
                       node={nodeById.get(row.runId) ?? null}
                       kindLabel={kindLabel(row.ask?.kind ?? "")}
                       asks={askOpen(row.ask)}
@@ -1502,6 +1503,7 @@ function InboxRowItem({
   index,
   count,
   nowMs,
+  environmentId,
   node,
   kindLabel,
   asks,
@@ -1515,6 +1517,7 @@ function InboxRowItem({
   readonly index: number;
   readonly count: number;
   readonly nowMs: number;
+  readonly environmentId: EnvironmentId;
   readonly node: WorkflowRunNode | null;
   readonly kindLabel: string;
   /** A question is open on it, to decide here. */
@@ -1576,14 +1579,22 @@ function InboxRowItem({
           <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} nowMs={nowMs} />
         </>
       ) : (
-        <RunPhase node={node} nowMs={nowMs} />
+        <RunPhase node={node} nowMs={nowMs} environmentId={environmentId} />
       )}
     </div>
   );
 }
 
-function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
-  const phase = useWorkflowRunPhase(node, nowMs);
+function RunPhase({
+  node,
+  nowMs,
+  environmentId,
+}: {
+  readonly node: WorkflowRunNode;
+  readonly nowMs: number;
+  readonly environmentId: EnvironmentId;
+}) {
+  const phase = useWorkflowRunPhase(node, nowMs, environmentId);
   return (
     <>
       <span className={cn("w-28 shrink-0 truncate text-xs", WORKFLOW_TONE_TEXT[phase.tone])}>
