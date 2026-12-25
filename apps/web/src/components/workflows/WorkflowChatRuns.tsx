@@ -734,9 +734,8 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
           [run.runId]: cause instanceof Error ? cause.message : String(cause),
         }));
       }
-    } finally {
-      if (mountedRef.current) removeBusy(key);
     }
+    if (mountedRef.current) removeBusy(key);
   };
 
   const resumeRun = async (run: WorkflowRun) => {

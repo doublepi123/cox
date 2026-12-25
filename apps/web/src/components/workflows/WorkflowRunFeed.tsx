@@ -338,7 +338,7 @@ export function WorkflowRunFeed({
     if (busy) return;
     setBusy(true);
     setControlError(null);
-    try {
+    const send = async () => {
       if (
         action === "recover" &&
         !(await requestConfirmDialog(
@@ -355,11 +355,15 @@ export function WorkflowRunFeed({
         if (!result.runId) throw new Error(gt("The server did not return a new run."));
         onSelect(result.runId);
       }
-    } catch (cause) {
-      if (mounted.current) setControlError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
+    };
+    await send()
+      .catch((cause: unknown) => {
+        if (mounted.current)
+          setControlError(cause instanceof Error ? cause.message : String(cause));
+      })
+      .finally(() => {
+        if (mounted.current) setBusy(false);
+      });
   };
   const [rerunning, setRerunning] = useState(false);
   const target = { environmentId, input: { runId: run.runId } };
