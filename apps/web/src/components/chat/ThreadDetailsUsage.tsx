@@ -23,7 +23,11 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { useState, type ReactNode } from "react";
 
-import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
+import {
+  useClientSettings,
+  useEnvironmentSettings,
+  usePrimarySettings,
+} from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -34,6 +38,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { limitTone, type UsageTone } from "../usage/usageLimitTone";
 import { formatContextWindowCompactionMessage } from "./ContextWindowMeter.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -67,13 +72,7 @@ function resolveProvidersForCwd(
   return resolved.every((provider, index) => provider === providers[index]) ? providers : resolved;
 }
 
-export type UsageTone = "error" | "warning" | null;
-
-function limitTone(left: number): UsageTone {
-  if (left <= 10) return "error";
-  if (left <= 20) return "warning";
-  return null;
-}
+export type { UsageTone };
 
 /** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
 export function ThreadDetailsUsage({
@@ -94,7 +93,12 @@ export function ThreadDetailsUsage({
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
-  const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+  const binding = useEnvironmentSettings(environmentId, (settings) =>
+    providerInstanceId === null
+      ? undefined
+      : settings.providerInstances[providerInstanceId]?.modelService,
+  );
+  const quotas = resolveThreadHttpQuotas(providerInstanceId, sources, binding);
   const [collapsed, setCollapsed] = useLocalStorage(
     `cox:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
     false,
@@ -159,8 +163,13 @@ export function ThreadDetailsUsage({
           )
         )}
         {(summary ? quotas.slice(0, windows.length ? 0 : 1) : quotas).map(
-          ({ key, accountLabel, window }) => (
-            <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
+          ({ key, accountLabel, sourceLabel, window }) => (
+            <LimitRow
+              key={key}
+              window={window}
+              now={now}
+              details={[accountLabel, sourceLabel, window.badge, window.status, window.detail]}
+            />
           ),
         )}
       </div>
@@ -308,11 +317,11 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
 function LimitRow({
   window,
   now,
-  accountLabel,
+  details = [],
 }: {
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
-  readonly accountLabel?: string;
+  readonly details?: readonly (string | undefined)[];
 }) {
   const { t } = useTranslation();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
@@ -321,21 +330,22 @@ function LimitRow({
   const displayed = usageLimitDisplayPercent(left, showUsed);
   const pace = paceOf(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
-  const description = [
+  const parts = [
     window.resetsAt && resetsAt > now
       ? t("Resets in {duration} · {time}", {
           duration: formatDuration(resetsAt - now),
           time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now),
         })
       : null,
-    accountLabel ?? null,
+    ...details,
     pace ? t(PACE_LABEL[pace]) : null,
-  ].filter((detail) => detail !== null);
+  ].filter((detail) => detail != null);
+  const description = [...new Set(parts)];
   return (
     <UsageRow
       label={window.label}
       fill={displayed}
-      tone={left <= 10 ? "error" : left <= 20 ? "warning" : null}
+      tone={limitTone(left)}
       value={`${displayed}%`}
       ariaValue={t(showUsed ? "{count}% used" : "{count}% left", { count: displayed })}
       description={description}
@@ -348,7 +358,7 @@ function LimitRow({
             })}
           </span>
           {description.map((detail) => (
-            <span key={detail} className="text-muted-foreground">
+            <span key={detail} className="wrap-anywhere text-muted-foreground">
               {detail}
             </span>
           ))}

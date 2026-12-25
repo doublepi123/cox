@@ -1,10 +1,12 @@
 import {
   EnvironmentId,
+  type ModelServiceBinding,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
+import { modelServiceSources } from "@t3tools/shared/modelServices";
 import {
   antigravityWindowLimitsModel,
   collectLimitAccounts,
@@ -56,21 +58,27 @@ export function resolveThreadDetailsLimits(
 export function resolveThreadHttpQuotas(
   providerInstanceId: ProviderInstanceId | null,
   sources: UsageLimitSourceSnapshots,
+  binding?: ModelServiceBinding,
 ) {
   if (providerInstanceId === null) return [];
-  return sources.flatMap((source) =>
-    source.kind === "http"
-      ? (source.quotaAccounts ?? []).flatMap((account) =>
-          account.providerInstanceId === providerInstanceId
-            ? account.windows.map((window) => ({
-                key: JSON.stringify([source.id, account.id, window.id]),
-                accountLabel: account.label,
-                window,
-              }))
-            : [],
-        )
-      : [],
-  );
+  const services = binding ? modelServiceSources(binding) : [];
+  return sources.flatMap((source) => {
+    if (source.kind !== "http" || !source.quotaAccounts) return [];
+    const bound = services.some(({ serviceId }) => serviceId === source.modelServiceId);
+    return source.quotaAccounts.flatMap((account) => {
+      const matches =
+        account.providerInstanceId === undefined
+          ? bound
+          : account.providerInstanceId === providerInstanceId;
+      if (!matches) return [];
+      return account.windows.map((window) => ({
+        key: JSON.stringify([source.id, account.id, window.id]),
+        accountLabel: account.label,
+        sourceLabel: source.label,
+        window,
+      }));
+    });
+  });
 }
 
 export function nextPoolReset(window: LimitPoolWindow, now: number) {

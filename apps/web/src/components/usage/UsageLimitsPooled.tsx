@@ -1,4 +1,5 @@
 import { useTranslation } from "../../i18n";
+import type { HttpQuotaWindow } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_URL,
   collectLimitAccounts,
@@ -50,6 +51,7 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { limitTone } from "./usageLimitTone";
 
 type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
 
@@ -803,6 +805,77 @@ function PoolSection({
   );
 }
 
+function QuotaWindowRow({
+  window,
+  now,
+  showUsed,
+}: {
+  readonly window: HttpQuotaWindow;
+  readonly now: number;
+  readonly showUsed: boolean;
+}) {
+  const { t } = useTranslation();
+  const left = remainingPercent(window);
+  const tone = limitTone(left);
+  const displayed = usageLimitDisplayPercent(left, showUsed);
+  const usage = t(showUsed ? "{count}% used" : "{count}% left", { count: displayed });
+  const reset = localizeResetsIn(formatResetsIn(window, now), t, "full");
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+        <span className="min-w-0">
+          {window.label}
+          {window.badge ? (
+            <span className="ms-1.5 inline-block max-w-full rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+              {window.badge}
+            </span>
+          ) : null}
+        </span>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-xs tabular-nums">
+          <span
+            className={cn(
+              "font-medium whitespace-nowrap",
+              tone === "error" && "text-error-foreground",
+              tone === "warning" && "text-warning-foreground",
+            )}
+          >
+            {usage}
+          </span>
+          {reset ? (
+            <span className="whitespace-nowrap text-muted-foreground">
+              <span aria-hidden>· </span>
+              <span>{reset}</span>
+            </span>
+          ) : null}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={window.label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={displayed}
+        aria-valuetext={usage}
+        className="h-1.5 overflow-hidden rounded-full bg-muted-foreground/20 forced-colors:outline"
+      >
+        <div
+          className={cn(
+            "h-full rounded-full forced-colors:bg-[Highlight]",
+            tone === "error" ? "bg-error" : tone === "warning" ? "bg-warning" : "bg-foreground/80",
+          )}
+          style={{ width: `${displayed}%` }}
+        />
+      </div>
+      {window.status || window.detail ? (
+        <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+          {window.status ? <span>{window.status}</span> : null}
+          {window.detail ? <span className="tabular-nums">{window.detail}</span> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function UsageLimitsPooled({
   presentations,
   now,
@@ -862,28 +935,14 @@ export function UsageLimitsPooled({
         }
       </Popover>
       {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-3 rounded-xl border p-4">
+        <section key={source.key} className="min-w-0 space-y-4 rounded-xl border p-4 wrap-anywhere">
           <h2 className="text-sm font-medium">{source.label}</h2>
           {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1">
+            <div key={account.id} className="space-y-3">
               <h3 className="text-sm font-medium">{account.label}</h3>
-              {account.windows.map((window) => {
-                const reset = localizeResetsIn(formatResetsIn(window, now), t, "full");
-                return (
-                  <div
-                    key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
-                  >
-                    <span>{window.label}</span>
-                    <span>
-                      {t(showUsed ? "{count}% used" : "{count}% left", {
-                        count: usageLimitDisplayPercent(remainingPercent(window), showUsed),
-                      })}
-                      {reset ? ` · ${reset}` : ""}
-                    </span>
-                  </div>
-                );
-              })}
+              {account.windows.map((window) => (
+                <QuotaWindowRow key={window.id} window={window} now={now} showUsed={showUsed} />
+              ))}
             </div>
           ))}
         </section>

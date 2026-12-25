@@ -1,4 +1,5 @@
 import {
+  ModelServiceId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -151,6 +152,44 @@ describe("resolveThreadDetailsLimits", () => {
 });
 
 describe("resolveThreadHttpQuotas", () => {
+  it("links shared services without matching a colliding HTTP id or overriding explicit accounts", () => {
+    const serviceId = ModelServiceId.make("team");
+    const otherId = ProviderInstanceId.make("other");
+    const windows = limitsAt(35).windows;
+    const source: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("model-service:team#1"),
+      modelServiceId: serviceId,
+      kind: "http",
+      label: "Team",
+      checkedAt,
+      accounts: [],
+      quotaAccounts: [
+        { id: "shared", label: "Shared", windows },
+        { id: "other", label: "Other", providerInstanceId: otherId, windows },
+      ],
+    };
+    const sources = [
+      { ...source, id: UsageLimitSourceId.make("model-service:team"), modelServiceId: undefined },
+      source,
+    ];
+    const binding = {
+      modelIds: [],
+      sources: [
+        { serviceId: ModelServiceId.make("first"), modelIds: [] },
+        { serviceId, modelIds: [] },
+      ],
+    } as const;
+    expect(
+      resolveThreadHttpQuotas(instanceId, sources, binding).map((q) => q.accountLabel),
+    ).toEqual(["Shared"]);
+    expect(
+      resolveThreadHttpQuotas(otherId, [source], { serviceId, modelIds: [] }).map(
+        (q) => q.accountLabel,
+      ),
+    ).toEqual(["Shared", "Other"]);
+    expect(resolveThreadHttpQuotas(instanceId, [source])).toEqual([]);
+  });
+
   it("shows only the quota accounts bound to the thread's provider instance", () => {
     const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 } as const;
     const source: UsageLimitSourceSnapshot = {

@@ -1,9 +1,14 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ModelServiceId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type ServerSettings,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
@@ -20,6 +25,19 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => Atom.make(state.providers)) as never,
+      settingsValueAtom: () =>
+        Atom.make<ServerSettings | null>({
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [ProviderInstanceId.make("gateway")]: {
+              driver: ProviderDriverKind.make("codex"),
+              modelService: {
+                sources: [{ serviceId: ModelServiceId.make("team"), modelIds: [] }],
+                modelIds: [],
+              },
+            },
+          },
+        }),
     },
   };
 });
@@ -27,7 +45,11 @@ vi.mock(import("../../state/server"), async (original) => {
 const environmentId = EnvironmentId.make("usage-description");
 const checkedAt = "2026-10-30T12:00:00.000Z";
 
-function renderUsage(usageLimits: ServerProviderUsageLimits, driver = "claudeAgent") {
+function renderUsage(
+  usageLimits: ServerProviderUsageLimits,
+  driver = "claudeAgent",
+  sources: UsageLimitSourceSnapshots = [],
+) {
   const instanceId = ProviderInstanceId.make(driver);
   const provider: ServerProvider = {
     instanceId,
@@ -50,7 +72,7 @@ function renderUsage(usageLimits: ServerProviderUsageLimits, driver = "claudeAge
       providerInstanceId={instanceId}
       model={null}
       cwd={null}
-      sources={[]}
+      sources={sources}
     />,
   );
 }
@@ -94,4 +116,32 @@ it("exposes the reason a usage snapshot is unavailable", async () => {
   await expect
     .element(screen.getByLabelText(/^Limits: Unavailable\. .*(failed|could not)/i))
     .toBeVisible();
+});
+
+it("shows a bound plugin quota instead of the gateway's missing subscription", async () => {
+  await using screen = await renderUsage(
+    { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    "gateway",
+    [
+      {
+        id: UsageLimitSourceId.make("model-service:team#1"),
+        modelServiceId: ModelServiceId.make("team"),
+        kind: "http",
+        label: "Team service",
+        checkedAt,
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "pool",
+            label: "Shared",
+            windows: [
+              { id: "week", kind: "weekly", label: "Weekly", usedPercent: 80, detail: "60 QPM" },
+            ],
+          },
+        ],
+      },
+    ],
+  );
+  await expect.element(screen.getByLabelText(/Weekly: 20% left.*Shared.*60 QPM/)).toBeVisible();
+  await expect.element(screen.getByText("Unavailable")).not.toBeInTheDocument();
 });

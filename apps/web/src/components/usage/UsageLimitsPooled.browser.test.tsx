@@ -4,6 +4,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL, CURSOR_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
@@ -23,6 +25,68 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { UsageLimitsPooled, uniqueLimitAccountNames } from "./UsageLimitsPooled";
 
 const checkedAt = "2026-10-25T16:00:00.000Z";
+
+it("keeps plugin quota warnings tied to remaining capacity when switching to used", async () => {
+  const source: UsageLimitSourceSnapshot = {
+    id: UsageLimitSourceId.make("model-service:team"),
+    kind: "http",
+    label: "Team service",
+    checkedAt,
+    accounts: [],
+    quotaAccounts: [
+      {
+        id: "team",
+        label: "Team",
+        windows: [
+          {
+            id: "a",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 80,
+            resetsAt: "2026-10-26T12:31:00.000Z",
+            status: "Active",
+            badge: "Priority",
+            detail: "60 QPM",
+          },
+          { id: "b", kind: "monthly", label: "Monthly", usedPercent: 90 },
+        ],
+      },
+    ],
+  };
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: { providers: [], usageLimitSources: [source] },
+      },
+    ],
+  ]);
+  const view = () => (
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />
+  );
+  await using screen = await render(view());
+  const weekly = screen.getByRole("progressbar", { name: "Weekly" });
+  const monthly = screen.getByRole("progressbar", { name: "Monthly" });
+  await expect.element(weekly).toHaveAttribute("aria-valuenow", "20");
+  await expect.element(monthly).toHaveAttribute("aria-valuenow", "10");
+  expect(weekly.element().firstElementChild).toHaveClass("bg-warning");
+  expect(monthly.element().firstElementChild).toHaveClass("bg-error");
+  for (const text of ["Active", "Priority", "60 QPM", "resets in 20h 31m"]) {
+    await expect.element(screen.getByText(text)).toBeVisible();
+  }
+  using _settings = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, usageLimitsShowUsed: true });
+  await screen.rerender(view());
+  await expect.element(weekly).toHaveAttribute("aria-valuetext", "80% used");
+  await expect.element(monthly).toHaveAttribute("aria-valuenow", "90");
+  expect(weekly.element().firstElementChild).toHaveClass("bg-warning");
+  expect(monthly.element().firstElementChild).toHaveClass("bg-error");
+});
 
 function managedChatGpt(instanceId: string, displayName: string): ServerProvider {
   return {
