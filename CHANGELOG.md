@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.118 — 2026-12-25
+
+- See model service quotas as progress bars in Usage and in the details of threads using that service. Switch between used and remaining percentages without changing the low-balance warnings. On narrow screens, long labels no longer split the reset countdown.
+- Model service plugins can report a badge, status and details such as requests per minute separately from the window label. Accounts without an explicit provider instance follow the service bindings.
+- Refresh Codex usage without installing a second copy on `PATH`. Codex instances bound to a model service gateway no longer start a separate process to read an unrelated ChatGPT subscription.
+- Model services using the retired `authCommand` setting load disabled. Configure a plugin driver or a static API key before re-enabling them.
+- OMO subagent titles now lead with the task summary.
+
 ## 0.2.117 — 2026-12-25
 
 - Pause an active workflow before its next step, or select phases in the launcher where the run should wait for confirmation. Resume after a restart without repeating completed work.
