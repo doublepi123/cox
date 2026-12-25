@@ -108,6 +108,38 @@ export function parseUpstreamError(value: unknown): Record<string, unknown> {
   return parsed;
 }
 
+export function anthropicRecoveryHint(message: unknown): string | undefined {
+  if (typeof message !== "string" || message.length > 16384) return undefined;
+  const reason = message
+    .trim()
+    .replace(/^status_code=400, /i, "")
+    .replace(/^messages\.\d+\.content\.\d+: /i, "")
+    .replace(/ \(request id: [A-Za-z0-9_-]+\)$/i, "");
+  if (
+    /^Invalid `signature` in `thinking` block\. The block is bound to a different conversation\.?$/i.test(
+      reason,
+    )
+  )
+    return "Invalid `signature` in `thinking` block. The block is bound to a different conversation.";
+  if (/^Invalid (?:`signature` in `thinking`|signature in thinking) block\.?$/i.test(reason))
+    return "Invalid signature in thinking block.";
+  if (
+    /^(?:thinking\.)?block_binding(?:\.prefix_mismatch_behavior)?: (?:Extra inputs are not permitted|Field not allowed|Unknown field|Unsupported parameter)\.?$/i.test(
+      reason,
+    ) ||
+    /^(?:Unknown field|Unsupported parameter|Unrecognized request argument supplied):? ['`"]?(?:thinking\.)?block_binding['`"]?\.?$/i.test(
+      reason,
+    ) ||
+    /^(?:Unsupported|Unknown|Invalid) (?:anthropic-)?beta(?: header)?:? ['`"]?thinking-binding-controls(?:-\d{4}-\d{2}-\d{2})?['`"]?\.?$/i.test(
+      reason,
+    )
+  )
+    return "Unsupported thinking.block_binding control.";
+  if (/^Tool reference '[^'\r\n]+' not found in available tools\.?$/i.test(reason))
+    return "Tool reference '[redacted]' not found in available tools.";
+  return undefined;
+}
+
 export function upstreamErrorDetails(
   error: Readonly<Record<string, unknown>>,
   requestId?: string,

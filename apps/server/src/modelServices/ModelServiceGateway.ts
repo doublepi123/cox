@@ -68,6 +68,7 @@ import {
   withoutForcedToolChoice,
 } from "./requestCompatibility.ts";
 import {
+  anthropicRecoveryHint,
   parseUpstreamError,
   upstreamErrorDetails,
   upstreamContextOverflow,
@@ -179,7 +180,7 @@ const sameModelServiceRoute = (
   Equal.equals(current.driver, selected.driver) &&
   current.authCommand === selected.authCommand &&
   current.authHeaderMode === selected.authHeaderMode;
-const readRejectedJson = <E>(stream: Stream.Stream<Uint8Array, E>) => {
+const readRejectedBody = <E>(stream: Stream.Stream<Uint8Array, E>) => {
   let errorBytes = 0;
   return stream.pipe(
     Stream.takeUntil(
@@ -194,9 +195,18 @@ const readRejectedJson = <E>(stream: Stream.Stream<Uint8Array, E>) => {
       () => "",
       (body, chunk) => body + chunk,
     ),
-    Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))),
     Effect.timeout("5 seconds"),
-    Effect.orElseSucceed(() => ({})),
+    Effect.match({
+      onFailure: () => ({ kind: "unreadable", value: undefined }),
+      onSuccess: (text) => {
+        if (errorBytes > 16384) return { kind: "too_large", value: undefined };
+        if (!text.trim()) return { kind: "empty", value: undefined };
+        const parsed = parseRestrictedJson(text);
+        return parsed.ok
+          ? { kind: "json", value: parsed.value }
+          : { kind: "non_json", value: text };
+      },
+    }),
   );
 };
 const readRestrictedText = Effect.fn("readRestrictedText")(function* <E>(
@@ -1851,6 +1861,10 @@ export const make = Effect.gen(function* () {
     ) => {
       const error = parseUpstreamError(value);
       const overflow = upstreamContextOverflow(error);
+      const hint =
+        status === 400 && incoming === "anthropic-messages" && currentProtocol === incoming
+          ? anthropicRecoveryHint(error.message ?? record(value).error ?? value)
+          : undefined;
       const details = upstreamErrorDetails(
         error,
         headers["x-request-id"] ?? headers["request-id"],
@@ -1866,7 +1880,7 @@ export const make = Effect.gen(function* () {
               : incoming === "gemini"
                 ? "The input token count exceeds the maximum number of tokens allowed."
                 : "The request exceeds the model's maximum context length."
-            : message + details.detail,
+            : message + details.detail + (hint ? ` ${hint}` : ""),
         ),
         status: overflow ? 400 : status,
         retryable:
@@ -2148,8 +2162,14 @@ export const make = Effect.gen(function* () {
             const errorValue = raw.exceeded ? {} : parsed.ok ? parsed.value : raw.text;
             return yield* reject(errorValue);
           }
-          const rejectedBody = yield* readRejectedJson(response.stream);
-          return yield* reject(rejectedBody);
+          const rejectedBody = yield* readRejectedBody(response.stream);
+          yield* diagnostic({
+            event: "upstream_rejection",
+            attempt: attemptId,
+            status,
+            bodyKind: rejectedBody.kind,
+          });
+          return yield* reject(rejectedBody.value);
         }
         if (restricted) {
           const raw = yield* readRestrictedText(response.stream);

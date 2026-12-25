@@ -6396,6 +6396,130 @@ it.layer(layer)("model service gateway", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each([
+    {
+      message:
+        "messages.3.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
+      expected:
+        "Invalid `signature` in `thinking` block. The block is bound to a different conversation",
+    },
+    {
+      message: "messages.1.content.0: Invalid `signature` in `thinking` block",
+      expected: "Invalid signature in thinking block",
+    },
+    {
+      message: "thinking.block_binding: Extra inputs are not permitted",
+      expected: "thinking.block_binding",
+    },
+    {
+      message: "Tool reference 'private-tool' not found in available tools",
+      expected: "Tool reference '[redacted]' not found in available tools",
+    },
+  ])("preserves the native Anthropic recovery signal for $message", ({ message, expected }) =>
+    withGatewayDiagnostics((logs) =>
+      Effect.gen(function* () {
+        const h = yield* harness({
+          driver: "omo",
+          protocol: "anthropic-messages",
+          recovery: { retryEnabled: true },
+          respond: () =>
+            Response.json(
+              {
+                error: {
+                  message: JSON.stringify({ error: { message, type: "invalid_request_error" } }),
+                },
+              },
+              { status: 400 },
+            ),
+        });
+        const result = yield* h.invoke("/v1/messages", {
+          model: "Vendor/Exact",
+          messages: [{ role: "user", content: "private-prompt" }],
+          stream: true,
+        });
+        expect(result.status).toBe(400);
+        expect(JSON.parse(result.text).error).toMatchObject({
+          type: "invalid_request_error",
+          message: expect.stringContaining(expected),
+          terminationReason: "non_retryable_error",
+        });
+        expect(result.text + JSON.stringify(logs)).not.toMatch(/private-|messages\.\d+\.content/);
+        expect(h.calls).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { body: "   ", kind: "empty" },
+    { body: "<html>private-prompt</html>", kind: "non_json" },
+    { body: '{"error":{"message":"private-prompt"}}', kind: "json" },
+    { body: "private-prompt".repeat(1300), kind: "too_large" },
+    { body: "Invalid signature in thinking block", kind: "non_json" },
+  ])("diagnoses a $kind HTTP rejection without logging the body", ({ body, kind }) =>
+    withGatewayDiagnostics((logs) =>
+      Effect.gen(function* () {
+        const h = yield* harness({
+          protocol: "anthropic-messages",
+          recovery: { retryEnabled: true },
+          respond: () => new Response(body, { status: 400 }),
+        });
+        const result = yield* h.invoke("/v1/messages", { model: "Vendor/Exact", messages: [] });
+        expect(result.status).toBe(400);
+        expect(logs).toContainEqual(
+          expect.objectContaining({ event: "upstream_rejection", status: 400, bodyKind: kind }),
+        );
+        expect(result.text.includes("Invalid signature in thinking block")).toBe(
+          body === "Invalid signature in thinking block",
+        );
+        expect(result.text + JSON.stringify(logs)).not.toContain("private-prompt");
+        expect(h.calls).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect("does not turn a broken response stream into a replay instruction", () =>
+    withGatewayDiagnostics((logs) =>
+      Effect.gen(function* () {
+        const h = yield* harness({
+          protocol: "anthropic-messages",
+          respond: () =>
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.error(new Error("private-prompt"));
+                },
+              }),
+              { status: 400 },
+            ),
+        });
+        const result = yield* h.invoke("/v1/messages", { model: "Vendor/Exact", messages: [] });
+        expect(result.status).toBe(400);
+        expect(logs).toContainEqual(
+          expect.objectContaining({ event: "upstream_rejection", bodyKind: "unreadable" }),
+        );
+        expect(result.text + JSON.stringify(logs)).not.toContain("private-prompt");
+      }),
+    ),
+  );
+
+  it.effect("does not send Anthropic replay instructions to another protocol", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({
+        respond: () =>
+          Response.json(
+            { error: { message: "Tool reference 'private-tool' not found in available tools" } },
+            { status: 400 },
+          ),
+      });
+      const result = yield* h.invoke("/v1/chat/completions", {
+        model: "Vendor/Exact",
+        messages: [],
+      });
+      expect(result.status).toBe(400);
+      expect(result.text).not.toMatch(/Tool reference|private-tool/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("cancels oversized upstream error bodies without exposing their contents", () =>
     Effect.gen(function* () {
       let cancelled = false;

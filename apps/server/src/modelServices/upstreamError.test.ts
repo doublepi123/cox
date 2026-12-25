@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  anthropicRecoveryHint,
   parseUpstreamError,
   upstreamContextOverflow,
   upstreamErrorDetails,
@@ -13,6 +14,26 @@ const error = {
     "The encrypted content for item rs_private could not be verified. Reason: Encrypted content could not be decrypted or parsed. private-upstream-key",
 };
 const requestId = "4171489b-838f-4e4c-9366-18cf20dadc55";
+
+describe("Anthropic replay rejections", () => {
+  it.each([
+    "Unsupported parameter: 'thinking.block_binding'",
+    "Unknown beta: thinking-binding-controls-2026-01-01",
+    "status_code=400, thinking.block_binding: Extra inputs are not permitted (request id: private-id)",
+  ])("normalizes binding rejection %s", (message) => {
+    expect(anthropicRecoveryHint(message)).toBe("Unsupported thinking.block_binding control.");
+  });
+
+  it.each([
+    "User said: Invalid signature in thinking block",
+    "Invalid `signature` in `thinking` block. The block is bound to a different conversation. private-key",
+    "Tool reference 'secret' not found in available tools: user content",
+    "thinking.block_binding: private-prompt",
+    "Invalid signature in thinking block" + " ".repeat(16384),
+  ])("does not trigger native recovery for unrelated text %#", (message) => {
+    expect(anthropicRecoveryHint(message)).toBeUndefined();
+  });
+});
 
 describe("upstream model error diagnostics", () => {
   it.each(["", "status_code=400, "])(
