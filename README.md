@@ -102,16 +102,55 @@ is on your `PATH`, or use the `npx` command above.
 **Settings → About** can check the latest official release for an npm installation. For a process
 started in a terminal, the page shows the manual upgrade command when an update is available.
 
-Browser updates are available when Cox runs directly as the main process of the Linux systemd
-**user** service `cox.service`. For a different unit name, set
-`Environment=COX_LOCAL_SERVICE_UPDATE_UNIT=my-cox.service` in that unit and restart it. Set
-`COX_UPDATES_MANAGED_BY` to a non-empty host name (for example, `CoCode`) when the host manages
-upgrades; Cox then disables its own update checks. Cox verifies
-that it is the named unit's main process before enabling updates. Use a direct `ExecStart` such as
-`/absolute/path/to/cox --no-browser`; a wrapper that stays running as the main process will only
-be able to check for updates.
+### Linux: run Cox as a systemd user service
 
-The page can then download and verify the official npm artifact, back up the database and settings,
+For updates from **Settings → About**, install Cox globally with npm and run it as your
+regular user. Stop any terminal instance using the same data directory first. Find the
+executable paths and create the unit directory:
+
+```sh
+command -v node npm cox
+mkdir -p ~/.config/systemd/user
+```
+
+Save this as `~/.config/systemd/user/cox.service`. Replace `/usr/bin/node` and
+`/usr/local/bin/cox` with the absolute paths above. Include the directories containing
+Node, npm and your agent CLIs in `PATH`; systemd does not load your shell startup files.
+
+```ini
+[Unit]
+Description=Cox server
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+Environment=COX_HOME=%h/.cox
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node /usr/local/bin/cox --host 127.0.0.1 --port 3773 --no-browser
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
+```
+
+This example listens only on `http://127.0.0.1:3773`. For remote access, use HTTPS and
+set `COX_AUTH_PASSWORD` **before** exposing the service through a reverse proxy. For example,
+add `EnvironmentFile=%h/.config/cox.env` under `[Service]` and put `COX_AUTH_PASSWORD=…`
+with a strong random password in that file (mode `0600`), not in the unit or command line.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now cox.service
+systemctl --user status cox.service
+```
+
+Cox must be the unit's main process. Avoid `npm start`, `npx` or a shell wrapper that stays
+running. For a different unit name, set `Environment=COX_LOCAL_SERVICE_UPDATE_UNIT=my-cox.service`
+in that unit and restart it. Set `COX_UPDATES_MANAGED_BY` to a non-empty host name (for example,
+`CoCode`) when the host manages upgrades; Cox then disables its own update checks.
+
+**Settings → About** can download and verify the official npm artifact, back up the database and settings,
 and ask for confirmation before restarting. Cox stages the new package in its data directory and
 updates the unit through `90-cox-update.conf`, retaining its working directory, environment, and
 Cox arguments. A transient user service checks that the new server is healthy and restores the
@@ -121,6 +160,19 @@ before restarting. When a release changes the database schema, Cox always backs 
 stops the service to take a final consistent snapshot before the new version migrates it, and
 restores that snapshot if the new version does not become healthy. Releases that would downgrade
 the database schema still require the manual stopped-server backup and upgrade procedure above.
+
+**If an update rolls back with `Conflicting drop-in files`**, inspect the effective command
+and the order of the override files:
+
+```sh
+systemctl --user show cox.service -p DropInPaths -p ExecStart
+```
+
+systemd reads drop-ins in filename order. Keep the base `ExecStart` in `cox.service` or in a
+file that sorts **before** `90-cox-update.conf`. For example, if `cox.service.d/npm-runtime.conf`
+resets `ExecStart` to the old npm installation, rename it to `10-npm-runtime.conf` in the same
+directory. Leave authentication settings and Cox's own override intact. Run
+`systemctl --user daemon-reload`, check the order again, then retry in **Settings → About**.
 
 ## Scope
 

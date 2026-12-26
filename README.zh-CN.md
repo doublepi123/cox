@@ -65,6 +65,54 @@ cox
 
 请允许 npm 运行安装脚本，以便 Cox 为运行时依赖打补丁。如果原生依赖没有可用的预编译二进制文件，可能需要在本机安装 C/C++ 构建工具链。全局安装后如果找不到 `cox` 命令，请检查 npm 的全局可执行文件目录是否在 `PATH` 中，或者改用上面的 `npx` 命令。
 
+### Linux：用 systemd 用户服务运行 Cox
+
+要在**设置 → 关于**中更新服务，请先用 npm 全局安装 Cox，并以普通用户身份运行服务。先停止使用同一数据目录的终端实例，再查看可执行文件路径并创建配置目录：
+
+```sh
+command -v node npm cox
+mkdir -p ~/.config/systemd/user
+```
+
+将以下内容保存为 `~/.config/systemd/user/cox.service`。把 `/usr/bin/node` 和 `/usr/local/bin/cox` 换成上面查到的绝对路径。systemd 不会加载 shell 启动脚本，请把 Node、npm 和智能体 CLI 所在的目录加入 `PATH`。
+
+```ini
+[Unit]
+Description=Cox server
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+Environment=COX_HOME=%h/.cox
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node /usr/local/bin/cox --host 127.0.0.1 --port 3773 --no-browser
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
+```
+
+示例仅监听本机 `http://127.0.0.1:3773`。如需远程访问，请使用 HTTPS，并在通过反向代理对外提供服务**之前**设置 `COX_AUTH_PASSWORD`。例如，在 `[Service]` 下添加 `EnvironmentFile=%h/.config/cox.env`，将 `COX_AUTH_PASSWORD=…` 写入该文件（权限设为 `0600`，省略号替换为高强度随机密码）。不要把密码写进服务文件或命令行。
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now cox.service
+systemctl --user status cox.service
+```
+
+Cox 必须是服务的主进程，避免使用 `npm start`、`npx` 或常驻的 shell 包装脚本。若使用其他服务名，请在对应的 `[Service]` 下设置 `Environment=COX_LOCAL_SERVICE_UPDATE_UNIT=my-cox.service`，然后重启服务。若由宿主（如 `CoCode`）管理升级，将 `COX_UPDATES_MANAGED_BY` 设为宿主名称即可关闭 Cox 自身的更新检查。
+
+在**设置 → 关于**中检查更新。Cox 会下载并校验官方 npm 包，通过 `90-cox-update.conf` 切换启动入口，保留工作目录、环境变量和启动参数。等当前任务完成后再确认重启。若新版未通过健康检查，Cox 会恢复原启动命令。涉及数据库结构升级时，Cox 会强制备份数据库，并在停服后再做一次快照，供升级失败时恢复。若要改回手动管理 npm 安装，请移除 Cox 生成的 `90-cox-update.conf`，重新加载配置并重启服务。
+
+**更新回滚并提示 `Conflicting drop-in files` 时**，先查看生效的启动命令和配置文件加载顺序：
+
+```sh
+systemctl --user show cox.service -p DropInPaths -p ExecStart
+```
+
+systemd 按文件名顺序加载补充配置。请把默认的 `ExecStart` 写在 `cox.service` 主文件中，或放在排在 `90-cox-update.conf` **之前**的文件里。例如，若 `cox.service.d/npm-runtime.conf` 将启动命令重置为旧版 npm 入口，请在原目录将它改名为 `10-npm-runtime.conf`。保留认证配置和 Cox 生成的更新文件。执行 `systemctl --user daemon-reload`，再次核对顺序，然后回到**设置 → 关于**重试。
+
 ## 项目范围
 
 - Web 界面，以及本地的 Node HTTP/WebSocket 服务端。
