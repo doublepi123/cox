@@ -1697,6 +1697,245 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("groups model channel usage per routed upstream channel", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const gateway = ModelServiceId.make("gateway");
+      const model = {
+        id: "shared-model",
+        capabilities: null,
+        price: { inputCostPerMillionTokens: 1_000_000, outputCostPerMillionTokens: 2_000_000 },
+      };
+      const now = yield* DateTime.now;
+      const day = UsageDay.make(DateTime.formatIsoDateUtc(now));
+      const window = { sinceDay: day, untilDay: day, timeZone: "UTC" };
+      yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const usage = yield* UsageService.make;
+        const start = yield* makeRouteUsage(config.baseDir);
+        const common = {
+          requestId: "request",
+          attempt: 1,
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          serviceId: gateway,
+          serviceName: "Gateway",
+          model,
+          protocol: "openai-chat" as const,
+          failover: false,
+        };
+        const observeUsage = (
+          recorder: ReturnType<typeof start>,
+          promptTokens: number,
+          completionTokens: number,
+        ) =>
+          recorder.observe({
+            usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens },
+          });
+        const alpha = start({ ...common, channelId: "alpha", channelName: "Alpha" });
+        observeUsage(alpha, 4, 2);
+        alpha.ready();
+        yield* alpha.finish(true);
+        const beta = start({
+          ...common,
+          attempt: 2,
+          channelId: "beta",
+          channelName: "Beta",
+          failover: true,
+        });
+        observeUsage(beta, 6, 1);
+        yield* beta.finish(false);
+        const legacy = start({ ...common, requestId: "legacy" });
+        observeUsage(legacy, 5, 5);
+        yield* legacy.finish(true);
+        const renamed = start({
+          ...common,
+          requestId: "later",
+          channelId: "alpha",
+          channelName: "Alpha Prime",
+        });
+        observeUsage(renamed, 1, 1);
+        yield* renamed.finish(true);
+        const duplicate = start({ ...common, channelId: "beta", channelName: "Beta" });
+        observeUsage(duplicate, 100, 100);
+        yield* duplicate.finish(true);
+        const rows = yield* usage
+          .readSummary(window)
+          .pipe(Effect.map((summary) => summary.modelChannels ?? []));
+        assert.deepStrictEqual(
+          rows.map((row) => row.channelId ?? null),
+          ["alpha", "beta", null],
+        );
+        assert.deepInclude(rows[0], {
+          channelId: "alpha",
+          channelName: "Alpha Prime",
+          serviceId: gateway,
+          model: "shared-model",
+          attempts: 2,
+          successes: 2,
+          failovers: 0,
+          outputs: 1,
+          totalTokens: 8,
+          reportedAttempts: 2,
+          pricedAttempts: 2,
+          costUsd: 11,
+        });
+        assert.deepInclude(rows[1], {
+          channelId: "beta",
+          channelName: "Beta",
+          attempts: 1,
+          successes: 0,
+          failovers: 1,
+          successfulFailovers: 0,
+          totalTokens: 7,
+          costUsd: 8,
+        });
+        assert.deepInclude(rows[2], {
+          attempts: 1,
+          successes: 1,
+          failovers: 0,
+          totalTokens: 10,
+          costUsd: 15,
+        });
+        assert.isUndefined(rows[2]?.channelId);
+        assert.isUndefined(rows[2]?.channelName);
+        const restarted = yield* UsageService.make;
+        const fresh = yield* restarted.readSummary(window);
+        assert.deepStrictEqual(fresh.modelChannels, rows);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-channel-groups",
+            home,
+            settings: {
+              ...settings,
+              modelServices: {
+                [gateway]: {
+                  name: "Gateway",
+                  baseUrl: "https://models.test",
+                  protocols: ["openai-chat"],
+                  models: [model],
+                },
+              },
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("claudeAgent")]: {
+                  ...settings.providerInstances[ProviderInstanceId.make("claudeAgent")]!,
+                  modelService: {
+                    routingMode: "model",
+                    modelIds: [],
+                    sources: [{ serviceId: gateway, modelIds: [] }],
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("counts one failover transition per request, service and channel", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const gateway = ModelServiceId.make("gateway");
+      const model = { id: "shared-model", capabilities: null };
+      const now = yield* DateTime.now;
+      const day = UsageDay.make(DateTime.formatIsoDateUtc(now));
+      const window = { sinceDay: day, untilDay: day, timeZone: "UTC" };
+      yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const usage = yield* UsageService.make;
+        const start = yield* makeRouteUsage(config.baseDir);
+        const common = {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          serviceId: gateway,
+          serviceName: "Gateway",
+          model,
+          protocol: "openai-chat" as const,
+        };
+        const routed = (requestId: string, attempt: number, channelId: string, failover: boolean) =>
+          start({ ...common, requestId, attempt, channelId, failover });
+        yield* routed("flow", 1, "alpha", false).finish(false);
+        yield* routed("flow", 2, "bravo", true).finish(false);
+        yield* routed("flow", 3, "bravo", true).finish(false);
+        yield* routed("flow", 4, "charlie", true).finish(true);
+        yield* routed("flow2", 1, "bravo", true).finish(false);
+        yield* routed("flow2", 2, "bravo", true).finish(true);
+        const rows = yield* usage
+          .readSummary(window)
+          .pipe(Effect.map((summary) => summary.modelChannels ?? []));
+        assert.deepStrictEqual(
+          rows.map((row) => row.channelId ?? null),
+          ["alpha", "bravo", "charlie"],
+        );
+        assert.deepInclude(rows[0], {
+          channelId: "alpha",
+          attempts: 1,
+          successes: 0,
+          failovers: 0,
+          successfulFailovers: 0,
+        });
+        assert.deepInclude(rows[1], {
+          channelId: "bravo",
+          attempts: 4,
+          successes: 1,
+          failovers: 2,
+          successfulFailovers: 1,
+        });
+        assert.deepInclude(rows[2], {
+          channelId: "charlie",
+          attempts: 1,
+          successes: 1,
+          failovers: 1,
+          successfulFailovers: 1,
+        });
+        const sameChannelRetries = start({
+          ...common,
+          requestId: "flow",
+          attempt: 3,
+          channelId: "charlie",
+          failover: true,
+        });
+        yield* sameChannelRetries.finish(true);
+        const reread = yield* usage
+          .readSummary(window)
+          .pipe(Effect.map((summary) => summary.modelChannels ?? []));
+        assert.deepStrictEqual(reread, rows);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-channel-failovers",
+            home,
+            settings: {
+              ...settings,
+              modelServices: {
+                [gateway]: {
+                  name: "Gateway",
+                  baseUrl: "https://models.test",
+                  protocols: ["openai-chat"],
+                  models: [model],
+                },
+              },
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("claudeAgent")]: {
+                  ...settings.providerInstances[ProviderInstanceId.make("claudeAgent")]!,
+                  modelService: {
+                    routingMode: "model",
+                    modelIds: [],
+                    sources: [{ serviceId: gateway, modelIds: [] }],
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.live(
     "keeps daily and hourly Model Services names and prices after renaming and removing a service",
     () =>

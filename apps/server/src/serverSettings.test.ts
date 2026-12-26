@@ -386,6 +386,77 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   );
 
   it.effect(
+    "keeps static channel secrets by ID, rejects redirected masks and deletes removed keys",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const id = ModelServiceId.make("channel-secrets");
+        const files = fs
+          .readDirectory(config.secretsDir)
+          .pipe(Effect.map((names) => names.filter((name) => name.startsWith("model-channel-"))));
+        const save = (service: ModelServiceConfig | null) =>
+          settings.updateSettings({ modelServices: { [id]: service } });
+        const masked = (saved: ServerSettings) =>
+          ServerSettingsModule.redactServerSettingsForClient(saved).modelServices[id]!;
+        const first = yield* save(
+          decodeModelService({
+            name: "Channels",
+            baseUrl: "https://provider.test/v1",
+            protocol: "openai-chat",
+            staticChannels: [
+              { id: "a", name: "One", apiKey: "private-first" },
+              { id: "A", name: "Two", apiKey: "private-second" },
+            ],
+          }),
+        );
+        const client = masked(first);
+        const [one, two] = client.staticChannels!;
+        assert.equal(one.apiKey, SECRET_REDACTED);
+        assert.equal(two!.apiKey, SECRET_REDACTED);
+        assert.notInclude(JSON.stringify(client), "private-");
+        assert.notInclude(yield* fs.readFileString(config.settingsPath), "private-");
+        assert.lengthOf(yield* files, 2);
+        const reordered = yield* save({
+          ...client,
+          baseUrl: "https://provider.test/v1/",
+          staticChannels: [two!, { ...one, name: "Renamed" }],
+        });
+        assert.deepEqual(
+          reordered.modelServices[id]?.staticChannels?.map((channel) => channel.apiKey),
+          ["private-second", "private-first"],
+        );
+        const current = masked(reordered);
+        for (const changed of [
+          { ...current, baseUrl: "https://other.test" },
+          { ...current, modelsPath: "/other/models" },
+          { ...current, models: [{ id: "m", capabilities: null, baseUrl: "https://other.test" }] },
+          { ...current, staticChannels: [{ ...one, id: "unknown" }] as const },
+        ]) {
+          const error = yield* Effect.flip(save(changed));
+          assert.equal(error.operation, "normalize");
+        }
+        const rotated = yield* save({
+          ...current,
+          staticChannels: [{ ...two!, apiKey: "private-rotated" }, one],
+        });
+        assert.equal(rotated.modelServices[id]?.staticChannels?.[0].apiKey, "private-rotated");
+        assert.notInclude(yield* fs.readFileString(config.settingsPath), "private-");
+        const removed = yield* save({ ...masked(rotated), staticChannels: [one] });
+        assert.equal(removed.modelServices[id]?.staticChannels?.[0].apiKey, "private-first");
+        assert.lengthOf(yield* files, 1);
+        yield* save({
+          ...masked(removed),
+          baseUrl: "https://other.test",
+          staticChannels: [{ ...one, apiKey: "private-new" }],
+        });
+        yield* save(null);
+        assert.lengthOf(yield* files, 0);
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect(
     "stores nested plugin driver secrets separately, preserves echoed masks and drops them across driver kinds",
     () =>
       Effect.gen(function* () {

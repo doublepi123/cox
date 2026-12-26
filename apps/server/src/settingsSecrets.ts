@@ -1,3 +1,4 @@
+import { textDigest } from "@t3tools/shared/textDigest";
 import {
   AntigravitySettings,
   ClaudeSettings,
@@ -10,6 +11,7 @@ import {
   type ProviderInstanceEnvironment,
   UsageLimitSourceConfig,
   ModelServiceConfig,
+  ModelServiceStaticChannel,
   isSecretReference,
   secretSettingsFields,
 } from "@t3tools/contracts";
@@ -56,6 +58,9 @@ const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const modelServiceSecretFields = secretSettingsFields(ModelServiceConfig).filter(
   (field) => field !== "driver",
 );
+const channelSecretFields = secretSettingsFields(ModelServiceStaticChannel);
+const channelSecretName = (serviceId: string, channelId: string, field: string) =>
+  `model-channel-${Buffer.from(textDigest(JSON.stringify([serviceId, channelId, field]))).toString("hex")}`;
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 const decodeSecretValue = Schema.decodeUnknownSync(SettingsSecretValue);
 type ModelServiceDriver = NonNullable<ModelServiceConfig["driver"]>;
@@ -220,15 +225,21 @@ function mapSecretFieldGroups(
       })),
     },
     modelServices: Object.fromEntries(
-      Object.entries(settings.modelServices).map(([id, service]) => [
-        id,
-        mapModelService(
+      Object.entries(settings.modelServices).map(([id, service]) => {
+        const mapped = mapModelService(
           id,
           mapFields(service, modelServiceSecretFields, (field, header) =>
             modelServiceSecretName(id, field, header),
           ) as ModelServiceConfig,
-        ),
-      ]),
+        );
+        if (!service.staticChannels) return [id, mapped];
+        const staticChannels = service.staticChannels.map((channel) =>
+          mapFields(channel, channelSecretFields, (field) =>
+            channelSecretName(id, channel.id, field),
+          ),
+        );
+        return [id, { ...mapped, staticChannels }];
+      }),
     ) as ServerSettings["modelServices"],
     providerInstances,
     sourceControlHosts,
@@ -354,6 +365,29 @@ const destination = (url: unknown) => {
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
   return parsed.href;
 };
+
+export function invalidStaticChannelMask(
+  previous: ModelServiceConfig | undefined,
+  service: ModelServiceConfig,
+): boolean {
+  const retained = service.staticChannels?.filter((channel) => channel.apiKey === SECRET_REDACTED);
+  if (!retained?.length) return false;
+  if (
+    !previous?.staticChannels ||
+    destination(previous.baseUrl) !== destination(service.baseUrl) ||
+    previous.modelsPath !== service.modelsPath
+  )
+    return true;
+  const ids = new Set(previous.staticChannels.map((channel) => channel.id));
+  if (retained.some((channel) => !ids.has(channel.id))) return true;
+  const destinations = new Set([
+    destination(previous.baseUrl),
+    ...previous.models.map((model) => destination(model.baseUrl ?? previous.baseUrl)),
+  ]);
+  return service.models.some(
+    (model) => !destinations.has(destination(model.baseUrl ?? service.baseUrl)),
+  );
+}
 
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([

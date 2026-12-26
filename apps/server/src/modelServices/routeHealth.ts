@@ -1,5 +1,6 @@
 import type { ModelServiceTarget } from "@t3tools/shared/modelServices";
 import type { ModelServiceRequestFailure } from "./recovery.ts";
+import { reportChannelCooldown } from "./channelStatus.ts";
 
 export type RouteFailure = "transport" | "overload" | "limited" | "missing" | "quota";
 
@@ -31,10 +32,21 @@ interface Circuit {
 export function makeRouteHealth() {
   const circuits = new Map<string, Circuit>();
   return (target: ModelServiceTarget, now: number) => {
-    const service = [target.ref.serviceId, target.service.revision];
+    const service = [target.ref.serviceId, target.service.revision, target.channel?.id ?? ""];
     const serviceKey = JSON.stringify(service);
     const modelKey = JSON.stringify([...service, target.ref.modelId]);
-    const entries = [serviceKey, modelKey].map((key) => ({ key, state: circuits.get(key) }));
+    const pool = target.channel?.quota?.poolId;
+    const quotaKey = JSON.stringify([
+      "quota",
+      target.ref.serviceId,
+      target.service.revision,
+      pool ? "pool" : "channel",
+      pool ?? target.channel?.id,
+    ]);
+    const entries = [serviceKey, modelKey, quotaKey].map((key) => ({
+      key,
+      state: circuits.get(key),
+    }));
     if (entries.some(({ state }) => state && (state.probing || now < state.until))) return;
     for (const { state } of entries) if (state) state.probing = true;
     return {
@@ -43,10 +55,13 @@ export function makeRouteHealth() {
       },
       success() {
         for (const { key, state } of entries)
-          if (state && circuits.get(key) === state) circuits.delete(key);
+          if (state && circuits.get(key) === state) {
+            circuits.delete(key);
+            reportChannelCooldown(target, key);
+          }
       },
       fail(kind: RouteFailure, at: number, retryAfterMs = 0) {
-        const key = kind === "transport" ? serviceKey : modelKey;
+        const key = kind === "transport" ? serviceKey : kind === "quota" ? quotaKey : modelKey;
         const previous = circuits.get(key);
         const failures = (previous?.failures ?? 0) + 1;
         const backoff =
@@ -64,6 +79,7 @@ export function makeRouteHealth() {
           at + (retryAfterMs > 0 ? retryAfterMs : backoff),
         );
         circuits.set(key, { failures, until, probing: false });
+        reportChannelCooldown(target, key, until);
         if (circuits.size > 4096) {
           for (const [id, entry] of circuits) {
             if (!entry.probing && id !== key) {

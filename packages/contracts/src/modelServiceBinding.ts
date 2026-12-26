@@ -13,8 +13,21 @@ export const ModelServiceModelRef = Schema.Struct({
 });
 export type ModelServiceModelRef = typeof ModelServiceModelRef.Type;
 
+export const ModelServiceSchedulingPolicy = Schema.Literals(["ordered", "sticky", "round-robin"]);
+export type ModelServiceSchedulingPolicy = typeof ModelServiceSchedulingPolicy.Type;
+
+export const ModelServicePriority = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(9999),
+);
+export type ModelServicePriority = typeof ModelServicePriority.Type;
+
+export const ModelServiceStickyTtlMs = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export type ModelServiceStickyTtlMs = typeof ModelServiceStickyTtlMs.Type;
+
 export const ModelServiceSource = Schema.Struct({
   serviceId: ModelServiceId,
+  priority: Schema.optionalKey(ModelServicePriority),
   modelAliases: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString)),
   modelIds: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -27,6 +40,8 @@ export const ModelServiceBinding = Schema.Struct({
   capabilityPolicy: Schema.optionalKey(Schema.Literals(["primary", "common"])),
   failoverEnabled: Schema.optionalKey(Schema.Boolean),
   allowPaidFallback: Schema.optionalKey(Schema.Boolean),
+  schedulingPolicy: Schema.optionalKey(ModelServiceSchedulingPolicy),
+  stickyTtlMs: Schema.optionalKey(ModelServiceStickyTtlMs),
   serviceId: Schema.optionalKey(ModelServiceId),
   modelIds: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),

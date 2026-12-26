@@ -92,6 +92,13 @@ import {
 import { makeRecoveryTracker } from "./recoveryTracker.ts";
 import { compatibleRoutes, hasUpstreamTools } from "./routeEligibility.ts";
 import { makeRouteHealth, routeFailure } from "./routeHealth.ts";
+import {
+  channelCredentials,
+  channelLabel,
+  channelRouteId,
+  expandChannels,
+} from "./channelRoutes.ts";
+import { makeChannelScheduler } from "./channelScheduler.ts";
 import { makeRouteUsage } from "./routeUsage.ts";
 import { ChildProcessSpawner } from "effect/process";
 import * as NetAddress from "effect/net/NetAddress";
@@ -177,6 +184,8 @@ const sameModelServiceRoute = (
   current.enabled === true &&
   current.baseUrl === selected.baseUrl &&
   current.apiKey === selected.apiKey &&
+  Equal.equals(current.staticChannels, selected.staticChannels) &&
+  Equal.equals(current.channelOverrides, selected.channelOverrides) &&
   Equal.equals(current.headers, selected.headers) &&
   Equal.equals(modelServiceProtocols(current), modelServiceProtocols(selected)) &&
   Equal.equals(current.driver, selected.driver) &&
@@ -401,6 +410,7 @@ export const make = Effect.gen(function* () {
   const responseStateRoutes = new Map<string, string | null>();
   const loads = new Map<string, ModelServiceRecoveryLoad>();
   const acquireRoute = makeRouteHealth();
+  const scheduler = makeChannelScheduler();
   const startUsage = yield* makeRouteUsage(config.baseDir);
   const lifecycle = makeRecoveryTracker();
   const plugins = Option.getOrUndefined(yield* Effect.serviceOption(ModelServicePlugins));
@@ -1621,6 +1631,12 @@ export const make = Effect.gen(function* () {
           binding,
           requested.startsWith("models/") ? requested.slice(7) : `models/${requested}`,
         );
+      if (!candidates.length)
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 403, {
+            message: "This model is not allowed by the agent binding.",
+          }),
+        );
       const linked =
         incoming === "openai-responses"
           ? ([
@@ -1634,14 +1650,52 @@ export const make = Effect.gen(function* () {
             ] as const)
           : [];
       const state = linked.find(([, id]) => typeof id === "string" && id);
-      if (state && candidates.length > 1) {
+      if (
+        !state &&
+        binding.failoverEnabled === false &&
+        (!binding.schedulingPolicy || binding.schedulingPolicy === "ordered")
+      )
+        candidates = candidates.slice(0, 1);
+      const expanded = yield* expandChannels(candidates, plugins);
+      const eligible =
+        expanded.length > 1 || expanded[0]?.channel
+          ? compatibleRoutes(expanded, incoming, requestedBody)
+          : expanded;
+      if (expanded.length && !eligible.length)
+        return gatewayResult(
+          gatewayErrorResponse(incoming, expanded.some(isModelServiceTargetAvailable) ? 422 : 503, {
+            message: "No available channel supports this model request.",
+          }),
+        );
+      candidates = scheduler.order({
+        candidates: eligible,
+        binding,
+        instanceId: runtime.instanceId,
+        ...(sessionId ? { sessionId } : {}),
+        modelId: eligible[0]?.id ?? requested,
+        now: yield* Clock.currentTimeMillis,
+      });
+      if (!candidates.length)
+        return gatewayResult(
+          gatewayErrorResponse(incoming, 503, {
+            message: "No enabled channel has available quota for this model.",
+            code: "no_available_channels",
+          }),
+        );
+      if (state && (sources.length > 1 || candidates[0]?.channel)) {
         const route = responseStateRoutes.get(
           `${runtime.token}:${sessionId?.length ?? 0}:${sessionId ?? ""}:${state[0]}:${state[1]}`,
         );
-        const pinned = candidates.find(
-          (entry) => `${entry.ref.serviceId}:${entry.service.revision}` === route,
-        );
-        candidates = pinned ? [pinned] : candidates.slice(0, 1);
+        const pinned = candidates.find((entry) => channelRouteId(entry) === route);
+        if (!pinned)
+          return gatewayResult(
+            gatewayErrorResponse(incoming, 422, {
+              code: "model_service_state_source_mismatch",
+              message:
+                "The response or conversation ID is not known for the selected model service. Send the conversation history without that ID.",
+            }),
+          );
+        candidates = [pinned];
       }
       if (
         binding.failoverEnabled === false ||
@@ -1653,18 +1707,6 @@ export const make = Effect.gen(function* () {
         hasUpstreamTools(requestedBody)
       )
         candidates = candidates.slice(0, 1);
-      if (candidates.length > 1) {
-        const compatible = compatibleRoutes(candidates, incoming, requestedBody);
-        if (!compatible.length)
-          return gatewayResult(
-            gatewayErrorResponse(
-              incoming,
-              candidates.some(isModelServiceTargetAvailable) ? 422 : 503,
-              { message: "No available channel supports this model request." },
-            ),
-          );
-        candidates = compatible;
-      }
       target = candidates[0];
       if (!target || target.model.supportsTools === false)
         return gatewayResult(
@@ -1713,6 +1755,22 @@ export const make = Effect.gen(function* () {
         status: 422,
         detail: "Stateful requests are not supported for restricted generation.",
       });
+    if (restricted) {
+      const available = yield* expandChannels([target], plugins);
+      const selected = scheduler.order({
+        candidates: available,
+        binding: { serviceId: target.ref.serviceId, modelIds: [target.ref.modelId] },
+        instanceId: "restricted",
+        modelId: target.id,
+        now: yield* Clock.currentTimeMillis,
+      })[0];
+      if (!selected)
+        return yield* new ModelServiceError({
+          status: 503,
+          detail: "No available channel for restricted generation.",
+        });
+      target = selected;
+    }
     const routes = candidates.length > 1 ? candidates : [target];
     const firstPolicy = target.service.recovery;
     const startedAt = yield* Clock.currentTimeMillis;
@@ -1723,17 +1781,19 @@ export const make = Effect.gen(function* () {
     let lastError: ModelServiceRequestFailure | undefined;
     for (const [index, candidate] of routes.entries()) {
       const now = yield* Clock.currentTimeMillis;
-      const multi = routes.length > 1;
+      const multi = routes.length > 1 || (!restricted && Boolean(candidate.channel));
       if (multi && (now >= deadline || attempts >= firstPolicy.maxAttempts)) break;
-      const lease = multi ? acquireRoute(candidate, now) : undefined;
-      if (multi && !lease) {
-        failures.push(`${candidate.service.name}: cooling down`);
-        previous ??= { name: candidate.service.name, status: 429 };
+      const managed = multi || Boolean(candidate.channel);
+      const lease = managed ? acquireRoute(candidate, now) : undefined;
+      const name = channelLabel(candidate);
+      if (managed && !lease) {
+        scheduler.forget(candidate);
+        failures.push(`${name}: cooling down`);
         continue;
       }
       const channel = previous && {
         from: previous.name,
-        to: candidate.service.name,
+        to: name,
         status: previous.status,
       };
       const result = yield* forwardTarget({
@@ -1759,14 +1819,29 @@ export const make = Effect.gen(function* () {
         remaining: routes.length - index,
       }).pipe(
         Effect.tap((value) =>
-          Effect.sync(() => {
-            if (value.kind === "gateway" && value.response.status < 400) lease?.success();
+          Effect.gen(function* () {
+            if (value.kind !== "gateway" || value.response.status >= 400) return;
+            lease?.success();
+            if (
+              runtime &&
+              !countTokens &&
+              (runtime.binding.schedulingPolicy === "sticky" ||
+                candidate.service.schedulingPolicy === "sticky")
+            ) {
+              scheduler.pin({
+                instanceId: runtime.instanceId,
+                sessionId,
+                modelId: candidate.id,
+                target: candidate,
+                now: yield* Clock.currentTimeMillis,
+              });
+            }
           }),
         ),
         Effect.catchTag("ModelServiceRequestFailure", (error) =>
           Effect.gen(function* () {
             const failure = routeFailure(error);
-            if (failure && failure !== "quota")
+            if (failure && (failure !== "quota" || candidate.channel))
               lease?.fail(failure, yield* Clock.currentTimeMillis, error.retryAfterMs);
             return error;
           }),
@@ -1776,10 +1851,16 @@ export const make = Effect.gen(function* () {
       if (!(result instanceof ModelServiceRequestFailure)) return result;
       lastError = result;
       attempts += result.attempts ?? 1;
-      failures.push(`${candidate.service.name}: HTTP ${result.status}`);
-      previous = { name: candidate.service.name, status: result.status };
+      failures.push(`${name}: HTTP ${result.status}`);
+      previous = { name, status: result.status };
       if (result.terminationReason !== "channel_failed") break;
+      scheduler.forget(candidate);
     }
+    if (restricted)
+      return yield* new ModelServiceError({
+        status: 503,
+        detail: "This model service is cooling down.",
+      });
     yield* tracking.progress({
       phase: "failed",
       attempt: attempts,
@@ -1898,10 +1979,11 @@ export const make = Effect.gen(function* () {
         });
       return gatewayResult(gatewayErrorResponse(incoming, routing.error.status, routing.error));
     }
-    const stateRoute = `${serviceId}:${service.revision}`;
+    const stateRoute = channelRouteId(target);
+    const trackState = sources.length > 1 || Boolean(target.channel);
     const stateKey = (kind: string, id: string) =>
       `${runtime?.token ?? ""}:${sessionId?.length ?? 0}:${sessionId ?? ""}:${kind}:${id}`;
-    if (runtime && sources.length > 1 && incoming === "openai-responses") {
+    if (runtime && trackState && incoming === "openai-responses") {
       const linkedState = [
         ["response", body.previous_response_id],
         [
@@ -1926,7 +2008,7 @@ export const make = Effect.gen(function* () {
         );
     }
     const rememberState = (response: unknown) => {
-      if (!runtime || sources.length < 2 || incoming !== "openai-responses") return;
+      if (!runtime || !trackState || incoming !== "openai-responses") return;
       const value = record(response);
       for (const [kind, id] of [
         ["response", value.id],
@@ -1966,7 +2048,8 @@ export const make = Effect.gen(function* () {
       );
     }
     let currentProtocol: ModelServiceProtocol = initialProtocol;
-    const loadKey = multi ? `${serviceId}:${service.revision}:${selected.id}` : serviceId;
+    const loadKey =
+      multi || target.channel ? `${stateRoute.length}:${stateRoute}:${selected.id}` : serviceId;
     const load = loads.get(loadKey) ?? {
       inFlight: 0,
       hedges: 0,
@@ -1974,10 +2057,14 @@ export const make = Effect.gen(function* () {
     };
     loads.set(loadKey, load);
     const routeHost = service.driver !== undefined ? plugins : undefined;
+    const credentials = channelCredentials(target);
+    const channelInfo = target.channel
+      ? { channelId: target.channel.id, channelName: target.channel.name }
+      : {};
     const dynamicRoute = routeHost !== undefined;
     const routeSecrets = new Set<string>();
     const rememberRoute = (route: PreparedRoute | undefined) => {
-      if (!route || !dynamicRoute) return;
+      if (!route || (!dynamicRoute && !target.channel)) return;
       for (const value of Object.values(route.headers)) {
         if (typeof value !== "string") continue;
         const trimmed = value.trim();
@@ -1993,6 +2080,7 @@ export const make = Effect.gen(function* () {
     };
     const secretValues = (): ReadonlyArray<string> => [
       service.apiKey ?? "",
+      ...(service.staticChannels ?? []).map((entry) => entry.apiKey),
       ...Object.values(service.headers),
       ...(runtime ? [runtime.token] : []),
       ...routeSecrets,
@@ -2026,6 +2114,7 @@ export const make = Effect.gen(function* () {
           requestId,
           ...(runtime ? { sessionId } : {}),
           ...tracking.context,
+          ...channelInfo,
           serviceId,
           incoming,
           protocol: currentProtocol,
@@ -2039,6 +2128,7 @@ export const make = Effect.gen(function* () {
       protocol: ModelServiceProtocol,
     ) {
       const route = yield* prepareRoute(routeHost, {
+        ...credentials,
         serviceId,
         service,
         modelId: selected.id,
@@ -2168,6 +2258,7 @@ export const make = Effect.gen(function* () {
                   : "messages"
                 : `models/${encodeURIComponent(selected.id.replace(/^models\//, ""))}:${stream ? "streamGenerateContent" : "generateContent"}`;
         let route = yield* prepareRoute(routeHost, {
+          ...credentials,
           serviceId,
           service,
           modelId: selected.id,
@@ -2244,8 +2335,9 @@ export const make = Effect.gen(function* () {
         }
         const serializedBody = yield* encode(requestBody);
         const usage =
-          runtime?.binding.routingMode === "model" && !countTokens
+          runtime && (runtime.binding.routingMode === "model" || target.channel) && !countTokens
             ? startUsage({
+                ...channelInfo,
                 requestId,
                 attempt: attempts + attemptId,
                 instanceId: runtime.instanceId,

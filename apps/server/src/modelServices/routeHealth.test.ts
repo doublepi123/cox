@@ -3,6 +3,7 @@ import { modelServiceTargets } from "@t3tools/shared/modelServices";
 import * as Schema from "effect/Schema";
 import { expect, it } from "@effect/vitest";
 import { makeRouteHealth } from "./routeHealth.ts";
+import { channelCooldown } from "./channelStatus.ts";
 
 const serviceId = ModelServiceId.make("test");
 const service = Schema.decodeSync(ModelServiceConfig)({
@@ -13,6 +14,20 @@ const service = Schema.decodeSync(ModelServiceConfig)({
 });
 const [first, second] = modelServiceTargets({ [serviceId]: service }, { serviceId, modelIds: [] });
 if (!first || !second) throw new Error("Missing route fixture");
+
+it("isolates accounts within one service and clears the probed channel's cooldown", () => {
+  const acquire = makeRouteHealth();
+  const channel = { id: "a", name: "A", models: service.models };
+  const a = { ...first, channel };
+  const b = { ...first, channel: { ...channel, id: "b", name: "B" } };
+  acquire(a, 0)?.fail("transport", 0);
+  expect(acquire({ ...second, channel }, 100)).toBeUndefined();
+  expect(acquire(b, 100)).toBeDefined();
+  expect(channelCooldown(serviceId, service.revision, "a")).toBe(15_000);
+  expect(channelCooldown(serviceId, service.revision, "b")).toBeUndefined();
+  acquire(a, 15_001)?.success();
+  expect(channelCooldown(serviceId, service.revision, "a")).toBeUndefined();
+});
 
 it("isolates model throttling and admits only one recovery probe until completion", () => {
   const acquire = makeRouteHealth();
@@ -26,6 +41,17 @@ it("isolates model throttling and admits only one recovery probe until completio
   acquire(first, 503)?.success();
   expect(acquire(first, 504)).toBeDefined();
   expect(acquire(first, 504)).toBeDefined();
+});
+
+it("does not retry exhausted quota through another account sharing the same pool", () => {
+  const acquire = makeRouteHealth();
+  const channel = { id: "main", name: "Main", models: service.models, quota: { poolId: "team" } };
+  acquire({ ...first, channel }, 0)?.fail("quota", 0);
+  expect(acquire({ ...second, channel: { ...channel, id: "other" } }, 500)).toBeUndefined();
+  expect(
+    acquire({ ...second, channel: { ...channel, id: "own", quota: { poolId: "personal" } } }, 500),
+  ).toBeDefined();
+  expect(acquire({ ...first, channel }, 300_000)).toBeDefined();
 });
 
 it("backs off transport failures across models without letting a stale success reset them", () => {

@@ -164,6 +164,10 @@ export const UsageModelChannel = Schema.Struct({
   instanceId: TrimmedNonEmptyString,
   serviceId: TrimmedNonEmptyString,
   serviceName: TrimmedNonEmptyString,
+  /** Upstream channel the attempts were routed through; absent for single-channel legacy services. */
+  channelId: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Latest label recorded for `channelId` at attempt time. */
+  channelName: Schema.optionalKey(TrimmedNonEmptyString),
   logicalModelId: Schema.optionalKey(TrimmedNonEmptyString),
   model: TrimmedNonEmptyString,
   attempts: NonNegativeInt,

@@ -1193,50 +1193,52 @@ describe("agent turn generation", () => {
     expect(gateway.calls).toHaveLength(0);
   });
 
-  it("rejects configured secrets in prompts and maintenance responses", async () => {
-    const gateway = fakeGateway({
-      status: 200,
-      body: wireCall("openai-chat", "call_a", "cox_project_knowledge_propose", {
-        suggestions: [],
-      }),
-    });
-    const generate = makeAgentGenerate(
-      agent(),
-      settingsFor(service("openai-chat")),
-      gateway.generate,
-    );
-    const promptError = await generate({
-      prompt: "The value sk-local-secret-key is configured.",
-      tools: [proposeTool],
-    }).then(
-      () => new Error("Expected failure."),
-      (error: unknown) => error,
-    );
-    expect(promptError).toBeInstanceOf(AgentGenerationError);
-    expect((promptError as AgentGenerationError).code).toBe("validation_rejected");
-    expect(gateway.calls).toHaveLength(0);
-
-    const leaked = await failureCode(
-      service("openai-chat"),
-      { prompt: "Check memories.", tools: [proposeTool] },
-      {
+  it.each(["sk-local-secret-key", "sk-backup-channel-key"])(
+    "rejects configured secrets in prompts and maintenance responses (%s)",
+    async (secret) => {
+      const config = service("openai-chat", {
+        staticChannels: [{ id: "backup", name: "Backup", apiKey: "sk-backup-channel-key" }],
+      });
+      const gateway = fakeGateway({
         status: 200,
         body: wireCall("openai-chat", "call_a", "cox_project_knowledge_propose", {
-          suggestions: [
-            {
-              title: "Echo",
-              body: "value sk-local-secret-key",
-              reason: "r",
-              ids: [],
-              kind: "distill",
-            },
-          ],
+          suggestions: [],
         }),
-      },
-    );
-    expect(leaked.code).toBe("validation_rejected");
-    expect(JSON.stringify(leaked)).not.toContain("sk-local-secret-key");
-  });
+      });
+      const generate = makeAgentGenerate(agent(), settingsFor(config), gateway.generate);
+      const promptError = await generate({
+        prompt: `The value ${secret} is configured.`,
+        tools: [proposeTool],
+      }).then(
+        () => new Error("Expected failure."),
+        (error: unknown) => error,
+      );
+      expect(promptError).toBeInstanceOf(AgentGenerationError);
+      expect((promptError as AgentGenerationError).code).toBe("validation_rejected");
+      expect(gateway.calls).toHaveLength(0);
+
+      const leaked = await failureCode(
+        config,
+        { prompt: "Check memories.", tools: [proposeTool] },
+        {
+          status: 200,
+          body: wireCall("openai-chat", "call_a", "cox_project_knowledge_propose", {
+            suggestions: [
+              {
+                title: "Echo",
+                body: `value ${secret}`,
+                reason: "r",
+                ids: [],
+                kind: "distill",
+              },
+            ],
+          }),
+        },
+      );
+      expect(leaked.code).toBe("validation_rejected");
+      expect(JSON.stringify(leaked)).not.toContain(secret);
+    },
+  );
 
   it("accepts driver-backed services without a static base URL", async () => {
     const config = service("openai-chat", {

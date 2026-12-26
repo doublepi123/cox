@@ -140,6 +140,41 @@ describe("model service plugin URL policy", () => {
 });
 
 describe("plugin routing headers", () => {
+  it.effect("uses only enabled static keys for discovery, testing and explicit routing", () =>
+    Effect.gen(function* () {
+      const service = config({
+        staticChannels: [
+          { id: "a", name: "One", apiKey: "first" },
+          { id: "b", name: "Two", apiKey: "second" },
+          { id: "c", name: "Three", apiKey: "third" },
+        ],
+        channelOverrides: { a: { enabled: false } },
+      });
+      expect(modelServiceHeaders(service, "gemini")).toEqual({ "x-goog-api-key": "second" });
+      for (const modelId of ["", "model-a"]) {
+        const route = yield* prepareRoute(undefined, prepareInput(service, { modelId }));
+        expect(route.headers).toEqual({ authorization: "Bearer second" });
+      }
+      const explicit = yield* prepareRoute(
+        undefined,
+        prepareInput(service, { channelId: "c", channelApiKey: "third" }),
+      );
+      expect(explicit.headers).toEqual({ authorization: "Bearer third" });
+      for (const patch of [
+        { channelId: "a" },
+        { channelId: "miss" },
+        { channelId: "b", channelApiKey: "third" },
+        { channelBaseUrl: "https://other.test" },
+      ]) {
+        const error = yield* Effect.flip(prepareRoute(undefined, prepareInput(service, patch)));
+        expect(error.status).toBe(503);
+      }
+      const disabled = { enabled: false };
+      const off = { ...service, channelOverrides: { a: disabled, b: disabled, c: disabled } };
+      yield* Effect.flip(prepareRoute(undefined, prepareInput(off)));
+    }),
+  );
+
   it("preserves protocol defaults and applies static authentication modes", () => {
     expect(
       modelServiceHeaders(
@@ -283,6 +318,46 @@ describe("plugin routing headers", () => {
 });
 
 describe("plugin prepare", () => {
+  it.effect("isolates channel preparation, cache entries and late refreshes", () =>
+    Effect.gen(function* () {
+      const calls: Array<Readonly<Record<string, unknown>>> = [];
+      const prepare = makePrepare(manifest(), (params) =>
+        Effect.gen(function* () {
+          calls.push(params);
+          yield* Effect.yieldNow;
+          return {
+            headers: { "x-channel": params.channelId },
+            cacheScope: "service",
+            expiresAt: isoAfter(yield* Clock.currentTimeMillis, 60_000),
+          };
+        }),
+      );
+      const a = prepareInput(config(), { channelId: "a", channelBaseUrl: "https://plugin.test/a" });
+      const b = { ...a, channelId: "b" };
+      const [one, two] = yield* Effect.all([prepare(a), prepare(b)], { concurrency: 2 });
+      expect(one.headers["x-channel"]).toBe("a");
+      expect(two.headers["x-channel"]).toBe("b");
+      expect(one.baseUrl).toBe(a.channelBaseUrl);
+      expect(yield* prepare(a)).toBe(one);
+      expect(yield* prepare(b)).toBe(two);
+      expect(calls).toHaveLength(2);
+      const refreshed = yield* prepare({ ...a, previous: one, attempt: 2 });
+      expect(refreshed).not.toBe(one);
+      expect(yield* prepare(b)).toBe(two);
+      const moved = yield* prepare({ ...a, channelBaseUrl: "https://plugin.test/new" });
+      expect(moved.baseUrl).toBe("https://plugin.test/new");
+      yield* Effect.flip(prepare({ ...a, channelBaseUrl: "https://other.test" }));
+      expect(calls).toHaveLength(4);
+      const uncached = makePrepare(manifest(), ({ channelId }) =>
+        Effect.succeed({ cacheScope: "request", headers: { "x-channel": channelId } }),
+      );
+      const initial = yield* uncached(a);
+      yield* uncached({ ...a, previous: initial, attempt: 2 });
+      const other = yield* uncached({ ...b, previous: initial, attempt: 2 });
+      expect(other.headers["x-channel"]).toBe("b");
+    }),
+  );
+
   it.effect("merges plugin headers, preserves defaults and supports auth override", () =>
     Effect.gen(function* () {
       const service = config({

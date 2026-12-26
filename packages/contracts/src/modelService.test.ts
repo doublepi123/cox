@@ -9,13 +9,16 @@ import {
   ModelServiceDriver,
   ModelServiceId,
   ModelServicePluginAuth,
+  ModelServicePluginChannel,
   ModelServicePluginField,
   ModelServicePluginInput,
   ModelServicePluginManifest,
   ModelServicePluginResult,
+  ModelServiceStaticChannel,
 } from "./modelService.ts";
+import { ModelServiceBinding } from "./modelServiceBinding.ts";
 import { ProviderInstanceConfig } from "./providerInstance.ts";
-import { ServerSettings } from "./settings.ts";
+import { isSecretSetting, secretSettingsFields, ServerSettings } from "./settings.ts";
 
 const decodeSettings = Schema.decodeSync(ServerSettings);
 const encodeSettings = Schema.encodeSync(ServerSettings);
@@ -35,6 +38,10 @@ const decodePluginAuth = Schema.decodeUnknownSync(ModelServicePluginAuth);
 const encodePluginAuth = Schema.encodeSync(ModelServicePluginAuth);
 const decodePluginResult = Schema.decodeUnknownSync(ModelServicePluginResult);
 const encodePluginResult = Schema.encodeSync(ModelServicePluginResult);
+const decodePluginChannel = Schema.decodeUnknownSync(ModelServicePluginChannel);
+const encodePluginChannel = Schema.encodeSync(ModelServicePluginChannel);
+const decodeBinding = Schema.decodeUnknownSync(ModelServiceBinding);
+const encodeBinding = Schema.encodeSync(ModelServiceBinding);
 const decodeUrl = Schema.decodeSync(ModelServiceBaseUrl);
 const decodeId = Schema.decodeSync(ModelServiceId);
 
@@ -416,5 +423,318 @@ describe("model service contracts", () => {
     expect(result.plugins?.[0]).not.toHaveProperty("command");
     expect(result.plugins?.[0]).not.toHaveProperty("args");
     expect(decodePluginResult(encodePluginResult(result))).toEqual(result);
+  });
+
+  it("adds optional scheduling fields to bindings without changing legacy payloads", () => {
+    const legacy = decodeBinding({
+      routingMode: "model",
+      serviceId: "shared",
+      defaultModel: "vendor/exact",
+    });
+    expect(legacy).not.toHaveProperty("schedulingPolicy");
+    expect(legacy).not.toHaveProperty("stickyTtlMs");
+    expect(decodeBinding(encodeBinding(legacy))).toEqual(legacy);
+
+    const scheduled = decodeBinding({
+      routingMode: "model",
+      schedulingPolicy: "sticky",
+      stickyTtlMs: 900000,
+      sources: [
+        { serviceId: "primary", priority: 0, modelIds: ["model-a"] },
+        { serviceId: "legacy-order", modelIds: ["model-b"] },
+      ],
+    });
+    expect(scheduled.schedulingPolicy).toBe("sticky");
+    expect(scheduled.stickyTtlMs).toBe(900000);
+    expect(scheduled.sources?.[0]).toMatchObject({ serviceId: "primary", priority: 0 });
+    expect(scheduled.sources?.[1]).not.toHaveProperty("priority");
+    expect(decodeBinding(encodeBinding(scheduled))).toEqual(scheduled);
+
+    expect(
+      decodeBinding({ serviceId: "shared", schedulingPolicy: "round-robin" }).schedulingPolicy,
+    ).toBe("round-robin");
+    expect(
+      decodeBinding({ serviceId: "shared", schedulingPolicy: "ordered", stickyTtlMs: 0 })
+        .stickyTtlMs,
+    ).toBe(0);
+    expect(
+      decodeBinding({ routingMode: "model", sources: [{ serviceId: "edge", priority: 9999 }] })
+        .sources?.[0]?.priority,
+    ).toBe(9999);
+    expect(() => decodeBinding({ serviceId: "shared", schedulingPolicy: "fastest" })).toThrow();
+    expect(() => decodeBinding({ serviceId: "shared", stickyTtlMs: -1 })).toThrow();
+    expect(() => decodeBinding({ serviceId: "shared", stickyTtlMs: 1.5 })).toThrow();
+    expect(() =>
+      decodeBinding({ routingMode: "model", sources: [{ serviceId: "over", priority: 10000 }] }),
+    ).toThrow();
+    expect(() =>
+      decodeBinding({ routingMode: "model", sources: [{ serviceId: "under", priority: -1 }] }),
+    ).toThrow();
+  });
+
+  it("extends service configs with scheduling, quota threshold and channel overrides", () => {
+    const base = {
+      name: "Pooled",
+      baseUrl: "https://api.test",
+      protocols: ["openai-chat"],
+    } as const;
+    const legacy = decodeUnknownService(base);
+    for (const key of [
+      "schedulingPolicy",
+      "stickyTtlMs",
+      "quotaThreshold",
+      "channelOverrides",
+      "staticChannels",
+    ])
+      expect(legacy).not.toHaveProperty(key);
+
+    const service = decodeUnknownService({
+      ...base,
+      schedulingPolicy: "round-robin",
+      stickyTtlMs: 1800000,
+      quotaThreshold: 80,
+      channelOverrides: { primary: { enabled: true, priority: 10 }, backup: {} },
+    });
+    expect(service.schedulingPolicy).toBe("round-robin");
+    expect(service.stickyTtlMs).toBe(1800000);
+    expect(service.quotaThreshold).toBe(80);
+    expect(service.channelOverrides?.primary).toEqual({ enabled: true, priority: 10 });
+    expect(service.channelOverrides?.backup).toEqual({});
+    expect(decodeUnknownService(encodeService(service))).toEqual(service);
+    const id = ModelServiceId.make("pooled");
+    const settings = decodeSettings({ modelServices: { [id]: service } });
+    expect(decodeSettings(encodeSettings(settings)).modelServices[id]).toEqual(service);
+
+    expect(decodeUnknownService({ ...base, quotaThreshold: 1 }).quotaThreshold).toBe(1);
+    expect(decodeUnknownService({ ...base, quotaThreshold: 100 }).quotaThreshold).toBe(100);
+    for (const invalid of [
+      { quotaThreshold: 0 },
+      { quotaThreshold: 101 },
+      { quotaThreshold: 60.5 },
+      { schedulingPolicy: "fastest" },
+      { stickyTtlMs: -1 },
+      { channelOverrides: { primary: { priority: 10000 } } },
+      { channelOverrides: { "bad id": {} } },
+    ])
+      expect(() => decodeUnknownService({ ...base, ...invalid })).toThrow();
+  });
+
+  it("declares static channel keys as nested settings secrets with stable slug IDs", () => {
+    const base = {
+      name: "Pooled",
+      baseUrl: "https://api.test",
+      protocols: ["openai-chat"],
+    } as const;
+    const service = decodeUnknownService({
+      ...base,
+      staticChannels: [
+        { id: "primary", name: "Primary", apiKey: "key-one" },
+        { id: "backup", name: "Backup", apiKey: "key-two", group: "free" },
+      ],
+    });
+    expect(service.staticChannels).toEqual([
+      { id: "primary", name: "Primary", apiKey: "key-one" },
+      { id: "backup", name: "Backup", apiKey: "key-two", group: "free" },
+    ]);
+    expect(decodeUnknownService(encodeService(service))).toEqual(service);
+    const id = ModelServiceId.make("static");
+    const settings = decodeSettings({ modelServices: { [id]: service } });
+    expect(decodeSettings(encodeSettings(settings)).modelServices[id]).toEqual(service);
+
+    expect(isSecretSetting(ModelServiceStaticChannel.fields.apiKey)).toBe(true);
+    expect(isSecretSetting(ModelServiceStaticChannel.fields.id)).toBe(false);
+    expect(isSecretSetting(ModelServiceStaticChannel.fields.group)).toBe(false);
+    expect(secretSettingsFields(ModelServiceConfig)).toEqual(["apiKey", "headers"]);
+
+    for (const invalid of [
+      { staticChannels: [] },
+      { staticChannels: [{ id: "primary", name: "Primary", apiKey: "" }] },
+      { staticChannels: [{ id: "bad id", name: "Primary", apiKey: "key" }] },
+      { staticChannels: [{ id: ".hidden", name: "Primary", apiKey: "key" }] },
+      {
+        staticChannels: [
+          { id: "dup", name: "First", apiKey: "key-one" },
+          { id: "dup", name: "Second", apiKey: "key-two" },
+        ],
+      },
+    ])
+      expect(() => decodeUnknownService({ ...base, ...invalid })).toThrow();
+    const stripped = decodeUnknownService({
+      ...base,
+      staticChannels: [
+        { id: "orphan", name: "Orphan", apiKey: "key", baseUrl: "https://api.test" },
+      ],
+    });
+    expect(stripped.staticChannels).toEqual([{ id: "orphan", name: "Orphan", apiKey: "key" }]);
+    expect(() =>
+      decodeUnknownService({
+        name: "Driver pool",
+        driver: { kind: "future-driver" },
+        staticChannels: [{ id: "primary", name: "Primary", apiKey: "key-one" }],
+      }),
+    ).toThrow();
+  });
+
+  it("round-trips plugin channel declarations and strips unknown members", () => {
+    const channel = decodePluginChannel({
+      id: "primary",
+      name: "Primary",
+      group: "team",
+      models: [{ id: "model-a" }, { id: "model-b", available: false }],
+      baseUrl: "https://channel.test/v1",
+      defaultEnabled: true,
+      defaultPriority: 5,
+      quota: {
+        usedPercent: 42.5,
+        exhausted: false,
+        detail: "Pool at 42.5%",
+        resetsAt: "2026-12-27T00:00:00.000Z",
+        updatedAt: "2026-12-26T12:00:00.000Z",
+        overageAllowed: true,
+        poolId: "pool-1",
+      },
+      cooldownUntil: 1790000000000,
+    });
+    expect(decodePluginChannel(encodePluginChannel(channel))).toEqual(channel);
+    const result = decodePluginResult({
+      channels: [channel, { id: "backup", name: "Backup", models: [] }],
+    });
+    expect(result.channels?.[1]).toEqual({ id: "backup", name: "Backup", models: [] });
+    expect(result.channels?.[1]).not.toHaveProperty("group");
+    expect(decodePluginResult(encodePluginResult(result))).toEqual(result);
+
+    const legacy = decodePluginResult({ auth: { status: "authenticated" } });
+    expect(legacy).not.toHaveProperty("channels");
+    const future = decodePluginResult({
+      channels: [
+        {
+          id: "future",
+          name: "Future",
+          models: [],
+          apiKey: "sk-raw",
+          quota: { usedPercent: 1, novelty: true },
+        },
+      ],
+    });
+    expect(future.channels?.[0]).toEqual({
+      id: "future",
+      name: "Future",
+      models: [],
+      quota: { usedPercent: 1 },
+    });
+
+    expect(() => decodePluginChannel({ name: "No ID", models: [] })).toThrow();
+    expect(() => decodePluginChannel({ id: "bad id", name: "Bad", models: [] })).toThrow();
+    expect(() =>
+      decodePluginChannel({
+        id: "c",
+        name: "Bad URL",
+        models: [],
+        baseUrl: "https://user:pw@channel.test",
+      }),
+    ).toThrow();
+  });
+
+  it("adds channels.discover and config option dependencies to plugin inputs", () => {
+    const discover = decodePluginInput({ action: "channels.discover", serviceId: "shared" });
+    expect(encodePluginInput(discover)).toEqual(discover);
+    const options = decodePluginInput({
+      action: "config.options",
+      serviceId: "shared",
+      field: "workspace",
+      dependencies: { tier: "team", seats: 5, sso: true, regions: ["eu", "us"] },
+    });
+    expect(encodePluginInput(options)).toEqual(options);
+    expect(
+      decodePluginInput({ action: "config.options", serviceId: "shared", field: "workspace" }),
+    ).not.toHaveProperty("dependencies");
+    expect(() => decodePluginInput({ action: "channels.discover" })).toThrow();
+    expect(() =>
+      decodePluginInput({ action: "channels.discover", serviceId: "../shared" }),
+    ).toThrow();
+    expect(() =>
+      decodePluginInput({
+        action: "config.options",
+        serviceId: "shared",
+        field: "workspace",
+        dependencies: { nested: { object: true } },
+      }),
+    ).toThrow();
+  });
+
+  it("annotates manifest and plugin info connection fields and auth summaries", () => {
+    const manifest = decodeManifest({
+      id: "vendor.plugin-1",
+      name: "Vendor",
+      command: "/opt/vendor/plugin",
+      permissions: { allowedHosts: [] },
+      capabilities: ["channels.discover"],
+      connectionFields: {
+        baseUrl: "required",
+        modelsPath: "hidden",
+        protocols: "optional",
+        headers: "optional",
+      },
+    });
+    expect(manifest.connectionFields).toEqual({
+      baseUrl: "required",
+      modelsPath: "hidden",
+      protocols: "optional",
+      headers: "optional",
+    });
+    expect(decodeManifest(encodeManifest(manifest))).toEqual(manifest);
+    expect(
+      decodeManifest({
+        id: "vendor.plugin-1",
+        name: "Vendor",
+        command: "/opt/vendor/plugin",
+        permissions: { allowedHosts: [] },
+        capabilities: [],
+      }),
+    ).not.toHaveProperty("connectionFields");
+    expect(() => decodeManifest({ ...manifest, connectionFields: { baseUrl: "maybe" } })).toThrow();
+
+    const result = decodePluginResult({
+      plugins: [
+        {
+          id: "vendor.plugin-1",
+          name: "Vendor",
+          permissions: { allowedHosts: [], allowedEnv: [] },
+          capabilities: ["channels.discover"],
+          connectionFields: { baseUrl: "hidden" },
+        },
+      ],
+      auth: {
+        status: "authenticated",
+        summary: { account: "acct-1", site: "site-1", availableChannels: 2, totalChannels: 3 },
+      },
+    });
+    expect(result.plugins?.[0]?.connectionFields).toEqual({ baseUrl: "hidden" });
+    expect(result.auth?.summary).toEqual({
+      account: "acct-1",
+      site: "site-1",
+      availableChannels: 2,
+      totalChannels: 3,
+    });
+    expect(decodePluginResult(encodePluginResult(result))).toEqual(result);
+    expect(decodePluginAuth({ status: "authenticated" })).not.toHaveProperty("summary");
+  });
+
+  it("accepts enum options and field dependencies on plugin config fields", () => {
+    const field = decodePluginField({
+      type: "string",
+      enumOptions: [
+        { value: "us", label: "US" },
+        { value: "eu", label: "EU", disabled: true, badge: "soon" },
+      ],
+      dependsOn: ["region"],
+    });
+    expect(encodePluginField(field)).toEqual(field);
+    expect(decodePluginField({ type: "boolean" })).not.toHaveProperty("enumOptions");
+    expect(decodePluginField({ type: "boolean" })).not.toHaveProperty("dependsOn");
+    expect(() =>
+      decodePluginField({ type: "string", enumOptions: [{ label: "No value" }] }),
+    ).toThrow();
+    expect(() => decodePluginField({ type: "string", dependsOn: "region" })).toThrow();
   });
 });

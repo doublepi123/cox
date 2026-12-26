@@ -704,6 +704,7 @@ export const splitModelService = Effect.fn("splitModelService")(function* (
     const partIds = new Set(replacementTargets.map((target) => routes.get(target.ref.modelId)!));
     const replaced: ReadonlyArray<ModelServiceSource> = [...partIds].map((partId) => ({
       serviceId: partId,
+      ...(source.priority === undefined ? {} : { priority: source.priority }),
       ...(source.modelAliases
         ? {
             modelAliases: Object.fromEntries(

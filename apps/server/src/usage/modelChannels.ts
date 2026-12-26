@@ -74,6 +74,8 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
       if (Option.isNone(parsed)) continue;
       const entry = parsed.value;
       const { driver, instanceId, serviceId, serviceName, model, totals } = entry;
+      const channelId = entry.channelId?.trim() || undefined;
+      const channelName = entry.channelName?.trim() || undefined;
       const logicalModelId = entry.logicalModelId ?? model;
       const provider =
         driver === "claudeAgent" ? "claude" : driver === "cursorCli" ? "cursor" : driver;
@@ -86,12 +88,21 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
       const identity = encodeKey([entry.requestId, serviceId, entry.attempt]);
       if (seen.has(identity)) continue;
       seen.add(identity);
-      const key = encodeKey([provider, instanceId, serviceId, logicalModelId, model]);
+      const key = encodeKey([
+        provider,
+        instanceId,
+        serviceId,
+        logicalModelId,
+        model,
+        channelId ?? null,
+      ]);
       const channel = channels.get(key) ?? {
         ...(isProvider(provider) ? { provider } : {}),
         instanceId,
         serviceId,
         serviceName,
+        ...(channelId ? { channelId } : {}),
+        ...(channelName ? { channelName } : {}),
         model,
         ...(logicalModelId === model ? {} : { logicalModelId }),
         attempts: 0,
@@ -108,6 +119,7 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
       };
       channels.set(key, channel);
       channel.serviceName = serviceName;
+      if (channelName) channel.channelName = channelName;
       channel.attempts++;
       channel.elapsedMs += entry.elapsedMs;
       if (entry.firstOutputMs !== undefined) {
@@ -116,7 +128,7 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
       }
       if (entry.success) channel.successes++;
       if (entry.failover) {
-        const transition = encodeKey([entry.requestId, serviceId]);
+        const transition = encodeKey([entry.requestId, serviceId, channelId ?? null]);
         if (!failovers.has(transition)) channel.failovers++;
         failovers.add(transition);
         if (entry.success && !recovered.has(transition)) {

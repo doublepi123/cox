@@ -5,6 +5,7 @@ import {
   ModelServiceConfig,
   ModelServiceId,
   SecretProviderId,
+  type ModelServiceConnectionFields,
   type ModelServicePluginField,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -17,11 +18,13 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { PrepareInput } from "./pluginRouting.ts";
+import { reportChannelCooldown } from "./channelStatus.ts";
 import { layer as modelServicePluginsLayer, ModelServicePlugins } from "./plugins.ts";
 
 const FIXTURE_SOURCE = String.raw`
@@ -125,6 +128,11 @@ lines.on("line", (line) => {
     });
     return;
   }
+  if (method === "channels.discover") {
+    log(method, { params });
+    reply(id, { channels: config.channels });
+    return;
+  }
   if (method === "models.discover") {
     log("discover", { params });
     if (config.mode === "malicious") {
@@ -174,6 +182,7 @@ lines.on("line", (line) => {
     }
     reply(id, {
       version: 1,
+      channels: config.readings,
       accounts: [
         {
           id: "account-1",
@@ -207,7 +216,7 @@ lines.on("line", (line) => {
       reply(id, { status: "unknown-status" });
       return;
     }
-    reply(id, { status: token === "token-1" ? "unauthenticated" : "authenticated" });
+    reply(id, { status: token === "token-1" ? "unauthenticated" : "authenticated", summary: config.summary });
     return;
   }
   if (method === "auth.loginBegin") {
@@ -319,6 +328,7 @@ const installPlugin = (
     readonly id: string;
     readonly name?: string;
     readonly capabilities?: ReadonlyArray<string>;
+    readonly connectionFields?: ModelServiceConnectionFields;
     readonly permissions?: {
       readonly allowedHosts?: ReadonlyArray<string>;
       readonly allowedEnv?: ReadonlyArray<string>;
@@ -361,6 +371,7 @@ const installPlugin = (
         allowedEnv: options.permissions?.allowedEnv ?? [],
       },
       capabilities,
+      connectionFields: options.connectionFields,
       ...(options.configSchema === undefined ? {} : { configSchema: options.configSchema }),
     };
     yield* fs.writeFileString(path.join(directory, "manifest.json"), JSON.stringify(manifest));
@@ -417,6 +428,280 @@ const runWithPlugins = <A, E, R, SettingsError, SettingsRequirements>(
 ) => effect.pipe(Effect.provide(makeTestLayer(baseDir, settingsLayer)));
 
 describe("model service plugin host", () => {
+  it.effect("refreshes scoped channels, merges pool usage and prepares only enabled members", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const baseDir = yield* testBase;
+        const plugin = yield* installPlugin(baseDir, {
+          id: "fixture",
+          capabilities: [
+            "request.prepare",
+            "channels.discover",
+            "usage.snapshot",
+            "auth.status",
+            "auth.loginBegin",
+            "auth.loginComplete",
+          ],
+        });
+        const id = serviceId("accounts");
+        const models = [{ id: "plugin-model", protocols: ["openai-chat"] }];
+        const quota = { poolId: "shared", usedPercent: 20 };
+        const summary = {
+          account: "Fixture",
+          site: "example.test",
+          availableChannels: 1,
+          totalChannels: 2,
+        };
+        const service = config({
+          driver: {
+            kind: "plugin:fixture",
+            config: {
+              channels: [
+                { id: "a", name: "A", models, defaultEnabled: false, quota },
+                {
+                  id: "b",
+                  name: "B",
+                  models: [
+                    { id: "plugin-model", protocols: ["openai-responses"] },
+                    { id: "other" },
+                  ],
+                  baseUrl: "https://models.test/v1",
+                  quota,
+                  apiKey: "never-return",
+                },
+              ],
+              readings: [{ id: "b", quota: { usedPercent: 85 } }],
+              summary,
+            },
+            secrets: {},
+          },
+        });
+        yield* runWithPlugins(
+          baseDir,
+          ServerSettings.ServerSettingsService.layerTest({ modelServices: { [id]: service } }),
+          Effect.gen(function* () {
+            const host = yield* ModelServicePlugins;
+            const list = host.channels!(id, service);
+            const count = readLog(plugin.log).pipe(
+              Effect.map(
+                (log) => log.filter((entry) => entry.event === "channels.discover").length,
+              ),
+            );
+            const [initial] = yield* Effect.all([list, list], { concurrency: 2 });
+            expect(initial?.map((channel) => channel.id)).toEqual(["a", "b"]);
+            expect(initial?.[1]).not.toHaveProperty("apiKey");
+            expect(yield* count).toBe(1);
+            yield* TestClock.adjust("61 seconds");
+            yield* list;
+            expect(yield* count).toBe(2);
+            const managed = yield* host.manage({ action: "channels.discover", serviceId: id });
+            expect(managed.channels).toEqual(initial);
+            expect(yield* count).toBe(3);
+            const union = yield* host.discover(id, service);
+            expect(union.map((model) => model.id)).toEqual(["plugin-model", "other"]);
+            expect(union[0]?.protocols).toEqual(["openai-chat", "openai-responses"]);
+            expect(yield* count).toBe(4);
+            yield* host.usage(id, service);
+            expect((yield* list)?.map((channel) => channel.quota)).toEqual([
+              { poolId: "shared", usedPercent: 85 },
+              { poolId: "shared", usedPercent: 85 },
+            ]);
+            for (const channelId of ["a", "b", "missing"]) {
+              const input = prepareInput(id, service, { channelId });
+              expect((yield* host.prepare(input).pipe(Effect.flip)).status).toBe(503);
+            }
+            yield* host.prepare(prepareInput(id, service, { protocol: "openai-responses" }));
+            const entries = yield* readLog(plugin.log);
+            expect(entries.filter((entry) => entry.event === "prepare")).toMatchObject([
+              { params: { channelId: "b" } },
+            ]);
+            expect(
+              (yield* host.manage({ action: "auth.status", serviceId: id })).auth?.summary,
+            ).toEqual(summary);
+            yield* host.manage({ action: "auth.loginBegin", serviceId: id });
+            expect((yield* list)?.[0]?.quota).toEqual(quota);
+            yield* host.manage({ action: "auth.loginComplete", serviceId: id, code: "login-code" });
+            yield* list;
+            expect(yield* count).toBe(6);
+            yield* host.channels!(id, { ...service, revision: 1 });
+            expect(yield* count).toBe(7);
+            yield* host.usage(id, service);
+            yield* TestClock.adjust("30 seconds");
+            const refresh = yield* host.manage({ action: "channels.discover", serviceId: id });
+            expect(refresh.channels?.[0]?.quota?.usedPercent).toBe(85);
+            yield* TestClock.adjust("5 minutes");
+            expect((yield* list)?.[0]?.quota).toEqual(quota);
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
+
+  it.live("fails closed for malformed catalogs and strips static channel credentials", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const baseDir = yield* testBase;
+        yield* installPlugin(baseDir, {
+          id: "fixture",
+          capabilities: ["request.prepare", "channels.discover", "auth.status"],
+        });
+        yield* installPlugin(baseDir, { id: "legacy" });
+        const id = serviceId("static");
+        const model = { id: "model", capabilities: null };
+        const channel = { id: "one", name: "One", models: [model] };
+        const service = decodeConfig({
+          name: "Static",
+          baseUrl: "https://models.test/v1",
+          protocol: "openai-chat",
+          staticChannels: [{ id: "one", name: "One", apiKey: "never-return" }],
+          models: [model],
+        });
+        const target = {
+          id: "one",
+          legacyIds: [],
+          ref: { serviceId: id, modelId: model.id },
+          service,
+          model,
+          channel,
+        };
+        reportChannelCooldown(target, model.id, Number.MAX_SAFE_INTEGER);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => reportChannelCooldown(target, model.id)),
+        );
+        const invalid = serviceId("bad-summary");
+        const bad = config({
+          driver: {
+            kind: "plugin:fixture",
+            config: { summary: { availableChannels: 3, totalChannels: 2 } },
+            secrets: {},
+          },
+        });
+        yield* runWithPlugins(
+          baseDir,
+          ServerSettings.ServerSettingsService.layerTest({
+            modelServices: { [id]: service, [invalid]: bad },
+          }),
+          Effect.gen(function* () {
+            const host = yield* ModelServicePlugins;
+            const result = yield* host.manage({ action: "channels.discover", serviceId: id });
+            expect(result.channels).toEqual([
+              { ...channel, cooldownUntil: Number.MAX_SAFE_INTEGER },
+            ]);
+            const failure = yield* host
+              .manage({ action: "auth.status", serviceId: invalid })
+              .pipe(Effect.flip);
+            expect(failure.status).toBe(502);
+            const legacy = config({ driver: { kind: "plugin:legacy", config: {}, secrets: {} } });
+            expect(yield* host.channels!(id, legacy)).toBeUndefined();
+            const baseUrl = "https://evil.test/v1";
+            for (const channels of [
+              [channel, channel],
+              [{ ...channel, models: [model, model] }],
+              [{ ...channel, id: "invalid id" }],
+              [{ ...channel, baseUrl }],
+              [{ ...channel, models: [{ ...model, baseUrl }] }],
+              [{ ...channel, quota: { usedPercent: 101 } }],
+              [{ ...channel, defaultPriority: -1 }],
+            ]) {
+              const broken = config({
+                driver: { kind: "plugin:fixture", config: { channels }, secrets: {} },
+              });
+              yield* host.channels!(invalid, broken).pipe(Effect.flip);
+            }
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
+
+  it.live("checks dependencies and sends only non-secret drafts to config.options", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const baseDir = yield* testBase;
+        const capabilities = ["request.prepare", "config.options"];
+        const dynamic = { type: "string", optionsSource: "dynamic" } as const;
+        const token = { type: "string", secret: true } as const;
+        const enumOptions = [
+          { value: "saved", label: "Saved" },
+          { value: "draft", label: "New" },
+          { value: "blocked", label: "Blocked", disabled: true },
+        ];
+        const connectionFields = { baseUrl: "hidden", protocols: "required" } as const;
+        const plugin = yield* installPlugin(baseDir, {
+          id: "fixture",
+          capabilities,
+          connectionFields,
+          configSchema: {
+            type: "object",
+            properties: {
+              region: { type: "string", enumOptions },
+              groups: { type: "array", enumOptions },
+              accounts: { ...dynamic, dependsOn: ["region", "groups"] },
+              token,
+            },
+          },
+        });
+        const invalid: Record<string, Record<string, ModelServicePluginField>> = {
+          cycle: { a: { ...dynamic, dependsOn: ["b"] }, b: { ...dynamic, dependsOn: ["a"] } },
+          secret: { token, a: { ...dynamic, dependsOn: ["token"] } },
+          unknown: { a: { ...dynamic, dependsOn: ["missing"] } },
+          duplicate: { a: { type: "array", enumOptions: [...enumOptions, ...enumOptions] } },
+          disabled: { a: { type: "string", enumOptions, default: "blocked" } },
+        };
+        for (const [id, properties] of Object.entries(invalid))
+          yield* installPlugin(baseDir, {
+            id,
+            capabilities,
+            configSchema: { type: "object", properties },
+          });
+        const id = serviceId("drafts");
+        const service = config({
+          protocols: ["openai-chat"],
+          driver: { kind: "plugin:fixture", config: { region: "saved" }, secrets: {} },
+        });
+        yield* runWithPlugins(
+          baseDir,
+          ServerSettings.ServerSettingsService.layerTest({ modelServices: { [id]: service } }),
+          Effect.gen(function* () {
+            const host = yield* ModelServicePlugins;
+            expect((yield* host.manage({ action: "list" })).plugins).toMatchObject([
+              {
+                id: "fixture",
+                connectionFields,
+                configSchema: { properties: { region: { enumOptions } } },
+              },
+            ]);
+            const get = (dependencies: Record<string, string | number | readonly string[]>) =>
+              host.manage({
+                action: "config.options",
+                serviceId: id,
+                field: "accounts",
+                dependencies,
+              });
+            for (const [key, value] of [
+              ["region", 1],
+              ["region", "blocked"],
+              ["groups", ["unknown"]],
+              ["token", "hidden"],
+              ["constructor", "invalid"],
+            ] as const) {
+              expect((yield* get({ [key]: value }).pipe(Effect.flip)).status).toBe(422);
+            }
+            const dependencies = { region: "draft", groups: ["draft"] };
+            yield* get(dependencies);
+            const log = yield* readLog(plugin.log);
+            expect(log.find((entry) => entry.event === "initialize")?.params).toMatchObject({
+              config: { region: "saved" },
+            });
+            expect(log.filter((entry) => entry.event === "config.options")).toMatchObject([
+              { params: { field: "accounts", dependencies } },
+            ]);
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
+
   it.live("lists only installed valid manifests without spawning a plugin", () =>
     Effect.scoped(
       Effect.gen(function* () {

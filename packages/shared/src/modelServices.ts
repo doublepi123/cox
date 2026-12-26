@@ -7,6 +7,7 @@ import type {
   ModelServiceConfig,
   ModelServiceModel,
   ModelServiceModelRef,
+  ModelServicePluginChannel,
   ModelServiceProtocol,
   ModelServiceSource,
   ModelSelection,
@@ -348,6 +349,7 @@ export function isModelServiceSelection(
 }
 
 export interface ModelServiceTarget {
+  readonly channel?: ModelServicePluginChannel;
   readonly ref: ModelServiceModelRef;
   readonly id: string;
   readonly legacyIds: ReadonlyArray<string>;
@@ -429,7 +431,12 @@ export function modelServicePhysicalTargets(
   services: ServerSettings["modelServices"],
   binding: ModelServiceBinding,
 ): ReadonlyArray<ModelServiceTarget> {
-  const rawTargets = modelServiceSources(binding).flatMap((source) => {
+  const sources = modelServiceSources(binding);
+  const ordered =
+    binding.routingMode === "model" && sources.some((source) => source.priority !== undefined)
+      ? sources.toSorted((a, b) => (a.priority ?? 100) - (b.priority ?? 100))
+      : sources;
+  const rawTargets = ordered.flatMap((source) => {
     if (!Object.hasOwn(services, source.serviceId)) return [];
     const service = services[source.serviceId];
     if (!service) return [];

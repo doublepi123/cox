@@ -10,6 +10,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import type { PluginHost } from "./plugins.ts";
 
 export interface PrepareInput {
@@ -18,6 +19,9 @@ export interface PrepareInput {
   readonly modelId: string;
   readonly protocol: ModelServiceProtocol;
   readonly attempt: number;
+  readonly channelId?: string;
+  readonly channelBaseUrl?: string;
+  readonly channelApiKey?: string;
   readonly previous?: PreparedRoute;
 }
 
@@ -114,16 +118,25 @@ const mergeHeaderLayers = (
   );
 };
 
+const staticKey = (service: ModelServiceConfig, channelId?: string) => {
+  if (!service.staticChannels) return service.apiKey;
+  const channel = service.staticChannels.find(
+    ({ id }) =>
+      (channelId === undefined || id === channelId) &&
+      service.channelOverrides?.[id]?.enabled !== false,
+  );
+  return channel?.apiKey === SECRET_REDACTED ? undefined : channel?.apiKey;
+};
+
 export function modelServiceHeaders(
   service: ModelServiceConfig,
   protocol: ModelServiceProtocol,
 ): Record<string, string> {
+  const key = staticKey(service);
   return mergeHeaderLayers([
     protocolDefaultHeaders(protocol),
     service.headers ?? {},
-    typeof service.apiKey === "string" && service.apiKey.length > 0
-      ? authHeaderRecord(service, protocol, service.apiKey)
-      : {},
+    key ? authHeaderRecord(service, protocol, key) : {},
   ]);
 }
 
@@ -244,6 +257,7 @@ const staticBaseUrlError = (value: unknown): ModelServiceError | undefined => {
 };
 
 const fallbackBaseUrl = (input: PrepareInput): string => {
+  if (input.channelBaseUrl !== undefined) return input.channelBaseUrl;
   const models = input.service.models;
   if (models === undefined || models.length === 0) return input.service.baseUrl;
   let index = modelBaseUrls.get(models);
@@ -266,6 +280,8 @@ const prepareKeys = (
       : [service.driver.kind, service.driver.config, service.driver.secrets];
   const baseKey = JSON.stringify([
     input.serviceId,
+    input.channelId ?? null,
+    input.channelBaseUrl ?? null,
     input.protocol,
     fallbackBaseUrl(input),
     service.revision,
@@ -357,10 +373,21 @@ const prepareStaticRoute = (input: PrepareInput): Effect.Effect<PreparedRoute, M
   Effect.gen(function* () {
     if (input.service.driver !== undefined)
       return yield* failure("The model service plugin is unavailable.", 503);
+    const key = staticKey(input.service, input.channelId);
+    if (
+      input.channelBaseUrl !== undefined ||
+      (input.service.staticChannels && !key) ||
+      (input.channelId !== undefined && !input.service.staticChannels) ||
+      (input.channelApiKey !== undefined && input.channelApiKey !== key)
+    )
+      return yield* failure("The selected model service channel is unavailable.", 503);
     const baseUrl = fallbackBaseUrl(input);
     const baseError = staticBaseUrlError(baseUrl);
     if (baseError !== undefined) return yield* baseError;
-    const headers = yield* staticHeaderMap(input.service, input.protocol);
+    const headers = yield* staticHeaderMap(
+      key ? { ...input.service, apiKey: key } : input.service,
+      input.protocol,
+    );
     return { baseUrl, headers: headerRecord(headers) };
   });
 
@@ -388,13 +415,20 @@ const readCache = (
 const followSuperseded = (
   superseded: WeakMap<PreparedRoute, InternalRoute>,
   previous: PreparedRoute,
+  keys: { readonly baseKey: string; readonly modelKey: string },
   now: number,
 ): InternalRoute | undefined => {
   let current = previous;
   let replacement: InternalRoute | undefined;
   for (let index = 0; index < MAX_SUPERSEDED_CHAIN; index++) {
     const next = superseded.get(current);
-    if (next === undefined || next.route === current) break;
+    if (
+      next === undefined ||
+      next.route === current ||
+      next.baseKey !== keys.baseKey ||
+      (next.scope !== "service" && next.modelKey !== keys.modelKey)
+    )
+      break;
     replacement = next;
     current = next.route;
   }
@@ -436,6 +470,8 @@ export function makePrepare(
     Effect.gen(function* () {
       if (!supportsPrepare)
         return yield* failure("The plugin does not support request preparation.", 501);
+      if (input.channelBaseUrl !== undefined)
+        yield* assertPluginUrl(manifest, input.channelBaseUrl);
       while (true) {
         const now = yield* Clock.currentTimeMillis;
         const keys = prepareKeys(input);
@@ -447,7 +483,7 @@ export function makePrepare(
         const newer = candidates.find((entry) => entry.route !== input.previous);
         if (newer !== undefined) return newer.route;
         if (input.previous !== undefined) {
-          const replacement = followSuperseded(superseded, input.previous, now);
+          const replacement = followSuperseded(superseded, input.previous, keys, now);
           if (replacement !== undefined) return replacement.route;
         }
         if (serviceEntry !== undefined && serviceEntry.route === input.previous) {
@@ -479,6 +515,7 @@ export function makePrepare(
         inflight.set(keys.baseKey, entry);
         const params: Record<string, unknown> = {
           modelId: input.modelId,
+          ...(input.channelId === undefined ? {} : { channelId: input.channelId }),
           protocol: input.protocol,
           attempt: input.attempt,
         };

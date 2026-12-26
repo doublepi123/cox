@@ -9,6 +9,7 @@ import {
   type ModelServiceConfig,
   type ModelServiceDriver,
   type ModelServiceId,
+  type ModelServicePluginChannel,
   type ModelServicePluginInfo,
   type ModelServicePluginInput,
   type ModelServicePluginResult,
@@ -16,6 +17,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -40,6 +42,8 @@ import {
   type PreparedRoute,
 } from "./pluginRouting.ts";
 import { openPlugin } from "./pluginProcess.ts";
+import { channelModels, makePluginChannels } from "./pluginChannels.ts";
+import { channelCooldown } from "./channelStatus.ts";
 
 const HOST_VERSION = packageJson.version;
 const PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -112,6 +116,8 @@ const validateConfigSchema = (
 ): string | undefined => {
   const properties = schema.properties ?? {};
   const required = schema.required ?? [];
+  const dependents = new Map<string, string[]>();
+  const remaining = new Map<string, number>();
   for (const name of required) {
     if (!Object.hasOwn(properties, name))
       return `The plugin manifest requires an unknown config field "${name}".`;
@@ -119,6 +125,30 @@ const validateConfigSchema = (
   for (const [name, field] of Object.entries(properties)) {
     if (name.length === 0) return "The plugin manifest contains an empty config field name.";
     const dynamic = field.optionsSource === "dynamic";
+    const dependencies = field.dependsOn ?? [];
+    if ((!dynamic && dependencies.length) || new Set(dependencies).size !== dependencies.length)
+      return `The plugin config field "${name}" has invalid dependencies.`;
+    remaining.set(name, dependencies.length);
+    for (const key of dependencies) {
+      if (!Object.hasOwn(properties, key) || properties[key]?.secret)
+        return `The plugin config field "${name}" requires a declared non-secret dependency.`;
+      const list = dependents.get(key) ?? [];
+      list.push(name);
+      dependents.set(key, list);
+    }
+    if (field.enumOptions) {
+      const values = new Set(field.enumOptions.map((option) => option.value));
+      if (
+        dynamic ||
+        field.secret ||
+        (field.type !== "array" && field.type !== "string") ||
+        !values.size ||
+        values.size !== field.enumOptions.length ||
+        (field.enum &&
+          (field.enum.length !== values.size || field.enum.some((v) => !values.has(v))))
+      )
+        return `The plugin config field "${name}" has invalid enum options.`;
+    }
     if (
       dynamic &&
       (field.secret || field.enum || (field.type !== "array" && field.type !== "string"))
@@ -126,7 +156,7 @@ const validateConfigSchema = (
       return `The plugin config field "${name}" cannot load dynamic options.`;
     if (dynamic && required.includes(name) && field.default === undefined)
       return `The required dynamic field "${name}" needs a default for initial setup.`;
-    if (field.type === "array" && (field.secret || (!dynamic && !field.enum)))
+    if (field.type === "array" && (field.secret || (!dynamic && !field.enum && !field.enumOptions)))
       return `The plugin array "${name}" requires non-secret options.`;
     if (field.widget && field.type !== "array")
       return `The plugin config field "${name}" requires an array.`;
@@ -154,6 +184,15 @@ const validateConfigSchema = (
       }
     }
   }
+  const ready = [...remaining.keys()].filter((key) => remaining.get(key) === 0);
+  for (const key of ready) {
+    for (const next of dependents.get(key) ?? []) {
+      const count = remaining.get(next)! - 1;
+      remaining.set(next, count);
+      if (count === 0) ready.push(next);
+    }
+  }
+  if (ready.length !== remaining.size) return "The plugin field dependencies contain a cycle.";
   return undefined;
 };
 
@@ -209,6 +248,9 @@ const manifestInfo = (manifest: ModelServicePluginManifest): ModelServicePluginI
   permissions: manifest.permissions,
   capabilities: manifest.capabilities,
   ...(manifest.configSchema === undefined ? {} : { configSchema: manifest.configSchema }),
+  ...(manifest.connectionFields === undefined
+    ? {}
+    : { connectionFields: manifest.connectionFields }),
 });
 
 const decodeInitializeResult = Schema.decodeUnknownEffect(
@@ -223,7 +265,6 @@ const decodeOptions = Schema.decodeUnknownEffect(Schema.Array(ModelServicePlugin
 const decodeDiscoverResult = Schema.decodeUnknownEffect(
   Schema.Struct({ models: Schema.Array(ModelServiceModel) }),
 );
-const decodeUsageResult = Schema.decodeUnknownEffect(HttpQuotaResponse);
 const decodeManifest = Schema.decodeUnknownEffect(ModelServicePluginManifest);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -231,13 +272,16 @@ const fieldValueProblem = (
   field: NonNullable<ModelServicePluginManifest["configSchema"]>["properties"][string],
   value: unknown,
 ): string | undefined => {
+  const allowed = field.enumOptions
+    ? field.enumOptions.filter((option) => !option.disabled).map((option) => option.value)
+    : field.enum;
   switch (field.type) {
     case "array":
       if (
         !Array.isArray(value) ||
         value.some(
           (item) =>
-            typeof item !== "string" || !item.trim() || (field.enum && !field.enum.includes(item)),
+            typeof item !== "string" || !item.trim() || (allowed && !allowed.includes(item)),
         ) ||
         new Set(value).size !== value.length
       )
@@ -245,8 +289,8 @@ const fieldValueProblem = (
       return undefined;
     case "string":
       if (typeof value !== "string") return "must be a string";
-      if (field.enum !== undefined && !field.enum.includes(value))
-        return `must be one of ${field.enum.join(", ")}`;
+      if (allowed !== undefined && !allowed.includes(value))
+        return `must be one of ${allowed.join(", ")}`;
       return undefined;
     case "boolean":
       return typeof value === "boolean" ? undefined : "must be a boolean";
@@ -283,7 +327,8 @@ interface Session {
   readonly isAlive: () => boolean;
   readonly close: () => Effect.Effect<void>;
   readonly prepare: (input: PrepareInput) => Effect.Effect<PreparedRoute, ModelServiceError>;
-  readonly invalidatePrepare: () => void;
+  readonly catalog: ReturnType<typeof makePluginChannels>;
+  readonly invalidate: () => void;
 }
 
 interface SessionEntry {
@@ -303,6 +348,11 @@ export class ModelServicePlugins extends Context.Service<
       id: ModelServiceId,
       service: ModelServiceConfig,
     ) => Effect.Effect<ReadonlyArray<ModelServiceModel>, ModelServiceError>;
+    readonly channels?: (
+      id: ModelServiceId,
+      service: ModelServiceConfig,
+      refresh?: boolean,
+    ) => Effect.Effect<ReadonlyArray<ModelServicePluginChannel> | undefined, ModelServiceError>;
     readonly usage: (
       id: ModelServiceId,
       service: ModelServiceConfig,
@@ -486,6 +536,8 @@ export const make = Effect.gen(function* () {
       headers: service.headers,
       protocol: service.protocol,
       protocols: service.protocols,
+      channelOverrides: service.channelOverrides,
+      modelsPath: service.modelsPath,
       driver:
         service.driver === undefined
           ? undefined
@@ -666,6 +718,8 @@ export const make = Effect.gen(function* () {
               ),
             );
         let prepare = makePrepare(manifest, (params) => call("request.prepare", params));
+        const newCatalog = () => makePluginChannels(manifest, () => call("channels.discover", {}));
+        let catalog = newCatalog();
         const session: Session = {
           pluginId,
           manifest,
@@ -674,7 +728,11 @@ export const make = Effect.gen(function* () {
           isAlive: opened.isAlive,
           close,
           prepare: (preparedInput) => prepare(preparedInput),
-          invalidatePrepare: () => {
+          get catalog() {
+            return catalog;
+          },
+          invalidate: () => {
+            catalog = newCatalog();
             prepare = makePrepare(manifest, (params) => call("request.prepare", params));
           },
         };
@@ -867,6 +925,46 @@ export const make = Effect.gen(function* () {
     return infos;
   });
 
+  const loadChannels = Effect.fn("loadChannels")(function* (
+    id: ModelServiceId,
+    service: ModelServiceConfig,
+    loaded: LoadedManifest,
+    refresh: boolean,
+  ) {
+    if (!service.driver) return yield* failure("This model service has no plugin driver.", 422);
+    const driverInput = yield* resolveDriverInput(loaded.manifest, service.driver);
+    return yield* callSession(
+      id,
+      service,
+      loaded.manifest,
+      loaded.fingerprint,
+      loaded.directory,
+      driverInput,
+      "channels.discover",
+      (session) => session.catalog.load(refresh),
+      true,
+    );
+  });
+
+  const channels = Effect.fn("channels")(function* (
+    id: ModelServiceId,
+    service: ModelServiceConfig,
+    refresh = false,
+  ): Effect.fn.Return<readonly ModelServicePluginChannel[] | undefined, ModelServiceError> {
+    if (!service.enabled) return yield* failure("This model service is missing or disabled.", 400);
+    if (service.staticChannels)
+      return service.staticChannels.map(({ id, name, group }) => ({
+        id,
+        name,
+        ...(group === undefined ? {} : { group }),
+        models: service.models,
+      }));
+    if (!service.driver) return yield* failure("This model service has no channels.", 422);
+    const loaded = yield* requireManifest(yield* pluginIdFromDriver(service.driver.kind));
+    if (!loaded.manifest.capabilities.includes("channels.discover")) return undefined;
+    return yield* loadChannels(id, service, loaded, refresh);
+  });
+
   const manageService = Effect.fn("manageService")(function* (
     input: Exclude<ModelServicePluginInput, { action: "list" }>,
   ) {
@@ -877,6 +975,19 @@ export const make = Effect.gen(function* () {
     if (current === undefined || current.enabled === false) {
       yield* reconcileService(serviceId, undefined);
       return yield* failure("This model service is missing or disabled.", 400);
+    }
+    if (input.action === "channels.discover") {
+      const result = yield* channels(serviceId, current, true);
+      if (!result) return yield* failure("The plugin does not support channels.discover.", 501);
+      const now = yield* Clock.currentTimeMillis;
+      return {
+        channels: result.map((channel) => {
+          const until = channelCooldown(serviceId, current.revision, channel.id);
+          return until !== undefined && until > now
+            ? { ...channel, cooldownUntil: until }
+            : channel;
+        }),
+      } satisfies ModelServicePluginResult;
     }
     if (current.driver === undefined)
       return yield* failure("This model service does not use an installed plugin driver.", 422);
@@ -898,6 +1009,15 @@ export const make = Effect.gen(function* () {
       )
         return yield* failure("The plugin field does not declare dynamic options.", 422);
       params.field = input.field;
+      if (input.dependencies !== undefined) {
+        const declared = properties[input.field]?.dependsOn ?? [];
+        for (const [key, value] of Object.entries(input.dependencies)) {
+          const field = Object.hasOwn(properties, key) ? properties[key] : undefined;
+          if (!declared.includes(key) || !field || field.secret || fieldValueProblem(field, value))
+            return yield* failure("The plugin option dependencies are invalid.", 422);
+        }
+        params.dependencies = input.dependencies;
+      }
     } else if (input.action === "auth.loginComplete" && input.code !== undefined) {
       params.code = input.code;
     }
@@ -910,7 +1030,12 @@ export const make = Effect.gen(function* () {
       loaded.directory,
       driverInput,
       capability,
-      (session) => session.call(capability, params),
+      (session) => {
+        const result = session.call(capability, params);
+        return input.action === "auth.loginBegin" || input.action === "auth.loginComplete"
+          ? result.pipe(Effect.ensuring(Effect.sync(session.invalidate)))
+          : result;
+      },
       input.action === "auth.status" || input.action === "config.options",
     );
     if (input.action === "config.options") {
@@ -926,6 +1051,19 @@ export const make = Effect.gen(function* () {
         failure(`The plugin "${pluginId}" returned an invalid authentication result.`, 502),
       ),
     );
+    const { availableChannels, totalChannels } = auth.summary ?? {};
+    if (
+      [availableChannels, totalChannels].some(
+        (value) => value !== undefined && (!Number.isSafeInteger(value) || value < 0),
+      ) ||
+      (availableChannels !== undefined &&
+        totalChannels !== undefined &&
+        availableChannels > totalChannels)
+    )
+      return yield* failure(
+        `The plugin "${pluginId}" returned an invalid authentication summary.`,
+        502,
+      );
     if (auth.verificationUrl !== undefined) {
       const verificationUrl = auth.verificationUrl;
       const parsed = yield* Effect.try({
@@ -941,10 +1079,6 @@ export const make = Effect.gen(function* () {
           `The plugin "${pluginId}" returned an invalid authentication URL.`,
           502,
         );
-    }
-    if (input.action === "auth.loginBegin" || input.action === "auth.loginComplete") {
-      const entry = sessions.get(serviceId);
-      entry?.session.invalidatePrepare();
     }
     return { auth } satisfies ModelServicePluginResult;
   });
@@ -964,6 +1098,8 @@ export const make = Effect.gen(function* () {
       return yield* failure("This model service does not use a plugin driver.", 422);
     const pluginId = yield* pluginIdFromDriver(service.driver.kind);
     const loaded = yield* requireManifest(pluginId);
+    if (loaded.manifest.capabilities.includes("channels.discover"))
+      return channelModels(yield* loadChannels(id, service, loaded, true));
     if (!loaded.manifest.capabilities.includes("models.discover"))
       return yield* failure(
         `The plugin "${pluginId}" does not declare the models.discover capability.`,
@@ -1017,7 +1153,7 @@ export const make = Effect.gen(function* () {
         501,
       );
     const driverInput = yield* resolveDriverInput(loaded.manifest, service.driver);
-    const raw = yield* callSession(
+    return yield* callSession(
       id,
       service,
       loaded.manifest,
@@ -1025,13 +1161,9 @@ export const make = Effect.gen(function* () {
       loaded.directory,
       driverInput,
       "usage.snapshot",
-      (session) => session.call("usage.snapshot", {}),
+      (session) =>
+        session.call("usage.snapshot", {}).pipe(Effect.flatMap(session.catalog.recordUsage)),
       true,
-    );
-    return yield* decodeUsageResult(raw).pipe(
-      Effect.catch(() =>
-        failure(`The plugin "${pluginId}" returned an invalid usage result.`, 502),
-      ),
     );
   });
 
@@ -1059,12 +1191,49 @@ export const make = Effect.gen(function* () {
       loaded.directory,
       driverInput,
       "request.prepare",
-      (session) => session.prepare(input),
+      (session) =>
+        Effect.gen(function* () {
+          if (input.channelApiKey !== undefined)
+            return yield* failure("Plugin requests cannot use a static channel key.", 422);
+          if (!session.manifest.capabilities.includes("channels.discover")) {
+            if (input.channelId !== undefined || input.channelBaseUrl !== undefined)
+              return yield* failure("The plugin does not support channels.discover.", 501);
+            return yield* session.prepare(input);
+          }
+          if (!session.capabilities.has("channels.discover"))
+            return yield* failure("The plugin did not initialize channels.discover.", 501);
+          const catalog = session.catalog;
+          const candidates = yield* catalog.load(false);
+          const channel = candidates.find(
+            (item) =>
+              (input.channelId === undefined || input.channelId === item.id) &&
+              (service.channelOverrides?.[item.id]?.enabled ?? item.defaultEnabled ?? true) &&
+              item.models.some(
+                (model) =>
+                  model.id === input.modelId &&
+                  model.available !== false &&
+                  (!model.protocols || model.protocols.includes(input.protocol)),
+              ),
+          );
+          if (
+            !channel ||
+            session.catalog !== catalog ||
+            (input.channelBaseUrl !== undefined && input.channelBaseUrl !== channel.baseUrl)
+          )
+            return yield* failure("The selected plugin channel is unavailable.", 503);
+          const baseUrl =
+            channel.models.find((model) => model.id === input.modelId)?.baseUrl ?? channel.baseUrl;
+          return yield* session.prepare({
+            ...input,
+            channelId: channel.id,
+            ...(baseUrl === undefined ? {} : { channelBaseUrl: baseUrl }),
+          });
+        }),
       false,
     );
   });
 
-  return { manage, discover, usage, prepare } satisfies ModelServicePlugins["Service"];
+  return { manage, discover, channels, usage, prepare } satisfies ModelServicePlugins["Service"];
 });
 
 export const layer = Layer.effect(ModelServicePlugins, make);

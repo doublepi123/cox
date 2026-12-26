@@ -213,6 +213,9 @@ function configuredSecrets(services: ServerSettings["modelServices"]): readonly 
     if (!service) continue;
     if (typeof service.apiKey === "string" && service.apiKey.trim().length > 0)
       addSecret(values, service.apiKey);
+    for (const channel of service.staticChannels ?? []) addSecret(values, channel.apiKey);
+    for (const secret of Object.values(service.driver?.secrets ?? {}))
+      if (typeof secret === "string") addSecret(values, secret);
     for (const [name, value] of Object.entries(service.headers ?? {})) {
       if (typeof value !== "string") continue;
       const trimmed = value.trim();

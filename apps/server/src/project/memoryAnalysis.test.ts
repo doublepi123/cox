@@ -239,6 +239,12 @@ describe("local duplicate memory suggestions", () => {
         servicesWith(service({ apiKey, headers: {} })),
       ),
     );
+    expectValidationRejection(() =>
+      localDuplicateSuggestions(
+        [apiKeyEntry, memory({ title: apiKeyEntry.title, body: apiKeyEntry.body })],
+        servicesWith(service({ staticChannels: [{ id: "backup", name: "Backup", apiKey }] })),
+      ),
+    );
 
     expectValidationRejection(() =>
       localDuplicateSuggestions(

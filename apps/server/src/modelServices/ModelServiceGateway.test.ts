@@ -607,6 +607,159 @@ const routingHarness = Effect.fn("ModelGateway.test.routingHarness")(function* (
 });
 
 it.layer(layer)("model routing", (it) => {
+  it.effect("an unavailable backup catalog cannot block a healthy primary", () =>
+    Effect.gen(function* () {
+      const backup = ModelServiceId.make("unavailable-backup");
+      const models = [{ id: "gpt-5", capabilities: null }];
+      const h = yield* harness({
+        driver: "omo",
+        binding: { ...ompBinding([serviceId, backup]), routingMode: "model" },
+        services: {
+          [serviceId]: { ...service, models },
+          [backup]: {
+            ...service,
+            models,
+            driver: { kind: "plugin:offline", config: {}, secrets: {} },
+          },
+        },
+        plugins: {
+          ...pluginHost(() => Effect.die("Offline backup must not be used")),
+          channels: () => Effect.fail(new ModelServiceError({ status: 503, detail: "offline" })),
+        },
+        respond: () => routingAnswer("primary"),
+      });
+      const response = yield* h.invoke(routingPath, routingChat);
+      expect(response.status).toBe(200);
+      expect(h.calls).toHaveLength(1);
+      expect(h.calls[0]?.url).toBe("https://upstream.test/v1/chat/completions");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "binds plugin response state to the actual channel across recovery and revocation",
+    () =>
+      Effect.gen(function* () {
+        const prepared: (string | undefined)[] = [];
+        const models = [{ id: "gpt-5", capabilities: null }];
+        let available = ["A", "B"];
+        const h = yield* harness({
+          driver: "omo",
+          binding: { routingMode: "model", modelIds: [], sources: [{ serviceId, modelIds: [] }] },
+          service: decodeService({
+            name: "Enterprise",
+            driver: { kind: "plugin:accounts" },
+            protocols: ["openai-responses"],
+            models,
+            recovery: { ...service.recovery, retryEnabled: false, hedgeEnabled: false },
+          }),
+          plugins: {
+            ...pluginHost((input) => {
+              prepared.push(input.channelId);
+              return Effect.succeed({
+                baseUrl: "https://accounts.test",
+                headers: { authorization: `Bearer ${input.channelId}` },
+              });
+            }),
+            channels: () => Effect.succeed(available.map((id) => ({ id, name: id, models }))),
+          },
+          respond: (request) =>
+            request.headers.authorization === "Bearer A"
+              ? routingError(503)
+              : Response.json({ id: "resp_b", ...responsesAnswer }),
+        });
+        const input = { model: "gpt-5", input: "hi" };
+        expect((yield* h.invoke("/v1/responses", input)).status).toBe(200);
+        yield* TestClock.adjust("20 seconds");
+        const next = { ...input, previous_response_id: "resp_b" };
+        expect((yield* h.invoke("/v1/responses", next)).status).toBe(200);
+        available = ["A"];
+        expect((yield* h.invoke("/v1/responses", next)).status).toBe(422);
+        expect(prepared).toEqual(["A", "B", "B"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("selects only the enabled channel with a compatible catalog and available quota", () =>
+    Effect.gen(function* () {
+      const prepared: (string | undefined)[] = [];
+      const models = [{ id: "gpt-5", capabilities: null }];
+      const h = yield* harness({
+        driver: "omo",
+        binding: {
+          routingMode: "model",
+          allowPaidFallback: true,
+          modelIds: [],
+          sources: [{ serviceId, modelIds: [] }],
+        },
+        service: decodeService({
+          name: "Enterprise",
+          driver: { kind: "plugin:accounts" },
+          protocols: ["openai-chat"],
+          models,
+          channelOverrides: { disabled: { enabled: false } },
+          quotaThreshold: 95,
+        }),
+        plugins: {
+          ...pluginHost((input) => {
+            prepared.push(input.channelId);
+            return Effect.succeed({ baseUrl: "https://accounts.test", headers: {} });
+          }),
+          channels: () =>
+            Effect.succeed([
+              { id: "disabled", name: "Disabled", models },
+              { id: "other", name: "Other", models: [] },
+              { id: "limited", name: "Limited", models, quota: { usedPercent: 98 } },
+              { id: "ready", name: "Ready", models },
+            ]),
+        },
+        respond: () => routingAnswer("ready"),
+      });
+      expect((yield* h.invoke(routingPath, routingChat)).status).toBe(200);
+      expect(prepared).toEqual(["ready"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "rotates equal-tier static credentials before the backup and never uses the old key",
+    () =>
+      Effect.gen(function* () {
+        const keys: string[] = [];
+        const h = yield* harness({
+          driver: "omo",
+          binding: { routingMode: "model", modelIds: [], sources: [{ serviceId, modelIds: [] }] },
+          service: decodeService({
+            ...service,
+            models: [{ id: "gpt-5", capabilities: null }],
+            staticChannels: [
+              { id: "A", name: "A", apiKey: "key-A" },
+              { id: "B", name: "B", apiKey: "key-B" },
+              { id: "C", name: "C", apiKey: "key-C" },
+            ],
+            schedulingPolicy: "round-robin",
+            channelOverrides: { A: { priority: 10 }, B: { priority: 10 }, C: { priority: 20 } },
+            recovery: { ...service.recovery, retryEnabled: false, hedgeEnabled: false },
+          }),
+          respond(request) {
+            const key = request.headers.authorization ?? "";
+            keys.push(key);
+            return keys.length < 3
+              ? routingAnswer("ok")
+              : key === "Bearer key-C"
+                ? routingAnswer("backup")
+                : routingError(503);
+          },
+        });
+        for (let index = 0; index < 3; index++)
+          expect((yield* h.invoke(routingPath, routingChat)).status).toBe(200);
+        expect(keys).toEqual([
+          "Bearer key-A",
+          "Bearer key-B",
+          "Bearer key-A",
+          "Bearer key-B",
+          "Bearer key-C",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.each(
     (
       [

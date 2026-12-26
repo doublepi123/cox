@@ -4,6 +4,7 @@ import {
   type McpServerProjectOverride,
   ModelSelection,
   ModelServiceError,
+  type ModelServiceId,
   ProjectId,
   ProjectScript,
   keepUnknownOverrideKeys,
@@ -77,6 +78,7 @@ import {
 } from "./mcpServerSecrets.ts";
 
 import {
+  invalidStaticChannelMask,
   mapSettingsSecrets,
   mapSettingsSecretValues,
   withoutRemovedSecretProviderReferences,
@@ -429,6 +431,16 @@ const applyModelServiceSettingsPatch = Effect.fn("applyModelServiceSettingsPatch
     ),
   );
   yield* ensureModelServiceWritesAllowed(current, resolvedPatch, settingsPath);
+  for (const [id, service] of Object.entries(resolvedPatch.modelServices ?? {})) {
+    if (service && invalidStaticChannelMask(current.modelServices[id as ModelServiceId], service))
+      return yield* new ServerSettingsError({
+        settingsPath,
+        operation: "normalize",
+        cause: new ModelServiceError({
+          detail: "Enter API keys for new channels or changed model service endpoints.",
+        }),
+      });
+  }
   const providerInstances = resolvedPatch.providerInstances;
   const preserved = providerInstances === undefined ? undefined : { ...providerInstances };
   if (preserved) {

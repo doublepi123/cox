@@ -18,6 +18,8 @@ export interface RouteUsageAttempt {
   readonly driver: string;
   readonly serviceId: string;
   readonly serviceName: string;
+  readonly channelId?: string | undefined;
+  readonly channelName?: string | undefined;
   readonly logicalModelId?: string | undefined;
   readonly model: ModelServiceModel;
   readonly protocol: ModelServiceProtocol;
@@ -46,6 +48,8 @@ export const RouteUsageEntry = Schema.Struct({
   driver: Schema.String,
   serviceId: Schema.String,
   serviceName: Schema.String,
+  channelId: Schema.optionalKey(Schema.String),
+  channelName: Schema.optionalKey(Schema.String),
   logicalModelId: Schema.optionalKey(Schema.String),
   model: Schema.String,
   price: Schema.optionalKey(ModelTokenPrice),
@@ -165,6 +169,8 @@ function startAttempt(
           driver: input.driver,
           serviceId: input.serviceId,
           serviceName: input.serviceName,
+          ...(input.channelId ? { channelId: input.channelId } : {}),
+          ...(input.channelName ? { channelName: input.channelName } : {}),
           ...(input.logicalModelId ? { logicalModelId: input.logicalModelId } : {}),
           model: input.model.id,
           ...(price ? { price } : {}),
