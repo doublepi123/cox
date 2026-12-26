@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.119 — 2026-12-26
+
+- Model service plugins now show verification steps only during sign-in. Device flows no longer ask for a code. Plugins that need a typed authorization code must return `requiresCode: true`.
+- Plugins can load live choices with `config.options`, group fields in collapsible sections and save multiple selections or ordered priorities as string arrays. Plugin permissions and advanced connection settings start collapsed.
+- Automatic recovery now includes upstream tool requests and non-transient upstream errors by default. Retries can repeat tool work before output starts. Explicit opt-outs and the separate 429 policy are preserved.
+- Codex instances bound to a model service no longer show an unrelated subscription warning in Usage or launch Codex to refresh a local subscription. Plugin quotas and genuine usage errors remain visible.
+- Check the connection when returning to the desktop app and retry promptly when the server reappears.
+- Open file links in the side panel or choose a dialog on this device. Download multiple files and edit project MCP settings from the Web UI.
+- Add Bitbucket Data Center support alongside Bitbucket Cloud, refresh Codex plugin skills and update the CLIProxyAPI protocol bridge to 8.1.38.
+
 ## 0.2.118 — 2026-12-25
 
 - See model service quotas as progress bars in Usage and in the details of threads using that service. Switch between used and remaining percentages without changing the low-balance warnings. On narrow screens, long labels no longer split the reset countdown.

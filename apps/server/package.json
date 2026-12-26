@@ -1,6 +1,6 @@
 {
   "name": "cox",
-  "version": "0.2.118",
+  "version": "0.2.119",
   "license": "MIT",
   "bin": {
     "cox": "./dist/bin.mjs"
