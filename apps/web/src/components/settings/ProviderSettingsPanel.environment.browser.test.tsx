@@ -493,6 +493,45 @@ describe("EnvironmentProviderSettings routing", () => {
     await expect.element(page.getByText("No providers configured.")).toBeVisible();
   });
 
+  it("stacks providers above the phone editor", async () => {
+    await setup();
+    const ids = Array.from({ length: 6 }, (_, i) => ProviderInstanceId.make(`account_${i}`));
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: Object.fromEntries(
+        ids.map((id, i) => [
+          id,
+          { driver: ProviderDriverKind.make("codex"), displayName: `Work ${i}` },
+        ]),
+      ),
+      providerInstanceOrder: ids,
+    };
+    await using _viewport = await phoneViewport();
+    await using screen = await render(panel());
+    const list = page.getByRole("navigation", { name: "Providers" }).element();
+    const viewport = list.closest<HTMLElement>("[data-slot=scroll-area-viewport]")!;
+    const editor = screen.container.querySelector("[data-provider-detail]")!;
+    const account = (i: number) => page.getByRole("button", { name: `Select Work ${i}` });
+    const first = account(0).element().getBoundingClientRect();
+    const second = account(1).element().getBoundingClientRect();
+    expect(second.top).toBeGreaterThanOrEqual(first.bottom);
+    expect(second.bottom).toBeLessThanOrEqual(viewport.getBoundingClientRect().bottom);
+    expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
+    expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+    expect(editor.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      viewport.getBoundingClientRect().bottom,
+    );
+
+    await account(5).click();
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+    await expect.element(page.getByRole("switch", { name: "Enable Work 5" }).first()).toBeVisible();
+
+    await page.viewport(1280, 900);
+    expect(editor.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      viewport.getBoundingClientRect().right,
+    );
+  });
+
   it.each(["Move OMO Native down", "Move Codex up"] as const)(
     "persists phone-accessible row reordering with %s",
     async (actionLabel) => {

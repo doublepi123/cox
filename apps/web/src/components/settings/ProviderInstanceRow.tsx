@@ -31,8 +31,7 @@ function scrollIntoList(row: HTMLElement | null) {
   const list = row?.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
   if (!row || !list) return;
   const bounds = list.getBoundingClientRect();
-  const { left, right, top, bottom } = row.getBoundingClientRect();
-  if (left < bounds.left || right > bounds.right) list.scrollLeft += left - bounds.left - 24;
+  const { top, bottom } = row.getBoundingClientRect();
   if (top < bounds.top || bottom > bounds.bottom) list.scrollTop += top - bounds.top - 24;
 }
 
@@ -269,7 +268,7 @@ export function ProviderInstanceRow({
     <div
       data-slot="settings-row"
       className={cn(
-        "group relative flex w-full shrink-0 items-center gap-1 rounded-lg transition-colors @min-[48rem]/providers:w-full max-sm:min-h-11",
+        "group relative flex w-full shrink-0 items-center gap-1 rounded-lg transition-colors max-sm:min-h-11",
         selected
           ? "bg-foreground/[0.08] forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
           : "hover:bg-foreground/[0.04]",

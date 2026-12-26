@@ -1108,10 +1108,7 @@ export function EnvironmentProviderSettings({
             <div className="min-h-0 border-b border-border/50 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
               <div className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1 [&_[data-slot=scroll-area-viewport]]:max-h-[min(14rem,32dvh)] @min-[48rem]/providers:[&_[data-slot=scroll-area-viewport]]:max-h-none">
                 <ScrollArea scrollFade chainVerticalScroll hideScrollbars radius="none">
-                  <nav
-                    aria-label={t("Providers")}
-                    className="flex w-max gap-0.5 p-1.5 @min-[48rem]/providers:w-full @min-[48rem]/providers:flex-col"
-                  >
+                  <nav aria-label={t("Providers")} className="flex w-full flex-col gap-0.5 p-1.5">
                     {rows.map((row) => renderProviderInstance(row, "list"))}
                   </nav>
                 </ScrollArea>
