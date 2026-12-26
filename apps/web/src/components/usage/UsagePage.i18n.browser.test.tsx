@@ -75,6 +75,8 @@ vi.mock("../../state/usage", async (importOriginal) => ({
                     provider: "claude",
                     serviceId: "backup",
                     serviceName: "Backup",
+                    channelId: "beta-pool",
+                    channelName: "Beta pool",
                     model: "same-id",
                     attempts: 2,
                     successes: 1,
@@ -163,6 +165,12 @@ it("keeps historical model figures and filters on screen on mobile", async () =>
     await expect.element(page.getByText("缓存读取", { exact: true })).toBeVisible();
     await expect.element(page.getByText("缓存写入", { exact: true })).toBeVisible();
     await expect.element(page.getByRole("heading", { name: "模型渠道" })).toBeVisible();
+    const channelSection = page
+      .getByRole("heading", { name: "模型渠道" })
+      .element()
+      .closest("section")!;
+    expect(channelSection.textContent).toContain("Backup · Beta pool · same-id");
+    expect(channelSection.textContent).toContain("agent / backup / beta-pool");
     await expect.element(page.getByText("125 ms", { exact: true })).toBeVisible();
     await expect.element(page.getByText("32 ms", { exact: true })).toBeVisible();
     await expect.element(page.getByText("1 (100.0%)", { exact: true })).toBeVisible();

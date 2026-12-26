@@ -8,7 +8,7 @@ import {
   type SettingsSecretValue,
 } from "@t3tools/contracts";
 import { ArrowDownIcon, ArrowUpIcon, RefreshCwIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useTranslation } from "../../i18n";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -22,6 +22,38 @@ const inputClass =
 
 type PluginConfig = Readonly<Record<string, unknown>>;
 type PluginSecrets = Readonly<Record<string, SettingsSecretValue>>;
+type PluginOptionDependency = string | number | boolean | readonly string[];
+type PluginOptionDependencies = Readonly<Record<string, PluginOptionDependency>>;
+
+const OPTION_DEPENDENCY_DEBOUNCE_MS = 250;
+
+function pluginFieldOptions(field: ModelServicePluginField): readonly ModelServicePluginOption[] {
+  return field.enumOptions ?? (field.enum ?? []).map((value) => ({ value, label: value }));
+}
+
+function pluginOptionDependencies(
+  field: ModelServicePluginField,
+  properties: Readonly<Record<string, ModelServicePluginField>>,
+  config: PluginConfig,
+): PluginOptionDependencies | undefined {
+  if (field.dependsOn === undefined) return undefined;
+  const dependencies: Record<string, PluginOptionDependency> = {};
+  for (const key of field.dependsOn) {
+    const declaration = properties[key];
+    if (declaration === undefined || declaration.secret === true) continue;
+    const value = config[key];
+    if (
+      typeof value === "string" ||
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isFinite(value))
+    ) {
+      dependencies[key] = value;
+    } else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+      dependencies[key] = [...value];
+    }
+  }
+  return dependencies;
+}
 
 export function pluginConfigDefaults(
   plugin: Pick<ModelServicePluginInfo, "configSchema">,
@@ -64,6 +96,18 @@ export function pluginConfigComplete(
         return false;
       if (field.type === "number" && (typeof value !== "number" || !Number.isFinite(value)))
         return false;
+      const options = field.enumOptions;
+      if (options !== undefined && field.optionsSource !== "dynamic") {
+        const selected = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+        if (
+          selected.some(
+            (item) =>
+              item !== "" &&
+              !options.some((option) => option.value === item && option.disabled !== true),
+          )
+        )
+          return false;
+      }
     }
     if (required.has(key) && (value === undefined || value === "") && field.default === undefined)
       return false;
@@ -187,6 +231,7 @@ function OptionField({
   fieldKey,
   environmentId,
   serviceId,
+  dependencies,
   raw,
   disabled,
   required,
@@ -196,6 +241,7 @@ function OptionField({
   readonly fieldKey: string;
   readonly environmentId: EnvironmentId;
   readonly serviceId: ModelServiceId | undefined;
+  readonly dependencies: PluginOptionDependencies | undefined;
   readonly raw: unknown;
   readonly disabled: boolean;
   readonly required: boolean;
@@ -204,29 +250,75 @@ function OptionField({
   const { t } = useTranslation();
   const plugin = useAtomCommand(serverEnvironment.modelServicePlugin, { reportFailure: false });
   const dynamic = field.optionsSource === "dynamic";
-  const [result, setResult] = useState<readonly ModelServicePluginOption[] | null>();
+  const [outcome, setOutcome] = useState<{
+    readonly key: string;
+    readonly result: readonly ModelServicePluginOption[] | null;
+    readonly failed: boolean;
+  }>();
+  const [refresh, setRefresh] = useState(0);
+  const latestRequest = useRef(0);
+  const previousDependencies = useRef<string | undefined>(undefined);
+  const dependenciesKey = JSON.stringify(dependencies ?? {});
+  const requestKey = JSON.stringify([serviceId ?? null, dependenciesKey, refresh]);
+  const result = outcome?.result;
+  const failed = outcome?.key === requestKey && outcome.failed;
+  const loading = dynamic && serviceId !== undefined && outcome?.key !== requestKey;
+  const descriptionId = useId();
   const request = useEffectEvent((serviceId: ModelServiceId) =>
-    plugin({ environmentId, input: { action: "config.options", serviceId, field: fieldKey } }),
+    plugin({
+      environmentId,
+      input: {
+        action: "config.options",
+        serviceId,
+        field: fieldKey,
+        ...(dependencies === undefined ? {} : { dependencies }),
+      },
+    }),
   );
   useEffect(() => {
-    if (!dynamic || !serviceId || result !== undefined) return;
+    if (!dynamic || !serviceId) return;
+    const dependenciesChanged =
+      previousDependencies.current !== undefined &&
+      previousDependencies.current !== dependenciesKey;
+    previousDependencies.current = dependenciesKey;
+    const requestId = ++latestRequest.current;
     let active = true;
-    void request(serviceId)
-      .then((response) => {
-        if (active)
-          setResult(response._tag === "Success" ? (response.value.options ?? null) : null);
-      })
-      .catch(() => {
-        if (active) setResult(null);
-      });
+    const run = () => {
+      void request(serviceId)
+        .then((response) => {
+          if (!active || latestRequest.current !== requestId) return;
+          if (response._tag === "Success" && response.value.options !== undefined) {
+            setOutcome({ key: requestKey, result: response.value.options, failed: false });
+          } else {
+            setOutcome((current) => ({
+              key: requestKey,
+              result: current?.result ?? null,
+              failed: true,
+            }));
+          }
+        })
+        .catch(() => {
+          if (!active || latestRequest.current !== requestId) return;
+          setOutcome((current) => ({
+            key: requestKey,
+            result: current?.result ?? null,
+            failed: true,
+          }));
+        });
+    };
+    const timeout = dependenciesChanged
+      ? window.setTimeout(run, OPTION_DEPENDENCY_DEBOUNCE_MS)
+      : undefined;
+    if (timeout === undefined) run();
     return () => {
       active = false;
+      if (timeout !== undefined) window.clearTimeout(timeout);
     };
-  }, [dynamic, serviceId, result]);
+  }, [dynamic, serviceId, dependenciesKey, requestKey]);
   const label = field.title?.trim() || fieldKey;
   const options: readonly ModelServicePluginOption[] = dynamic
     ? (result ?? [])
-    : (field.enum ?? []).map((value) => ({ value, label: value }));
+    : pluginFieldOptions(field);
   const saved = raw ?? field.default;
   const selected: string[] = Array.isArray(saved)
     ? saved.filter((v): v is string => typeof v === "string")
@@ -235,12 +327,20 @@ function OptionField({
       : [];
   const ordered = field.widget === "ordered-list";
   const lookup = new Map(options.map((option) => [option.value, option]));
+  const optionsResolved = !dynamic || Array.isArray(result);
+  const stale = new Set(optionsResolved ? selected.filter((value) => !lookup.has(value)) : []);
   const keys = new Set(selected);
   const rows = [
     ...selected
       .filter((value) => ordered || !lookup.has(value))
       .map(
-        (value) => lookup.get(value) ?? { value, label: value, description: t("Not available") },
+        (value) =>
+          lookup.get(value) ?? {
+            value,
+            label: value,
+            ...(stale.has(value) ? { description: t("Not available") } : {}),
+            disabled: stale.has(value),
+          },
       ),
     ...options.filter((option) => !ordered || !keys.has(option.value)),
   ];
@@ -249,7 +349,13 @@ function OptionField({
     next.splice(to, 0, ...next.splice(from, 1));
     onChange(next);
   };
-  const unavailable = dynamic && (!serviceId || !result);
+  const unavailable = dynamic && (!serviceId || result === undefined);
+  const selectedOption = rows.find((option) => option.value === selected[0]);
+  const optionDescriptionId = selectedOption?.description ? `${descriptionId}-option` : undefined;
+  const describedBy =
+    [field.description ? `${descriptionId}-field` : undefined, optionDescriptionId]
+      .filter(Boolean)
+      .join(" ") || undefined;
   return (
     <fieldset className="min-w-0 space-y-1 text-sm">
       <legend className="sr-only">{label}</legend>
@@ -260,8 +366,8 @@ function OptionField({
             type="button"
             size="sm"
             variant="ghost"
-            disabled={disabled || result === undefined}
-            onClick={() => setResult(undefined)}
+            disabled={disabled || loading || result === undefined}
+            onClick={() => setRefresh((current) => current + 1)}
           >
             <RefreshCwIcon className="size-3.5" />
             {t("Refresh options")}
@@ -269,27 +375,32 @@ function OptionField({
         ) : null}
       </div>
       {field.description ? (
-        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+        <p
+          id={`${descriptionId}-field`}
+          className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+        >
           {field.description}
         </p>
       ) : null}
-      {unavailable ? (
-        <p role={result === null ? "alert" : "status"} className="text-xs text-muted-foreground">
+      {dynamic && (!serviceId || failed || loading) ? (
+        <p role={failed ? "alert" : "status"} className="text-xs text-muted-foreground">
           {t(
             !serviceId
               ? "Save and enable this service to load options."
-              : result === null
+              : failed
                 ? "Could not load options."
                 : "Loading options…",
           )}
         </p>
-      ) : options.length === 0 ? (
+      ) : !unavailable && options.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t("No options available.")}</p>
       ) : null}
       {field.type === "string" ? (
         <select
           className={inputClass}
           aria-label={label}
+          aria-describedby={describedBy}
+          aria-invalid={stale.size > 0 || undefined}
           value={selected[0] ?? ""}
           required={required}
           disabled={disabled || unavailable}
@@ -297,7 +408,12 @@ function OptionField({
         >
           <option value="">{t("Select an option")}</option>
           {rows.map((option) => (
-            <option key={option.value} disabled={option.disabled} value={option.value}>
+            <option
+              key={option.value}
+              disabled={option.disabled}
+              title={option.description}
+              value={option.value}
+            >
               {option.label}
             </option>
           ))}
@@ -311,6 +427,7 @@ function OptionField({
                 <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1">
                   <Checkbox
                     aria-label={option.label}
+                    aria-invalid={stale.has(option.value) || undefined}
                     checked={checked}
                     disabled={disabled || (option.disabled && !checked)}
                     onCheckedChange={(next) =>
@@ -330,7 +447,9 @@ function OptionField({
                       </span>
                     ) : null}
                     {option.description ? (
-                      <span className="block text-xs text-muted-foreground">
+                      <span
+                        className={`block text-xs ${stale.has(option.value) ? "text-destructive" : "text-muted-foreground"}`}
+                      >
                         {option.description}
                       </span>
                     ) : null}
@@ -365,12 +484,21 @@ function OptionField({
           })}
         </div>
       ) : null}
+      {field.type === "string" && selectedOption?.description ? (
+        <p
+          id={optionDescriptionId}
+          className={`text-xs [overflow-wrap:anywhere] ${stale.has(selectedOption.value) ? "text-destructive" : "text-muted-foreground"}`}
+        >
+          {selectedOption.description}
+        </p>
+      ) : null}
     </fieldset>
   );
 }
 
 function PluginField({
   serviceId,
+  dependencies,
   id,
   fieldKey,
   field,
@@ -386,6 +514,7 @@ function PluginField({
   readonly fieldKey: string;
   readonly field: ModelServicePluginField;
   readonly serviceId: ModelServiceId | undefined;
+  readonly dependencies: PluginOptionDependencies | undefined;
   readonly environmentId: EnvironmentId;
   readonly config: PluginConfig;
   readonly secrets: PluginSecrets;
@@ -411,13 +540,18 @@ function PluginField({
   const label = field.title?.trim() || fieldKey;
   const descriptionId = field.description === undefined ? undefined : `${id}-description`;
   const raw = config[fieldKey];
-  if (field.type === "array" || field.optionsSource === "dynamic") {
+  if (
+    field.type === "array" ||
+    field.optionsSource === "dynamic" ||
+    field.enumOptions !== undefined
+  ) {
     return (
       <OptionField
         field={field}
         fieldKey={fieldKey}
         raw={raw}
         serviceId={serviceId}
+        dependencies={dependencies}
         environmentId={environmentId}
         disabled={disabled}
         required={required}
@@ -576,6 +710,7 @@ export function ModelServicePluginFields({
             fieldKey={key}
             field={field}
             serviceId={serviceId}
+            dependencies={pluginOptionDependencies(field, schema.properties, config)}
             environmentId={environmentId}
             config={config}
             secrets={secrets}

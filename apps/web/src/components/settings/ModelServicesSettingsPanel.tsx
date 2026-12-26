@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   type ModelServiceModel,
   type ModelServicePluginAuth,
+  type ModelServicePluginChannel,
   type ModelServicePluginInfo,
   type ModelServiceProtocol,
   type ModelServiceEncryptedReasoningReplay,
@@ -70,6 +71,7 @@ import { SecretInput } from "./SecretInput";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ModelServiceRecoverySettings } from "./ModelServiceRecoverySettings";
+import { ModelServiceChannels, type ModelServiceChannelsValue } from "./ModelServiceChannels";
 import { ModelImportDialog } from "./ModelImportDialog";
 import {
   ModelServicePluginFields,
@@ -401,6 +403,16 @@ export function EnvironmentModelServices({
   );
 }
 
+function channelSettings(service?: ModelServiceConfig): ModelServiceChannelsValue {
+  return {
+    ...(service?.staticChannels ? { staticChannels: service.staticChannels } : {}),
+    ...(service?.channelOverrides ? { channelOverrides: service.channelOverrides } : {}),
+    ...(service?.schedulingPolicy ? { schedulingPolicy: service.schedulingPolicy } : {}),
+    ...(service?.stickyTtlMs !== undefined ? { stickyTtlMs: service.stickyTtlMs } : {}),
+    ...(service?.quotaThreshold !== undefined ? { quotaThreshold: service.quotaThreshold } : {}),
+  };
+}
+
 function ModelServiceEditor({
   id,
   service,
@@ -444,6 +456,10 @@ function ModelServiceEditor({
       : savedDriverKind;
   const [serviceType, setServiceType] = useState<ServiceType>(initialType);
   const [driverKind, setDriverKind] = useState(savedPluginId ?? "");
+  const [channelDraft, setChannelDraft] = useState(() => channelSettings(service));
+  const [channels, setChannels] = useState<readonly ModelServicePluginChannel[]>([]);
+  const [channelLoadError, setChannelLoadError] = useState(false);
+  const channelRequest = useRef(0);
   const [driverConfig, setDriverConfig] = useState<Record<string, unknown>>(
     () => service?.driver?.config ?? {},
   );
@@ -491,6 +507,53 @@ function ModelServiceEditor({
   const authCapabilities = selectedPlugin?.capabilities ?? [];
   const savedPluginSelected =
     savedDriverKind !== undefined && savedDriverKind === `${PLUGIN_DRIVER_PREFIX}${driverKind}`;
+  const connectionFields = serviceType === "plugin" ? selectedPlugin?.connectionFields : undefined;
+  const channelPlugin = serviceType === "plugin" && authCapabilities.includes("channels.discover");
+  const showPath =
+    connectionFields?.modelsPath !== "hidden" &&
+    (serviceType !== "plugin" || (!channelPlugin && !authCapabilities.includes("models.discover")));
+  const canLoadChannels =
+    !readOnly &&
+    service?.enabled === true &&
+    (channelPlugin
+      ? savedPluginSelected
+      : serviceType === "static" && Boolean(service.staticChannels));
+  const refreshChannels = async () => {
+    if (!canLoadChannels) return;
+    const request = ++channelRequest.current;
+    try {
+      const result = await pluginCommand({
+        environmentId,
+        input: { action: "channels.discover", serviceId: id },
+      });
+      if (request !== channelRequest.current) return;
+      if (result._tag === "Success" && result.value.channels) {
+        setChannelLoadError(false);
+        setChannels(result.value.channels);
+        return;
+      }
+    } catch {
+      if (request !== channelRequest.current) return;
+    }
+    setChannelLoadError(true);
+    throw new Error("Could not refresh channels.");
+  };
+  const loadChannels = useEffectEvent(refreshChannels);
+  const channelScope =
+    canLoadChannels &&
+    !loginBusy &&
+    (!channelPlugin || !authCapabilities.includes("auth.status") || authStatus === "ready")
+      ? `${environmentId}:${id}:${service?.revision}:${auth?.status ?? ""}`
+      : null;
+  useEffect(() => {
+    if (channelScope === null) return;
+    void Promise.resolve()
+      .then(() => loadChannels())
+      .catch(() => undefined);
+    return () => {
+      channelRequest.current++;
+    };
+  }, [channelScope]);
   const pluginsLoading = !readOnly && serviceType === "plugin" && pluginsStatus === "idle";
   const authLoading =
     !readOnly && authCapabilities.includes("auth.status") && authStatus === "idle";
@@ -572,6 +635,9 @@ function ModelServiceEditor({
     };
   }, [authStatus, readOnly, savedPluginSelected, selectedPlugin, serviceType, t]);
   function resetPluginSession() {
+    channelRequest.current++;
+    setChannels([]);
+    setChannelLoadError(false);
     setChallenge(null);
     setAuth(null);
     setAuthError(null);
@@ -580,6 +646,7 @@ function ModelServiceEditor({
   }
   function chooseServiceType(next: ServiceType) {
     if (next === serviceType) return;
+    setChannelDraft(next === initialType ? channelSettings(service) : {});
     setServiceType(next);
     resetPluginSession();
     if (next === "plugin") {
@@ -610,6 +677,7 @@ function ModelServiceEditor({
   }
   function selectDriverKind(nextKind: string) {
     if (nextKind === driverKind) return;
+    setChannelDraft(nextKind === savedPluginId ? channelSettings(service) : {});
     setDriverKind(nextKind);
     const savedDriver = service?.driver;
     if (savedDriver !== undefined && nextKind === savedPluginId) {
@@ -844,6 +912,7 @@ function ModelServiceEditor({
   const changed = Boolean(
     service &&
     (connectionChanged ||
+      stableJson(channelDraft) !== stableJson(channelSettings(service)) ||
       name !== service.name ||
       enabled !== service.enabled ||
       (encryptedReasoningReplay ?? "preserve") !==
@@ -904,16 +973,24 @@ function ModelServiceEditor({
   function configuration(): ModelServiceConfig | null {
     if (serviceType === "plugin") {
       if (!driverKind) return null;
+      if (connectionFields?.baseUrl === "required" && !baseUrl.trim()) return null;
+      if (connectionFields?.modelsPath === "required" && showPath && !modelsPath.trim())
+        return null;
+      if (connectionFields?.protocols === "required" && autoProtocol) return null;
       if (selectedPlugin && !pluginConfigComplete(selectedPlugin, driverConfig, driverSecrets))
         return null;
     }
     try {
+      const parsedHeaders = JSON.parse(headers);
+      if (connectionFields?.headers === "required" && !Object.keys(parsedHeaders).length)
+        return null;
       return decodeService({
+        ...channelDraft,
         name,
         revision: service?.revision ?? 0,
         baseUrl: baseUrl.trim(),
         apiKey: clearKey ? "" : apiKey.trim() || service?.apiKey || "",
-        headers: JSON.parse(headers),
+        headers: parsedHeaders,
         ...(selectedAuthHeaderMode !== undefined ? { authHeaderMode: selectedAuthHeaderMode } : {}),
         ...(selectedDriver !== undefined ? { driver: selectedDriver } : {}),
         ...protocolFields,
@@ -1028,6 +1105,16 @@ function ModelServiceEditor({
     const problem = commandError(result);
     if (problem) return problem;
     setApiKey("");
+    if (config.staticChannels) {
+      const [first, ...rest] = config.staticChannels;
+      setChannelDraft({
+        ...channelDraft,
+        staticChannels: [
+          { ...first, apiKey: MASKED_SECRET },
+          ...rest.map((channel) => ({ ...channel, apiKey: MASKED_SECRET })),
+        ],
+      });
+    }
     setClearKey(false);
     setHeaders(
       JSON.stringify(
@@ -1080,7 +1167,7 @@ function ModelServiceEditor({
     <label className="grid min-w-0 gap-2 text-sm font-medium">
       <span className="flex items-center justify-between gap-3">
         <span>{t("API URL")}</span>
-        {pluginMode ? (
+        {pluginMode && connectionFields?.baseUrl !== "required" ? (
           <span className="text-xs font-normal text-muted-foreground">{t("Optional")}</span>
         ) : null}
       </span>
@@ -1091,7 +1178,7 @@ function ModelServiceEditor({
         onChange={(event) => setBaseUrl(event.target.value)}
         placeholder="https://api.example.com/v1"
         type="url"
-        required={!pluginMode}
+        required={!pluginMode || connectionFields?.baseUrl === "required"}
       />
     </label>
   );
@@ -1256,30 +1343,8 @@ function ModelServiceEditor({
           ) : null}
           {serviceType === "plugin" ? (
             <div className="min-w-0 space-y-5">
-              {selectedPlugin ? (
-                <ModelServicePluginFields
-                  key={driverKind}
-                  optionsKey={`${environmentId}:${service?.revision}:${auth?.status === "authenticated"}`}
-                  serviceId={
-                    !readOnly && savedPluginSelected && service?.enabled && !authLoading
-                      ? id
-                      : undefined
-                  }
-                  plugin={selectedPlugin}
-                  environmentId={environmentId}
-                  config={driverConfig}
-                  secrets={driverSecrets}
-                  disabled={readOnly || busy}
-                  onConfigChange={(next) => setDriverConfig({ ...next })}
-                  onSecretsChange={(next) => setDriverSecrets({ ...next })}
-                />
-              ) : driverKind && pluginsStatus === "ready" ? (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t("This installed plugin is not available. Its saved settings will be kept.")}
-                </p>
-              ) : null}
               {showAuth ? (
-                <div className="min-w-0 space-y-3 rounded-lg border border-border/60 bg-muted/15 p-3 max-sm:[&_button]:min-h-11">
+                <div className="min-w-0 space-y-1.5 rounded-lg bg-muted/30 px-3 py-2 max-sm:[&_button]:min-h-11">
                   <div
                     className="flex min-w-0 flex-wrap items-center justify-between gap-2"
                     role="group"
@@ -1292,7 +1357,32 @@ function ModelServiceEditor({
                     ) : null}
                     {auth ? (
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                        <span className="font-medium">{authStatusLabel}</span>
+                        <span
+                          className={cn(
+                            "font-medium",
+                            auth.status === "authenticated" && "text-success",
+                          )}
+                        >
+                          {authStatusLabel}
+                        </span>
+                        {auth.status === "authenticated" && auth.summary ? (
+                          <span className="text-xs break-words text-muted-foreground">
+                            {[
+                              auth.summary.account,
+                              auth.summary.site,
+                              channels.length === 0 &&
+                              auth.summary.availableChannels !== undefined &&
+                              auth.summary.totalChannels !== undefined
+                                ? t("{available} of {total} channels available", {
+                                    available: auth.summary.availableChannels,
+                                    total: auth.summary.totalChannels,
+                                  })
+                                : undefined,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        ) : null}
                         {auth.expiresAt ? (
                           <time
                             dateTime={auth.expiresAt}
@@ -1325,8 +1415,13 @@ function ModelServiceEditor({
                       </Button>
                     ) : null}
                   </div>
-                  {auth?.message && auth.status !== "authenticated" ? (
-                    <p className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                  {auth?.message ? (
+                    <p
+                      className={cn(
+                        "text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]",
+                        auth.status === "authenticated" && "line-clamp-2",
+                      )}
+                    >
                       {auth.message}
                     </p>
                   ) : null}
@@ -1379,7 +1474,47 @@ function ModelServiceEditor({
                   ) : null}
                 </div>
               ) : null}
+              {selectedPlugin ? (
+                <ModelServicePluginFields
+                  key={driverKind}
+                  optionsKey={`${environmentId}:${service?.revision}:${auth?.status === "authenticated"}`}
+                  serviceId={
+                    !readOnly && savedPluginSelected && service?.enabled && !authLoading
+                      ? id
+                      : undefined
+                  }
+                  plugin={selectedPlugin}
+                  environmentId={environmentId}
+                  config={driverConfig}
+                  secrets={driverSecrets}
+                  disabled={readOnly || busy}
+                  onConfigChange={(next) => setDriverConfig({ ...next })}
+                  onSecretsChange={(next) => setDriverSecrets({ ...next })}
+                />
+              ) : driverKind && pluginsStatus === "ready" ? (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("This installed plugin is not available. Its saved settings will be kept.")}
+                </p>
+              ) : null}
             </div>
+          ) : null}
+          {channelPlugin || serviceType === "static" ? (
+            <ModelServiceChannels
+              key={`${serviceType}:${driverKind}`}
+              serviceKind={serviceType}
+              value={channelDraft}
+              channels={channels}
+              channelHealth={Object.fromEntries(channels.map((channel) => [channel.id, channel]))}
+              savedAndEnabled={canLoadChannels}
+              readOnly={readOnly || busy}
+              onChange={setChannelDraft}
+              {...(channelPlugin || service?.staticChannels ? { onRefresh: refreshChannels } : {})}
+            />
+          ) : null}
+          {channelLoadError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {t("Could not refresh channels.")}
+            </p>
           ) : null}
         </div>
         <ConnectionSettings
@@ -1394,8 +1529,8 @@ function ModelServiceEditor({
               {t("Advanced connection settings")}
             </summary>
           ) : null}
-          {pluginMode ? apiUrl : null}
-          {legacy ? (
+          {pluginMode && connectionFields?.baseUrl !== "hidden" ? apiUrl : null}
+          {connectionFields?.protocols === "hidden" ? null : legacy ? (
             <fieldset className="min-w-0 space-y-2">
               <legend className="text-sm font-medium">{t("API protocol")}</legend>
               <p className="text-sm">
@@ -1474,40 +1609,44 @@ function ModelServiceEditor({
               </select>
             </div>
           ) : null}
-          <label className="grid min-w-0 gap-2 text-sm font-medium">
-            <span className="flex items-center justify-between gap-3">
-              {t("Model-list path")}
-              <span className="text-xs font-normal text-muted-foreground">{t("Automatic")}</span>
-            </span>
-            <Input
-              value={modelsPath}
-              disabled={readOnly || busy}
-              onChange={(event) => setModelsPath(event.target.value)}
-              placeholder={t("Automatic")}
-            />
-            <span className="text-xs text-muted-foreground">
-              {t("Optional path on the same service, such as /v1/models.")}
-            </span>
-          </label>
-          <details className="rounded-lg bg-muted/25 px-3 py-2.5 open:pb-3">
-            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">
-              {t("Additional request headers")}
-            </summary>
-            <label className="mt-2 grid gap-1.5 text-sm">
-              <span className="sr-only">{t("Request headers JSON")}</span>
-              <textarea
-                aria-label={t("Request headers JSON")}
-                className="min-h-24 w-full rounded-md border border-input bg-transparent p-2 font-mono text-base sm:text-sm"
-                value={headers}
+          {showPath ? (
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              <span className="flex items-center justify-between gap-3">
+                {t("Model-list path")}
+                <span className="text-xs font-normal text-muted-foreground">{t("Automatic")}</span>
+              </span>
+              <Input
+                value={modelsPath}
                 disabled={readOnly || busy}
-                onChange={(event) => setHeaders(event.target.value)}
-                spellCheck={false}
+                onChange={(event) => setModelsPath(event.target.value)}
+                placeholder={t("Automatic")}
               />
               <span className="text-xs text-muted-foreground">
-                {t("Header values are stored as secrets. Keep masked values to retain them.")}
+                {t("Optional path on the same service, such as /v1/models.")}
               </span>
             </label>
-          </details>
+          ) : null}
+          {connectionFields?.headers !== "hidden" ? (
+            <details className="rounded-lg bg-muted/25 px-3 py-2.5 open:pb-3">
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">
+                {t("Additional request headers")}
+              </summary>
+              <label className="mt-2 grid gap-1.5 text-sm">
+                <span className="sr-only">{t("Request headers JSON")}</span>
+                <textarea
+                  aria-label={t("Request headers JSON")}
+                  className="min-h-24 w-full rounded-md border border-input bg-transparent p-2 font-mono text-base sm:text-sm"
+                  value={headers}
+                  disabled={readOnly || busy}
+                  onChange={(event) => setHeaders(event.target.value)}
+                  spellCheck={false}
+                />
+                <span className="text-xs text-muted-foreground">
+                  {t("Header values are stored as secrets. Keep masked values to retain them.")}
+                </span>
+              </label>
+            </details>
+          ) : null}
           {!pluginMode ? enableService : null}
           <ModelServiceRecoverySettings
             value={recovery}

@@ -448,6 +448,43 @@ describe("model services settings", () => {
       .toHaveValue("omit");
   });
 
+  it("persists changed static channel priorities and disabled rows without refreshing models", async () => {
+    const staticChannels = [
+      { id: "primary", name: "Primary", apiKey: "••••••", group: "Core" },
+      { id: "backup", name: "Backup", apiKey: "••••••" },
+    ] as const;
+    const service = decodeService({
+      ...configured,
+      staticChannels,
+      channelOverrides: { backup: { priority: 200 } },
+    });
+    setup({ [id]: service });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    const priority = screen.getByLabelText("Priority for Primary", { exact: true });
+    await expect.element(priority).toHaveValue(100);
+    await priority.fill("25");
+    await screen.getByRole("switch", { name: "Enable Backup", exact: true }).click();
+    await expect.element(screen.getByText("Disabled", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+    expect(state.save).toHaveBeenCalledOnce();
+    const saved = state.save.mock.calls[0]![0].input.patch.modelServices[id];
+    expect(saved.channelOverrides).toEqual({
+      primary: { priority: 25 },
+      backup: { priority: 200, enabled: false },
+    });
+    expect(saved.staticChannels).toEqual(staticChannels);
+    expect(saved.apiKey).toBe(service.apiKey);
+    expect(state.settings.modelServices[id]).toMatchObject({
+      staticChannels,
+      channelOverrides: {
+        primary: { priority: 25 },
+        backup: { priority: 200, enabled: false },
+      },
+    });
+    expect(state.discover).not.toHaveBeenCalled();
+    expect(state.testModel).not.toHaveBeenCalled();
+  });
+
   it("saves a model replay override and allows restoring service inheritance", async () => {
     setup({ [id]: { ...configured, encryptedReasoningReplay: "omit" } });
     await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
@@ -3029,6 +3066,136 @@ describe("model service plugins", () => {
       blocked: ["old", "1", "3"],
       routes: ["b", "a"],
     });
+  });
+
+  it("places auth above plugin fields, honors hidden settings and preserves drafts on channel refresh", async () => {
+    const discoveringPlugin: ModelServicePluginInfo = {
+      ...plugin,
+      capabilities: ["request.prepare", "channels.discover", "auth.status", "auth.loginBegin"],
+      connectionFields: {
+        baseUrl: "hidden",
+        modelsPath: "hidden",
+        protocols: "hidden",
+        headers: "hidden",
+      },
+    };
+    const service = decodeService({
+      ...routedService,
+      enabled: true,
+      baseUrl: "https://hidden.acme.test/v1",
+      modelsPath: "/internal/models",
+      protocols: ["gemini"],
+      headers: { "X-Hidden": "••••••" },
+      models: [],
+    });
+    setup({ [id]: service });
+    let channelReads = 0;
+    const europe = {
+      id: "europe",
+      name: "Europe",
+      models: [{ id: "Vendor/Routed", name: "Routed model", capabilities: null }],
+    };
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list")
+        return { _tag: "Success", value: { plugins: [discoveringPlugin] } };
+      if (input.action === "auth.status")
+        return {
+          _tag: "Success",
+          value: {
+            auth: {
+              status: "authenticated",
+              expiresAt: "2031-01-01T00:00:00.000Z",
+              summary: {
+                account: "Team account",
+                site: "Acme EU",
+                availableChannels: 1,
+                totalChannels: 1,
+              },
+            },
+          },
+        };
+      if (input.action === "channels.discover") {
+        channelReads += 1;
+        return {
+          _tag: "Success",
+          value: {
+            channels:
+              channelReads === 1
+                ? [europe]
+                : [europe, { id: "america", name: "America", models: [], defaultEnabled: false }],
+          },
+        };
+      }
+      return { _tag: "Success", value: {} };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    const auth = screen.getByRole("group", { name: "Plugin sign-in", exact: true });
+    await expect.element(auth.getByText("Authenticated", { exact: true })).toBeVisible();
+    await expect.element(auth.getByText("Team account · Acme EU", { exact: true })).toBeVisible();
+    expect(auth.element().querySelector("time")?.getAttribute("datetime")).toBe(
+      "2031-01-01T00:00:00.000Z",
+    );
+    const name = screen.getByLabelText("Service name", { exact: true });
+    const endpoint = screen.getByLabelText("Endpoint", { exact: true });
+    expect(
+      name.element().compareDocumentPosition(auth.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      auth.element().compareDocumentPosition(endpoint.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await expect
+      .element(screen.getByRole("link", { name: "Open verification link", exact: true }))
+      .not.toBeInTheDocument();
+    await screen.getByText("Advanced connection settings", { exact: true }).click();
+    for (const label of ["API URL", "Model-list path", "API protocol", "Request headers JSON"]) {
+      await expect.element(screen.getByLabelText(label, { exact: true })).not.toBeInTheDocument();
+    }
+    await expect
+      .element(screen.getByText("Additional request headers", { exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("Europe", { exact: true })).toBeVisible();
+    const channelTable = screen.getByRole("region", {
+      name: "Model service channels",
+      exact: true,
+    });
+    await expect
+      .element(channelTable.getByText("1 of 1 channels available", { exact: true }))
+      .toBeVisible();
+    const priority = screen.getByLabelText("Priority for Europe", { exact: true });
+    await priority.fill("25");
+    await endpoint.fill("https://draft.acme.test");
+    await screen.getByRole("button", { name: "Refresh channels", exact: true }).click();
+    await expect.element(screen.getByText("Channels refreshed.", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("America", { exact: true })).toBeVisible();
+    await expect
+      .element(channelTable.getByText("1 of 2 channels available", { exact: true }))
+      .toBeVisible();
+    await expect.element(priority).toHaveValue(25);
+    await expect.element(endpoint).toHaveValue("https://draft.acme.test");
+    expect(state.save).not.toHaveBeenCalled();
+    const discoveries = state.plugin.mock.calls.filter(
+      (call) => (call[0] as { input: { action: string } }).input.action === "channels.discover",
+    );
+    expect(discoveries).toHaveLength(2);
+    for (const discovery of discoveries) {
+      expect(discovery[0]).toEqual({
+        environmentId,
+        input: { action: "channels.discover", serviceId: id },
+      });
+    }
+    await endpoint.fill(service.driver!.config.endpoint as string);
+    await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+    const saved = state.save.mock.calls[0]![0].input.patch.modelServices[id];
+    expect(saved).toMatchObject({
+      baseUrl: service.baseUrl,
+      modelsPath: service.modelsPath,
+      protocols: service.protocols,
+      headers: service.headers,
+      driver: service.driver,
+      channelOverrides: { europe: { priority: 25 } },
+    });
+    expect(saved).not.toHaveProperty("staticChannels");
+    expect(state.discover).not.toHaveBeenCalled();
   });
 
   it("only offers device confirmation after login begins and never sends a code", async () => {

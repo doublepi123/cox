@@ -4,7 +4,7 @@ import {
   type ModelServiceConfig,
   type ModelServiceSource,
 } from "@t3tools/contracts";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon } from "lucide-react";
 import {
   isModelServiceTargetAvailable,
@@ -23,12 +23,75 @@ import {
   multiSourceModelServiceBinding,
 } from "@t3tools/shared/modelServices";
 import { useTranslation } from "../../i18n";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { pruneModelServiceAliases } from "./ModelServicesSettingsPanel.logic";
 
 const selectClass =
   "min-h-11 min-w-0 w-full truncate rounded-md border border-input bg-background px-2";
+const defaultStickyTtlMs = 1_800_000;
+const defaultSourcePriority = 100;
+
+function sourcePriorityTiers(
+  sources: ReadonlyArray<ModelServiceSource>,
+  policy: ModelServiceBinding["schedulingPolicy"] = "ordered",
+) {
+  const hasPriorities = sources.some((source) => source.priority !== undefined);
+  const entries = sources
+    .map((source, index) => ({ source, index, priority: source.priority ?? defaultSourcePriority }))
+    .sort((left, right) => left.priority - right.priority || left.index - right.index);
+  if (!hasPriorities && policy === "ordered")
+    return entries.map((entry) => ({ priority: entry.index, entries: [entry] }));
+  const tiers: { priority: number; entries: typeof entries }[] = [];
+  for (const entry of entries) {
+    const tier = tiers.at(-1);
+    if (tier?.priority === entry.priority) tier.entries.push(entry);
+    else tiers.push({ priority: entry.priority, entries: [entry] });
+  }
+  return tiers;
+}
+
+function hasPriorityGroup(sources: ReadonlyArray<ModelServiceSource>): boolean {
+  return sourcePriorityTiers(sources).some((tier) => tier.entries.length > 1);
+}
+
+function StickyTtlMinutesInput({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly label: string;
+  readonly value: number;
+  readonly disabled: boolean;
+  readonly onChange: (minutes: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Input
+      type="number"
+      inputMode="numeric"
+      size="compact"
+      font="mono"
+      aria-label={label}
+      min={0}
+      max={525_600}
+      step={1}
+      required
+      disabled={disabled}
+      value={draft ?? value}
+      onChange={(event) => {
+        const next = event.target.value;
+        setDraft(next);
+        if (next === "" || !event.target.validity.valid) return;
+        const minutes = Number(next);
+        if (Number.isSafeInteger(minutes)) onChange(minutes);
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  );
+}
 
 export function ModelServiceBindingFields({
   driver,
@@ -46,6 +109,15 @@ export function ModelServiceBindingFields({
   const { t } = useTranslation();
   const id = useId();
   const sources = binding ? modelServiceSources(binding) : [];
+  const sourceTiers = sourcePriorityTiers(sources, binding?.schedulingPolicy);
+  const sourceTierByService = new Map(
+    sourceTiers.flatMap((tier, tierIndex) =>
+      tier.entries.map((entry) => [entry.source.serviceId, tierIndex + 1] as const),
+    ),
+  );
+  const sourceOrderByService = new Map(
+    sources.map((source, index) => [source.serviceId, index] as const),
+  );
   const targets = binding ? modelServiceTargets(services, binding) : [];
   const defaultId = binding ? modelServiceDefaultRuntimeId(binding) : undefined;
   const effectiveDefaultTarget = binding
@@ -87,7 +159,7 @@ export function ModelServiceBindingFields({
       onChange(undefined);
       return;
     }
-    const next: ModelServiceBinding =
+    const withSources: ModelServiceBinding =
       !logical && binding?.serviceId === first.serviceId && nextSources.length === 1
         ? { ...binding, modelIds: first.modelIds }
         : pruneModelServiceAliases({
@@ -97,6 +169,12 @@ export function ModelServiceBindingFields({
             modelIds: [],
             sources: [first, ...rest] as const,
           });
+    const next =
+      binding?.schedulingPolicy === undefined &&
+      !hasPriorityGroup(sources) &&
+      hasPriorityGroup(nextSources)
+        ? { ...withSources, schedulingPolicy: "sticky" as const }
+        : withSources;
     const defaultRef = modelServiceDefaultRef(next);
     const defaultRetained =
       defaultRef &&
@@ -219,6 +297,15 @@ export function ModelServiceBindingFields({
             <legend className="max-w-full px-1 text-sm font-medium [overflow-wrap:anywhere]">
               {logical ? `${index + 1}. ` : null}
               {sourceName}
+              {logical && sources.length > 1 ? (
+                <span className="ml-1">
+                  <Badge variant="outline" size="sm">
+                    {t("Tier {number}", {
+                      number: sourceTierByService.get(source.serviceId) ?? 1,
+                    })}
+                  </Badge>
+                </span>
+              ) : null}
             </legend>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -275,6 +362,34 @@ export function ModelServiceBindingFields({
                 </Button>
               </div>
             </div>
+            {logical && sources.length > 1 ? (
+              <label className="flex min-h-9 items-center gap-2 text-xs text-muted-foreground">
+                {t("Priority")}
+                <span className="w-28">
+                  <Input
+                    type="number"
+                    size="sm"
+                    min={0}
+                    max={9999}
+                    step={1}
+                    aria-label={t("Priority for {name}", { name: sourceName })}
+                    placeholder={t("Array order")}
+                    value={source.priority ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      const priority = value === "" ? undefined : Number(value);
+                      if (
+                        priority !== undefined &&
+                        (!Number.isSafeInteger(priority) || priority < 0 || priority > 9999)
+                      )
+                        return;
+                      const { priority: _previous, ...rest } = source;
+                      updateSource(priority === undefined ? rest : { ...rest, priority });
+                    }}
+                  />
+                </span>
+              </label>
+            ) : null}
             {!allModels ? (
               <div className="max-h-64 overflow-y-auto">
                 {sourceTargets.map((target) => {
@@ -413,9 +528,53 @@ export function ModelServiceBindingFields({
               <h4 className="font-medium">{t("Model routes")}</h4>
               <p className="text-xs text-muted-foreground">
                 {t(
-                  "Sources are tried in order for each model ID. Retries can share your conversation and tool results with another provider and may incur additional charges.",
+                  "The scheduling policy chooses between sources in the same tier. Retries can share your conversation and tool results with another provider and may incur additional charges.",
                 )}
               </p>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "Lower values run first. Equal values form a tier; blank values default to 100 when priorities are used.",
+                )}
+              </p>
+              {sources.length > 1 ? (
+                <div className="grid min-w-0 gap-3 @min-[32rem]:grid-cols-2">
+                  <label className="grid min-w-0 gap-1.5" htmlFor={`${id}-scheduling-policy`}>
+                    {t("Scheduling policy")}
+                    <select
+                      id={`${id}-scheduling-policy`}
+                      className={selectClass}
+                      value={binding.schedulingPolicy ?? "ordered"}
+                      disabled={readOnly}
+                      onChange={(event) => {
+                        const schedulingPolicy = event.target.value;
+                        if (
+                          schedulingPolicy === "ordered" ||
+                          schedulingPolicy === "sticky" ||
+                          schedulingPolicy === "round-robin"
+                        )
+                          onChange({ ...binding, schedulingPolicy });
+                      }}
+                    >
+                      <option value="ordered">{t("Ordered")}</option>
+                      <option value="sticky">{t("Sticky")}</option>
+                      <option value="round-robin">{t("Round robin")}</option>
+                    </select>
+                  </label>
+                  {binding.schedulingPolicy === "sticky" ? (
+                    <label className="grid min-w-0 gap-1.5">
+                      {t("Sticky TTL (minutes)")}
+                      <StickyTtlMinutesInput
+                        label={t("Sticky TTL (minutes)")}
+                        value={(binding.stickyTtlMs ?? defaultStickyTtlMs) / 60_000}
+                        disabled={readOnly}
+                        onChange={(minutes) =>
+                          onChange({ ...binding, stickyTtlMs: minutes * 60_000 })
+                        }
+                      />
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
               <ul className="max-h-48 divide-y overflow-y-auto [overflow-wrap:anywhere]">
                 {[...routes].map(([modelId, group]) => (
                   <li key={modelId} className="py-1.5">
@@ -426,11 +585,31 @@ export function ModelServiceBindingFields({
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {group
-                        .map((target) => {
-                          const { serviceId, modelId: actual } = target.ref;
-                          const name = sourceLabels.get(serviceId) ?? serviceId;
-                          return `${name}${actual === modelId ? "" : ` (${actual})`}${isModelServiceTargetAvailable(target) ? "" : ` · ${t("Unavailable")}`}`;
+                      {[
+                        ...group
+                          .reduce((tiers, target) => {
+                            const tierNumber = sourceTierByService.get(target.ref.serviceId) ?? 1;
+                            const tier = tiers.get(tierNumber);
+                            if (tier) tier.push(target);
+                            else tiers.set(tierNumber, [target]);
+                            return tiers;
+                          }, new Map<number, typeof group>())
+                          .entries(),
+                      ]
+                        .sort(([left], [right]) => left - right)
+                        .map(([, tier]) => {
+                          const labels = [...tier]
+                            .sort(
+                              (left, right) =>
+                                (sourceOrderByService.get(left.ref.serviceId) ?? 0) -
+                                (sourceOrderByService.get(right.ref.serviceId) ?? 0),
+                            )
+                            .map((target) => {
+                              const { serviceId, modelId: actual } = target.ref;
+                              const name = sourceLabels.get(serviceId) ?? serviceId;
+                              return `${name}${actual === modelId ? "" : ` (${actual})`}${isModelServiceTargetAvailable(target) ? "" : ` · ${t("Unavailable")}`}`;
+                            });
+                          return labels.length > 1 ? `[${labels.join(", ")}]` : labels[0];
                         })
                         .join(" → ")}
                     </p>

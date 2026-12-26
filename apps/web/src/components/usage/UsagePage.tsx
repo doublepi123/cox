@@ -863,64 +863,70 @@ function UsageOverview({
               "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.",
             )}
           </p>
-          {channels.map(({ environment, channel }) => (
-            <div
-              key={JSON.stringify([
-                environment.environmentId,
-                channel.instanceId,
-                channel.serviceId,
-                channel.logicalModelId,
-                channel.model,
-              ])}
-              className="flex flex-col gap-2 border-t py-2"
-            >
-              <p className="text-sm wrap-anywhere">
-                {channelEnvironments.length > 1 ? `${environment.label} · ` : null}
-                {channel.serviceName} ·{" "}
-                {channel.logicalModelId ? `${channel.logicalModelId} → ` : null}
-                {channel.model}
-                <span className="ms-2 text-xs text-muted-foreground">
-                  {channel.instanceId} / {channel.serviceId}
-                </span>
-              </p>
-              <dl className="grid grid-cols-2 gap-3 text-xs tabular-nums sm:grid-cols-4">
-                {[
-                  [t("Attempts"), formatCount(channel.attempts, locale)],
-                  [
-                    t("Successes"),
-                    `${formatCount(channel.successes, locale)} (${formatPercent(channel.successes / channel.attempts, undefined, locale)})`,
-                  ],
-                  [
-                    t("Failovers"),
-                    channel.failovers && channel.successfulFailovers !== undefined
-                      ? `${formatCount(channel.failovers, locale)} (${formatPercent(channel.successfulFailovers / channel.failovers, undefined, locale)})`
-                      : formatCount(channel.failovers, locale),
-                  ],
-                  [
-                    t("Mean time to first output"),
-                    channel.outputs && channel.firstOutputMs !== undefined
-                      ? `${formatCount(Math.round(channel.firstOutputMs / channel.outputs), locale)} ms`
-                      : "—",
-                  ],
-                  [
-                    t("Mean latency"),
-                    `${formatCount(Math.round(channel.elapsedMs / channel.attempts), locale)} ms`,
-                  ],
-                  [
-                    t("Tokens"),
-                    channel.reportedAttempts ? formatTokens(channel.totalTokens, locale) : "—",
-                  ],
-                  [t("Priced attempts"), `${channel.pricedAttempts} / ${channel.attempts}`],
-                  [t("Cost"), channel.pricedAttempts ? formatUsd(channel.costUsd, locale) : "—"],
-                ].map(([label, value]) => (
-                  <div key={label}>
-                    <dt className="text-muted-foreground">{label}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          ))}
+          {channels.map(({ environment, channel }) => {
+            const channelLabel = channel.channelName ?? channel.channelId;
+            return (
+              <div
+                key={JSON.stringify([
+                  environment.environmentId,
+                  channel.instanceId,
+                  channel.serviceId,
+                  channel.logicalModelId,
+                  channel.model,
+                  channel.channelId ?? null,
+                ])}
+                className="flex flex-col gap-2 border-t py-2"
+              >
+                <p className="text-sm wrap-anywhere">
+                  {channelEnvironments.length > 1 ? `${environment.label} · ` : null}
+                  {channel.serviceName}
+                  {channelLabel ? ` · ${channelLabel}` : ""} ·{" "}
+                  {channel.logicalModelId ? `${channel.logicalModelId} → ` : null}
+                  {channel.model}
+                  <span className="ms-2 text-xs text-muted-foreground">
+                    {channel.instanceId} / {channel.serviceId}
+                    {channel.channelId ? ` / ${channel.channelId}` : ""}
+                  </span>
+                </p>
+                <dl className="grid grid-cols-2 gap-3 text-xs tabular-nums sm:grid-cols-4">
+                  {[
+                    [t("Attempts"), formatCount(channel.attempts, locale)],
+                    [
+                      t("Successes"),
+                      `${formatCount(channel.successes, locale)} (${formatPercent(channel.successes / channel.attempts, undefined, locale)})`,
+                    ],
+                    [
+                      t("Failovers (success rate)"),
+                      channel.failovers && channel.successfulFailovers !== undefined
+                        ? `${formatCount(channel.failovers, locale)} (${formatPercent(channel.successfulFailovers / channel.failovers, undefined, locale)})`
+                        : formatCount(channel.failovers, locale),
+                    ],
+                    [
+                      t("Mean time to first output"),
+                      channel.outputs && channel.firstOutputMs !== undefined
+                        ? `${formatCount(Math.round(channel.firstOutputMs / channel.outputs), locale)} ms`
+                        : "—",
+                    ],
+                    [
+                      t("Mean latency"),
+                      `${formatCount(Math.round(channel.elapsedMs / channel.attempts), locale)} ms`,
+                    ],
+                    [
+                      t("Tokens"),
+                      channel.reportedAttempts ? formatTokens(channel.totalTokens, locale) : "—",
+                    ],
+                    [t("Priced attempts"), `${channel.pricedAttempts} / ${channel.attempts}`],
+                    [t("Cost"), channel.pricedAttempts ? formatUsd(channel.costUsd, locale) : "—"],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <dt className="text-muted-foreground">{label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            );
+          })}
         </section>
       )}
 
