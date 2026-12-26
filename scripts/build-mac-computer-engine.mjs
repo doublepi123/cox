@@ -71,6 +71,11 @@ try {
       throw new Error("Upstream source verification failed: " + name);
   }
   run("git", ["apply", "--index", patch]);
+  run("git", [
+    "apply",
+    "--index",
+    resolve(import.meta.dirname, "../patches/senpi-desktop-macos-sheets.patch"),
+  ]);
   const binary = "senpi-desktop-engine";
   const helper = join(work, "senpi-desktop-capture-helper");
   run("/usr/bin/clang", [
@@ -112,7 +117,9 @@ try {
     "-p",
     "senpi-desktop-backend-macos",
     "--lib",
+    "--",
     "rekey",
+    "cox_sheet",
   ]);
   run("cargo", ["build", "--release", "--locked", "--target", target, "-p", binary]);
   await mkdir(dirname(output), { recursive: true });

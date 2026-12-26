@@ -32,7 +32,7 @@ const foregroundMethodNames: Record<string, true> = {
 const foregroundMethods = (methods: readonly string[]) =>
   methods.filter((method) => foregroundMethodNames[method] === true);
 
-async function fakeEngine() {
+async function fakeEngine(sheetOpen = false) {
   const directory = await mkdtemp(join(tmpdir(), "cox-approval-order-"));
   const file = join(directory, "engine.cjs");
   await writeFile(
@@ -40,7 +40,7 @@ async function fakeEngine() {
     `
       const rl = require("node:readline").createInterface({ input: process.stdin });
       const methods = [];
-      let focused = "w";
+      let focused = ${sheetOpen ? '"3486"' : '"w"'};
       const windows = () => [
         {
           id: "w",
@@ -58,6 +58,10 @@ async function fakeEngine() {
           focused: focused === "o",
           identity: { windowNumber: "o", pid: 20, processStart: 9 },
         },
+        ...(${sheetOpen} ? [{
+          id: "3486", app: "Fixture", title: "", pid: 10, focused: true,
+          identity: { windowNumber: "3486", pid: 10, processStart: 123 },
+        }] : []),
       ];
       const write = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
       rl.on("line", (line) => {
@@ -67,7 +71,7 @@ async function fakeEngine() {
         methods.push(m.method);
         if (m.method === "windows") return write(m.id, windows());
         if (m.method === "raiseWindow") {
-          focused = m.params.windowId;
+          if (!${sheetOpen}) focused = m.params.windowId;
           return write(m.id, { method: m.method, params: m.params });
         }
         if (
@@ -102,13 +106,14 @@ function controlledPause(methods: () => Promise<string[]>) {
 }
 
 type FixtureOptions = {
+  sheetOpen?: boolean;
   platform?: "darwin" | "linux";
   wait?: () => Promise<void>;
   userIdleMs?: () => number;
 };
 
 async function fixture(options: FixtureOptions = {}) {
-  const { client, methods } = await fakeEngine();
+  const { client, methods } = await fakeEngine(options.sheetOpen);
   const pause = controlledPause(methods);
   const operations: string[] = [];
   const executor = new ComputerExecutor(client, "resume", {
@@ -200,6 +205,25 @@ describe("computer direct foreground and idle ordering", () => {
     expect(fx.pause.state.polls).toBe(2);
     expect(foregroundMethods(fx.pause.state.duringPause ?? [])).toEqual([]);
     expect(foregroundMethods(await fx.methods())).toEqual(["click"]);
+  });
+
+  it("reports the focused sheet and never redirects a parent key automatically", async () => {
+    const fx = await fixture({
+      platform: "darwin",
+      sheetOpen: true,
+      userIdleMs: () => USER_PAUSE_MS,
+    });
+    const key = { kind: "press", keys: ["return"], delivery: "foreground" } as const;
+    await expect(fx.run({ ...key, windowId: "w" })).rejects.toMatchObject({
+      code: "control-required",
+      message: expect.stringContaining("Focused window IDs: 3486"),
+    });
+    expect(await fx.methods()).not.toContain("keyChord");
+    await expect(fx.run({ ...key, windowId: "3486" })).resolves.toMatchObject({
+      method: "keyChord",
+      params: { target: "3486" },
+    });
+    expect((await fx.methods()).filter((method) => method === "keyChord")).toHaveLength(1);
   });
 
   it("runs consecutive macOS foreground actions without asking for approval", async () => {

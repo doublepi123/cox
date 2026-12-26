@@ -726,18 +726,23 @@ export class ComputerExecutor {
     if (grant.identity !== undefined && sameComputerTarget(grant.identity, identity)) return;
     await this.releaseForegroundWindow(threadId, windowId);
   }
-  private async foregroundFocused(
+  private async foregroundFocus(
     threadId: string,
     windowId: string,
     identity: DesktopComputerWorkflowIdentity,
   ) {
     const windows = await this.identifyWindows(await this.rpc(threadId, "windows", {}), windowId);
-    if (!Array.isArray(windows)) return false;
     const focused = windows.map(asComputerRecord).filter((window) => window?.focused === true);
     const target = focused.length === 1 ? asComputerRecord(focused[0]) : undefined;
-    if (!target || target.id !== windowId || target.pid !== identity.pid) return false;
     const current = readComputerTarget(windows, windowId);
-    return current !== undefined && sameComputerTarget(current, identity);
+    return {
+      matches:
+        target?.id === windowId &&
+        target.pid === identity.pid &&
+        current !== undefined &&
+        sameComputerTarget(current, identity),
+      focusedIds: focused.flatMap((item) => (typeof item?.id === "string" ? [item.id] : [])),
+    };
   }
   private async foregroundReusable(
     threadId: string,
@@ -751,7 +756,7 @@ export class ComputerExecutor {
       await this.releaseForegroundWindow(threadId, windowId);
       return false;
     }
-    if (!(await this.foregroundFocused(threadId, windowId, identity))) {
+    if (!(await this.foregroundFocus(threadId, windowId, identity)).matches) {
       await this.releaseForegroundWindow(threadId, windowId);
       return false;
     }
@@ -1986,9 +1991,6 @@ export class ComputerExecutor {
           recovery: "Inspect the current state before retrying.",
         };
     };
-    const exactActive = async () =>
-      identity === undefined ||
-      (await this.foregroundFocused(request.threadId, windowId, identity));
     liveGuard();
     if (await this.foregroundReusable(request.threadId, windowId, identity)) {
       liveGuard();
@@ -2068,12 +2070,13 @@ export class ComputerExecutor {
       liveGuard(
         "Computer control changed after the foreground window was raised. Nothing was sent.",
       );
-      if (!(await exactActive()))
+      const focus = identity && (await this.foregroundFocus(request.threadId, windowId, identity));
+      if (focus && !focus.matches)
         throw {
           code: "control-required",
-          message:
-            "The target window did not become the exact active window. Cox did not send foreground input.",
-          recovery: "Inspect the current state before retrying.",
+          message: `Target window ${windowId} is not the verified active window. Focused window IDs: ${focus.focusedIds.join(", ") || "none"}. Nothing was sent.`,
+          recovery:
+            "Refresh computer_windows. Inspect the active dialog with computer_ui_tree or computer_screenshot and verify it belongs to the task before using its window ID. Do not retry the blocked parent window.",
         };
       liveGuard(
         "Computer control changed after the foreground window was raised. Nothing was sent.",
@@ -2138,7 +2141,6 @@ export class ComputerExecutor {
         verify,
         authorized?.identity,
       );
-      await verify();
     }
     return delivery;
   }
