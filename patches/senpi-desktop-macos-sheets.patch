@@ -19,17 +19,16 @@ index 60f2f65..e25d399 100644
  }
 
 diff --git a/crates/senpi-desktop-backend-macos/src/ax/foreground.rs b/crates/senpi-desktop-backend-macos/src/ax/foreground.rs
-index 4537e8b..018b555 100644
+index 4537e8b..2d6dcee 100644
 --- a/crates/senpi-desktop-backend-macos/src/ax/foreground.rs
 +++ b/crates/senpi-desktop-backend-macos/src/ax/foreground.rs
-@@ -27,6 +27,13 @@ pub(crate) fn prepare_foreground_input(window: &DesktopWindow) -> CoreResult<()>
+@@ -27,6 +27,12 @@ pub(crate) fn prepare_foreground_input(window: &DesktopWindow) -> CoreResult<()>
      let Ok(root) = tree::window_root(window) else {
          return Ok(());
      };
 +    if tree::is_sheet(&root) {
-+        let pid = window.pid.and_then(|p| libc::pid_t::try_from(p).ok());
-+        if let (Some(pid), Ok(id)) = (pid, window.id.parse::<u32>()) {
-+            return crate::focus::require_front_window(pid, id);
++        if let (Some(pid), Ok(id)) = (window.pid, window.id.parse::<u32>()) {
++            return crate::focus::require_key_sheet(pid, id);
 +        }
 +        return Err(DesktopError::input_failed("Cannot verify the active sheet"));
 +    }
@@ -196,7 +195,7 @@ index 7b96ff1..d975c05 100644
  /// is unique among the candidates.
  pub(super) fn pick_by_title_and_frame<T>(
 diff --git a/crates/senpi-desktop-backend-macos/src/capture/windows.rs b/crates/senpi-desktop-backend-macos/src/capture/windows.rs
-index d43bd8c..423bc77 100644
+index d43bd8c..c9e4450 100644
 --- a/crates/senpi-desktop-backend-macos/src/capture/windows.rs
 +++ b/crates/senpi-desktop-backend-macos/src/capture/windows.rs
 @@ -54,9 +54,7 @@ pub(crate) fn enumerate() -> CoreResult<Vec<DesktopWindow>> {
@@ -217,7 +216,7 @@ index d43bd8c..423bc77 100644
 -        Ok(info) => Some(info.iter().filter(|w| w.cursor_overlay).map(|w| w.window_number).collect::<Vec<_>>()),
 +        Ok(info) => {
 +            if let Some(pid) = crate::front_app::current_front_pid().and_then(|p| u32::try_from(p).ok()) {
-+                if let Some(id) = crate::focus::first_front_window(&info, pid) {
++                if let Some(id) = crate::focus::key_window_id(&info, pid) {
 +                    let id = id.to_string();
 +                    for window in &mut result {
 +                        window.focused = window.pid == Some(pid) && window.id == id;
@@ -230,15 +229,11 @@ index d43bd8c..423bc77 100644
              eprintln!("window list cannot identify cursor helpers; hiding every title match: {error}");
              None
 diff --git a/crates/senpi-desktop-backend-macos/src/focus.rs b/crates/senpi-desktop-backend-macos/src/focus.rs
-index fbf9a8a..553d8d7 100644
+index fbf9a8a..dcd8865 100644
 --- a/crates/senpi-desktop-backend-macos/src/focus.rs
 +++ b/crates/senpi-desktop-backend-macos/src/focus.rs
-@@ -32,10 +32,10 @@ unsafe extern "C" {
-     fn CGWindowListCopyWindowInfo(options: u32, relative_to_window: u32) -> *mut CFArray;
- }
-
--fn first_front_window(windows: &[WindowInfo], pid: u32) -> Option<u32> {
-+pub(crate) fn first_front_window(windows: &[WindowInfo], pid: u32) -> Option<u32> {
+@@ -35,10 +35,39 @@ unsafe extern "C" {
+ fn first_front_window(windows: &[WindowInfo], pid: u32) -> Option<u32> {
      windows
          .iter()
 -        .find(|window| window.pid == pid && window.layer == 0 && window.on_screen)
@@ -246,14 +241,63 @@ index fbf9a8a..553d8d7 100644
          .map(|window| window.window_number)
  }
 
++fn select_key_window(windows: &[WindowInfo], pid: u32, focused: Option<u32>) -> Option<u32> {
++    match focused {
++        Some(id) => windows.iter().find(|w| {
++            w.pid == pid && w.window_number == id && w.on_screen && !w.cursor_overlay
++        }).map(|w| w.window_number),
++        None => first_front_window(windows, pid),
++    }
++}
++
++pub(crate) fn key_window_id(windows: &[WindowInfo], pid: u32) -> Option<u32> {
++    let process = libc::pid_t::try_from(pid).ok()?;
++    let focused = ax::element::create_application(process).ok().and_then(|app| {
++        ax::element::set_timeout(&app).ok()?;
++        let window = ax::element::copy_element(&app, "AXFocusedWindow")?;
++        ax::element::window_id(&window).filter(|id| *id != 0)
++    });
++    if current_front_pid() != Some(process) {
++        return None;
++    }
++    select_key_window(windows, pid, focused)
++}
++
++pub(crate) fn require_key_sheet(pid: u32, id: u32) -> CoreResult<()> {
++    if key_window_id(&window_info()?, pid) == Some(id) {
++        return Ok(());
++    }
++    Err(DesktopError::input_failed(format!("Sheet {id} lost keyboard focus. Nothing was sent.")))
++}
++
+ /// Refuses once `wid` of `pid` is no longer the front window: a foreground
+ /// key press into a remote screen posts globally, so it must not reach
+ /// whatever the user brought in front since the last press.
 diff --git a/crates/senpi-desktop-backend-macos/src/focus_tests.rs b/crates/senpi-desktop-backend-macos/src/focus_tests.rs
-index 7d37d19..3ef50c1 100644
+index 7d37d19..c20fdd7 100644
 --- a/crates/senpi-desktop-backend-macos/src/focus_tests.rs
 +++ b/crates/senpi-desktop-backend-macos/src/focus_tests.rs
-@@ -1,6 +1,16 @@
+@@ -1,6 +1,33 @@
  use super::{first_front_window, hand_back, should_rekey, HandBack, WindowInfo};
  use crate::front_app::{restore_step, user_front_pid, RestoreStep};
 
++#[test]
++fn cox_sheet_uses_keyboard_focus_even_when_parent_is_first_in_window_server() {
++    let parent = WindowInfo { pid: 7, window_number: 2896, layer: 0, on_screen: true, cursor_overlay: false };
++    let sheet = WindowInfo { window_number: 3486, layer: 3, ..parent };
++    let select = super::select_key_window;
++    assert_eq!(select(&[parent, sheet], 7, Some(3486)), Some(3486));
++    assert_eq!(select(&[parent, sheet], 7, None), Some(2896));
++    assert_eq!(select(&[parent], 7, Some(3486)), None);
++    for invalid in [
++        WindowInfo { pid: 8, ..sheet },
++        WindowInfo { on_screen: false, ..sheet },
++        WindowInfo { cursor_overlay: true, ..sheet },
++    ] {
++        assert_eq!(select(&[parent, invalid], 7, Some(3486)), None);
++    }
++}
++
 +#[test]
 +fn cox_sheet_is_in_front_of_its_parent_but_behind_cursor_overlay() {
 +    let sheet = WindowInfo { pid: 7, window_number: 3486, layer: 0, on_screen: true, cursor_overlay: false };
