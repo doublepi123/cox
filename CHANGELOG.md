@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.121 — 2026-12-26
+
+- On phones, scroll through providers vertically above the selected provider’s settings. Wide screens keep the list and settings side by side.
+- Grouping channels no longer changes which logical models appear in the model picker.
+- The legacy model gateway now records usage without delaying retries.
+
 ## 0.2.120 — 2026-12-26
 
 - Agents can address a model by its ID across multiple services. Keep sources in failover order or assign equal priorities to balance requests within a group. Existing ordered bindings retain their order.
