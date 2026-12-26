@@ -718,6 +718,37 @@ it.layer(layer)("model routing", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("records single-key legacy attempts without counting catalog or denied requests", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("legacy-usage");
+      const h = yield* harness({ instanceId, driver: "omo" });
+      const body = { model: "Vendor/Exact", messages: [{ role: "user", content: "hi" }] };
+      expect((yield* h.invoke("/v1/models")).status).toBe(200);
+      expect((yield* h.invoke(routingPath, { ...body, model: "hidden" })).status).toBe(403);
+      expect((yield* h.invoke(routingPath, body)).status).toBe(200);
+      const fs = yield* FileSystem.FileSystem;
+      const dir = `${(yield* ServerConfig.ServerConfig).baseDir}/model-services/usage`;
+      const files = yield* fs.readDirectory(dir);
+      const attempts = [];
+      for (const file of files) {
+        const text = yield* fs.readFileString(`${dir}/${file}`);
+        for (const line of text.trim().split("\n")) {
+          const entry = record(JSON.parse(line));
+          if (entry.instanceId === instanceId) attempts.push(entry);
+        }
+      }
+      expect(attempts).toEqual([
+        expect.objectContaining({
+          serviceId,
+          model: "Vendor/Exact",
+          success: true,
+          failover: false,
+          totals: expect.objectContaining({ uncachedInputTokens: 5, outputTokens: 2 }),
+        }),
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "rotates equal-tier static credentials before the backup and never uses the old key",
     () =>

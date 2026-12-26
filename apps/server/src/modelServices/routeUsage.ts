@@ -30,7 +30,7 @@ export interface RouteUsageRecorder {
   readonly ready: () => void;
   readonly observe: (result: unknown) => void;
   readonly observeFrame: (frame: string) => void;
-  readonly finish: (success: boolean) => Effect.Effect<void>;
+  readonly finish: (success: boolean, pending?: Effect.Effect<void>[]) => Effect.Effect<void>;
 }
 
 export const makeRouteUsage = Effect.fnUntraced(function* (baseDir: string) {
@@ -155,39 +155,43 @@ function startAttempt(
         return;
       }
     },
-    finish: Effect.fn("ModelServiceGateway.finishUsage")(
-      function* (success: boolean) {
-        if (finished) return;
-        finished = true;
-        const timestampMs = clock.currentTimeMillisUnsafe();
-        const elapsedMs = Number((clock.monotonicTimeNanosUnsafe() - started) / 1_000_000n);
-        const price = input.model.price ?? input.model.modelsDevPrice;
-        const entry = {
-          requestId: input.requestId,
-          attempt: input.attempt,
-          instanceId: input.instanceId,
-          driver: input.driver,
-          serviceId: input.serviceId,
-          serviceName: input.serviceName,
-          ...(input.channelId ? { channelId: input.channelId } : {}),
-          ...(input.channelName ? { channelName: input.channelName } : {}),
-          ...(input.logicalModelId ? { logicalModelId: input.logicalModelId } : {}),
-          model: input.model.id,
-          ...(price ? { price } : {}),
-          manual: input.model.price !== undefined,
-          timestampMs,
-          elapsedMs,
-          ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
-          success,
-          failover: input.failover,
-          totals: usageTotals(input.protocol, usage),
-        } satisfies typeof RouteUsageEntry.Type;
-        const day = DateTime.formatIsoDate(DateTime.makeUnsafe(timestampMs));
+    finish: Effect.fn("ModelServiceGateway.finishUsage")(function* (
+      success: boolean,
+      pending?: Effect.Effect<void>[],
+    ) {
+      if (finished) return;
+      finished = true;
+      const timestampMs = clock.currentTimeMillisUnsafe();
+      const elapsedMs = Number((clock.monotonicTimeNanosUnsafe() - started) / 1_000_000n);
+      const price = input.model.price ?? input.model.modelsDevPrice;
+      const entry = {
+        requestId: input.requestId,
+        attempt: input.attempt,
+        instanceId: input.instanceId,
+        driver: input.driver,
+        serviceId: input.serviceId,
+        serviceName: input.serviceName,
+        ...(input.channelId ? { channelId: input.channelId } : {}),
+        ...(input.channelName ? { channelName: input.channelName } : {}),
+        ...(input.logicalModelId ? { logicalModelId: input.logicalModelId } : {}),
+        model: input.model.id,
+        ...(price ? { price } : {}),
+        manual: input.model.price !== undefined,
+        timestampMs,
+        elapsedMs,
+        ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
+        success,
+        failover: input.failover,
+        totals: usageTotals(input.protocol, usage),
+      } satisfies typeof RouteUsageEntry.Type;
+      const day = DateTime.formatIsoDate(DateTime.makeUnsafe(timestampMs));
+      const write = Effect.gen(function* () {
         yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
         const line = yield* encodeEntry(entry);
         yield* fs.writeFileString(`${dir}/${day}.jsonl`, `${line}\n`, { flag: "a", mode: 0o600 });
-      },
-      Effect.catch(() => Effect.logWarning("Could not persist model channel usage.")),
-    ),
+      }).pipe(Effect.catch(() => Effect.logWarning("Could not persist model channel usage.")));
+      if (pending) pending.push(write);
+      else yield* write;
+    }),
   };
 }

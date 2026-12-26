@@ -1772,6 +1772,8 @@ export const make = Effect.gen(function* () {
       target = selected;
     }
     const routes = candidates.length > 1 ? candidates : [target];
+    const usageWrites: Effect.Effect<void>[] = [];
+    yield* Effect.addFinalizer(() => Effect.all(usageWrites, { discard: true }));
     const firstPolicy = target.service.recovery;
     const startedAt = yield* Clock.currentTimeMillis;
     const deadline = startedAt + firstPolicy.budgetMs;
@@ -1797,6 +1799,7 @@ export const make = Effect.gen(function* () {
         status: previous.status,
       };
       const result = yield* forwardTarget({
+        usageWrites,
         restricted,
         incoming,
         body,
@@ -1882,6 +1885,7 @@ export const make = Effect.gen(function* () {
     );
   });
   const forwardTarget = Effect.fn("ModelServiceGateway.forwardTarget")(function* ({
+    usageWrites,
     restricted,
     incoming,
     body,
@@ -1903,6 +1907,7 @@ export const make = Effect.gen(function* () {
     firstPolicy,
     remaining,
   }: {
+    readonly usageWrites: Effect.Effect<void>[];
     readonly restricted: boolean;
     readonly incoming: ModelServiceProtocol;
     readonly body: Readonly<Record<string, unknown>>;
@@ -2335,7 +2340,7 @@ export const make = Effect.gen(function* () {
         }
         const serializedBody = yield* encode(requestBody);
         const usage =
-          runtime && (runtime.binding.routingMode === "model" || target.channel) && !countTokens
+          runtime && !countTokens
             ? startUsage({
                 ...channelInfo,
                 requestId,
@@ -2351,7 +2356,7 @@ export const make = Effect.gen(function* () {
               })
             : undefined;
         let completed = false;
-        if (usage) yield* Effect.addFinalizer(() => usage.finish(completed));
+        if (usage) yield* Effect.addFinalizer(() => usage.finish(completed, usageWrites));
         const response = yield* Effect.gen(function* () {
           if (!(yield* enabled) || (yield* tracking.cancelled))
             return yield* new ModelServiceRequestFailure({
