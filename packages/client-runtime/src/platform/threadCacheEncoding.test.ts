@@ -27,6 +27,7 @@ import {
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
 } from "./threadCacheEncoding.ts";
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
@@ -163,6 +164,31 @@ const everydayMessages = (count: number): OrchestrationV2ThreadProjection["messa
   }));
 
 describe("cooperative thread cache encoding", () => {
+  it.effect("compares cursors across restores in full and compact cache headers", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("a".repeat(1100));
+      const record = stored({ ...v2Projection, thread: { ...v2Projection.thread, id: threadId } });
+      for (const format of ["full", "compact"] as const) {
+        const encode = makeStoredThreadSnapshotEncoder({ format });
+        const legacy = Option.getOrThrow(yield* encode({ ...record, threadId }));
+        expect(storedThreadIsOlderThan(legacy, { snapshotSequence: 8 })).toBe(true);
+        expect(storedThreadIsOlderThan(legacy, { snapshotSequence: 7, eventLogId: "b" })).toBe(
+          false,
+        );
+        const eventLogId = 'log-"a"';
+        const raw = Option.getOrThrow(
+          yield* encode({ ...record, threadId, snapshot: { ...record.snapshot, eventLogId } }),
+        );
+        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 8, eventLogId })).toBe(true);
+        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 6, eventLogId })).toBe(false);
+        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 6 })).toBe(false);
+        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 6, eventLogId: "b" })).toBe(true);
+      }
+      expect(storedThreadIsOlderThan(undefined, { snapshotSequence: 0 })).toBe(true);
+      expect(storedThreadIsOlderThan("{}", { snapshotSequence: 8 })).toBe(false);
+    }),
+  );
+
   it.effect("reads cached item rows without a codec pass per row", () =>
     Effect.gen(function* () {
       for (const format of ["full", "compact"] as const) {

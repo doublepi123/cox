@@ -6,17 +6,26 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ServerConfig from "../config.ts";
 import * as Option from "effect/Option";
-import { readServerSettingsFileFailure } from "../serverSettings.ts";
+import { readServerSettingsFileReport } from "../serverSettings.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
 const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
-  const failure = yield* readServerSettingsFileFailure;
-  if (Option.isNone(failure)) return;
+  const report = yield* readServerSettingsFileReport;
+  if (Option.isNone(report)) return;
+  if (report.value._tag === "Unreadable") {
+    yield* Console.log(
+      `Cannot read settings file (${report.value.reason}): ${report.value.settingsPath}`,
+    );
+    return;
+  }
+  if (report.value._tag === "Rejected") {
+    yield* Console.log(
+      `Settings file rejected: ${report.value.settingsPath}\n  Cox is using default settings and cannot save changes until this file is fixed:\n  ${report.value.reason.replaceAll("\n", "\n  ")}`,
+    );
+    return;
+  }
   yield* Console.log(
-    "Settings file rejected: " +
-      failure.value.settingsPath +
-      "\n  Cox is using default settings and cannot save changes until this file is fixed:\n  " +
-      failure.value.reason.replaceAll("\n", "\n  "),
+    `Settings file skipped invalid provider instance keys: ${report.value.settingsPath}\n  Cox loaded the other settings and skipped:\n  ${report.value.skippedProviderInstanceIds.join("\n  ")}`,
   );
 });
 

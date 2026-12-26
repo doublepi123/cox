@@ -1,6 +1,7 @@
 import type {
   AssetResource,
   OrchestrationV2FileSearchResult,
+  OrchestrationV2ThreadReference,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -22,6 +23,31 @@ import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/thread
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
+
+const threadActions = new Set([
+  "cox_thread_send",
+  "cox_thread_send_attachments",
+  "cox_thread_launch",
+  "cox_thread_interrupt",
+]);
+
+export function workThreadReferences(
+  item: OrchestrationV2TurnItem | undefined,
+): ReadonlyArray<OrchestrationV2ThreadReference> {
+  if (item?.type === "notification") {
+    if (item.threads) {
+      return [...new Map(item.threads.map((thread) => [thread.threadId, thread])).values()];
+    }
+    const threadId = item.source.kind === "system" ? item.source.launchedThreadId : undefined;
+    return threadId ? [{ threadId }] : [];
+  }
+  if (item?.type === "user_input_request") return item.answeredBy ? [item.answeredBy] : [];
+  if (item?.type !== "dynamic_tool" || item.status !== "completed") return [];
+  if (!threadActions.has(resolveT3McpToolId(item.toolName) ?? "")) return [];
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output?.isError || !output?.threadId || output.threadId === item.threadId) return [];
+  return [{ threadId: ThreadId.make(output.threadId) }];
+}
 
 export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,

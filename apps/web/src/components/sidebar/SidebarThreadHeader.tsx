@@ -11,6 +11,12 @@ import {
 
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { textDirection } from "~/textDirection";
+import { useStore } from "zustand";
+import {
+  activeSearchResultIndex,
+  searchResultElementId,
+  type SearchHighlight,
+} from "./SidebarSearchResults";
 
 export interface SidebarThreadHeaderProps {
   searchFieldRef?: RefObject<HTMLDivElement | null>;
@@ -27,8 +33,8 @@ export interface SidebarThreadHeaderProps {
   onSearchFocus: () => void;
   onSearchKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   isSearching: boolean;
-  searchResultCount: number;
-  activeSearchResultIndex: number;
+  searchResultKeys: readonly string[];
+  searchHighlight: SearchHighlight;
   onClearSearch: () => void;
 }
 
@@ -47,15 +53,15 @@ export function SidebarThreadHeader({
   onSearchFocus,
   onSearchKeyDown,
   isSearching,
-  searchResultCount,
-  activeSearchResultIndex,
+  searchResultKeys,
+  searchHighlight,
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const { t } = useTranslation();
-  const resultsVisible = searchResultCount > 0;
-  // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
-  const activeResultExists =
-    activeSearchResultIndex >= 0 && activeSearchResultIndex < searchResultCount;
+  const resultsVisible = searchResultKeys.length > 0;
+  const activeIndex = useStore(searchHighlight, ({ key }) =>
+    activeSearchResultIndex(searchResultKeys, key, !isSearching),
+  );
   const newThreadLabel = newThreadShortcutLabel
     ? `New thread (${newThreadShortcutLabel})`
     : "New thread";
@@ -83,9 +89,7 @@ export function SidebarThreadHeader({
           aria-expanded={resultsVisible}
           aria-controls={resultsVisible ? "sidebar-thread-search-results" : undefined}
           aria-activedescendant={
-            activeResultExists
-              ? `sidebar-thread-search-result-${activeSearchResultIndex}`
-              : undefined
+            resultsVisible && activeIndex >= 0 ? searchResultElementId(activeIndex) : undefined
           }
         />
         {isSearching ? (

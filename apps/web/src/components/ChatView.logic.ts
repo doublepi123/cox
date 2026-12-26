@@ -1778,7 +1778,12 @@ export function deriveThreadPendingBackgroundTasks(
  * active provider thread, plus 0 for the thread start. Empty without a live provider session
  * on the thread's selected instance.
  */
-export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
+export function deriveAvailableRevertTurnCounts(
+  projection: Pick<
+    ThreadStructure,
+    "thread" | "providerThreads" | "attempts" | "providerTurns" | "runs"
+  > | null,
+) {
   const available = new Set<number>();
   const providerThread = projection?.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,

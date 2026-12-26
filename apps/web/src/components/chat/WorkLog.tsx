@@ -58,18 +58,29 @@ const focusRingClassName =
 
 type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">;
 
-function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowContent & LineProps) {
+function WorkLogLine({
+  icon,
+  label,
+  beside,
+  trailing,
+  wrapLabel,
+  ...lineProps
+}: RowContent & LineProps & { beside?: ReactNode }) {
+  const ring = lineProps.role === "button" && focusRingClassName;
   return (
     <div
-      {...lineProps}
+      {...(beside ? {} : lineProps)}
       data-work-log-line=""
       className={cn(
         "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",
-        lineProps.role === "button" && focusRingClassName,
+        !beside && ring,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+      <div
+        {...(beside ? lineProps : {})}
+        className={cn("flex min-w-0 items-baseline gap-1.5", beside ? ring : "flex-1")}
+      >
         {icon ? (
           <span data-work-log-icon="" className="relative min-w-6 shrink-0 leading-0">
             <span className="inline-block h-6 min-w-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
@@ -87,6 +98,11 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
           {label}
         </div>
       </div>
+      {beside ? (
+        <div className="mr-auto flex max-w-1/2 shrink-0 flex-wrap items-baseline gap-x-1.5">
+          {beside}
+        </div>
+      ) : null}
       {trailing}
     </div>
   );
@@ -118,6 +134,7 @@ export function WorkLogButton({
 }
 
 type RowProps = Omit<ComponentProps<"div">, "className" | "style"> & {
+  beside?: ReactNode;
   toggle?: LineProps | undefined;
 };
 
@@ -128,6 +145,7 @@ type RowProps = Omit<ComponentProps<"div">, "className" | "style"> & {
 export function WorkLogRow({
   icon,
   label,
+  beside,
   trailing,
   wrapLabel = false,
   toggle,
@@ -143,6 +161,7 @@ export function WorkLogRow({
         {...toggle}
         icon={icon}
         label={label}
+        beside={beside}
         trailing={trailing}
         wrapLabel={wrapLabel}
       />

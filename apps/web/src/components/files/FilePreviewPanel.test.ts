@@ -69,7 +69,6 @@ describe("file comment annotations", () => {
               startLine: 1,
               endLine: 3,
               text: "First",
-              restored: true,
             },
             {
               id: "single",
@@ -77,7 +76,6 @@ describe("file comment annotations", () => {
               startLine: 3,
               endLine: 3,
               text: "Second",
-              restored: true,
             },
           ],
         },
@@ -352,6 +350,27 @@ describe("document preview contents", () => {
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>\u2022\tone<br>1.\ttwo<br></p>");
+  });
+
+  it("shows ruby text saved as an RTF EQ field with an empty result", () => {
+    const eq = (code: string, result = "{}") =>
+      String.raw`{\field{\*\fldinst { EQ ${code}}}{\fldrslt ${result}}}`;
+    const ruby = String.raw`\\* jc2 \\* "Font:Arial" \\* hps12 \\o\\ad(\\s\\up 10(\u12363\'3f\u12435\'3f),\u28450\'3f)`;
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset128 MS Mincho;}}A${eq(ruby)}B ` +
+          String.raw`{\b ${eq(String.raw`\\* jc0 \\o(\\s\\up 11(}{\f1\fs12 \'82\'a9}{),}{\f1\b R&D}{)`)}} ` +
+          String.raw`${eq(ruby, "shown")}{\v ${eq(ruby)}}${eq(String.raw`\\f(1,2)`)} ` +
+          String.raw`${eq(ruby.replace("),", String.raw`),\par `))}end` +
+          eq(String.raw`\cs1\langfe1\insrsid1 `.repeat(60) + ruby, "shown") +
+          "}",
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A<ruby>漢<rt>かん</rt></ruby>B " +
+        "<strong><ruby>R&amp;D<rt>か</rt></ruby></strong> shown endshown</p>",
+    );
   });
 
   it("shows the text of LibreOffice placeholder fields saved as MACROBUTTON", () => {
@@ -904,6 +923,73 @@ O, then {\up0 level} again.}
       );
     const { html } = await (await openEpub(archive)).page(0);
     expect(html).toContain('<a href="#" data-epub-index="0" data-epub-anchor="note">query</a>');
+  });
+
+  it("keeps EPUB links and narration on the trimmed chapter when a padded copy exists", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml" media-overlay="read"/>
+          <item id="padded" href="\u00a0chapter.xhtml" media-type="application/xhtml+xml"/>
+          <item id="read" href="chapter.smil" media-type="application/smil+xml"/>
+        </manifest><spine><itemref idref="chapter"/></spine></package>`,
+      )
+      .file(
+        "chapter.xhtml",
+        '<html><body><p id="note 1">Hi</p><a href="\u00a0chapter.xhtml#note%201">padded</a><a href="chapter.xhtml#note%201">trimmed</a></body></html>',
+      )
+      .file("\u00a0chapter.xhtml", "<html><body><p>Padded copy</p></body></html>")
+      .file(
+        "chapter.smil",
+        `<smil xmlns="http://www.w3.org/ns/SMIL"><body><seq>
+          <par><text src="\u00a0chapter.xhtml#line%2D1"/><audio src="read.mp3" clipBegin="0s" clipEnd="1s"/></par>
+        </seq></body></smil>`,
+      )
+      .file("read.mp3", new Uint8Array([255, 251, 16, 0]));
+    const page = await (await openEpub(archive)).page(0);
+    try {
+      expect(page.html).toContain(
+        '<a href="#" data-epub-index="0" data-epub-anchor="note 1">padded</a>',
+      );
+      expect(page.html).toContain(
+        '<a href="#" data-epub-index="0" data-epub-anchor="note 1">trimmed</a>',
+      );
+      expect(page.narration).toEqual([
+        { src: page.assets.at(-1), begin: 0, end: 1, anchor: "line-1" },
+      ]);
+    } finally {
+      for (const url of page.assets) URL.revokeObjectURL(url);
+    }
+  });
+
+  it("prefers a literal padded EPUB chapter when it is in the spine", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+          <item id="padded" href="\u00a0chapter.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="chapter"/><itemref idref="padded"/></spine></package>`,
+      )
+      .file(
+        "chapter.xhtml",
+        '<html><body><a href="\u00a0chapter.xhtml">padded</a><a href="chapter.xhtml">trimmed</a></body></html>',
+      )
+      .file("\u00a0chapter.xhtml", "<html><body><p>Padded copy</p></body></html>");
+    const book = await openEpub(archive);
+    expect(book.chapters).toHaveLength(2);
+    expect((await book.page(0)).html).toBe(
+      '<a href="#" data-epub-index="1">padded</a><a href="#" data-epub-index="0">trimmed</a>',
+    );
   });
 
   it("skips broken EPUB encryption metadata and reports declared DRM", async () => {
@@ -2442,7 +2528,7 @@ O, then {\up0 level} again.}
       )
       .file(
         "Book/book.opf",
-        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="b" href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id=" b " href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref=" b "/><itemref idref=" a "/></spine></package>',
       )
       .file(
         "Book/one.xhtml",

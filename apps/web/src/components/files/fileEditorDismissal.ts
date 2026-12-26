@@ -62,6 +62,7 @@ export function installFileEditorDismissal({
     if (event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     dismissFileEditorInteraction({ root, editor, onDismiss });
+    root.closest<HTMLElement>('[data-slot="dialog-popup"]')?.focus({ preventScroll: true });
   };
 
   document.addEventListener("pointerdown", handlePointerDown, true);

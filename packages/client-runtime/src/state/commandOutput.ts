@@ -3,7 +3,7 @@ import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
   type TerminalOutputState,
-} from "@t3tools/shared/terminalOutput";
+} from "@t3tools/shared/commandOutput";
 
 /** One command row's output as a client holds it. */
 export interface CommandOutputView {

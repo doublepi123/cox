@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { saveMcpServerPatch } from "@t3tools/client-runtime/mcp-server-form";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { useNavigate } from "@tanstack/react-router";
@@ -130,12 +131,14 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     }
   }
   const configs = settings?.mcpServers ?? {};
-  const names = new Set(Object.keys(configs));
+  const canEditProjectServers = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.projectMcpServerEdits === true,
+  );
   // A server just added at an address signs in as soon as its row shows it offers one.
   const [signInNext, setSignInNext] = useState<string | null>(null);
   const servers = useMcpServerDialog({
     environmentId,
-    names,
     onAdded: (name, config) => {
       if (config.transport.type === "http") setSignInNext(name);
     },
@@ -265,6 +268,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             canEdit={canChange}
             editDisabledReason={writeDisabledReason}
             lockedReason={lockedReason}
+            {...(canEditProjectServers
+              ? { onEdit: (name, config) => servers.edit(name, config, project.id) }
+              : {})}
             sectionId={`project-mcp-servers-${project.id}`}
             title={t("This project's servers")}
             description={
@@ -761,7 +767,9 @@ function McpGatewayServerRow({
             onClick={() =>
               void save({
                 environmentId,
-                input: { patch: { mcpServers: { [server.name]: { ...config, enabled: true } } } },
+                input: {
+                  patch: saveMcpServerPatch(server.name, { ...config, enabled: true }, projectId),
+                },
               })
             }
           >

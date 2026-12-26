@@ -21,9 +21,7 @@ export function SecretInput({
     type: "password" as const,
     autoComplete: "off",
     spellCheck: false,
-    placeholder: configured
-      ? t("Stored secret, enter a new value to replace")
-      : (placeholder ?? t("Not set")),
+    placeholder: configured ? t("Saved, type to replace") : (placeholder ?? t("Not set")),
   };
   if (onCommit) {
     return (

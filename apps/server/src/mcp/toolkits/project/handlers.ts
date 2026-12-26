@@ -424,6 +424,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           threadId,
           projectId,
           ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
+          ...(caller === undefined ? {} : { launchedFrom: { threadId: caller.id } }),
           title: firstLineTitle(input.title) ?? input.title,
           ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
           ...(input.generateTitle === true ? {} : { titleRenamed: true }),
@@ -488,10 +489,36 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   cox_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const projects = yield* access;
-      // Identities are resolved: linked environments find this side's project by repository.
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
+      if (scope.thread !== undefined) {
+        return {
+          ...page,
+          projects: page.projects.map(
+            ({
+              id,
+              title,
+              workspaceRoot,
+              repositoryIdentity,
+              trackedFolders,
+              pinnedAt,
+              archivedAt,
+            }) => ({
+              id,
+              title,
+              workspaceRoot,
+              ...(repositoryIdentity == null
+                ? {}
+                : { repositoryIdentity: { canonicalKey: repositoryIdentity.canonicalKey } }),
+              ...(trackedFolders?.length ? { trackedFolders } : {}),
+              ...(pinnedAt == null ? {} : { pinnedAt }),
+              ...(archivedAt == null ? {} : { archivedAt }),
+            }),
+          ),
+        };
+      }
       return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
     }),
   ),

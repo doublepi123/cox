@@ -85,6 +85,8 @@ export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
+  /** When the agent last asked for this watch again while it was already on. */
+  requestedAt: Schema.optional(IsoDateTime),
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   passed: Schema.Boolean,
@@ -101,6 +103,10 @@ export const ThreadPullRequestWatch = Schema.Struct({
   remarksThrough: IsoDateTime,
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
+  /** Failed pre-merge checks last reported from a CodeRabbit comment, which it repeats on edits. */
+  reportedPreMergeFailures: Schema.optional(
+    Schema.Struct({ remarkId: TrimmedNonEmptyString, digest: TrimmedNonEmptyString }),
+  ),
   conflicting: Schema.Boolean,
   /** Consecutive comment-only wakes; limited to prevent bot loops. */
   wakes: NonNegativeInt,
@@ -109,6 +115,13 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * none did. Null once either happened; absent on watches saved before it existed.
    */
   checksAwaitedSince: Schema.optional(Schema.NullOr(IsoDateTime)),
+  checksPending: Schema.optional(Schema.Boolean),
+  until: Schema.optional(Schema.Literal("merged")),
+  /**
+   * Checks were running before a push, so none showing up on the new head is news on any host.
+   * Unset once a check shows up or the agent is told.
+   */
+  checksExpected: Schema.optional(Schema.Boolean),
   /** Set on an ended watch when Stop cleared it, so the next turn is told once. */
   stoppedAt: Schema.optional(IsoDateTime),
 });

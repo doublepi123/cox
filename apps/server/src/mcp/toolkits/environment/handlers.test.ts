@@ -42,15 +42,19 @@ const layerEnvironment = (overrides: {
   readonly updateProjectMcpServer?: Settings.ServerSettingsService["Service"]["updateProjectMcpServer"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
+  readonly getSettings?: () => typeof DEFAULT_SERVER_SETTINGS;
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
     Layer.mock(McpSignIn.McpSignIn)({
       // Saves as settings would; sign-in cleanup is McpSignIn's own concern, tested there.
-      saveServer: ({ name, config }) =>
+      saveServer: ({ name, config, eager }) =>
         overrides.updateSettings === undefined
           ? Effect.die("updateSettings not mocked")
-          : overrides.updateSettings({ mcpServers: { [name]: config } }),
+          : overrides.updateSettings({
+              mcpServers: { [name]: config },
+              ...(eager === undefined ? {} : { setMcpServerEager: { name, eager } }),
+            }),
     }),
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,
@@ -77,7 +81,9 @@ const layerEnvironment = (overrides: {
       }),
     }),
     Layer.mock(Settings.ServerSettingsService)({
-      getSettings: Effect.succeed(overrides.settings ?? DEFAULT_SERVER_SETTINGS),
+      getSettings: Effect.suspend(() =>
+        Effect.succeed(overrides.getSettings?.() ?? overrides.settings ?? DEFAULT_SERVER_SETTINGS),
+      ),
       ...(overrides.updateSettings === undefined
         ? {}
         : { updateSettings: overrides.updateSettings }),
@@ -377,6 +383,88 @@ it.effect("cox_mcp_server_update with projectId switches the environment's serve
                     [id]: { mcpServers: { linear, [name]: server! } },
                   },
                 };
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect("cox_mcp_server_update sets how a command server starts, in its own scope", () => {
+  let saved: typeof DEFAULT_SERVER_SETTINGS = DEFAULT_SERVER_SETTINGS;
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const update = Effect.fnUntraced(function* (input: {
+      readonly projectId?: typeof projectId;
+      readonly server: { readonly command: string; readonly eager?: boolean };
+    }) {
+      const result = yield* toolkit
+        .handle("cox_mcp_server_update", { name: "watcher", ...input })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      return result.at(-1)?.result;
+    });
+    expect(yield* update({ server: { command: "watch", eager: true } })).toMatchObject({
+      servers: { watcher: { command: "watch", eager: true } },
+    });
+    yield* update({ projectId, server: { command: "own", eager: false } });
+    // Left out, the project's choice stays.
+    yield* update({ projectId, server: { command: "own-2" } });
+    expect(saved.eagerMcpServers).toEqual(["watcher"]);
+    expect(saved.projectSettingsOverrides[projectId]?.mcpServers?.watcher).toMatchObject({
+      transport: { command: "own-2" },
+      eager: false,
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            getSettings: () => saved,
+            updateSettings: (patch) =>
+              Effect.sync(() => {
+                const mcpServers = { ...saved.mcpServers };
+                for (const [name, config] of Object.entries(patch.mcpServers ?? {})) {
+                  if (config === null) delete mcpServers[name];
+                  else mcpServers[name] = config;
+                }
+                const eager = patch.setMcpServerEager;
+                saved = {
+                  ...saved,
+                  mcpServers,
+                  ...(eager === undefined
+                    ? {}
+                    : {
+                        eagerMcpServers: eager.eager
+                          ? [...new Set([...saved.eagerMcpServers, eager.name])]
+                          : saved.eagerMcpServers.filter((name) => name !== eager.name),
+                      }),
+                };
+                return saved;
+              }),
+            updateProjectMcpServer: (id, name, server) =>
+              Effect.sync(() => {
+                const existing = saved.projectSettingsOverrides[id]?.mcpServers?.[name];
+                const entry =
+                  server === null
+                    ? null
+                    : server.transport !== undefined &&
+                        server.eager === undefined &&
+                        existing?.eager !== undefined
+                      ? { ...server, eager: existing.eager }
+                      : server;
+                const mcpServers = { ...saved.projectSettingsOverrides[id]?.mcpServers };
+                if (entry === null) delete mcpServers[name];
+                else mcpServers[name] = entry;
+                saved = {
+                  ...saved,
+                  projectSettingsOverrides: {
+                    ...saved.projectSettingsOverrides,
+                    [id]: { ...saved.projectSettingsOverrides[id], mcpServers },
+                  },
+                };
+                return saved;
               }),
           }),
         ),

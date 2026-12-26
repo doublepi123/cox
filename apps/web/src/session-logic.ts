@@ -250,8 +250,10 @@ export function derivePendingUserInputs(
   return [...inputs].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
+type PlanSource = Pick<ThreadStructure, "turnItems" | "thread" | "runs" | "plans">;
+
 function planItemTime(
-  projection: ThreadStructure,
+  projection: PlanSource,
   plan: Pick<OrchestrationV2PlanArtifact, "id" | "runId">,
 ): string {
   const item = projection.turnItems.findLast(
@@ -270,7 +272,7 @@ function planItemTime(
 }
 
 function toLatestProposedPlanState(
-  projection: ThreadStructure,
+  projection: PlanSource,
   plan: Extract<OrchestrationV2PlanArtifact, { readonly kind: "proposed_plan" }>,
 ): LatestProposedPlanState {
   const updatedAt = planItemTime(projection, plan);
@@ -285,7 +287,7 @@ function toLatestProposedPlanState(
 }
 
 export function findLatestProposedPlan(
-  projection: ThreadStructure | null,
+  projection: PlanSource | null,
   latestRunId: RunId | string | null | undefined,
 ): LatestProposedPlanState | null {
   if (projection === null) return null;
@@ -316,7 +318,9 @@ const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
 ]);
 
 // Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
-export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
+export function findLatestTaskList(
+  projection: Pick<ThreadStructure, "runs" | "plans"> | null,
+): TaskListPlan | null {
   if (projection === null) return null;
   const runOrdinals = new Map<RunId | null, number>(
     projection.runs.map((run) => [run.id, run.ordinal]),

@@ -56,7 +56,14 @@ const operationOf = (
   body: unknown,
 ) => {
   if (method === "GET" && path === "/api/experimental/job")
-    return { type: "imageJobs", input: query };
+    return { type: query.kind === "shell" ? "shellJobs" : "imageJobs", input: query };
+  if (method === "GET" && path === "/api/shell") return { type: "shell.list", input: query };
+  const shell = /^\/api\/shell\/([^/]+)(\/output)?$/.exec(path);
+  if (shell !== null) {
+    const input = { id: shell[1], ...query };
+    if (method === "GET") return { type: shell[2] ? "shell.output" : "shell.get", input };
+    if (method === "DELETE" && !shell[2]) return { type: "shell.remove", input };
+  }
   if (method === "GET" && path.startsWith("/api/fs/read/"))
     return { type: "image.read", input: { path, ...query } };
   const rpc = /^\/api\/rpc\/([^/]+)\/([^/]+)$/.exec(path);
@@ -121,6 +128,7 @@ const operationOf = (
       return { type: "session.revert.commit", input };
     }
     if (method === "DELETE" && rest === "/revert") return { type: "session.revert.clear", input };
+    if (method === "GET" && rest === "/inbox") return { type: "session.inbox.list", input };
     const inbox = /^\/inbox\/([^/]+)$/.exec(rest);
     if (method === "DELETE" && inbox !== null) {
       const inboxID = decodeURIComponent(inbox[1] ?? "");
@@ -219,6 +227,7 @@ export const replayServer = (
   transcript: ProviderReplayTranscript,
   options?: {
     readonly external?: boolean;
+    readonly processExit?: Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -244,17 +253,25 @@ export const replayServer = (
       version: transcript.version,
       external: options?.external ?? false,
     };
+    const lend = () => {
+      const exits = controller.exits;
+      const exited = Effect.suspend(() => (controller.exits > exits ? Effect.void : Effect.never));
+      return {
+        ...connection,
+        ...(options?.external ? {} : { processExit: options?.processExit ?? exited }),
+      };
+    };
     const borrowers = options?.borrowers;
     return OpenCode2Server.OpenCode2Server.of({
       connections: Stream.empty,
       withConnection: (use) =>
         borrowers === undefined
-          ? use(connection)
+          ? Effect.suspend(() => use(lend()))
           : Effect.acquireUseRelease(
               Effect.sync(() => {
                 borrowers.current += 1;
               }),
-              () => use(connection),
+              () => use(lend()),
               () =>
                 Effect.sync(() => {
                   borrowers.current -= 1;
@@ -270,6 +287,7 @@ const makeReplayAdapter = (
   transcript: ProviderReplayTranscript,
   options?: {
     readonly external?: boolean;
+    readonly processExit?: Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -323,6 +341,7 @@ export const openCode2ReplayRuntime = (
   entries: ReadonlyArray<ProviderReplayEntry>,
   options?: {
     readonly external?: boolean;
+    readonly processExit?: Effect.Effect<void>;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;
     readonly borrowers?: { current: number };

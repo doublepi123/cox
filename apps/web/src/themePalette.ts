@@ -306,7 +306,7 @@ function publishedThemeColors(
   const base =
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
-      : getDefaultThemeColors(appearance);
+      : getStandardPaintedThemeColors(appearance);
   return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
 }
 
@@ -496,15 +496,22 @@ export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors
   }));
 }
 
-const STANDARD_WEB_DARK_PAINTED_COLORS: Partial<ThemeColors> = {
-  canvas: "#000000",
-  messageSurface: "#1e1e1e",
+// Roles where index.css visibly differs from the shared palette mobile uses: the message
+// bubbles, and the true black dark canvas, chrome, toolbar and terminal.
+const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>> = {
+  light: {},
+  dark: {
+    canvas: "#000000",
+    chrome: "#000000",
+    toolbar: "#000000",
+    terminalBackground: "#000000",
+    messageSurface: "#1e1e1e",
+  },
 };
 
-/** The standard theme as index.css paints it, for solves that measure the page. */
+/** Close to what index.css paints with no theme selected; other roles, like muted text, differ. */
 export function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
-  const colors = getStandardThemeColors(appearance);
-  return appearance === "dark" ? { ...colors, ...STANDARD_WEB_DARK_PAINTED_COLORS } : colors;
+  return { ...getStandardThemeColors(appearance), ...STANDARD_WEB_PAINTED_COLORS[appearance] };
 }
 
 type ThemeRgbColor = {

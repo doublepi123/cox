@@ -3,6 +3,11 @@ import {
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { RefObject } from "react";
@@ -107,7 +112,7 @@ export function useComposerContextImport(input: {
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
   ) => {
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -192,6 +197,7 @@ export function useComposerContextImport(input: {
     record: Extract<ComposerContextRecord, { kind: "image" | "file" }>,
     localId: string,
     sourceEnvironmentId: EnvironmentId,
+    addition: AttachmentAddition,
   ) => {
     const fail = (reason: string) => {
       toastManager.add({
@@ -334,6 +340,7 @@ export function useComposerContextImport(input: {
           getComposerDraft(composerDraftTarget)?.previewAnnotations.some(
             (annotation) => annotation.id === localId,
           ) ?? false,
+        addition,
       });
       if (!accepted.includes(localId)) {
         fail("The draft rejected this attachment (duplicate or attachment limit reached).");
@@ -354,7 +361,7 @@ export function useComposerContextImport(input: {
             file,
           },
         ],
-        { allowDuplicates: allowDuplicates || heldDifferentBytes },
+        { allowDuplicates: allowDuplicates || heldDifferentBytes, addition },
       );
       if (!committedIds.includes(localId))
         fail("The draft rejected this attachment (duplicate or attachment limit reached).");
@@ -371,7 +378,10 @@ export function useComposerContextImport(input: {
     const importTargetKey = attachmentTargetKey;
     pendingDraftWork.begin(importTargetKey);
     if (questionAttachmentTarget) changeQuestionAttachmentPreparation(questionAttachmentTarget, 1);
-    await runAttachmentImport(record, localId, sourceEnvironmentId).finally(() => {
+    // Pasted now, downloaded later: what joins the draft meanwhile goes behind it.
+    const addition = beginAttachmentAddition();
+    await runAttachmentImport(record, localId, sourceEnvironmentId, addition).finally(() => {
+      endAttachmentAddition(addition);
       if (questionAttachmentTarget)
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
       pendingDraftWork.end(importTargetKey);

@@ -917,6 +917,42 @@ describe("settle and snooze while the environment is offline", () => {
   );
 });
 
+it.effect.each([true, false])(
+  "keeps the other pending row stable when settling threads (connected: %s)",
+  (connected) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected });
+      const ids = [ThreadId.make("a"), ThreadId.make("b")] as const;
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: ids.map((id) => ({ ...SNAPSHOT.threads[0]!, id })),
+      });
+      const settle = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const run = h.commands.settle.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId },
+        });
+        if (connected) {
+          const request = yield* Queue.take(h.requests);
+          yield* Effect.addFinalizer(() =>
+            Deferred.succeed(request.reply, { sequence: 2 }).pipe(
+              Effect.andThen(Effect.promise(() => run)),
+              Effect.asVoid,
+            ),
+          );
+        } else {
+          yield* Effect.promise(() => run);
+        }
+      });
+      const rows = () => h.registry.get(h.visibleAtom)!.threads;
+      yield* settle(ids[0]);
+      const waiting = rows()[0];
+      yield* settle(ids[1]);
+      expect(rows().map((row) => row.settledOverride)).toEqual(["settled", "settled"]);
+      expect(rows()[0]).toBe(waiting);
+    }),
+);
+
 describe("branch pull requests linked elsewhere", () => {
   type Thread = OrchestrationV2ShellSnapshot["threads"][number];
   const PROJECT_ID = ProjectId.make("project");

@@ -1,9 +1,11 @@
 import { type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { useEffect, useEffectEvent } from "react";
 import { useTranslation } from "../../i18n";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { showPanelOnPage } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellStatus } from "../../state/shell";
@@ -46,6 +48,12 @@ export default function WorkflowThreadPane({ threadRef }: { readonly threadRef: 
     missing ? threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId) : null,
   );
   const openFull = () => openThreadPage(threadRef);
+  const showPanel = useEffectEvent(openFull);
+  const { environmentId, threadId } = threadRef;
+  useEffect(
+    () => showPanelOnPage({ environmentId, threadId }, () => showPanel()),
+    [environmentId, threadId],
+  );
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
     openToolDiff: openFull,

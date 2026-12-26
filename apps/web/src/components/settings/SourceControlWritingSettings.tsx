@@ -67,7 +67,7 @@ export function SourceControlWritingSettingsSection() {
   const updateSettings = useUpdateScopedSettings();
   const mixedReviewGuidesEnabled = useScopedSettingsMixed(["reviewGuidesEnabled"]);
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, targets, target } = useSettingsScope();
+  const { environment, connectedEnvironments, targets, target, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
@@ -150,7 +150,11 @@ export function SourceControlWritingSettingsSection() {
     activeSelection.instanceId,
     activeSelection.model,
   );
-  const writerModelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries);
+  const writerModelDisabledReason = useScopedModelDisabledReason(
+    "sourceControlWriterModelSelection",
+    settings,
+    instanceEntries,
+  );
   const writerInstanceEntry = instanceEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
@@ -181,9 +185,9 @@ export function SourceControlWritingSettingsSection() {
     reviewGuideSelection.model,
   );
   const reviewGuideModelDisabledReason = useScopedModelDisabledReason(
+    "reviewGuideModelSelection",
     settings,
     instanceEntries,
-    true,
   );
   const canEnableReviewGuideModel = reviewGuideEntries.some(
     (entry) =>
@@ -543,7 +547,9 @@ export function SourceControlWritingSettingsSection() {
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">
-                {t("Connect an environment to choose its source control writer model.")}
+                {configPending
+                  ? t("Loading…")
+                  : t("Connect an environment to choose its source control writer model.")}
               </span>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">

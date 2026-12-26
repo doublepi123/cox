@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
@@ -15,9 +16,11 @@ import {
 } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
 import { TextGenerationError } from "@t3tools/contracts";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
@@ -67,6 +70,7 @@ const resolveInstance = (
 /** @public */
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const installation = yield* ProviderInstallationGate.ProviderInstallationGate;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
@@ -194,13 +198,27 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
       );
     }),
-    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function (input) {
-      return generate(
+    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
+      const admitted = yield* Deferred.make<void>();
+      const admissionTimeout = Deferred.await(admitted).pipe(
+        timeoutResponse({
+          operation: "generateBranchName",
+          responseTimeout: input.responseTimeout,
+        }),
+        Effect.andThen(Effect.never),
+      );
+      return yield* generate(
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
-      );
+        (service, modelSelection) =>
+          installation.execute(
+            modelSelection.instanceId,
+            Deferred.succeed(admitted, undefined).pipe(
+              Effect.andThen(() => service.generateBranchName({ ...input, modelSelection })),
+            ),
+          ),
+      ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
       return generate(
@@ -236,4 +254,6 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(TextGeneration, make);
+export const layer = Layer.effect(TextGeneration, make).pipe(
+  Layer.provide(ProviderInstallationGate.layer),
+);

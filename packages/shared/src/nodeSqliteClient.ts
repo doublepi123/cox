@@ -1,3 +1,4 @@
+import { getBuiltinModule } from "node:process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as NodeWorkerThreads from "node:worker_threads";
@@ -9,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -26,6 +28,8 @@ import * as Client from "effect/sql/SqlClient";
 import type { Borrower, Connection } from "effect/sql/SqlConnection";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
+
+import * as HostProcess from "./HostProcess.ts";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
@@ -197,6 +201,10 @@ const hasLargeBinding = (params: ReadonlyArray<unknown>): boolean => {
 // Only drain small batches: zero and overflowing counts can vacuum the entire free list.
 const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s*\)/i;
 
+// One thread history page can read more than SQLite's default 2 MiB cache holds.
+// Every pooled reader can fill its own cache, and 64 MiB measured no faster than this.
+const READER_CACHE_KIB = 16 * 1024;
+
 // Inline worker source also runs in bundles and single-executable builds without module files.
 const readerWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -209,6 +217,7 @@ try {
     allowExtension: workerData.allowExtension,
   });
   next.exec("PRAGMA busy_timeout = 5000;");
+  if (workerData.readOnly) next.exec("PRAGMA cache_size = -${READER_CACHE_KIB};");
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   if (mode !== "wal") throw new Error("database uses journal_mode " + mode + ", not wal");
@@ -318,10 +327,94 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
 
+type WhileWaiting = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+
+const NFS_SUPER_MAGIC = 0x6969;
+const NFS_FLUSH_INTERVAL = Duration.millis(10);
+
+// On Linux NFS, releasing a file lock waits until the process's writes to that file reach the server.
+// A page another connection dirties meanwhile, often in the mmapped -shm, stays until the kernel's 5 s
+// writeback, and the lock with it. Flush the files while a worker request waits.
+const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
+  const passThrough: WhileWaiting = (effect) => effect;
+  if ((yield* HostProcess.Platform) !== "linux") return passThrough;
+
+  const requested = yield* Latch.make(false);
+  const NodeFSP = getBuiltinModule("node:fs/promises");
+  const files = new Map<string, Awaited<ReturnType<typeof NodeFSP.open>>>();
+  let onNfs = true;
+  let waiting = 0;
+
+  // Closing any descriptor of a file drops all of the process's locks on it, so these stay open
+  // until every connection has closed. Create the flusher before the connections.
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(
+      files.values(),
+      (file) => Effect.promise(() => file.close().catch(() => undefined)),
+      { discard: true },
+    ),
+  );
+
+  const flush = async (path: string) => {
+    try {
+      let file = files.get(path);
+      if (file === undefined) {
+        file = await NodeFSP.open(path, "r");
+        files.set(path, file);
+      }
+      await file.sync();
+    } catch {
+      // The -wal and -shm files appear with the first WAL access; the next pass retries.
+    }
+  };
+
+  yield* Effect.gen(function* () {
+    yield* requested.await;
+    const type = yield* Effect.promise(() =>
+      NodeFSP.statfs(filename).then(
+        (stats) => stats.type,
+        () => undefined,
+      ),
+    );
+    if (type !== NFS_SUPER_MAGIC) {
+      onNfs = false;
+      return;
+    }
+    while (true) {
+      yield* requested.await;
+      yield* Effect.sleep(NFS_FLUSH_INTERVAL);
+      if (waiting === 0) {
+        requested.closeUnsafe();
+        continue;
+      }
+      for (const suffix of ["-shm", "-wal", ""]) {
+        yield* Effect.uninterruptible(Effect.promise(() => flush(filename + suffix)));
+      }
+    }
+  }).pipe(Effect.forkScoped);
+
+  const whileWaiting: WhileWaiting = (effect) =>
+    onNfs
+      ? Effect.acquireUseRelease(
+          Effect.sync(() => {
+            waiting++;
+            requested.openUnsafe();
+          }),
+          () => effect,
+          () =>
+            Effect.sync(() => {
+              waiting--;
+            }),
+        )
+      : effect;
+  return whileWaiting;
+});
+
 // Bind transactions to one worker; fail after its exit instead of resuming outside the transaction on a replacement.
 const makeReader = Effect.fnUntraced(function* (
   options: SqliteClientConfig,
   pool: { unavailable: boolean },
+  whileWaiting: WhileWaiting,
 ) {
   let current:
     | {
@@ -339,6 +432,7 @@ const makeReader = Effect.fnUntraced(function* (
         filename: options.filename,
         allowExtension: false,
         prepareCacheSize: 200,
+        readOnly: true,
       },
     });
     let announce: (startup: ReaderStartup) => void = () => {};
@@ -379,49 +473,51 @@ const makeReader = Effect.fnUntraced(function* (
     worker.on("exit", (code) => stop(`Database reader exited with code ${code}`));
 
     const request = (input: ReaderRequest) =>
-      Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
-        const endsTransaction = endsReadTransaction(input.sql);
-        if (stoppedMessage !== undefined) {
-          return endsTransaction
-            ? Effect.succeed([])
-            : Effect.fail(
-                failed(new Error(stoppedMessage), readerFailureMessages.execute, "execute"),
-              );
-        }
-        const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
-        return Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
-          const id = nextRequestId++;
-          pending.set(id, {
-            endsTransaction,
-            resume: (reply) => {
-              if ("rows" in reply) {
-                resume(Effect.succeed(reply.rows));
-                return;
-              }
-              const { operation, message, ...codes } = reply.error;
-              resume(
-                Effect.fail(
-                  failed(
-                    Object.assign(new Error(message), codes),
-                    readerFailureMessages[operation],
-                    operation,
-                  ),
-                ),
-              );
-            },
-          });
-          if (pending.size === 1) worker.ref();
-          const cached = input.cached && !hasLargeBinding(input.params);
-          try {
-            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-            worker.postMessage({ id, safeIntegers, ...input, cached });
-          } catch (cause) {
-            pending.delete(id);
-            if (pending.size === 0) worker.unref();
-            throw cause;
+      whileWaiting(
+        Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
+          const endsTransaction = endsReadTransaction(input.sql);
+          if (stoppedMessage !== undefined) {
+            return endsTransaction
+              ? Effect.succeed([])
+              : Effect.fail(
+                  failed(new Error(stoppedMessage), readerFailureMessages.execute, "execute"),
+                );
           }
-        });
-      });
+          const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
+          return Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
+            const id = nextRequestId++;
+            pending.set(id, {
+              endsTransaction,
+              resume: (reply) => {
+                if ("rows" in reply) {
+                  resume(Effect.succeed(reply.rows));
+                  return;
+                }
+                const { operation, message, ...codes } = reply.error;
+                resume(
+                  Effect.fail(
+                    failed(
+                      Object.assign(new Error(message), codes),
+                      readerFailureMessages[operation],
+                      operation,
+                    ),
+                  ),
+                );
+              },
+            });
+            if (pending.size === 1) worker.ref();
+            const cached = input.cached && !hasLargeBinding(input.params);
+            try {
+              // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+              worker.postMessage({ id, safeIntegers, ...input, cached });
+            } catch (cause) {
+              pending.delete(id);
+              if (pending.size === 0) worker.unref();
+              throw cause;
+            }
+          });
+        }),
+      );
 
     const connection = identity<Connection>({
       execute(sql, params, rowTransform) {
@@ -951,6 +1047,11 @@ const make = Effect.fn("makeWithDatabase")(function* (
 
   const compiler = Statement.makeCompilerSqlite();
   const isFileDatabase = options.filename !== ":memory:" && options.filename !== "";
+  // Created before the connections: closing a flushed file descriptor would drop their locks.
+  const whileWaiting: WhileWaiting =
+    isFileDatabase && options.readonly !== true && options.readerWorker === true
+      ? yield* makeNfsFlusher(options.filename)
+      : (effect) => effect;
 
   const makeConnection = Effect.gen(function* () {
     const scope = yield* Effect.scope;
@@ -1180,7 +1281,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
     options.readerWorker && isFileDatabase
       ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
           Effect.map(
-            Effect.all([makeReader(options, readerPool), Semaphore.make(1)]),
+            Effect.all([makeReader(options, readerPool, whileWaiting), Semaphore.make(1)]),
             ([acquire, lock]) => ({
               acquire,
               lock,

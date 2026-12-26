@@ -55,6 +55,8 @@ export type DesktopUpdateProgress = typeof DesktopUpdateProgress.Type;
 export interface DesktopShellBridge extends DesktopComputerBridge {
   readonly platform: string;
   getPathForFile?(file: File): string;
+  copyFile?(assetUrl: string): Promise<boolean>;
+  flushLocalStorage?(): Promise<void>;
   getSystemLanguage?(): string | undefined;
   startBrowserLink?(threadId: string): Promise<DesktopBrowserLinkSetup | null>;
   browserLinkStatus?(threadId: string): Promise<DesktopBrowserLinkStatus>;

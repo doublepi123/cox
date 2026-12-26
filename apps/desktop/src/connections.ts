@@ -213,7 +213,7 @@ export class DesktopConnectionStore {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = `${this.file}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(temporary, JSON.stringify(this.state, null, 2), { mode: 0o600 });
+      writeFileSync(temporary, JSON.stringify(this.state, null, 2), { mode: 0o600, flush: true });
       renameSync(temporary, this.file);
     } catch (error) {
       try {

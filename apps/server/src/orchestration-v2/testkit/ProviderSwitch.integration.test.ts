@@ -133,6 +133,8 @@ function makeTestAdapter(input: {
   readonly loseNativeSessionOnce?: Ref.Ref<boolean>;
   readonly lostNativeSessionCause?: unknown;
   readonly holdFirstTurn?: Deferred.Deferred<void>;
+  readonly interruptHeldTurn?: Deferred.Deferred<void>;
+  readonly beforeResume?: Effect.Effect<void>;
   readonly releaseFirstTurn?: Deferred.Deferred<void>;
   readonly backgroundWork?: Ref.Ref<boolean>;
   readonly backgroundProbeFails?: Ref.Ref<boolean>;
@@ -259,6 +261,7 @@ function makeTestAdapter(input: {
             }),
           resumeThread: ({ providerThread }) =>
             Effect.gen(function* () {
+              if (input.beforeResume) yield* input.beforeResume;
               if (
                 input.loseNativeResumeOnce !== undefined &&
                 (yield* Ref.getAndSet(input.loseNativeResumeOnce, false))
@@ -342,6 +345,7 @@ function makeTestAdapter(input: {
                   cause:
                     input.refusalCause ?? new ClaudeBackgroundWorkBlocksQueryReplacementError(),
                 });
+              if (turnInput.onPromptOffer) yield* turnInput.onPromptOffer;
               yield* Effect.yieldNow;
               yield* Ref.update(input.capturedTurns, (turns) => [
                 ...turns,
@@ -410,7 +414,7 @@ function makeTestAdapter(input: {
                       nativeId: `native-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
                       strength: "strong",
                     },
-                    ordinal: turnInput.runOrdinal,
+                    ordinal: turnInput.providerTurnOrdinal,
                     status: terminalStatus,
                     startedAt: eventTime,
                     completedAt: eventTime,
@@ -490,7 +494,10 @@ function makeTestAdapter(input: {
               }
             }),
           steerTurn: () => Effect.void,
-          interruptTurn: () => Effect.void,
+          interruptTurn: () =>
+            input.interruptHeldTurn
+              ? Deferred.succeed(input.interruptHeldTurn, undefined).pipe(Effect.asVoid)
+              : Effect.void,
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () =>
             unimplemented(input.driver, "readThreadSnapshot unused in provider switch test"),
@@ -3033,10 +3040,12 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  it.live("resumes a queued account switch without requiring a portable handoff", () =>
+  const accountSwitch = (mode: "queued" | "active" | "retry") =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace("queued-account-switch");
+        const cwd = yield* checkpointWorkspace(`${mode}-account-switch`);
+        const interrupted = yield* Deferred.make<void>();
+        const releases = yield* Ref.make(0);
         const writerReleased = yield* Deferred.make<void>();
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const started = yield* Deferred.make<void>();
@@ -3057,10 +3066,17 @@ describe("orchestration v2 provider switching", () => {
             responseByRunOrdinal: {},
             capturedTurns,
             holdFirstTurn: started,
-            unloadThread: ({ awaitClosed }) =>
-              awaitClosed === true
-                ? Deferred.succeed(writerReleased, undefined).pipe(Effect.asVoid)
-                : Effect.void,
+            interruptHeldTurn: interrupted,
+            unloadThread: ({ awaitClosed, providerThread }) =>
+              Effect.gen(function* () {
+                if (!awaitClosed) return;
+                assert.equal(providerThread.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
+                const count = yield* Ref.updateAndGet(releases, (n) => n + 1);
+                if (mode === "retry" && count === 1) {
+                  return yield* unimplemented(CODEX_DRIVER, "thread not closed");
+                }
+                yield* Deferred.succeed(writerReleased, undefined);
+              }),
           }),
           makeTestAdapter({
             instanceId: alternateSelection.instanceId,
@@ -3068,6 +3084,9 @@ describe("orchestration v2 provider switching", () => {
             capabilities: alternateCapabilities,
             modelSelection: alternateSelection,
             responseByRunOrdinal: { 2: "Alternate account complete" },
+            beforeResume: Effect.gen(function* () {
+              assert.isTrue(yield* Deferred.isDone(writerReleased));
+            }),
             capturedTurns,
           }),
         ];
@@ -3133,6 +3152,117 @@ describe("orchestration v2 provider switching", () => {
             dispatchMode: { type: "start_immediately" },
           });
           yield* Deferred.await(started);
+          if (mode !== "queued") {
+            yield* worker.drain();
+            const initial = yield* orchestrator.getThreadProjection(queuedThreadId);
+            const run = initial.runs[0]!;
+            const attempt = initial.attempts.find((item) => item.id === run.activeAttemptId)!;
+            const source = initial.providerThreads[0]!;
+            const now = yield* DateTime.now;
+            const binding = {
+              threadId: queuedThreadId,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerInstanceId: CODEX_MODEL_SELECTION.instanceId,
+              occurredAt: now,
+            };
+            const turn = {
+              id: ProviderTurnId.make("provider-turn:account-switch:first"),
+              providerThreadId: source.id,
+              nodeId: run.rootNodeId!,
+              runAttemptId: attempt.id,
+              nativeTurnRef: null,
+              ordinal: 1,
+              startedAt: now,
+            };
+            yield* eventSink.write({
+              events: [
+                {
+                  ...binding,
+                  id: EventId.make("event:account-switch:running"),
+                  type: "provider-turn.updated",
+                  driver: CODEX_DRIVER,
+                  payload: { ...turn, status: "running", completedAt: null },
+                },
+              ],
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("command:account-switch:steer"),
+              threadId: queuedThreadId,
+              messageId: MessageId.make("message:account-switch:steer"),
+              text: "Steered request",
+              attachments: [],
+              modelSelection: alternateSelection,
+              dispatchMode: { type: "restart_active", targetRunId: run.id },
+            });
+            yield* Deferred.await(interrupted);
+            const completedAt = yield* DateTime.now;
+            yield* eventSink.write({
+              events: [
+                {
+                  ...binding,
+                  id: EventId.make("event:account-switch:interrupted"),
+                  type: "provider-turn.updated",
+                  driver: CODEX_DRIVER,
+                  payload: { ...turn, status: "interrupted", completedAt },
+                },
+                {
+                  ...binding,
+                  id: EventId.make("event:account-switch:attempt"),
+                  type: "run-attempt.updated",
+                  payload: { ...attempt, status: "interrupted", completedAt },
+                },
+              ],
+            });
+            if (mode === "retry") {
+              yield* orchestrator.streamStoredEvents.pipe(
+                Stream.filter(
+                  ({ event }) => event.type === "run.updated" && event.payload.status === "failed",
+                ),
+                Stream.runHead,
+              );
+              yield* worker.drain();
+              const failed = yield* orchestrator.getThreadProjection(queuedThreadId);
+              assert.equal(failed.runs[0]?.status, "failed");
+              assert.equal(failed.providerThreads[0]?.providerSessionId, source.providerSessionId);
+              assert.equal(
+                failed.providerThreads[0]?.providerInstanceId,
+                source.providerInstanceId,
+              );
+              assert.lengthOf(yield* Ref.get(capturedTurns), 1);
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                createdBy: "user",
+                creationSource: "web",
+                commandId: CommandId.make("command:account-switch:retry"),
+                threadId: queuedThreadId,
+                messageId: MessageId.make("message:account-switch:retry"),
+                text: "Retry request",
+                attachments: [],
+                modelSelection: alternateSelection,
+                dispatchMode: { type: "start_immediately" },
+              });
+            }
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
+              ),
+              Stream.runHead,
+            );
+            yield* worker.drain();
+            const delivered = yield* orchestrator.getThreadProjection(queuedThreadId);
+            assert.lengthOf(delivered.providerThreads, 1);
+            assert.equal(
+              delivered.providerThreads[0]?.providerInstanceId,
+              alternateSelection.instanceId,
+            );
+            assert.deepEqual(delivered.providerThreads[0]?.nativeThreadRef, source.nativeThreadRef);
+            assert.equal(yield* Ref.get(releases), mode === "retry" ? 2 : 1);
+            return delivered;
+          }
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             createdBy: "user",
@@ -3206,6 +3336,19 @@ describe("orchestration v2 provider switching", () => {
             ),
           ),
         );
+        if (mode !== "queued") {
+          assert.deepEqual(
+            projection.runs.map((run) => run.status),
+            mode === "retry" ? ["failed", "completed"] : ["completed"],
+          );
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 2);
+          assert.match(
+            turns[1]!.text,
+            mode === "retry" ? /Steered request[\s\S]*Retry request/ : /Steered request/,
+          );
+          return;
+        }
         assert.deepEqual(
           projection.runs.map((run) => [run.providerInstanceId, run.status]),
           [
@@ -3219,8 +3362,15 @@ describe("orchestration v2 provider switching", () => {
           ["First account turn", "Alternate account turn"],
         );
       }),
-    ),
+    );
+
+  it.live("resumes a queued account switch without requiring a portable handoff", () =>
+    accountSwitch("queued"),
   );
+  it.live("releases a pooled account before resuming an active account switch", () =>
+    accountSwitch("active"),
+  );
+  it.live("retries a refused release after an active account switch", () => accountSwitch("retry"));
 
   it.live("finishes earlier queued Codex turns before handing context to queued Claude", () =>
     Effect.scoped(

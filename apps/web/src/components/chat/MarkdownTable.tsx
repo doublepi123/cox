@@ -56,7 +56,7 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
 
   return (
     <div ref={containerRef} className="chat-markdown-table-container">
-      <ScrollArea radius="none" chainVerticalScroll scrollFade>
+      <ScrollArea radius="none" chainVerticalScroll scrollFade="horizontal">
         <table {...props}>{children}</table>
       </ScrollArea>
       {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}

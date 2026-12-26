@@ -11,7 +11,7 @@ import type {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useRouter, type AnyRouter, type ParsedLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { useRightPanelStore } from "../rightPanelStore";
+import { openPanelInPlace, useRightPanelStore } from "../rightPanelStore";
 import { environmentThreadShells } from "../state/threads";
 import {
   formatAssistantCitationHref,
@@ -138,9 +138,11 @@ export function revealSideChatCitation(
   ) {
     return;
   }
-  useRightPanelStore
-    .getState()
-    .openSideChat(scopeThreadRef(citation.environmentId, parentThreadId), citation.threadId);
+  openPanelInPlace(() =>
+    useRightPanelStore
+      .getState()
+      .openSideChat(scopeThreadRef(citation.environmentId, parentThreadId), citation.threadId),
+  );
   if (routeThreadRef.threadId === parentThreadId) return;
   return router.navigate({
     to: "/$environmentId/$threadId",

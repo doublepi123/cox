@@ -13,6 +13,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -654,6 +656,11 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   };
 });
 
+const missingClaudeBinary = "Error: claude native binary not installed.";
+
+const isExecFormatError = (cause: unknown) =>
+  Predicate.hasProperty(cause, "code") && cause.code === "ENOEXEC";
+
 export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(function* (
   claudeSettings: ClaudeSettings,
   resolveCapabilities?: (
@@ -703,12 +710,29 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     ["--version"],
     resolvedEnvironment,
     cwd,
-  ).pipe(Effect.timeoutOption(CLAUDE_VERSION_CHECK_TIMEOUT_MS), Effect.result);
+  ).pipe(
+    Effect.timeoutOption(CLAUDE_VERSION_CHECK_TIMEOUT_MS),
+    // Node can throw ENOEXEC synchronously before the launcher produces any stderr.
+    Effect.catchDefect((cause) =>
+      isExecFormatError(cause)
+        ? Effect.fail(
+            PlatformError.systemError({
+              _tag: "BadResource",
+              module: "ChildProcess",
+              method: "spawn",
+              cause,
+            }),
+          )
+        : Effect.die(cause),
+    ),
+    Effect.result,
+  );
 
   if (Result.isFailure(versionProbe)) {
     const error = versionProbe.failure;
+    const invalidLauncher = error._tag === "PlatformError" && isExecFormatError(error.reason.cause);
     yield* Effect.logWarning("Claude Agent CLI health check failed.", {
-      errorTag: error._tag,
+      errorTag: invalidLauncher ? "ENOEXEC" : error._tag,
     });
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
@@ -722,7 +746,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         auth: { status: "unknown" },
         message: isCommandMissingCause(error)
           ? "Claude Agent CLI (`claude`) was not found on PATH."
-          : "Failed to execute Claude Agent CLI health check.",
+          : invalidLauncher
+            ? "Claude Agent CLI could not start (ENOEXEC). Check the executable path or reinstall Claude Code for this platform."
+            : "Failed to execute Claude Agent CLI health check.",
       },
     });
   }
@@ -747,8 +773,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const version = versionProbe.success.value;
   const parsedVersion = parseGenericCliVersion(`${version.stdout}\n${version.stderr}`);
   if (version.code !== 0) {
+    // Wrapper output can contain secrets. Recognize the npm stub without copying its text.
+    const missingBinary = version.stderr.split(/\r?\n/, 1)[0] === missingClaudeBinary;
     yield* Effect.logWarning("Claude Agent CLI version probe exited with a non-zero status.", {
       exitCode: version.code,
+      missingBinary,
       stdoutLength: version.stdout.length,
       stderrLength: version.stderr.length,
     });
@@ -762,7 +791,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: parsedVersion,
         status: "error",
         auth: { status: "unknown" },
-        message: "Claude Agent CLI is installed but failed to run.",
+        message: missingBinary
+          ? `${missingClaudeBinary} Reinstall Claude Code with optional dependencies and install scripts enabled.`
+          : "Claude Agent CLI is installed but failed to run.",
       },
     });
   }
@@ -852,7 +883,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
   const authMetadata =
-    apiProviderAuthMetadata(capabilities.apiProvider) ??
+    // A gateway is the custom endpoint itself, unlike a cloud deployment.
+    (customApiEndpoint && capabilities.apiProvider === "gateway"
+      ? undefined
+      : apiProviderAuthMetadata(capabilities.apiProvider)) ??
     (customApiEndpoint ? { type: "customEndpoint", label: "Custom API endpoint" } : undefined) ??
     claudeAuthMetadata({
       subscriptionType: capabilities.subscriptionType,

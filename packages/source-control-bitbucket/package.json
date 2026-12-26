@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./shared/icon": {
+      "types": "./src/shared/icon.ts",
+      "import": "./src/shared/icon.ts"
+    },
     "./shared/definition": {
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"

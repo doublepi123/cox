@@ -354,6 +354,25 @@ describe("ScheduledTasksSettings", () => {
       .element(page.getByRole("textbox", { name: "Prompt", exact: true }))
       .toHaveValue(task.prompt);
   });
+  it.each([
+    { runs: "in new threads", threadId: null },
+    { runs: "in one thread", threadId: task.threadId },
+  ])("names the hidden model of a task that runs $runs", async ({ threadId }) => {
+    const selection = setupEffortTask();
+    effortTasks = [{ ...task, threadId, modelSelection: selection }];
+    effortSettings = {
+      ...effortSettings!,
+      providerModelPreferences: {
+        [selection.instanceId]: { hiddenModels: [selection.model], modelOrder: [] },
+      },
+    };
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await expect.element(page.getByRole("button", { name: "Save task" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "GPT-5.4", exact: true }), { timeout: 3_000 })
+      .toBeVisible();
+  });
+
   it("shows loading instead of disconnected while a machine's config is pending", async () => {
     setup();
     state.connected = false;

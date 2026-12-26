@@ -465,6 +465,7 @@ it.effect(
       });
       expect(belowCeiling.launched[0]?.runtimeMode).toBe("approval-required");
       expect(belowCeiling.launched[0]?.initialMessage?.senderThreadId).toBeUndefined();
+      expect(belowCeiling.launched[0]?.launchedFrom).toBeUndefined();
       expect(belowCeiling.launched[0]?.generateTitle).toBeUndefined();
       expect(belowCeiling.launched[0]?.titleRenamed).toBe(true);
 
@@ -629,6 +630,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+    expect(launched[0]?.launchedFrom).toEqual({ threadId: "thread:bot" });
   }),
 );
 
@@ -1421,6 +1423,62 @@ it.effect("named MCP projects accept a null model but refuse a model selection",
       expect(created.at(-1)?.result).toMatchObject({ id: harness.projectId });
     }
     expect(named.slice(-2).map((input) => input.scripts)).toEqual([[], undefined]);
+  }),
+);
+
+it.effect("only agents get project summaries without settings or repository locators", () =>
+  Effect.gen(function* () {
+    const summary = {
+      id: knowledgeCaller.projectId,
+      title: "Client target",
+      workspaceRoot: "/projects/client-target",
+      repositoryIdentity: { canonicalKey: "example.org/team/project" },
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const project: ProjectRecord = {
+      ...summary,
+      repositoryIdentity: {
+        ...summary.repositoryIdentity,
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://example.org/team/project",
+        },
+      },
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: summary.pinnedAt,
+      updatedAt: summary.pinnedAt,
+      deletedAt: null,
+    };
+    for (const agent of [true, false]) {
+      const harness = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        defaultAutoPull: true,
+        launched: [],
+        ...(agent ? { callerThread: knowledgeCaller } : {}),
+      });
+      const dependencies = Layer.merge(
+        harness.dependencies,
+        Layer.mock(Project.ProjectService)({
+          listPage: () => Effect.succeed({ projects: [project], nextCursor: 1 }),
+        }),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const listed = yield* toolkit
+        .handle("cox_project_list", {})
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(listed.at(-1)?.result).toEqual({
+        projects: [agent ? summary : { ...project, autoPull: true }],
+        nextCursor: 1,
+      });
+    }
   }),
 );
 

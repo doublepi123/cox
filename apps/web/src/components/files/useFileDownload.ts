@@ -1,48 +1,50 @@
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useTranslation } from "~/i18n";
 
-import { resolveAssetUrl } from "~/assets/assetUrls";
-
-import { assetEnvironment } from "~/state/assets";
-import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
-import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
+import { useFileUrl } from "./useFileCopy";
 
 import { downloadMedia } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
 
 export function useFileDownload(environmentId: EnvironmentId | null) {
   const { t } = useTranslation();
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
-    reportFailure: false,
-    refresh: true,
-  });
-  if (!canReadFiles || environmentId === null) return null;
-  return (cwd: string, filePath: string | Promise<string>) => {
+  const isLocal = useIsClientHostEnvironment(environmentId);
+  const fileUrl = useFileUrl(environmentId);
+  if (!fileUrl) return null;
+  return (cwd: string, filePath: string | Promise<string> | readonly string[]) => {
+    const files = [filePath].flat();
+    const count = files.length;
+    const failed: string[] = [];
     let progressToast: string | undefined;
-    const timer = setTimeout(() => {
+    const showProgress = () => {
       progressToast = toastManager.add({
         type: "loading",
-        title: t("Preparing file download…"),
+        title: count > 1 ? t("Downloading {count} files…", { count }) : t("Downloading file…"),
       });
-    }, 300);
-    void (async () => {
-      const path = await filePath;
-      const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
-      if (!httpBaseUrl) throw new Error(t("Reconnect to the environment and try again."));
-      const result = await createUrl({
-        environmentId,
-        input: { resource: { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" } },
-      });
-      if (isAtomCommandInterrupted(result)) return;
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
-      if (!url) throw new Error(t("The file could not be loaded. Try again."));
-      await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
+    };
+    // A file on this computer is usually done before a toast could be read.
+    const timer = isLocal ? setTimeout(showProgress, 300) : undefined;
+    if (!isLocal) showProgress();
+    const save = async (path: string, name: string) => {
+      const url = await fileUrl(cwd, path);
+      if (url) await downloadMedia(url, name);
+    };
+    return (async () => {
+      let error: unknown;
+      for (const [index, file] of files.entries()) {
+        // Browsers drop downloads that start back to back.
+        if (index > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 100));
+        }
+        const path = await file;
+        const name = path.split(/[\\/]/).at(-1) || path;
+        await save(path, name).catch((cause: unknown) => {
+          if (failed.length === 0) error = cause;
+          failed.push(name);
+        });
+      }
+      if (failed.length > 0) throw error;
       if (progressToast !== undefined) toastManager.close(progressToast);
     })()
       .finally(() => clearTimeout(timer))
@@ -50,7 +52,12 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
         toastManager.add({
           id: progressToast,
           type: "error",
-          title: t("Could not download file"),
+          title:
+            count > 1
+              ? t("Could not download {name}", {
+                  name: failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : ""),
+                })
+              : t("Could not download file"),
           description: cause instanceof Error ? cause.message : t("Please try again."),
         }),
       );

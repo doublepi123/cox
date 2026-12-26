@@ -306,7 +306,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Artifacts and logs",
     to: "/settings/maintenance",
     scope: "environment-defaults",
-    searchTerms: ["disk storage browser screenshots captures rotated logs cleanup retention"],
+    searchTerms: [
+      "Delete old tool calls",
+      "disk storage browser screenshots captures rotated logs cleanup retention database reasoning",
+    ],
   },
   {
     id: "project-defaults",
@@ -468,6 +471,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: ["typography text grayscale anti aliasing macos thin"],
     macOnly: true,
+  },
+  {
+    id: "file-link-open-target",
+    title: "Open file links in",
+    to: "/settings/chat",
+    searchTerms: ["click file path chip preview dialog popup modal right panel side panel"],
   },
   {
     id: "word-wrap",
@@ -655,7 +664,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "time-format",
     title: "Time format",
     to: "/settings/general",
-    searchTerms: ["timestamp clock locale system browser os 12 hour 24 hour"],
+    searchTerms: [
+      "timestamp clock locale system browser os 12 hour 24 hour",
+      "System default",
+      "12-hour",
+      "24-hour",
+    ],
   },
   {
     id: "response-streaming",
@@ -850,7 +864,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "privacy-policy",
     title: "Privacy policy",
     to: "/settings/about",
-    searchTerms: ["telemetry analytics usage data tracking legal opt out"],
+    searchTerms: ["Privacy & telemetry", "telemetry analytics usage data tracking legal opt out"],
   },
   {
     id: "telemetry-export",
@@ -923,10 +937,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "usage-providers",
-    title: "Usage providers",
+    title: "Usage sources",
     to: "/settings/providers",
     searchTerms: [
-      "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
+      "usage providers CLIProxyAPI CLI proxy hub HTTP quota subscription limits management key bearer token add edit remove",
     ],
     providerSettingsOnly: true,
   },
@@ -1079,6 +1093,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/source-control",
     scope: "environment-defaults",
     searchTerms: [
+      "Source control providers",
       `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
     ],
   },

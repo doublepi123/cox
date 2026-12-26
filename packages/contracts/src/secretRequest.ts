@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  ProjectId,
+  SecretRef,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
 
 export function secretRequestPageUrl(value: string): URL | null {
@@ -29,6 +35,13 @@ export const SecretRequestAnswerInput = Schema.Struct({
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
+
+export const SecretStorePastedInput = Schema.Union([
+  Schema.Struct({ projectId: ProjectId, value: Schema.String }),
+  Schema.Struct({ projectId: ProjectId, reference: SecretReference }),
+]);
+export type SecretStorePastedInput = typeof SecretStorePastedInput.Type;
+export const SecretStorePastedResult = Schema.Struct({ ref: SecretRef });
 
 export const isSingleLineSecret = (value: string): boolean => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
 

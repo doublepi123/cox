@@ -10,6 +10,8 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export function HtmlRenderDialog(props: {
+  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly src: string;
   readonly title: string;
   readonly threadRef?: ScopedThreadRef | undefined;
@@ -43,7 +45,7 @@ export function HtmlRenderDialog(props: {
             </Button>
           </span>
           <div className="h-[min(86vh,calc(100vh-160px))] [scrollbar-gutter:stable] overflow-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70 [container-type:size]">
-            <div className="h-[100cqh] w-[100cqw]" style={{ zoom }}>
+            <div className="relative h-[100cqh] w-[100cqw]" style={{ zoom }}>
               <HtmlRenderDocument
                 key={props.src}
                 frameRef={previewRef}
@@ -53,6 +55,9 @@ export function HtmlRenderDialog(props: {
                 className="block size-full outline-none"
                 {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                 onUnhandledEscape={props.onClose}
+                onCite={props.onCite}
+                onAskInSideChat={props.onAskInSideChat}
+                onSelectionHandled={props.onClose}
               />
             </div>
           </div>

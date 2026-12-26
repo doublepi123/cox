@@ -14,12 +14,15 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
+import { getPendingKeys, setPendingKeys, stagePastedKeys } from "./pendingKeys";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  composerTargetKey,
   queuedRunEditDraftId,
   useComposerDraftStore,
   useComposerThreadDraft,
@@ -320,6 +323,62 @@ const promptOf = (ref: ComposerThreadTarget) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
 
 describe("useQueuedRunEdit", () => {
+  it.each(["running", "cancelled", "local cancel"])(
+    "keeps keys without restoring the queued text on %s",
+    async (exit) => {
+      const { hook } = setup();
+      const owner = composerTargetKey(THREAD_A);
+      onTestFinished(() => setPendingKeys(owner, []));
+      const fake = `ghp_${"aB12".repeat(9)}`;
+      const existing = `ghp_${"bC23".repeat(9)}`;
+      const prompt = exit === "running" ? "" : "Separate draft GITHUB_TOKEN (secretRef: fake)";
+      if (prompt) {
+        useComposerDraftStore.getState().setPrompt(THREAD_A, prompt);
+        stagePastedKeys(owner, existing, prompt);
+      }
+      await using screen = await render(view(THREAD_A, "queued", hook));
+      using toast = vi.spyOn(toastManager, "add");
+      await act(() =>
+        requireHook(hook).beginEdit({
+          runId: RUN,
+          messageId: MessageId.make("message-1"),
+          text: "original",
+          attachments: [],
+        }),
+      );
+      const edit = composerTargetKey(requireHook(hook).draftTarget);
+      expect(stagePastedKeys(edit, fake, "original")).toBe("");
+      if (exit === "local cancel") {
+        await act(() => requireHook(hook).cancelEdit());
+      } else {
+        await screen.rerender(view(THREAD_B, "queued", hook));
+        await act(() => setRuns(THREAD_A, exit));
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "info",
+            description: "Your unsaved edit was kept in the composer.",
+          }),
+        );
+      }
+      expect(getPendingKeys(edit)).toEqual([]);
+      expect(getPendingKeys(composerTargetKey(THREAD_B))).toEqual([]);
+      expect(promptOf(THREAD_A)).toBe(prompt);
+      expect(getPendingKeys(owner)).toEqual(
+        prompt
+          ? [
+              { name: "GITHUB_TOKEN_2", source: { value: existing } },
+              { name: "GITHUB_TOKEN_3", source: { value: fake } },
+            ]
+          : [{ name: "GITHUB_TOKEN", source: { value: fake } }],
+      );
+      window.dispatchEvent(new Event("beforeunload"));
+      const persisted = localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      if (prompt) expect(persisted).toContain("Separate draft");
+      expect(persisted ?? "").not.toContain(fake);
+      expect(persisted ?? "").not.toContain(existing);
+    },
+  );
+
   it.each([
     {
       thread: THREAD_C,

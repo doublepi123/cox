@@ -1,4 +1,5 @@
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
+import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import {
   type McpServerConfig,
   type McpServerProjectOverride,
@@ -88,7 +89,11 @@ const machine = Effect.gen(function* () {
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
 /** MCP servers as `cox_mcp_servers_read` shows them: a secret only as `{ stored }`. */
-function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
+function mcpServersView(settings: ServerSettings, projectId: ProjectId | undefined) {
+  const servers: { readonly [name: string]: McpServerEntry } =
+    projectId === undefined
+      ? settings.mcpServers
+      : (settings.projectSettingsOverrides[projectId]?.mcpServers ?? {});
   const values = (variables: ReadonlyArray<McpServerVariable>) =>
     Object.fromEntries(
       variables.map((variable) => [
@@ -107,6 +112,7 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
                 enabled,
                 command: transport.command,
                 args: transport.args,
+                ...(mcpServerStartsEagerly(settings, projectId, name) ? { eager: true } : {}),
                 env: values(transport.env),
               }
             : {
@@ -142,6 +148,7 @@ interface McpServerInput {
   readonly command?: string;
   readonly args?: ReadonlyArray<string>;
   readonly env?: { readonly [name: string]: McpValue };
+  readonly eager?: boolean;
   readonly url?: string;
   readonly headers?: { readonly [name: string]: McpValue };
   readonly oauth?: { readonly clientId: string; readonly clientSecret?: McpValue };
@@ -160,8 +167,11 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   if (server.command !== undefined && server.headers !== undefined) {
     return yield* invalid("`headers` go with `url`.");
   }
-  if (server.url !== undefined && (server.args !== undefined || server.env !== undefined)) {
-    return yield* invalid("`args` and `env` go with `command`.");
+  if (
+    server.url !== undefined &&
+    (server.args !== undefined || server.env !== undefined || server.eager !== undefined)
+  ) {
+    return yield* invalid("`args`, `env` and `eager` go with `command`.");
   }
   if (server.command !== undefined && server.oauth !== undefined) {
     return yield* invalid("`oauth` goes with `url`.");
@@ -265,9 +275,15 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
   projectId: ProjectId | undefined,
 ) {
   if (server.command !== undefined || server.url !== undefined) {
-    return yield* mcpServerConfig(server, existing, projectId);
+    const config = yield* mcpServerConfig(server, existing, projectId);
+    return server.eager === undefined ? config : { ...config, eager: server.eager };
   }
-  if (server.args !== undefined || server.env !== undefined || server.headers !== undefined) {
+  if (
+    server.args !== undefined ||
+    server.env !== undefined ||
+    server.headers !== undefined ||
+    server.eager !== undefined
+  ) {
     return yield* invalid(
       "Give `command` or `url`, or only `enabled` to switch the environment's.",
     );
@@ -349,9 +365,8 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-      if (projectId === undefined) return mcpServersView(current.mcpServers);
-      yield* requireProject(projectId);
-      return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+      if (projectId !== undefined) yield* requireProject(projectId);
+      return mcpServersView(current, projectId);
     }),
   ),
   cox_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
@@ -376,14 +391,14 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           const saved = yield* settings
             .updateProjectMcpServer(projectId, name, entry)
             .pipe(Effect.mapError(unavailable));
-          return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+          return mcpServersView(saved, projectId);
         }
         const config =
           server === null
             ? null
             : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
         const saved = yield* (yield* McpSignIn.McpSignIn)
-          .saveServer({ threadId: scope.thread?.threadId, name, config })
+          .saveServer({ threadId: scope.thread?.threadId, name, config, eager: server?.eager })
           .pipe(
             Effect.mapError((error) =>
               error._tag === "ProviderMcpSignInError"
@@ -391,7 +406,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 : unavailable(),
             ),
           );
-        return mcpServersView(saved.mcpServers);
+        return mcpServersView(saved, undefined);
       });
       return yield* scope.thread === undefined
         ? update

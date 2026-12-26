@@ -237,10 +237,17 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
 
+  const removeEmptyFolder = (folder: string) =>
+    Effect.tryPromise({
+      try: () => process.getBuiltinModule("node:fs/promises").rmdir(folder),
+      catch: (cause) => new NamedProjectFolderError({ folder, cause }),
+    }).pipe(Effect.ignore);
+
   // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
     folderFor: (attempt: number) => Effect.Effect<Option.Option<string>, E>,
     onError: (folder: string, cause: PlatformError.PlatformError) => E,
+    isOwned: (folder: string) => Effect.Effect<boolean, E> = () => Effect.succeed(false),
   ) {
     for (let attempt = 1; attempt <= MAX_NAMED_FOLDER_ATTEMPTS; attempt++) {
       const folder = yield* folderFor(attempt);
@@ -253,7 +260,11 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError((cause) => onError(folder.value, cause)),
       );
-      if (claimed) return folder;
+      if (!claimed) continue;
+      const release = removeEmptyFolder(folder.value);
+      const owned = yield* isOwned(folder.value).pipe(Effect.onError(() => release));
+      if (!owned) return folder;
+      yield* release;
     }
     return Option.none();
   });
@@ -405,6 +416,13 @@ const make = Effect.gen(function* () {
               ),
         ),
       (folder, cause) => new NamedProjectFolderError({ folder, cause }),
+      // A project whose folder was removed from disk still owns its path. Checked after the claim
+      // because getByWorkspaceRoot fails on a missing folder.
+      (folder) =>
+        projects.getByWorkspaceRoot(folder).pipe(
+          Effect.map(Option.isSome),
+          Effect.mapError((cause) => new NamedProjectFolderError({ folder, cause })),
+        ),
     );
     if (Option.isSome(claimed)) return claimed.value;
     return yield* new NamedProjectFolderError({

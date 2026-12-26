@@ -156,7 +156,7 @@ interface TimelineFollowInput {
   readonly routeThreadKey: string;
   readonly activeThreadKey: string | null;
   readonly isServerThread: boolean;
-  readonly serverProjection: ThreadStructure | null;
+  readonly serverProjection: Pick<ThreadStructure, "visibleTurnItems"> | null;
   readonly threadStatus: EnvironmentThreadStatus;
   readonly activeActivityRun: ReturnType<typeof deriveThreadActivityRun>;
   readonly activeRunningTurnId: RunId | null;

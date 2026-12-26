@@ -31,6 +31,7 @@ import {
   threadReadTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
+  workThreadReferences,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -72,6 +73,7 @@ import { textDirection } from "~/textDirection";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
+import { ThreadNameLink } from "./ThreadNameLink";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
@@ -326,6 +328,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     setExpanded(next);
   };
   const failureItem = workEntry.projectedItem?.item;
+  const references = workThreadReferences(failureItem);
   const pendingApproval =
     failureItem?.type === "approval_request"
       ? ctx.pendingApprovals.get(failureItem.requestId)
@@ -708,6 +711,23 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             ) : null}
           </p>
         </div>
+      }
+      beside={
+        references.length > 0 ? (
+          <>
+            {failureItem?.type === "user_input_request" ? (
+              <span className="text-muted-foreground">{t("Answered by")}</span>
+            ) : null}
+            {references.map((reference) => (
+              <ThreadNameLink
+                key={reference.threadId}
+                environmentId={ctx.activeThreadEnvironmentId}
+                reference={reference}
+                onOpenThread={ctx.onOpenThread}
+              />
+            ))}
+          </>
+        ) : null
       }
       trailing={
         <>

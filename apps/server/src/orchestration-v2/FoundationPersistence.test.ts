@@ -64,6 +64,7 @@ import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -159,6 +160,140 @@ function threadCreatedEvent(input: {
     payload: input.thread,
   };
 }
+
+it.effect("paces delegated claims after a 429 without leasing them or delaying user turns", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const failure = {
+      id: TurnItemId.make("retry"),
+      providerThreadId: ProviderThreadId.make("provider"),
+      startedAt: now,
+      updatedAt: now,
+      status: "running",
+      failure: {
+        class: "transport_error",
+        code: "responseStreamDisconnected",
+        message: "reconnecting",
+        retryable: true,
+      },
+      retry: { attempt: 1, maxAttempts: null, retryDelayMs: 10_000 },
+    } as const;
+    launches.observe(providerInstanceId, failure, true, null, "vendor/");
+    for (const name of ["a", "b", "c", "other", "routed", "user"]) {
+      const instanceId = name === "other" ? ProviderInstanceId.make("other") : providerInstanceId;
+      const threadId = ThreadId.make(`thread:${name}`);
+      const runId = RunId.make(`run:${name}`);
+      const messageId = MessageId.make(`message:${name}`);
+      const parentThreadId = ThreadId.make(name === "c" ? "second" : "first");
+      yield* sink.write({
+        events: [
+          threadCreatedEvent({
+            id: `created:${name}`,
+            thread: {
+              ...makeThread(threadId, now),
+              lineage: {
+                relationshipToParent: "subagent",
+                parentThreadId,
+                rootThreadId: parentThreadId,
+              },
+            },
+            now,
+          }),
+          {
+            id: EventId.make(`message-event:${name}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              createdBy: name === "user" ? "user" : "agent",
+              creationSource: "web",
+              id: messageId,
+              threadId,
+              runId,
+              nodeId: null,
+              role: "user",
+              text: "start",
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`run-event:${name}`),
+            type: "run.created",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection: {
+                instanceId,
+                model: name === "routed" ? "independent/model" : `vendor/${name}`,
+              },
+              providerThreadId: null,
+              userMessageId: messageId,
+              rootNodeId: null,
+              activeAttemptId: RunAttemptId.make(`attempt:${name}`),
+              status: "starting",
+              queuePosition: null,
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        ],
+      });
+      yield* outbox.enqueue([
+        {
+          id: name,
+          commandId: CommandId.make(`command:restart-resend:${runId}`),
+          threadId,
+          request: { type: "provider-turn.start", runId },
+        },
+      ]);
+    }
+    const claim = outbox.claimNext({ workerId: "worker", lane: "turns" });
+    assert.equal(Option.getOrThrow(yield* claim).id, "other");
+    assert.equal(Option.getOrThrow(yield* claim).id, "routed");
+    assert.equal(Option.getOrThrow(yield* claim).id, "user");
+    assert.isTrue(Option.isNone(yield* claim));
+    assert.equal(Option.getOrThrow(yield* outbox.get("a")).attemptCount, 0);
+    assert.equal(
+      DateTime.toEpochMillis(Option.getOrThrow(yield* outbox.nextClaimableAt({ lane: "turns" }))),
+      DateTime.toEpochMillis(now) + 10_000,
+    );
+    yield* TestClock.adjust(9_999);
+    launches.observe(
+      providerInstanceId,
+      { ...failure, status: "failed", updatedAt: yield* DateTime.now },
+      true,
+      null,
+      "vendor/",
+    );
+    assert.isTrue(Option.isNone(yield* claim));
+    yield* TestClock.adjust(1);
+    const simultaneous = yield* Effect.all([claim, claim], { concurrency: "unbounded" });
+    assert.deepEqual(
+      simultaneous.flatMap(Option.toArray).map((item) => item.id),
+      ["a"],
+    );
+    yield* TestClock.adjust(2_000);
+    assert.isTrue(Option.isNone(yield* claim));
+    yield* outbox.succeed({ effectId: "a", workerId: "worker" });
+    assert.equal(Option.getOrThrow(yield* claim).id, "c");
+    yield* TestClock.adjust(1_000);
+    assert.equal(Option.getOrThrow(yield* claim).id, "b");
+  }).pipe(Effect.provide(Layer.fresh(Layer.merge(layerTest, DelegateLaunches.layer)))),
+);
 
 it.effect("rebuilds event history one bounded page at a time", () =>
   Effect.gen(function* () {
@@ -414,6 +549,7 @@ it.effect("paces scheduled compaction while preserving retention state and fixed
     }).pipe(
       Effect.provide(
         DatabaseStorage.layer.pipe(
+          Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
             Layer.mock(LocalServiceUpdate.LocalServiceUpdate)({
               state: Effect.succeed({ supported: false } as never),

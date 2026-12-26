@@ -15,7 +15,7 @@ import {
   normalizeTerminalOutput,
   TERMINAL_OUTPUT_TAIL_CHARS,
   type TerminalOutputState,
-} from "@t3tools/shared/terminalOutput";
+} from "@t3tools/shared/commandOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -195,7 +195,7 @@ layer("CommandOutputHub", (it) => {
           assert.equal(first.kind, "replace");
           assert.isTrue(first.running);
           let client = applyFrame(EMPTY_TERMINAL_OUTPUT, first);
-          assert.equal(client.text, "\u001b[0;32mbuilding\u001b[0m\n55%");
+          assert.equal(client.text, "\u001b[32mbuilding\u001b[0m\n55%");
 
           yield* TestClock.adjust("1 second");
           yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "1m" });

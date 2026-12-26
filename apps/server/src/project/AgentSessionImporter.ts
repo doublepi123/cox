@@ -36,6 +36,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
@@ -51,6 +52,11 @@ const decodeImportedTranscriptPayload = Schema.decodeUnknownOption(
     importedTranscripts: Schema.optional(Schema.Array(AgentSessionImportSource)),
   }),
 );
+
+type ImportOutcome = "imported" | "existing" | "thread-diverged" | "thread-deleting" | "failed";
+type ImportSkipReason =
+  | AgentSessionScanner.AgentSessionSkipReason
+  | Exclude<ImportOutcome, "imported" | "existing">;
 
 class AgentSessionUnresumableSessionError extends Schema.TaggedError<AgentSessionUnresumableSessionError>()(
   "AgentSessionUnresumableSessionError",
@@ -86,6 +92,37 @@ class AgentSessionThreadModifiedError extends Schema.TaggedError<AgentSessionThr
   }
 }
 
+class NativeHistoryUnsupportedError extends Schema.TaggedError<NativeHistoryUnsupportedError>()(
+  "NativeHistoryUnsupportedError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return `The agent of thread '${this.threadId}' cannot load its native session's history.`;
+  }
+}
+
+// ACP imports read the history while holding the session-mutation lock, and an agent can
+// leave session/resume or initialize unanswered. Longer than session/load's own deadline.
+const NATIVE_HISTORY_READ_TIMEOUT = "2 minutes";
+
+/**
+ * Whether a thread bound to a native session still lacks its native history.
+ * Once a turn has run, the native session also holds that turn's messages, so
+ * its history can no longer be imported as run-less items.
+ */
+export function isNativeHistoryPending(input: {
+  readonly historyOrigin: OrchestrationV2AppThread["historyOrigin"];
+  readonly hasRun: boolean;
+}): boolean {
+  return input.historyOrigin !== "v1_import" && !input.hasRun;
+}
+
+interface ImportedHistoryMessage {
+  readonly role: "user" | "assistant" | "reasoning";
+  readonly text: string;
+  readonly createdAt: string;
+}
+
 function dateTime(value: string): DateTime.Utc {
   return DateTime.makeUnsafe(value);
 }
@@ -93,7 +130,7 @@ function dateTime(value: string): DateTime.Utc {
 function messageEvents(input: {
   readonly threadId: ThreadId;
   readonly index: number;
-  readonly message: AgentSessionScanner.AgentSessionThreadMessage;
+  readonly message: ImportedHistoryMessage;
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
   const ordinal = input.index + 1;
   const suffix = String(input.index).padStart(6, "0");
@@ -102,20 +139,6 @@ function messageEvents(input: {
     `${IMPORT_EVENT_PREFIX}:turn-item:${input.threadId}:${suffix}`,
   );
   const at = dateTime(input.message.createdAt);
-  const message: OrchestrationV2ConversationMessage = {
-    createdBy: input.message.role === "user" ? "user" : "agent",
-    creationSource: "server",
-    id: messageId,
-    threadId: input.threadId,
-    runId: null,
-    nodeId: null,
-    role: input.message.role,
-    text: input.message.text,
-    attachments: [],
-    streaming: false,
-    createdAt: at,
-    updatedAt: at,
-  };
   const common = {
     id: turnItemId,
     threadId: input.threadId,
@@ -130,6 +153,36 @@ function messageEvents(input: {
     title: null,
     startedAt: at,
     completedAt: at,
+    updatedAt: at,
+  };
+  if (input.message.role === "reasoning") {
+    return [
+      {
+        id: EventId.make(`${IMPORT_EVENT_PREFIX}:turn-item:${input.threadId}:${suffix}`),
+        type: "turn-item.updated",
+        threadId: input.threadId,
+        occurredAt: at,
+        payload: {
+          ...common,
+          type: "reasoning",
+          text: input.message.text,
+          streaming: false,
+        },
+      },
+    ];
+  }
+  const message: OrchestrationV2ConversationMessage = {
+    createdBy: input.message.role === "user" ? "user" : "agent",
+    creationSource: "server",
+    id: messageId,
+    threadId: input.threadId,
+    runId: null,
+    nodeId: null,
+    role: input.message.role,
+    text: input.message.text,
+    attachments: [],
+    streaming: false,
+    createdAt: at,
     updatedAt: at,
   };
   const turnItem: OrchestrationV2TurnItem =
@@ -244,6 +297,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const eventSink = yield* EventSink.EventSinkV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
@@ -306,11 +360,16 @@ const make = Effect.gen(function* () {
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
+    const skipped = new Map<ImportSkipReason, number>();
+    const skip = (reason: ImportSkipReason) => {
+      skippedCount += 1;
+      skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+    };
 
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
         if (outcome._tag === "Skipped") {
-          skippedCount += 1;
+          skip(outcome.reason);
           return;
         }
         const source = outcome.source;
@@ -329,7 +388,7 @@ const make = Effect.gen(function* () {
           return;
         }
 
-        const imported = yield* Effect.gen(function* () {
+        const imported: ImportOutcome = yield* Effect.gen(function* () {
           const thread = outcome.thread;
           if (
             thread.source === "claudeAgent" &&
@@ -387,7 +446,7 @@ const make = Effect.gen(function* () {
                   runs,
                 } = yield* orchestrator.getThreadRecords(threadId, ["messages", "runs"]);
                 if (lockedThread.deletedAt !== null || lockedThread.historyOrigin !== "v1_import") {
-                  return false;
+                  return "thread-diverged" as const;
                 }
                 const changed = thread.messages.flatMap((message, index) =>
                   stored[index]?.role === message.role && stored[index]?.text === message.text
@@ -397,7 +456,7 @@ const make = Effect.gen(function* () {
                 if (changed.length === 0 && stored.length === thread.messages.length) {
                   yield* persistRuntime;
                   yield* runtimes.recordImportedTranscript({ threadId, source });
-                  return true;
+                  return "imported" as const;
                 }
                 if (runs.length > 0) {
                   // Turns run here shift positions against a capped transcript window, so match
@@ -413,9 +472,9 @@ const make = Effect.gen(function* () {
                     unmatched.set(key, left - 1);
                     return left > 0;
                   });
-                  return holdsAll ? null : false;
+                  return holdsAll ? ("existing" as const) : ("thread-diverged" as const);
                 }
-                if (stored.length > thread.messages.length) return false;
+                if (stored.length > thread.messages.length) return "thread-diverged" as const;
                 const events = [
                   ...(thread.omittedMessageCount > 0
                     ? [
@@ -439,10 +498,12 @@ const make = Effect.gen(function* () {
                 });
                 yield* persistRuntime;
                 yield* runtimes.recordImportedTranscript({ threadId, source });
-                return true;
+                return "imported" as const;
               }),
             );
-            return current === true;
+            if (current !== "imported") return current;
+            importedThreadIds.add(threadId);
+            return "existing" as const;
           }
 
           const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
@@ -551,33 +612,145 @@ const make = Effect.gen(function* () {
                 threadId,
                 reimportDeletedThread({ threadId, providerThread, events }),
               );
-          if (committed === null) return false;
-          if (committed.length === 0) return null;
+          if (committed === null) return "thread-deleting" as const;
+          if (committed.length === 0) return "existing" as const;
           yield* persistRuntime;
           yield* runtimes.recordImportedTranscript({ threadId, source });
-          return true;
+          return "imported" as const;
         }).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not import an agent session", {
               provider: outcome.thread.source,
               sessionId: outcome.thread.providerSessionId,
               cause,
-            }).pipe(Effect.as(false)),
+            }).pipe(Effect.as("failed" as const)),
           ),
         );
-        if (imported === true) {
+        if (imported === "imported") {
           importedThreadIds.add(threadId);
           importedCount += 1;
-        } else if (imported === false) {
-          skippedCount += 1;
+        } else if (imported !== "existing") {
+          skip(imported);
         }
       }),
     );
+    if (skippedCount > 0) {
+      yield* Effect.logWarning("Skipped agent sessions during import", {
+        projectId: input.projectId,
+        skipped: Object.fromEntries(skipped),
+      });
+    }
 
     return { importedCount, skippedCount } satisfies AgentSessionImportResult;
   });
 
-  return { importRecentAgentThreads };
+  /**
+   * Loading a native session replays its history only into the adapter's own
+   * snapshot, so copy that snapshot into the thread as run-less history. The
+   * `v1_import` origin keeps it in forks and marks the import done, so a call
+   * after a failed read repairs the thread and any later call does nothing.
+   */
+  const importNativeHistory = Effect.fn("importNativeHistoryV2")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly workspaceRoot: string;
+  }) {
+    const pendingThread = Effect.map(
+      orchestrator.getThreadRecords(input.threadId, ["providerThreads", "runs"]),
+      (records) =>
+        records.thread.deletedAt === null &&
+        isNativeHistoryPending({
+          historyOrigin: records.thread.historyOrigin,
+          hasRun: records.runs.length > 0,
+        })
+          ? records
+          : null,
+    );
+    // Thread commands write whole thread rows, so hold their lock from the
+    // re-read through the write to keep both this marker and their changes.
+    const commit = (messages: ReadonlyArray<ImportedHistoryMessage>) =>
+      threadCommands.withLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const current = yield* pendingThread;
+          if (current === null) return 0;
+          yield* eventSink.write({
+            events: [
+              ...messages.flatMap((message, index) =>
+                messageEvents({ threadId: input.threadId, index, message }),
+              ),
+              {
+                id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${input.threadId}:native-history`),
+                type: "thread.metadata-updated",
+                threadId: input.threadId,
+                providerInstanceId: current.thread.providerInstanceId,
+                occurredAt: yield* DateTime.now,
+                payload: { ...current.thread, historyOrigin: "v1_import" },
+              },
+            ],
+          });
+          return messages.length;
+        }),
+      );
+    const records = yield* pendingThread;
+    if (records === null) return 0;
+    const { thread, providerThreads } = records;
+    const providerThread = providerThreads.find(
+      (candidate) => candidate.appThreadId === input.threadId && candidate.nativeThreadRef !== null,
+    );
+    const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
+    if (providerThread === undefined || nativeThreadId == null) return 0;
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: providerThread.providerInstanceId,
+      threadId: input.threadId,
+    });
+    const adapter = yield* registry.get(thread.modelSelection.instanceId);
+    const snapshot = yield* adapter
+      .openSession({
+        threadId: input.threadId,
+        providerSessionId,
+        modelSelection: thread.modelSelection,
+        runtimePolicy: {
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          cwd: thread.worktreePath ?? input.workspaceRoot,
+        },
+        initialNativeThreadId: nativeThreadId,
+        requireExistingSession: true,
+        ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+          ? {}
+          : {
+              initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
+            }),
+      })
+      .pipe(
+        Effect.flatMap(
+          Effect.fnUntraced(function* (session) {
+            // session/resume replays nothing, so its empty snapshot is not an empty conversation.
+            if (!session.providerSession.capabilities.threads.canReadThreadSnapshot) {
+              return yield* new NativeHistoryUnsupportedError({ threadId: input.threadId });
+            }
+            return yield* session.readThreadSnapshot({ providerThread });
+          }),
+        ),
+        Effect.timeout(NATIVE_HISTORY_READ_TIMEOUT),
+        Effect.scoped,
+      );
+    const messages = snapshot.messages.flatMap((message) =>
+      (message.role === "user" || message.role === "assistant") && message.text.trim() !== ""
+        ? [
+            {
+              role: message.role,
+              text: message.text,
+              createdAt: DateTime.formatIso(message.createdAt),
+            },
+          ]
+        : [],
+    );
+    // Loading the session can take a while, and the thread is usable meanwhile.
+    return yield* commit(messages);
+  });
+
+  return { importRecentAgentThreads, importNativeHistory };
 });
 
 type AgentSessionImporterShape = Effect.Success<typeof make>;

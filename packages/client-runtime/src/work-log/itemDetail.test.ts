@@ -22,6 +22,7 @@ import {
   turnItemNeedsDetailFetch,
   turnItemOutputImages,
   turnItemOutputText,
+  workThreadReferences,
 } from "./itemDetail.ts";
 
 it("highlights the code argument of OpenCode's execute tool", () => {
@@ -112,6 +113,16 @@ it("uses a thread read's saved link and keeps unfinished calls in their requeste
       source,
     ),
   ).toEqual({ ref: { threadId, environmentId: remote }, title: "Saved title" });
+});
+
+it("links successful thread actions only to the other thread in the result", () => {
+  const target = { threadId: "other" };
+  const sent = { ...toolItem(target), toolName: "mcp__cox__cox_thread_send" };
+  expect(workThreadReferences(sent)).toEqual([target]);
+  expect(workThreadReferences({ ...sent, status: "failed" })).toEqual([]);
+  expect(workThreadReferences({ ...sent, output: { ...target, isError: true } })).toEqual([]);
+  expect(workThreadReferences({ ...sent, output: { threadId: sent.threadId } })).toEqual([]);
+  expect(workThreadReferences({ ...sent, toolName: "other" })).toEqual([]);
 });
 
 describe("ACP tool call content output", () => {

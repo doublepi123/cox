@@ -487,6 +487,7 @@ describe("CodexAdapterV2 native protocol logging", () => {
           params: {
             id: "evt-1",
             http_headers: { Authorization: "Bearer secret-codex-token" },
+            _meta: { "openai/downloadUrl": "private-link" },
             usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
           },
         },
@@ -513,6 +514,7 @@ describe("CodexAdapterV2 native protocol logging", () => {
             params: {
               id: "evt-1",
               http_headers: { Authorization: "[REDACTED]" },
+              _meta: { "openai/downloadUrl": "[REDACTED]" },
               usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
             },
           },
@@ -780,6 +782,7 @@ function codexReplayPreamble(input: {
   readonly attachments?: CodexSchema.V2TurnStartParams["input"];
   readonly effort?: string;
   readonly interactionMode?: "default" | "plan";
+  readonly mcpToolRefresh?: boolean;
 }): Array<CodexReplay.CodexAppServerReplayEntry> {
   return [
     {
@@ -823,6 +826,7 @@ function codexReplayPreamble(input: {
         params: {
           config: {
             ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+            ...(input.mcpToolRefresh ? CodexAdapterV2.CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
             ...(input.modelContextWindow === undefined
               ? {}
               : { model_context_window: input.modelContextWindow }),
@@ -1241,6 +1245,282 @@ describe("CodexAdapterV2 background compaction", () => {
         ),
       ),
     ),
+  );
+});
+
+describe("CodexAdapterV2 MCP tool refresh", () => {
+  it.effect.each([
+    { id: "old-stable", userAgent: "Cox/0.163.0", refresh: false },
+    { id: "new-stable", userAgent: "Cox/0.164.0", refresh: true },
+    { id: "unstable", userAgent: "Cox/0.164.0-alpha.1", refresh: false },
+  ] as const)("gates MCP tool refresh for $id ($userAgent)", (scenario) =>
+    Effect.gen(function* () {
+      const nativeThreadId = `native-mcp-tool-refresh-${scenario.id}`;
+      const threadId = ThreadId.make(`thread-mcp-tool-refresh-${scenario.id}`);
+      const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const emit = (frame: unknown) =>
+        Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+      const preamble = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId: "unused",
+        prompt: "unused",
+      });
+      const threadPayload =
+        preamble[4]?.type === "emit_inbound" &&
+        Predicate.isObject(preamble[4].frame) &&
+        Predicate.isObject(preamble[4].frame["result"])
+          ? preamble[4].frame["result"]
+          : {};
+      let startConfig: Record<string, unknown> | undefined;
+      const client = yield* CodexClient.make(
+        Stdio.make({
+          args: Effect.succeed([]),
+          stdin: Stream.fromQueue(input),
+          stdout: () =>
+            Sink.forEach((chunk: string | Uint8Array) =>
+              Effect.gen(function* () {
+                const frame = JSON.parse(
+                  typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+                ) as {
+                  readonly id?: number;
+                  readonly method: string;
+                  readonly params?: Record<string, unknown>;
+                };
+                if (frame.id === undefined) return;
+                switch (frame.method) {
+                  case "initialize":
+                    return yield* emit({
+                      id: frame.id,
+                      result: {
+                        userAgent: scenario.userAgent,
+                        codexHome: "/tmp/codex-home",
+                        platformFamily: "unix",
+                        platformOs: "linux",
+                      },
+                    });
+                  case "config/read":
+                    return yield* emit({
+                      id: frame.id,
+                      result: { config: {}, origins: {}, layers: [] },
+                    });
+                  case "thread/start":
+                    startConfig = Predicate.isObject(frame.params?.["config"])
+                      ? { ...frame.params["config"] }
+                      : {};
+                    return yield* emit({ id: frame.id, result: threadPayload });
+                  default:
+                    return yield* emit({ id: frame.id, result: {} });
+                }
+              }),
+            ),
+          stderr: () => Sink.drain,
+        }),
+        {},
+        Effect.never,
+      );
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        clientFactory: { open: () => Effect.succeed(client) },
+        digest: yield* Digest.Digest,
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
+          `mcp-tool-refresh-${scenario.id}`,
+        ).pipe(Effect.orDie),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`session-mcp-tool-refresh-${scenario.id}`),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* runtime.ensureThread({
+        threadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      assert.equal(
+        startConfig?.["features.mcp_tool_list_changed"],
+        scenario.refresh ? true : undefined,
+      );
+      assert.equal(
+        startConfig?.["suppress_unstable_features_warning"],
+        scenario.refresh ? true : undefined,
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+});
+
+describe("CodexAdapterV2 MCP server name conflicts", () => {
+  it.effect(
+    "keeps config.toml servers whose transport differs from a user server of the same name",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "native-mcp-name-conflict";
+        const threadId = ThreadId.make("thread-mcp-name-conflict");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-name-conflict"),
+          threadId,
+          providerSessionId: "provider-session-mcp-name-conflict",
+          providerInstanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [
+              {
+                name: "switched",
+                transport: { type: "http", url: "https://mcp.example.test/switched", headers: [] },
+              },
+              {
+                name: "remote",
+                transport: { type: "stdio", command: "node", args: [], env: [] },
+              },
+              {
+                name: "shared",
+                transport: { type: "stdio", command: "node", args: ["shared.mjs"], env: [] },
+              },
+              {
+                name: "linear",
+                transport: { type: "http", url: "https://mcp.linear.app/mcp", headers: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "a",
+          },
+        });
+        const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const emit = (frame: unknown) =>
+          Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused",
+          prompt: "unused",
+        });
+        const threadPayload =
+          preamble[4]?.type === "emit_inbound" &&
+          Predicate.isObject(preamble[4].frame) &&
+          Predicate.isObject(preamble[4].frame["result"])
+            ? preamble[4].frame["result"]
+            : {};
+        let startConfig: Record<string, unknown> | undefined;
+        const client = yield* CodexClient.make(
+          Stdio.make({
+            args: Effect.succeed([]),
+            stdin: Stream.fromQueue(input),
+            stdout: () =>
+              Sink.forEach((chunk: string | Uint8Array) =>
+                Effect.gen(function* () {
+                  const frame = JSON.parse(
+                    typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+                  ) as {
+                    readonly id?: number;
+                    readonly method: string;
+                    readonly params?: Record<string, unknown>;
+                  };
+                  if (frame.id === undefined) return;
+                  switch (frame.method) {
+                    case "initialize":
+                      return yield* emit({
+                        id: frame.id,
+                        result: {
+                          userAgent: "Cox/0.164.0",
+                          codexHome: "/tmp/codex-home",
+                          platformFamily: "unix",
+                          platformOs: "linux",
+                        },
+                      });
+                    case "config/read":
+                      return yield* emit({
+                        id: frame.id,
+                        result: {
+                          config: {
+                            mcp_servers: {
+                              switched: { command: "node", args: [] },
+                              remote: { url: "https://mcp.example.test" },
+                              shared: { command: "node", args: [] },
+                            },
+                          },
+                          origins: {},
+                          layers: [],
+                        },
+                      });
+                    case "thread/start":
+                      startConfig = Predicate.isObject(frame.params?.["config"])
+                        ? { ...frame.params["config"] }
+                        : {};
+                      return yield* emit({ id: frame.id, result: threadPayload });
+                    default:
+                      return yield* emit({ id: frame.id, result: {} });
+                  }
+                }),
+              ),
+            stderr: () => Sink.drain,
+          }),
+          {},
+          Effect.never,
+        );
+        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+          clientFactory: { open: () => Effect.succeed(client) },
+          digest: yield* Digest.Digest,
+          fileSystem: yield* FileSystem.FileSystem,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
+            "mcp-name-conflict",
+          ).pipe(Effect.orDie),
+        });
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("session-mcp-name-conflict"),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        yield* runtime.ensureThread({
+          threadId,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        assert.notProperty(startConfig, "mcp_servers.switched");
+        assert.notProperty(startConfig, "mcp_servers.remote");
+        assert.deepEqual(startConfig?.["mcp_servers.shared"], {
+          command: "node",
+          args: ["shared.mjs"],
+          env: {
+            COX_THREAD_ID: threadId,
+            T3CODE_THREAD_ID: threadId,
+            T3CODE_MCP_SERVER: "1",
+          },
+        });
+        assert.deepEqual(startConfig?.["mcp_servers.linear"], {
+          url: "https://mcp.linear.app/mcp",
+          http_headers: {},
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 });
 
@@ -4661,22 +4941,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         hasT3Mcp: true,
       });
-      const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" }).map(
-        (entry) =>
-          entry.type === "emit_inbound" && entry.label === "initialize"
-            ? {
-                ...entry,
-                frame: {
-                  id: 1,
-                  result: {
-                    userAgent: "Cox/0.171.0",
-                    codexHome: "/tmp/codex-home",
-                    platformFamily: "unix",
-                    platformOs: "macos",
-                  },
+      const entries = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId,
+        prompt: "work",
+        mcpToolRefresh: true,
+      }).map((entry) =>
+        entry.type === "emit_inbound" && entry.label === "initialize"
+          ? {
+              ...entry,
+              frame: {
+                id: 1,
+                result: {
+                  userAgent: "Cox/0.171.0",
+                  codexHome: "/tmp/codex-home",
+                  platformFamily: "unix",
+                  platformOs: "macos",
                 },
-              }
-            : entry,
+              },
+            }
+          : entry,
       );
       const transcript = makeCodexReplayTranscript({
         scenario: "kept-context",
@@ -7809,6 +8093,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
         yield* Deferred.succeed(release, undefined);
         yield* harness.awaitTerminal(1);
+        assert.isTrue(
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.status === "running" &&
+              event.rateLimited === true,
+          ),
+        );
         assert.deepEqual(
           assistantMessages(harness.events).map((event) => event.message.text),
           ["Checking the sources", "The completed reply"],
@@ -10138,6 +10431,140 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  const settledParentSubagentTranscript = makeCodexReplayTranscript({
+    scenario: "codex-stop-settled-parent",
+    entries: [
+      ...codexReplayPreamble({
+        nativeThreadId: INTERRUPT_NATIVE_THREAD,
+        nativeTurnId: INTERRUPT_NATIVE_TURN,
+        prompt: INTERRUPT_PROMPT,
+      }),
+      {
+        type: "emit_inbound",
+        label: "item/completed/subAgentActivity-started",
+        frame: {
+          method: "item/completed",
+          params: {
+            item: {
+              type: "subAgentActivity",
+              id: "call-codex-stop-settled-subagent",
+              kind: "started",
+              agentThreadId: INTERRUPT_CHILD_NATIVE_THREAD,
+              agentPath: "/root/stop_settled",
+            },
+            threadId: INTERRUPT_NATIVE_THREAD,
+            turnId: INTERRUPT_NATIVE_TURN,
+            completedAtMs: 1782622441000,
+          },
+        },
+      },
+      {
+        type: "emit_inbound",
+        label: "turn/started/child",
+        frame: {
+          method: "turn/started",
+          params: {
+            threadId: INTERRUPT_CHILD_NATIVE_THREAD,
+            turn: makeCodexReplayTurn({ id: INTERRUPT_CHILD_NATIVE_TURN, status: "inProgress" }),
+          },
+        },
+      },
+      {
+        type: "emit_inbound",
+        label: "turn/completed/root",
+        frame: {
+          method: "turn/completed",
+          params: {
+            threadId: INTERRUPT_NATIVE_THREAD,
+            turn: makeCodexReplayTurn({ id: INTERRUPT_NATIVE_TURN, status: "completed" }),
+          },
+        },
+      },
+      {
+        type: "expect_outbound",
+        label: "turn/interrupt/child",
+        frame: {
+          id: 4,
+          method: "turn/interrupt",
+          params: {
+            threadId: INTERRUPT_CHILD_NATIVE_THREAD,
+            turnId: INTERRUPT_CHILD_NATIVE_TURN,
+          },
+        },
+      },
+      {
+        type: "emit_inbound",
+        label: "turn/interrupt/child",
+        frame: { id: 4, result: {} },
+      },
+      {
+        type: "emit_inbound",
+        label: "turn/completed/child",
+        frame: {
+          method: "turn/completed",
+          params: {
+            threadId: INTERRUPT_CHILD_NATIVE_THREAD,
+            turn: {
+              ...makeCodexReplayTurn({ id: INTERRUPT_CHILD_NATIVE_TURN, status: "failed" }),
+              error: {
+                message: "Child failed while stopping.",
+                codexErrorInfo: "internalServerError",
+              },
+            },
+          },
+        },
+      },
+      { type: "runtime_exit", status: "success" },
+    ],
+  });
+
+  it.effect("ends a subagent that outlived its completed parent turn on Stop", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeCodexReplayHarness(settledParentSubagentTranscript);
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-codex-stop-settled-parent"),
+            text: INTERRUPT_PROMPT,
+          }),
+        );
+        yield* harness.awaitTerminal(1);
+        const terminal = harness.terminalEvents()[0]!;
+        assert.equal(terminal.status, "completed");
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+        yield* harness.runtime.interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId: terminal.providerTurnId,
+          requestRuntimeRestart: true,
+        });
+
+        assert.isFalse(yield* harness.hasPendingBackgroundWork);
+        assert.lengthOf(harness.continuationRequests, 0);
+        const childTurn = harness.events.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.nativeTurnRef?.nativeId === INTERRUPT_CHILD_NATIVE_TURN,
+        );
+        assert.equal(
+          childTurn?.type === "provider_turn.updated" ? childTurn.providerTurn.status : undefined,
+          "failed",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+          ),
+        ),
+      ),
+    ),
+  );
+
   const rootInterruptIndex = interruptSubagentCommandTranscript.entries.findIndex(
     (entry) => entry.type === "expect_outbound" && entry.label === "turn/interrupt/root",
   );
@@ -11254,6 +11681,181 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ),
       ),
     ),
+  );
+
+  const checkSoundPlayback = (status: "completed" | "interrupted" | "failed") => {
+    const response = Promise.withResolvers<Response>();
+    const requests: string[] = [];
+    let signal: AbortSignal | null | undefined;
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      const wav = Buffer.alloc(100);
+      wav.write("RIFF");
+      wav.writeUInt32LE(92, 4);
+      wav.write("WAVEfmt ", 8);
+      wav.writeUInt32LE(16, 16);
+      wav.writeUInt16LE(1, 20);
+      wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(8000, 24);
+      wav.writeUInt32LE(16000, 28);
+      wav.writeUInt16LE(2, 32);
+      wav.writeUInt16LE(16, 34);
+      wav.write("data", 36);
+      wav.writeUInt32LE(56, 40);
+      const threadId = "native-sound-thread";
+      const turnId = "native-sound-turn";
+      const prompt = "Show the existing reference.";
+      const name = "sound-2s-012345abcdef.wav";
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-sound-reference",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId: threadId, nativeTurnId: turnId, prompt }),
+            {
+              type: "emit_inbound",
+              label: "item/completed",
+              frame: {
+                method: "item/completed",
+                params: {
+                  threadId,
+                  turnId,
+                  completedAtMs: 1782622441500,
+                  item: {
+                    type: "mcpToolCall",
+                    id: "sound-result",
+                    server: "codex_apps",
+                    tool: "sound.get_audio_result",
+                    status: "completed",
+                    arguments: {},
+                    mcpAppResourceUri: "ui://private/app",
+                    result: {
+                      content: [
+                        { type: "resource_link", name: "private.dat", uri: "sediment://secret" },
+                        {
+                          type: "resource_link",
+                          name,
+                          uri: "sediment://mock",
+                          mimeType: "audio/wav",
+                          size: 100,
+                          _meta: {
+                            "openai/downloadUrl":
+                              "https://sdmntmock.oaiusercontent.com/mock?sig=private",
+                          },
+                        },
+                        { type: "text", text: "Completed" },
+                      ],
+                      structuredContent: { secret: "private" },
+                    },
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId,
+                  turn: makeCodexReplayTurn({ id: turnId, status }),
+                },
+              },
+            },
+          ],
+        }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        attachmentsDir,
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-sound-reference"),
+          text: prompt,
+        }),
+      );
+      yield* harness.awaitTerminal(1);
+      assert.equal(harness.terminalEvents()[0]?.status, status);
+      if (status === "completed") {
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+        response.resolve(new Response(wav));
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
+          ),
+        );
+        assert.deepEqual(requests, ["https://sdmntmock.oaiusercontent.com/mock?sig=private"]);
+      }
+      const messages = harness.events.flatMap((event) =>
+        event.type === "message.updated" ? [event.message] : [],
+      );
+      const rows = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.lengthOf(rows, 1);
+      if (status === "completed") {
+        assert.lengthOf(messages, 1);
+        const message = messages[0]!;
+        assert.lengthOf(message.attachments, 1);
+        const attachment = message.attachments[0]!;
+        assert.equal(attachment.mimeType, "audio/wav");
+        assert.equal(attachment.name, name);
+        const path = resolveAttachmentPath({ attachmentsDir, attachment })!;
+        assert.deepEqual(Buffer.from(yield* fs.readFile(path)), wav);
+        assert.equal(message.text, `![${name}](<${path.replaceAll("\\", "/")}>)`);
+        const visible = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+            ? [event.turnItem]
+            : [],
+        );
+        assert.lengthOf(visible, 1);
+        assert.equal(visible[0]?.text, message.text);
+        assert.isEmpty(visible[0]?.attachments ?? []);
+        assert.equal(rows[0]?.status, "completed");
+        assert.deepEqual(rows[0]?.output, [{ type: "text", text: "Completed" }]);
+      } else {
+        assert.isEmpty(messages);
+        assert.isEmpty(yield* fs.readDirectory(attachmentsDir));
+        assert.equal(rows[0]?.status, "failed");
+        assert.deepEqual(rows[0]?.output, {
+          error: "The turn ended before Cox could deliver the audio.",
+        });
+        if (requests.length) assert.isTrue(signal?.aborted);
+      }
+      assert.notMatch(JSON.stringify(harness.events), /private|sediment:|oaiusercontent/);
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, (url, init) => {
+        requests.push(String(url));
+        signal = init?.signal;
+        return response.promise;
+      }),
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    );
+  };
+
+  it.effect.each(["completed", "interrupted", "failed"] as const)(
+    "settles pending Sound playback without exposing private resources (%s)",
+    checkSoundPlayback,
   );
 
   const MCP_APP_SCENARIO = "codex-mcp-app-capture";

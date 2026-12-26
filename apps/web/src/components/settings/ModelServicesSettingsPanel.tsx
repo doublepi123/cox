@@ -655,9 +655,8 @@ function ModelServiceEditor({
       }
     } catch {
       setAuthError(t("Could not begin sign-in."));
-    } finally {
-      setLoginBusy(false);
     }
+    setLoginBusy(false);
   }
   async function completePluginLogin() {
     if (loginBusy) return;
@@ -687,9 +686,8 @@ function ModelServiceEditor({
       }
     } catch {
       setAuthError(t("Could not complete sign-in."));
-    } finally {
-      setLoginBusy(false);
     }
+    setLoginBusy(false);
   }
   const [modelEditor, setModelEditor] = useState<null | "new" | ModelServiceModel>(null);
   const [importPreview, setImportPreview] = useState<ModelServiceDiscoveryResult | null>(null);

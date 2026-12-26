@@ -683,6 +683,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 const id = String(request.requestId);
                 byteWindowedRequests.delete(id);
                 ackedChunksByRequest.delete(id);
+                if (!Deferred.isDoneUnsafe(connected)) return Effect.void;
               }
               if (Deferred.isDoneUnsafe(disconnected)) {
                 return Effect.void;

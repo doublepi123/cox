@@ -14,6 +14,7 @@ import { planNextReopen, type ReopenOwnerState, reopenClosedView } from "./reope
 import {
   hostRightPanel,
   selectThreadRightPanelState,
+  showPanelOnPage,
   type ThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -43,6 +44,22 @@ beforeEach(() => {
 });
 
 describe("reopenClosedView", () => {
+  it("leaves navigation to the caller when reopening from a workflow run", async () => {
+    const show = vi.fn();
+    using _page = { [Symbol.dispose]: showPanelOnPage(threadRef, show) };
+    const reopen = (view: Parameters<typeof reopenClosedView>[0]) =>
+      reopenClosedView(view, {
+        openPreview: vi.fn(async () => AsyncResult.success({ ...snapshot, tabId: "new-tab" })),
+        workspaceAvailable: true,
+      });
+    await reopen({ kind: "panel-tab", threadRef, surface: { id: "diff", kind: "diff" } });
+    await reopen({ kind: "browser", threadRef, snapshot });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
+    ).toHaveLength(2);
+    expect(show).not.toHaveBeenCalled();
+  });
+
   it.each([
     { relativePath: "src/app.ts", line: 18, folderTrail: undefined },
     { relativePath: "apps", line: null, folderTrail: "apps/web/src" },

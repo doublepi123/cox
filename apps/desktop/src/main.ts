@@ -60,6 +60,8 @@ import {
   type RemoteServerInspection,
 } from "./remote.ts";
 import { trustedWindowAccess, type WindowAccess } from "./window-access.ts";
+import { createFileCopier } from "./copy-file.ts";
+import { handleConsoleError } from "./stdio-errors.ts";
 import type { DesktopBackendUpdateState, DesktopClientUpdateState } from "@t3tools/contracts";
 import type {
   ComputerPanelAction,
@@ -128,7 +130,12 @@ import {
   type WindowBounds,
 } from "./window-display.ts";
 
-if (process.versions.electron) process.stderr.write("cox: boot\n");
+if (process.versions.electron) {
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", (error) => handleConsoleError(error, stream.fd));
+  }
+  process.stderr.write("cox: boot\n");
+}
 
 function systemLocale() {
   return app.getPreferredSystemLanguages()[0] ?? app.getLocale();
@@ -2237,6 +2244,23 @@ async function start() {
   ipcMain.on("cox:sync-window-controls", (event) => {
     const target = senderWindow(event);
     if (target) syncWindowControls(target);
+  });
+  ipcMain.handle("cox:flush-local-storage", (event) => {
+    if (!isTrustedLocalSender(event)) throw new Error("Untrusted storage request.");
+    event.sender.session.flushStorageData();
+  });
+  const copyFile = createFileCopier(join(home, "copied-files"), (uri) =>
+    electron.clipboard.write([new electron.ClipboardItem({ "text/uri-list": uri })]),
+  );
+  ipcMain.handle("cox:copy-file", (event, assetUrl: unknown) => {
+    if (!isTrustedLocalSender(event)) throw new Error("Untrusted file copy request.");
+    const sender = event.sender;
+    return copyFile(
+      assetUrl,
+      new URL(sender.getURL()).origin,
+      (url, options) => sender.session.fetch(url, options),
+      () => isTrustedLocalSender(event),
+    );
   });
   ipcMain.on("cox:backend-update-listening", (event) => {
     if (isTrustedLocalSender(event)) rendererUpdatesReady = true;

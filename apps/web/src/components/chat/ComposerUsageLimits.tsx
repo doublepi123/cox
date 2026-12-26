@@ -135,7 +135,7 @@ function UsageLimitsBannerBody({
                 </span>
               ) : null}
               {notice ? (
-                <span className="text-xs text-muted-foreground">{notice}</span>
+                <span className="text-xs text-muted-foreground">{t(notice)}</span>
               ) : (
                 <LimitWindows
                   compact

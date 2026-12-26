@@ -7,14 +7,16 @@ import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import {
-  type PreviewMiniPlayerSize,
   type PreviewMiniPlayerState,
   browserMiniPlayerSource,
   previewMiniPlayerSourceKey,
 } from "~/previewMiniPlayerStore";
 import { useThreadPreviewState } from "~/previewStateStore";
 import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
-import { resolvePreviewMiniPlayerSourceSize } from "./previewMiniPlayerLayout";
+import {
+  type PreviewMiniPlayerSourceSize,
+  resolvePreviewMiniPlayerSourceSize,
+} from "./previewMiniPlayerLayout";
 
 // What the stream reports about its source. It lives outside the player so the
 // chat canvas lays out the frame from the same source size the player uses. One
@@ -24,6 +26,10 @@ export const useStreamedSourceSize = create<{
   readonly key: string;
   readonly viewport: PreviewStreamViewport;
 } | null>(() => null);
+
+// The control bar's last measured height. Kept across players and threads, since it rarely differs:
+// a player that opens again starts at the right size, and an unchanged report renders nothing.
+export const useControlBarHeight = create<number>(() => 0);
 
 export const streamedSourceKey = (threadRef: ScopedThreadRef, sourceKey: string) =>
   `${scopedThreadKey(threadRef)}\u0000${sourceKey}`;
@@ -51,7 +57,8 @@ export function useBrowserMiniPlayerSource(
       ? state.viewport
       : null,
   );
-  const sourceSize: PreviewMiniPlayerSize =
+  const barHeight = useControlBarHeight((height) => (serverTab ? height : 0));
+  const pageSize =
     serverTab && streamViewport
       ? streamViewport
       : resolvePreviewMiniPlayerSourceSize(
@@ -59,6 +66,7 @@ export function useBrowserMiniPlayerSource(
           fittedSourceContent,
           layoutZoomFactor,
         );
+  const sourceSize: PreviewMiniPlayerSourceSize = { ...pageSize, barHeight };
   return { serverEpoch: previewState.serverEpoch, snapshot, serverTab, sourceSize };
 }
 

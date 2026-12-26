@@ -1,4 +1,4 @@
-import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
+import { markdownFlowLineLookup } from "@t3tools/shared/markdownBlocks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";

@@ -9,7 +9,7 @@ import { Rolldown } from "vite-plus/pack";
 
 const directory = fileURLToPath(new URL("../packages/shared/src/htmlRender/", import.meta.url));
 const output = join(directory, "assets.generated.ts");
-const scripts = ["bootstrap", "escape", "filePreviewScroll", "nativeOpenImage"];
+const scripts = ["bootstrap", "escape", "filePreviewScroll", "nativeOpenImage", "selection"];
 
 function quotePlainTemplates(code: string): string {
   const tagged = new Set<number>();

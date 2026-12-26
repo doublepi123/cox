@@ -82,9 +82,11 @@ const handlers = {
             (cause) =>
               new OrchestratorMcpFailure({
                 code:
-                  cause.reason === "unmatched"
+                  cause.reason === "unmatched" && cause.unmatchedKind !== "foreground_subagent"
                     ? "task_not_found"
-                    : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
+                    : cause.reason === "unmatched" ||
+                        cause.reason === "unsupported" ||
+                        cause.reason === "user_action_unsupported"
                       ? "invalid_request"
                       : "orchestration_error",
                 message: cause.message,

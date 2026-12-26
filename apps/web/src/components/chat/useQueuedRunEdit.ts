@@ -70,6 +70,7 @@ import type { ChatComposerHandle } from "./ChatComposer";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import {
   attachmentContextIdsForRecord,
+  clearQueuedEditDraft,
   isQueuedFileAttachment,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
@@ -223,7 +224,10 @@ export function useQueuedRunEdit(input: {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly threadDraftTarget: ComposerThreadTarget;
   readonly activeThreadId: ThreadId | null;
-  readonly serverProjection: ThreadStructure | null;
+  readonly serverProjection: Pick<
+    ThreadStructure,
+    "thread" | "messages" | "runs" | "runtimeRequests" | "turnItems"
+  > | null;
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
 }) {
@@ -303,7 +307,7 @@ export function useQueuedRunEdit(input: {
     });
   };
   const clearEditDraft = (runId: RunId) =>
-    useComposerDraftStore.getState().clearDraftThread(queuedEditDraftTarget(routeThreadRef, runId));
+    clearQueuedEditDraft(queuedEditDraftTarget(routeThreadRef, runId), threadDraftTarget);
 
   const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
 
@@ -334,7 +338,7 @@ export function useQueuedRunEdit(input: {
       : run?.modelSelection;
     if (!resume) {
       const store = useComposerDraftStore.getState();
-      store.clearDraftThread(target);
+      clearEditDraft(request.runId);
       store.setPrompt(target, text);
       if (originalModelSelection && !followsThreadSelection) {
         store.setModelSelection(target, originalModelSelection, {

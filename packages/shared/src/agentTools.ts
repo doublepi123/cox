@@ -1,4 +1,4 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import type { ProjectId, ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
@@ -35,6 +35,19 @@ export function isAgentMcpServerOff(
   name: string,
 ): boolean {
   return settings.disabledAgentMcpServers.includes(name) && !isT3McpServer(settings, name);
+}
+
+/** Whether a command server starts with every Claude session. A project's own server has its own choice. */
+export function mcpServerStartsEagerly(
+  settings: Pick<ServerSettings, "eagerMcpServers" | "projectSettingsOverrides">,
+  projectId: ProjectId | null | undefined,
+  name: string,
+): boolean {
+  const own =
+    projectId == null
+      ? undefined
+      : settings.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+  return (own?.transport && own.eager) ?? settings.eagerMcpServers.includes(name);
 }
 
 function switchesEqual(

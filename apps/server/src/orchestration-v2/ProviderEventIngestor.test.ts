@@ -52,6 +52,7 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -547,11 +548,17 @@ it.effect("refreshes the failing instance snapshot after a committed usage_limit
             },
           });
           assert.equal(stored.length, 1);
+          const launches = yield* DelegateLaunches.DelegateLaunches;
+          assert.equal(launches.active(), failureClass === "usage_limit");
           if (failureClass === "validation_error") assert.deepEqual(lookups, []);
         }
         yield* Deferred.await(refreshed);
         assert.deepEqual(lookups, [instance.instanceId, instance.instanceId]);
-      }).pipe(Effect.provide(makeLayerTest(layerTestEventSink, instances)));
+      }).pipe(
+        Effect.provide(
+          Layer.merge(makeLayerTest(layerTestEventSink, instances), DelegateLaunches.layer),
+        ),
+      );
     }),
   ),
 );

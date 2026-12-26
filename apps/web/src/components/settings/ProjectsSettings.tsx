@@ -1,12 +1,16 @@
 import { textDirection } from "~/textDirection";
 import { useTranslation } from "../../i18n";
 import { Link } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
-import { LayersIcon } from "lucide-react";
+import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import { LayersIcon, Trash2Icon } from "lucide-react";
 
+import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
+import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow } from "./settingsLayout";
@@ -70,11 +74,55 @@ export function ProjectsSettings() {
       ) : (
         <SettingsPageContainer className="gap-6">
           <ProjectActionsSettings />
-          <SettingsScopeNotice inline target="project">
-            {t("Choose a project to manage its name, icon, checkouts and actions.")}
-          </SettingsScopeNotice>
+          <ProjectList />
         </SettingsPageContainer>
       )}
     </div>
+  );
+}
+
+function ProjectList() {
+  const { t } = useTranslation();
+  const { search, groups } = useSettingsScope();
+  const removeProjectMembers = useRemoveProjectMembers();
+  const editableIds = useEnvironmentsWithScope(
+    groups.flatMap((group) => group.memberProjects),
+    AuthOrchestrationOperateScope,
+  );
+  return (
+    <SettingsScopeNotice
+      inline
+      target="project"
+      renderProjectAction={(group) => {
+        const members = group.memberProjects.filter(
+          (member) => search.machine === undefined || member.environmentId === search.machine,
+        );
+        if (!members.every((member) => editableIds.has(member.environmentId))) return null;
+        const scopedGroup = scopeProjectSettingsGroup(group, members);
+        return (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-destructive"
+                aria-label={t("Remove {name}", { name: scopedGroup.displayName })}
+                onClick={() =>
+                  void removeProjectMembers(members, scopedGroup, group.memberProjects)
+                }
+              />
+            }
+            label={
+              members.length < group.memberProjects.length
+                ? t("Remove checkout")
+                : t("Remove project")
+            }
+          >
+            <Trash2Icon />
+          </SharedTooltipTrigger>
+        );
+      }}
+    >
+      {t("Choose a project to manage its name, icon, checkouts and actions.")}
+    </SettingsScopeNotice>
   );
 }

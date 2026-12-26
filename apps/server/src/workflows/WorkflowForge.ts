@@ -12,6 +12,7 @@ import {
   TrimmedNonEmptyString,
   WorkflowReferenceKind,
 } from "@t3tools/contracts";
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -122,6 +123,21 @@ export interface PullRequestQuery {
   readonly query?: string | undefined;
   readonly limit?: number | undefined;
 }
+
+/** One slice of a listing, and where the next one starts; no `cursors` when there is none. */
+export interface PullRequestPage {
+  readonly entries: ReadonlyArray<PullRequest>;
+  /** Hosts that cannot search: their rows are here whether or not they match the query. */
+  readonly localSearchHosts: ReadonlySet<string>;
+  readonly cursors: PullRequestListCursors | undefined;
+  readonly incomplete: boolean;
+}
+
+/** A host that searched can match text outside the row, so only the other hosts' rows are checked. */
+export const answersPullRequestQuery =
+  (localSearchHosts: ReadonlySet<string>, query = "") =>
+  (entry: PullRequest) =>
+    !localSearchHosts.has(entry.host) || matchesPullRequestQuery(entry, query);
 
 type PullRequestSeen = Parameters<typeof pullRequestReference>[1];
 /** A pull request as a run's reference, under the key every way of naming it shares. */
@@ -248,14 +264,7 @@ export class WorkflowForge extends Context.Service<
       ) => Effect.Effect<ReadonlyArray<PullRequest>, WorkflowForgeError>;
       readonly listPage: (
         query: PullRequestQuery & { readonly cursors?: PullRequestListCursors | undefined },
-      ) => Effect.Effect<
-        {
-          readonly entries: ReadonlyArray<PullRequest>;
-          readonly cursors: PullRequestListCursors | undefined;
-          readonly incomplete: boolean;
-        },
-        WorkflowForgeError
-      >;
+      ) => Effect.Effect<PullRequestPage, WorkflowForgeError>;
       readonly read: (
         pullRequest: PullRequestAddress,
       ) => Effect.Effect<PullRequestDetail, WorkflowForgeError>;
@@ -364,6 +373,7 @@ export const layer = Layer.effect(
 
     const listPage = Effect.fn("WorkflowForge.pullRequests.listPage")(function* (
       query: PullRequestQuery & { readonly cursors?: PullRequestListCursors | undefined },
+      purpose: "list" | "poll",
     ) {
       const result = yield* pullRequests
         .list({
@@ -378,8 +388,15 @@ export const layer = Layer.effect(
             (cause) => new WorkflowForgeError({ reason: "Could not list pull requests", cause }),
           ),
         );
+      const localSearchHosts = new Set(
+        result.providers.filter((provider) => !provider.searchesOnHost).map(({ host }) => host),
+      );
+      const entries =
+        purpose === "poll"
+          ? result.entries
+          : result.entries.filter(answersPullRequestQuery(localSearchHosts, query.query));
       const problem = result.errors[0];
-      if (problem !== undefined && result.entries.length === 0) {
+      if (entries.length === 0 && problem !== undefined) {
         return yield* new WorkflowForgeError({
           reason: "Could not list pull requests",
           cause: problem,
@@ -387,7 +404,8 @@ export const layer = Layer.effect(
       }
 
       return {
-        entries: result.entries,
+        entries,
+        localSearchHosts,
         cursors: Object.keys(result.nextCursors).length > 0 ? result.nextCursors : undefined,
         incomplete: result.errors.length > 0,
       };
@@ -395,8 +413,8 @@ export const layer = Layer.effect(
 
     return WorkflowForge.of({
       pullRequests: {
-        list: (query) => Effect.map(listPage(query), (page) => page.entries),
-        listPage,
+        list: (query) => Effect.map(listPage(query, "list"), (page) => page.entries),
+        listPage: (query) => listPage(query, "poll"),
         read: Effect.fn("WorkflowForge.pullRequests.read")(function* (pullRequest) {
           const ref = yield* pullRequestRef(pullRequest);
           // Fresh, not a held copy: checks that passed before a push must not end a wait after it.

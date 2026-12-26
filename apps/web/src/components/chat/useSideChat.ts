@@ -22,7 +22,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { translateCurrent } from "../../i18n";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { startPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -88,6 +88,7 @@ export function useSideChat(input: {
     isolated: boolean,
     reuseUnconfirmed = true,
     leaveUnsent = false,
+    openPanel = startPanelOpen(),
   ): Promise<boolean> => {
     const readShell = (targetThreadId: ThreadId) =>
       readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
@@ -177,7 +178,7 @@ export function useSideChat(input: {
         return false;
       }
       clearRecord(commandId, turnKey);
-      useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
+      openPanel(() => useRightPanelStore.getState().openSideChat(threadRef, targetThreadId));
       return true;
     }
     if (!isolated) unconfirmedForks.write(threadRef, { targetThreadId, commandId });
@@ -214,7 +215,7 @@ export function useSideChat(input: {
       return false;
     }
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(threadRef, content, isolated, false, leaveUnsent);
+      return start(threadRef, content, isolated, false, leaveUnsent, openPanel);
     }
     const discard = () => {
       if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;
@@ -267,7 +268,7 @@ export function useSideChat(input: {
     } else if (leaveUnsent && promptText !== undefined) {
       useComposerDraftStore.getState().setPrompt(targetRef, promptText);
     }
-    useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
+    openPanel(() => useRightPanelStore.getState().openSideChat(threadRef, targetThreadId));
     return true;
   };
   const open = async (prompt?: string, isolated = false) => {

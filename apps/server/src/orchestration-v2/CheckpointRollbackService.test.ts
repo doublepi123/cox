@@ -253,16 +253,17 @@ it.effect.each([
           Layer.mock(GitWorkflow.GitWorkflowService)({
             pruneWorktrees: (input) =>
               Effect.sync(() => {
-                assert.deepEqual(input, { cwd: workspaceRoot });
+                assert.deepEqual(input, { cwd: workspaceRoot, path: worktreePath, branch });
                 calls.push("prune");
               }),
-            createWorktree: (input) =>
+            createWorktree: (input, options) =>
               Effect.gen(function* () {
                 assert.deepEqual(input, {
                   cwd: workspaceRoot,
                   refName: branch,
                   path: worktreePath,
                 });
+                assert.deepEqual(options, { refreshIndexBeforeReturning: true });
                 calls.push("create");
                 yield* fileSystem.makeDirectory(worktreePath).pipe(Effect.orDie);
                 return {} as never;

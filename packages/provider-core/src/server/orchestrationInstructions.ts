@@ -86,6 +86,23 @@ export interface T3AcpInstructionState {
   readonly hasBrowserTools?: boolean;
 }
 
+export function t3AcpInstructions(state: T3AcpInstructionState): string {
+  return [
+    state.interactionMode === "plan"
+      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    ...(state.hasT3Mcp
+      ? [
+          ...(state.hasBrowserTools !== false ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          state.deferredMcpProxy
+            ? "Use cox_tool_search to discover optional Cox tools and their input schemas. Invoke a result with cox_tool_call, supplying its exact name and arguments."
+            : T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+        ]
+      : []),
+  ].join("\n\n");
+}
+
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
 export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
@@ -101,23 +118,7 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  const instructions = [
-    input.state.interactionMode === "plan"
-      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasT3Mcp
-      ? [
-          ...(input.state.hasBrowserTools !== false
-            ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()]
-            : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-          input.state.deferredMcpProxy
-            ? "Use cox_tool_search to discover optional Cox tools and their input schemas. Invoke a result with cox_tool_call, supplying its exact name and arguments."
-            : T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
-        ]
-      : []),
-  ];
-  return `<cox_instructions>\n${instructions.join("\n\n")}\n</cox_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `<cox_instructions>\n${t3AcpInstructions(input.state)}\n</cox_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
 const T3_PROMPT_START = /^<(?:cox|t3_code)(?:_orchestration)?_instructions>/;

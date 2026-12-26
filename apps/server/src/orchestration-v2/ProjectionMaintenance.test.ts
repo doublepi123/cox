@@ -23,6 +23,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { retainLocalSteps } from "../persistence/DatabaseStorage.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { pruneSteps } from "./StepRetention.ts";
+import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -300,6 +304,158 @@ const remainingEventIds = (threadId: ThreadId) =>
       SELECT event_id FROM orchestration_events WHERE stream_id = ${threadId} ORDER BY sequence
     `,
   ).pipe(Effect.map((rows) => rows.map((row) => row.event_id)));
+
+it.effect("only local opt-in at 1 GiB prunes idle steps, including replay copies", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const settings = yield* ServerSettingsService;
+    const sink = yield* EventSink.EventSinkV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const old = DateTime.subtract(yield* DateTime.now, { days: 31 });
+    const thread = makeThread(ThreadId.make("thread:retention"), old);
+    yield* sink.write({
+      events: [
+        threadCreated(thread, old),
+        itemEvent(thread.id, old, itemSpecs[0], 0),
+        itemEvent(thread.id, old, itemSpecs[0], 69),
+        itemEvent(thread.id, old, itemSpecs[1], 69),
+        itemEvent(thread.id, old, itemSpecs[2], 69),
+        messageUpdated(thread.id, old, "keep this"),
+      ],
+    });
+    const pass = (host = "127.0.0.1", bytes = 1024 ** 3) =>
+      retainLocalSteps(sql, settings, host, bytes, Effect.void);
+    assert.isFalse((yield* settings.getSettings).deleteOldToolCalls);
+    assert.equal((yield* pass()).deletedStepCount, 0);
+    yield* settings.updateSettings({ deleteOldToolCalls: true });
+    assert.equal((yield* pass("0.0.0.0")).deletedStepCount, 0);
+    assert.equal((yield* pass("::1", 1024 ** 3 - 1)).deletedStepCount, 0);
+    assert.equal((yield* pass()).deletedStepCount, 2);
+    assert.equal((yield* pass()).deletedStepCount, 0);
+    assert.isTrue((yield* maintenance.rebuild).valid);
+    const rebuilt = yield* projections.getThreadProjection(thread.id);
+    assert.deepEqual(
+      rebuilt.turnItems.map((item) => item.type),
+      ["todo_list"],
+    );
+    assert.equal(rebuilt.messages[0]?.text, "keep this");
+  }).pipe(Effect.provide(Layer.merge(layerTest, ServerSettingsService.layerTest()))),
+);
+
+it.effect("a subagent ages out first but not while running or shown by a fork", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const old = DateTime.subtract(yield* DateTime.now, { days: 3 });
+    const parent = makeThread(ThreadId.make("thread:parent"), old);
+    const child = {
+      ...makeThread(ThreadId.make("thread:child"), old),
+      lineage: {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    for (const thread of [parent, child]) {
+      yield* writeThread(thread, old);
+      yield* sink.write({
+        events: [
+          itemEvent(thread.id, old, itemSpecs[0], 69, `complete:${thread.id}`),
+          itemEvent(thread.id, old, itemSpecs[2], 69, `todo:${thread.id}`),
+        ],
+      });
+    }
+    let pages = 0;
+    const start = Effect.gen(function* () {
+      if (++pages !== 3) return;
+      yield* sql`INSERT INTO orchestration_v2_projection_nodes
+        (node_id, thread_id, root_node_id, kind, status, payload_json)
+        VALUES ('root', ${child.id}, 'root', 'root_turn', 'running', '{}')`;
+    });
+    assert.equal((yield* pruneSteps(sql, start.pipe(Effect.orDie))).deletedStepCount, 0);
+    assert.isAtLeast(pages, 3);
+    yield* sql`DELETE FROM orchestration_v2_projection_nodes WHERE node_id = 'root'`;
+    const fork: OrchestrationV2AppThread = {
+      ...makeThread(ThreadId.make("thread:fork"), old),
+      forkedFrom: { type: "run", threadId: child.id, runId: RunId.make("run:source") },
+    };
+    yield* writeThread(fork, old);
+    assert.equal((yield* pruneSteps(sql, Effect.void)).deletedStepCount, 0);
+    yield* deleteThread(fork, old);
+    assert.equal((yield* pruneSteps(sql, Effect.void)).deletedStepCount, 1);
+    assert.include(yield* remainingEventIds(parent.id), `complete:${parent.id}`);
+    assert.notInclude(yield* remainingEventIds(child.id), `complete:${child.id}`);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("compaction keeps command tails through replay and skips active runs", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const old = DateTime.subtract(yield* DateTime.now, { days: 3 });
+    const thread = makeThread(ThreadId.make("thread:compact"), old);
+    const command = itemEvent(thread.id, old, itemSpecs[0], 69);
+    if (command.type !== "turn-item.updated" || command.payload.type !== "command_execution") {
+      return assert.fail();
+    }
+    yield* sink.write({
+      events: [
+        threadCreated(thread, old),
+        itemEvent(thread.id, old, itemSpecs[0], 0),
+        command,
+        {
+          ...command,
+          id: EventId.make("event:tool"),
+          payload: {
+            ...command.payload,
+            id: TurnItemId.make("item:tool"),
+            type: "dynamic_tool",
+            toolName: "lookup",
+            input: { query: "a".repeat(5000) },
+            output: "large".repeat(2000),
+            ordinal: 15,
+          },
+        },
+        {
+          ...command,
+          id: EventId.make("event:compact"),
+          payload: {
+            ...command.payload,
+            id: TurnItemId.make("item:compact"),
+            type: "compaction",
+            ordinal: 20,
+            driver: providerDriver,
+          },
+        },
+      ],
+    });
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('run', ${thread.id}, 1, 'codex', 'waiting', '2026-01-01', '{}')`;
+    assert.equal((yield* pruneSteps(sql, Effect.void)).expiredOutputCount, 0);
+    yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'run'`;
+    assert.equal((yield* pruneSteps(sql, Effect.void)).expiredOutputCount, 2);
+    assert.deepEqual(
+      yield* sql`SELECT json_extract(payload_json, '$.status') AS status FROM orchestration_events
+        WHERE event_type = 'turn-item.updated' ORDER BY sequence LIMIT 1`,
+      [{ status: "running" }],
+    );
+    assert.isTrue((yield* maintenance.rebuild).valid);
+    const [item, tool] = (yield* projections.getThreadProjection(thread.id)).turnItems;
+    if (tool?.type !== "dynamic_tool") return assert.fail();
+    assert.isUndefined(tool.output);
+    assert.isTrue(tool.outputExpired);
+    assert.isBelow(JSON.stringify(tool.input).length, 4200);
+    assert.include(projectTurnItemForWire(tool), { outputExpired: true, outputOmitted: true });
+    assert.equal(
+      item?.type === "command_execution" && item.output,
+      `[truncated]\n${"x".repeat(2000)}`,
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("a deleted thread keeps only its tombstone", () =>
   Effect.gen(function* () {

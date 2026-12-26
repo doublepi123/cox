@@ -16,6 +16,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  type ScheduledTask,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
@@ -624,6 +625,12 @@ describe("IdleCompactionService", () => {
     { label: "after the cache expires", nextRunInMs: 2 * 60 * MINUTE_MS, dispatches: 1 },
     { label: "while the cache is warm", nextRunInMs: 30 * MINUTE_MS, dispatches: 0 },
     {
+      label: "after expiry, but another task continues the thread while the cache is warm",
+      nextRunInMs: 6 * 60 * MINUTE_MS,
+      otherTaskNextRunInMs: 30 * MINUTE_MS,
+      dispatches: 0,
+    },
+    {
       label: "after expiry, but its checkpoint is still capturing",
       nextRunInMs: 2 * 60 * MINUTE_MS,
       capturing: true,
@@ -678,6 +685,40 @@ describe("IdleCompactionService", () => {
           return span;
         },
       });
+      const task: ScheduledTask = {
+        id: taskId,
+        title: "Daily check",
+        prompt: "Check the build",
+        enabled: true,
+        schedule: { type: "interval", everyMs: test.nextRunInMs },
+        projectId: data.thread.projectId,
+        threadId,
+        sendMode: "queue",
+        threadMode: "threadMode" in test ? test.threadMode : "continue",
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+        updatedAt: DateTime.formatIso(at()),
+        lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+        nextRunAt: DateTime.formatIso(at(test.nextRunInMs)),
+        lastRunStatus: "succeeded",
+        lastRunError: null,
+        runCount: 1,
+      };
+      const tasks = new Map([[taskId, task]]);
+      if ("otherTaskNextRunInMs" in test) {
+        const otherTaskId = ScheduledTaskId.make("task-2");
+        tasks.set(otherTaskId, {
+          ...task,
+          id: otherTaskId,
+          schedule: { type: "interval", everyMs: test.otherTaskNextRunInMs },
+          nextRunAt: DateTime.formatIso(at(test.otherTaskNextRunInMs)),
+        });
+      }
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
         noProviderSessions,
@@ -718,31 +759,8 @@ describe("IdleCompactionService", () => {
           }),
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          findSettled: () =>
-            Effect.succeed({
-              id: taskId,
-              title: "Daily check",
-              prompt: "Check the build",
-              enabled: true,
-              schedule: { type: "interval", everyMs: test.nextRunInMs },
-              projectId: data.thread.projectId,
-              threadId,
-              sendMode: "queue",
-              threadMode: "threadMode" in test ? test.threadMode : "continue",
-              workspaceStrategy: { type: "root" },
-              modelSelection,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              createdBy: "user",
-              creationSource: "web",
-              createdAt: DateTime.formatIso(at(-MINUTE_MS)),
-              updatedAt: DateTime.formatIso(at()),
-              lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
-              nextRunAt: DateTime.formatIso(at(test.nextRunInMs)),
-              lastRunStatus: "succeeded",
-              lastRunError: null,
-              runCount: 1,
-            }),
+          list: () => Effect.succeed({ tasks: [...tasks.values()] }),
+          findSettled: () => Effect.succeed(task),
         }),
       );
       yield* Effect.gen(function* () {
@@ -760,54 +778,67 @@ describe("IdleCompactionService", () => {
       command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
     },
     { label: "settled", command: { type: "thread.settle" } },
-  ] as const)("drops an idle compaction that reaches a thread the user $label", (test) =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW_MS);
-      const settings = { idleCompaction: "beforeCacheExpires" } as const;
-      const adapter = {
-        instanceId,
-        driver: ProviderDriverKind.make("claudeAgent"),
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-        openSession: () => Effect.die("no provider session expected"),
-      } as unknown as Parameters<typeof ProviderAdapterRegistry.layerFromAdapters>[0][number];
-      const runtimeLayer = Layer.mergeAll(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "idle-compaction-stale" },
-          ProviderAdapterRegistry.layerFromAdapters([adapter]),
-          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
-        ),
-        ServerSettings.layerTest(settings),
-      );
-      yield* Effect.gen(function* () {
-        const sink = yield* EventSink.EventSinkV2;
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
-        yield* sink.write({
-          events: seedEventsFromRecords(records({ cacheExpiresInMs: 2 * MINUTE_MS }), "stale"),
-        });
-        yield* orchestrator.dispatch({
-          ...test.command,
-          threadId,
-          commandId: CommandId.make("user-action"),
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
-          messageId: MessageId.make(`idle-compact:${threadId}:${runId}`),
-          threadId,
-          text: IDLE_COMPACTION_TEXT,
-          attachments: [],
-          createdBy: "agent",
-          creationSource: "server",
-          idleCompaction: "beforeCacheExpires",
-          dispatchMode: { type: "start_immediately" },
-        });
-        const after = yield* projections.getThreadProjection(threadId);
-        expect(after.runs.map((run) => run.id)).toEqual([runId]);
-        if (test.label === "snoozed") expect(after.thread.snoozedUntil).not.toBeNull();
-        else expect(after.thread.settledOverride).toBe("settled");
-      }).pipe(Effect.provide(runtimeLayer));
-    }),
+    // Losing this override lets a merged PR settle the thread over an open question.
+    {
+      label: "un-settled",
+      command: { type: "thread.unsettle", reason: "user" },
+    },
+  ] as const)(
+    "does not undo the state of a thread the user $label with an idle compaction",
+    (test) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const settings = { idleCompaction: "beforeCacheExpires" } as const;
+        const adapter = {
+          instanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+          openSession: () => Effect.die("no provider session expected"),
+        } as unknown as Parameters<typeof ProviderAdapterRegistry.layerFromAdapters>[0][number];
+        const runtimeLayer = Layer.mergeAll(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "idle-compaction-stale" },
+            ProviderAdapterRegistry.layerFromAdapters([adapter]),
+            { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+          ),
+          ServerSettings.layerTest(settings),
+        );
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const stale = records({ cacheExpiresInMs: 2 * MINUTE_MS });
+          yield* sink.write({
+            events: seedEventsFromRecords(stale, "stale"),
+          });
+          yield* orchestrator.dispatch({
+            ...test.command,
+            threadId,
+            commandId: CommandId.make("user-action"),
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
+            messageId: MessageId.make(`idle-compact:${threadId}:${runId}`),
+            threadId,
+            text: IDLE_COMPACTION_TEXT,
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "server",
+            idleCompaction: "beforeCacheExpires",
+            dispatchMode: { type: "start_immediately" },
+          });
+          const after = yield* projections.getThreadProjection(threadId);
+          if (test.command.type === "thread.unsettle") {
+            expect(after.runs).toHaveLength(stale.runs.length + 1);
+            expect(after.thread.settledOverride).toBe("active");
+            return;
+          }
+          expect(after.runs.map((run) => run.id)).toEqual([runId]);
+          if (test.label === "snoozed") expect(after.thread.snoozedUntil).not.toBeNull();
+          else expect(after.thread.settledOverride).toBe("settled");
+        }).pipe(Effect.provide(runtimeLayer));
+      }),
   );
 });

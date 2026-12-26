@@ -2,6 +2,8 @@ import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
+import { ComposerHandleContext } from "~/composerHandleContext";
+import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { dismissContextMenu } from "~/contextMenuFallback";
 import { isMacPlatform } from "~/lib/utils";
@@ -225,30 +227,59 @@ describe("FileBrowserPanel", () => {
     });
   }
 
-  it("opens a file under a folder literally named ~ as a workspace-relative path", async () => {
+  it("opens and mentions a file under a folder literally named ~ as a workspace-relative path", async () => {
     directory.entries = [
       { path: "~", kind: "directory" },
       { path: "~/notes.txt", kind: "file" },
     ];
     using _listing = { [Symbol.dispose]: () => (directory.entries = entries) };
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu() };
     const onOpenFile = vi.fn();
+    const insertTextAtEnd = vi.fn<ChatComposerHandle["insertTextAtEnd"]>(() => true);
     await using _screen = await render(
-      <FileBrowserPanel
-        environmentId={EnvironmentId.make("env-files-tilde")}
-        cwd="/repo-tilde"
-        projectName="repo"
-        selectedPath={null}
-        selectedPathRevealId={0}
-        onOpenFile={onOpenFile}
-        workspaceMutationId={null}
-      />,
+      <ComposerHandleContext.Provider
+        value={{
+          current: { insertTextAtEnd } as Partial<ChatComposerHandle> as ChatComposerHandle,
+        }}
+      >
+        <FileBrowserPanel
+          environmentId={EnvironmentId.make("env-files-tilde")}
+          cwd="/repo-tilde"
+          projectName="repo"
+          selectedPath={null}
+          selectedPathRevealId={0}
+          onOpenFile={onOpenFile}
+          workspaceMutationId={null}
+        />
+      </ComposerHandleContext.Provider>,
     );
     const search = page.getByRole("searchbox", { name: "Search repo files" });
     await userEvent.fill(search, "notes");
     await vi.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
-    findTreeRow("~/notes.txt")!.click();
-
+    const row = findTreeRow("~/notes.txt")!;
+    row.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"));
+
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        button: 2,
+      }),
+    );
+    await userEvent.click(page.getByRole("menuitem", { name: "Add to chat", exact: true }));
+    await vi.waitFor(() =>
+      expect(insertTextAtEnd).toHaveBeenCalledWith("[notes.txt](./~/notes.txt) ", {
+        ensureLeadingBoundary: true,
+      }),
+    );
+
+    const dataTransfer = new DataTransfer();
+    row.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
+    );
+    expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[notes.txt](./~/notes.txt)");
   });
 
   it("keeps search results current when a large folder listing arrives", async () => {
@@ -423,7 +454,7 @@ describe("FileBrowserPanel", () => {
 
     await openRowMenu("README.md");
     await userEvent.click(download);
-    expect(downloadFile).toHaveBeenCalledWith("/repo", "README.md");
+    expect(downloadFile).toHaveBeenCalledWith("/repo", ["README.md"]);
 
     // Hover can take focus when the keyboard menu reopens under the pointer.
     await commands.resetPointer();
@@ -468,7 +499,7 @@ describe("FileBrowserPanel", () => {
     );
     await userEvent.click(page.getByRole("menuitem", { name: "Download", exact: true }));
     await vi.waitFor(() =>
-      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "./~/notes.txt"),
+      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", ["./~/notes.txt"]),
     );
 
     await userEvent.fill(search, "README");
@@ -477,7 +508,7 @@ describe("FileBrowserPanel", () => {
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2 }),
     );
     await userEvent.click(page.getByRole("menuitem", { name: "Download", exact: true }));
-    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", ["README.md"]));
   });
 
   it("offers Open preview for markdown files and opens them rendered", async () => {
@@ -583,5 +614,73 @@ describe("FileBrowserPanel", () => {
     // The selection stays put, so reopening the selected file must not depend on a selection change.
     row.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
+  });
+
+  it("reports and downloads all selected files while skipping directories", async () => {
+    directory.entries = [
+      { path: "src", kind: "directory" },
+      { path: "a.txt", kind: "file" },
+      { path: "b.txt", kind: "file" },
+      { path: "c.txt", kind: "file" },
+    ];
+    using _listing = { [Symbol.dispose]: () => (directory.entries = entries) };
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu() };
+    downloadFile.mockClear();
+    const onSelectedFilesChange = vi.fn();
+    await using screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-multi")}
+        cwd="/repo-multi"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        onSelectedFilesChange={onSelectedFilesChange}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("c.txt")).not.toBeNull());
+    const isMac = isMacPlatform(navigator.platform);
+    const mod = isMac ? { metaKey: true } : { ctrlKey: true };
+    const rowA = findTreeRow("a.txt")!;
+    const rowB = findTreeRow("b.txt")!;
+    const rowC = findTreeRow("c.txt")!;
+    const rowSrc = findTreeRow("src/")!;
+
+    rowA.click();
+    rowB.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, ...mod }));
+    rowSrc.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, ...mod }));
+    await vi.waitFor(() =>
+      expect(onSelectedFilesChange).toHaveBeenLastCalledWith(["a.txt", "b.txt"]),
+    );
+
+    findTreeRow("a.txt")!.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        button: 2,
+      }),
+    );
+    await userEvent.click(page.getByRole("menuitem", { name: "Download 2 files", exact: true }));
+    await vi.waitFor(() =>
+      expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["a.txt", "b.txt"]),
+    );
+
+    // Right-clicking an unselected row downloads only that row.
+    downloadFile.mockClear();
+    rowC.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        button: 2,
+      }),
+    );
+    await userEvent.click(page.getByRole("menuitem", { name: "Download", exact: true }));
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["c.txt"]));
+
+    await screen.unmount();
+    expect(onSelectedFilesChange).toHaveBeenLastCalledWith([]);
   });
 });

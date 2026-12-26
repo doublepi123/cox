@@ -39,6 +39,7 @@ import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3too
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
@@ -388,6 +389,7 @@ export const layer: Layer.Layer<
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const hubResets = yield* UsageLimitResetFallback;
+    const launches = yield* DelegateLaunches.DelegateLaunches;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
     const omoChildThreadId = (task: OrchestrationV2Subagent) =>
@@ -1441,11 +1443,43 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
+                  const event = input.event;
+                  if (event.type === "turn.terminal" || event.type === "turn_item.updated") {
+                    for (const { event: stored } of storedEvents) {
+                      if (stored.type !== "turn-item.updated" || stored.payload.type !== "error")
+                        continue;
+                      const modelScoped =
+                        (event.type === "turn.terminal" &&
+                          event.status === "failed" &&
+                          !event.failure.resetAt &&
+                          stored.payload.failure.resetAt) ||
+                        /\ball credentials for model\b/i.test(stored.payload.failure.message);
+                      const model =
+                        (event.type === "turn_item.updated" && event.retryModel) ||
+                        input.analyticsContext?.modelSelection.model;
+                      launches.observe(
+                        input.providerInstanceId,
+                        stored.payload,
+                        "rateLimited" in event && event.rateLimited === true,
+                        modelScoped ? (model ?? null) : null,
+                        event.driver === "opencode" && model?.includes("/")
+                          ? model.slice(0, model.indexOf("/") + 1)
+                          : null,
+                      );
+                    }
+                  }
+                  const terminal =
+                    event.type === "turn_item.updated" &&
+                    event.retryModel &&
+                    event.turnItem.type === "error"
+                      ? event.turnItem
+                      : event.type === "turn.terminal"
+                        ? event
+                        : undefined;
                   if (
                     storedEvents.length === 0 ||
-                    input.event.type !== "turn.terminal" ||
-                    input.event.status !== "failed" ||
-                    input.event.failure.class !== "usage_limit"
+                    terminal?.status !== "failed" ||
+                    terminal.failure.class !== "usage_limit"
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
@@ -1572,4 +1606,4 @@ export const layer: Layer.Layer<
         ),
     });
   }),
-);
+).pipe(Layer.provide(DelegateLaunches.layer));

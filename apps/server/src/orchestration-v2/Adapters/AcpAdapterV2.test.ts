@@ -97,7 +97,6 @@ import {
   makeAcpAdapterV2,
   type AcpAdapterV2ExtensionContext,
   type AcpAdapterV2Flavor,
-  type AcpPromptBackgroundActivity,
   type AcpAdapterV2RuntimeInput,
   type AcpAdapterV2SubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
@@ -5790,6 +5789,162 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.live("does not resend delivered T3 instructions when the native session is reopened", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* Path.Path.pipe(
+        Effect.flatMap((path) =>
+          path.fromFileUrl(new URL("../../../scripts/acp-mock-agent.ts", import.meta.url)),
+        ),
+      );
+      const instanceId = ProviderInstanceId.make("acp-test-reopen-instructions");
+      const threadId = ThreadId.make("thread-acp-reopen-instructions");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-acp-reopen-instructions"),
+        threadId,
+        providerSessionId: "mcp-session-acp-reopen-instructions",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer reopen-instructions-token",
+        browserToolsAvailable: false,
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      type SessionUpdateHandler = Parameters<
+        AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+      >[0];
+      const openAdapter = Effect.fnUntraced(function* (
+        protocolEvents: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>,
+        initialNativeThreadId?: string,
+        captureSessionUpdate?: (handler: SessionUpdateHandler) => void,
+      ) {
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              protocolEvents,
+              ...(captureSessionUpdate === undefined
+                ? {}
+                : {
+                    wrapRuntime: (runtime) => ({
+                      ...runtime,
+                      handleSessionUpdate: (handler) =>
+                        Effect.sync(() => captureSessionUpdate(handler)).pipe(
+                          Effect.andThen(runtime.handleSessionUpdate(handler)),
+                        ),
+                    }),
+                  }),
+            }),
+          },
+          selfInvocation,
+        });
+        return yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            `provider-session-acp-reopen-instructions-${initialNativeThreadId ?? "new"}`,
+          ),
+          modelSelection,
+          runtimePolicy,
+          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+        });
+      });
+      const runTurn = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        providerThread: OrchestrationV2ProviderThread,
+        ordinal: number,
+        messageText: string,
+        protocolEvents: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>,
+      ) {
+        const now = yield* DateTime.now;
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now,
+            ordinal,
+            messageText,
+          }),
+        );
+        const events = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
+        while (true) {
+          const event = yield* Queue.take(protocolEvents);
+          if (event.direction !== "outgoing") continue;
+          if (rawProtocolMethod(event) !== "session/prompt") continue;
+          return {
+            prompt: rawProtocolPromptTextBlocks(event)
+              .map((block) => block.text)
+              .join("\n"),
+            events,
+          };
+        }
+      });
+      const firstProtocol = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const firstRuntime = yield* openAdapter(firstProtocol);
+      const firstThread = yield* firstRuntime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const first = yield* runTurn(firstRuntime, firstThread, 1, "Say hi", firstProtocol);
+      assert.include(first.prompt, "<cox_instructions>");
+      const delivered = first.events
+        .flatMap((event) =>
+          event.type === "provider_thread.updated" ? [event.providerThread] : [],
+        )
+        .at(-1);
+      if (delivered === undefined) return assert.fail("expected a provider thread update");
+      const deliveredId = delivered.nativeThreadRef?.nativeId;
+      if (deliveredId == null) return assert.fail("expected a native session id");
+      assert.isDefined(delivered.nativeMetadata?.deliveredInstructions);
+
+      let reopenedSessionUpdate: SessionUpdateHandler | undefined;
+      const reopenedProtocol = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const reopenedRuntime = yield* openAdapter(reopenedProtocol, deliveredId, (handler) => {
+        reopenedSessionUpdate = handler;
+      });
+      yield* reopenedRuntime.ensureThread({ threadId, modelSelection, runtimePolicy });
+      const resumed = yield* reopenedRuntime.resumeThread({
+        providerThread: delivered,
+        modelSelection,
+        runtimePolicy,
+      });
+      const second = yield* runTurn(reopenedRuntime, resumed, 2, "Say bye", reopenedProtocol);
+      assert.include(second.prompt, "Say bye");
+      assert.notInclude(second.prompt, "<cox_instructions>");
+
+      if (reopenedSessionUpdate === undefined)
+        return assert.fail("expected a session update handler");
+      yield* reopenedSessionUpdate({
+        sessionId: deliveredId,
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: "compact-idle",
+          status: "completed",
+        },
+      });
+      const third = yield* runTurn(reopenedRuntime, resumed, 3, "Go on", reopenedProtocol);
+      assert.include(third.prompt, "<cox_instructions>");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   // The session manager releases an idle runtime after 2 minutes only when it can restore it.
   it.live.each([
     { restore: "session/load", agentCapabilities: { loadSession: true }, canResume: true },
@@ -6081,6 +6236,55 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.live("fails to open an imported ACP session when its required session load fails", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* Path.Path.pipe(
+        Effect.flatMap((path) =>
+          path.fromFileUrl(new URL("../../../scripts/acp-mock-agent.ts", import.meta.url)),
+        ),
+      );
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const instanceId = ProviderInstanceId.make("acp-test-required-session");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            protocolEvents,
+            environment: () => ({ T3_ACP_FAIL_LOAD_SESSION: "1" }),
+          }),
+        },
+        selfInvocation,
+      });
+      const threadId = ThreadId.make("thread-acp-required-session");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const opened = yield* adapter
+        .openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-required-session"),
+          modelSelection,
+          runtimePolicy,
+          initialNativeThreadId: "missing-session",
+          requireExistingSession: true,
+        })
+        .pipe(Effect.result);
+      assert.equal(opened._tag, "Failure");
+      const methods = yield* pollProtocolMethods(protocolEvents);
+      assert.isTrue(methods.includes("session/load") || methods.includes("session/resume"));
+      assert.notInclude(methods, "session/new");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.live("replaces an unexpectedly terminated ACP runtime before the next turn", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -6308,6 +6512,57 @@ describe("AcpAdapterV2", () => {
       const [silent] = yield* harness.terminals(1);
       assert.equal(silent?.status, "failed");
       assert.deepEqual(silent?.failure, badGateway);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("allows a blank reply only when the turn may end without words", () =>
+    Effect.gen(function* () {
+      const blankReplyFailure = {
+        class: "provider_error",
+        message: "Antigravity ended this turn without an answer. Retry this turn.",
+        code: "EMPTY_RESPONSE",
+        retryable: true,
+      } as const;
+      const harness = yield* makePromptInactivityHarness({
+        environment: () => ({}),
+        watchPromptOutcome: () =>
+          Effect.succeed(() =>
+            Effect.succeed({
+              failure: blankReplyFailure,
+              threadDisposition: "reusable" as const,
+              blankReply: true as const,
+            }),
+          ),
+      });
+      yield* harness.startTurn(1);
+      const [blank] = yield* harness.terminals(1);
+      assert.equal(blank?.status, "failed");
+      assert.deepEqual(blank?.failure, blankReplyFailure);
+
+      // A wake turn may end blank, and the agent process keeps running across both turns.
+      const threadId = ThreadId.make("thread-acp-prompt-inactivity");
+      const instanceId = ProviderInstanceId.make("acp-prompt-inactivity");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      yield* harness.runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: harness.providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "server",
+          messageText: "wake",
+        }),
+      );
+      const [wake] = yield* harness.terminals(1);
+      assert.equal(wake?.status, "completed");
+      assert.lengthOf(harness.natives, 1);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
@@ -10513,12 +10768,6 @@ describe("AcpAdapterV2", () => {
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
-      const state = {
-        interactionMode: "default",
-        hasT3Mcp: false,
-        hasDeviceTools: false,
-        hasBrowserTools: false,
-      } as const;
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
       let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("acp-test-replay-runtime");

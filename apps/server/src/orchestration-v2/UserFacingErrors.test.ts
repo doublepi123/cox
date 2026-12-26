@@ -8,7 +8,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
-import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contracts";
+import {
+  BACKGROUND_WORK_REFUSALS,
+  dispatchErrorCode,
+  userFacingDispatchErrorMessage,
+} from "./UserFacingErrors.ts";
 
 describe("userFacingDispatchErrorMessage", () => {
   it.effect("explains a real database open failure through dispatch and persistence wrappers", () =>
@@ -68,6 +73,13 @@ describe("userFacingDispatchErrorMessage", () => {
       assert.notInclude(message, "private-message");
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it("assigns background_work_running only to background-work refusal copy", () => {
+    for (const detail of Object.values(BACKGROUND_WORK_REFUSALS)) {
+      assert.equal(dispatchErrorCode(detail), ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE);
+    }
+    assert.isUndefined(dispatchErrorCode("Run is not queued."));
+  });
 
   it("keeps unknown SQL failures contextual without exposing driver text or parameters", () => {
     const cause = Object.assign(new Error("private-query-data"), { errcode: 1 });

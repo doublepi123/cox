@@ -2,6 +2,7 @@ import { ModelSelection } from "./modelSelection.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -449,11 +450,28 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
 });
 export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem.Type;
 
+export const OrchestratorMcpThreadListRow = OrchestratorMcpThreadListItem.mapFields(
+  Struct.mapPick(
+    [
+      "projectId",
+      "latestRunId",
+      "interactionMode",
+      "linkedPullRequest",
+      "settled",
+      "snoozed",
+      "parentThreadId",
+      "relationshipToParent",
+    ],
+    Schema.optional,
+  ),
+);
+export type OrchestratorMcpThreadListRow = typeof OrchestratorMcpThreadListRow.Type;
+
 export const OrchestratorMcpThreadListResult = Schema.Struct({
   /** null with `allProjects`. */
   projectId: Schema.NullOr(ProjectId),
   currentThreadId: Schema.NullOr(ThreadId),
-  threads: Schema.Array(OrchestratorMcpThreadListItem),
+  threads: Schema.Array(OrchestratorMcpThreadListRow),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
 });

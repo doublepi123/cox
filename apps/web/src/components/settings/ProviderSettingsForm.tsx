@@ -13,12 +13,15 @@ import {
   type ProviderSettingsFormSchemaAnnotation,
   type SecretReference,
 } from "@t3tools/contracts";
-import { PlusIcon, XIcon } from "lucide-react";
+import { ExternalLinkIcon, XIcon } from "lucide-react";
+import { ArgumentRows } from "./ArgumentRows";
 
 import { cn } from "../../lib/utils";
 import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SaveMark, type SaveResult, useSaveFeedback } from "./SaveFeedback";
 import { SecretInput } from "./SecretInput";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -39,6 +42,10 @@ export interface ProviderSettingsFieldModel {
   readonly descriptionLink?: ProviderSettingsFormAnnotation["descriptionLink"];
   readonly placeholder?: string | undefined;
   readonly clearWhenEmpty: "omit" | "persist";
+  /** Holds a short value such as a number, not a path or an address. */
+  readonly short?: boolean | undefined;
+  /** Decides how the provider signs in. */
+  readonly signIn?: boolean | undefined;
   /** Kept in the server's secret store: a saved value arrives as `SECRET_REDACTED` and never shows. */
   readonly secret?: boolean | undefined;
   /** Typed `SettingsSecretValue`: may name a secret provider reference instead of a value. */
@@ -344,6 +351,8 @@ export function deriveProviderSettingsFields(
             ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
             : {}),
           accepts: fieldAcceptsString(fieldSchema),
+          ...(formAnnotation.short ? { short: true } : {}),
+          ...(formAnnotation.signIn ? { signIn: true } : {}),
           ...(formAnnotation.control === "select" && formAnnotation.options
             ? { options: formAnnotation.options }
             : {}),
@@ -422,11 +431,42 @@ function configuredCommandArgs(value: ProviderSettingsFormProps["value"]) {
     : [];
 }
 
+/** For a single control in a settings row: a path, address or key needs the room. */
+export const WIDE_SETTINGS_CONTROL_CLASSNAME =
+  "w-full min-w-0 @min-[32rem]/settings-row:w-[min(24rem,50cqw)]";
+
+/** Empties one field. */
+export function ClearFieldButton({
+  field,
+  onClick,
+}: {
+  readonly field: string;
+  readonly onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = t("Clear {field}", { field });
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost-muted"
+          onClick={onClick}
+          aria-label={label}
+        >
+          <XIcon className="size-3.5" />
+        </Button>
+      }
+      label={label}
+    />
+  );
+}
+
 function ProviderCommandArguments({
   value,
   onChange,
 }: Pick<ProviderSettingsFormProps, "value" | "onChange">) {
-  const { t: translateUi } = useTranslation();
   const args = configuredCommandArgs(value);
   const [storedDraft, setDraft] = useState(() => seedRowsDraft(args, toCommandArgumentRows));
   const draft = reconcileRowsDraft(storedDraft, args, commandArgumentsEqual, (incoming) =>
@@ -434,68 +474,40 @@ function ProviderCommandArguments({
   );
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
+  const save = useSaveFeedback();
+  const unsaved = !commandArgumentsEqual(
+    rows.map((row) => row.value),
+    args,
+  );
 
   const updateArguments = (nextRows: typeof rows) => {
     const next = nextRows.map((row) => row.value);
     setDraft({ rows: nextRows, seen: draft.seen, lastPublished: next });
     const config =
       value !== null && typeof value === "object" ? { ...(value as Record<string, unknown>) } : {};
-    onChange({ ...config, commandArgs: next });
+    save.track(onChange({ ...config, commandArgs: next }));
   };
 
   return (
-    <SettingsRow
-      title={translateUi("Arguments")}
-      description={translateUi("One literal argument per row, in launch order.")}
-      control={
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => updateArguments([...rows, makeCommandArgumentDraftRow("")])}
-        >
-          <PlusIcon />
-          {translateUi("Add argument")}
-        </Button>
-      }
-    >
-      {rows.length > 0 ? (
-        <div className="mt-3 min-w-0 space-y-2 pb-2">
-          {rows.map((argument, index) => (
-            <div
-              key={argument.id}
-              className="flex min-w-0 items-center gap-1.5 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11"
-            >
-              <DraftInput
-                size="sm"
-                font="mono"
-                value={argument.value}
-                onCommit={(next) =>
-                  updateArguments(
-                    rows.map((current) =>
-                      current.id === argument.id ? { ...current, value: next } : current,
-                    ),
-                  )
-                }
-                aria-label={translateUi("Argument {index}", { index: index + 1 })}
-                spellCheck={false}
+    <ArgumentRows rows={rows} onChange={updateArguments} commitOnBlur>
+      {({ title, description, addButton, list }) => (
+        <SettingsRow
+          title={
+            <>
+              {title}
+              <SaveMark
+                status={save.status === "failed" && !unsaved ? "idle" : save.status}
+                onRetry={() => updateArguments(rows)}
               />
-              <Button
-                type="button"
-                size="icon-micro"
-                variant="ghost-destructive"
-                onClick={() =>
-                  updateArguments(rows.filter((current) => current.id !== argument.id))
-                }
-                aria-label={translateUi("Remove argument {index}", { index: index + 1 })}
-              >
-                <XIcon />
-              </Button>
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </SettingsRow>
+            </>
+          }
+          description={description}
+          control={addButton}
+        >
+          {list && <div className="mt-3 min-w-0 pb-2">{list}</div>}
+        </SettingsRow>
+      )}
+    </ArgumentRows>
   );
 }
 
@@ -549,9 +561,12 @@ interface ProviderSettingsFormProps {
   readonly value: unknown;
   readonly idPrefix: string;
   readonly variant: "card" | "dialog" | "settings";
-  readonly onChange: (nextConfig: Record<string, unknown> | undefined) => void;
+  /** Returning whether the change was saved shows it beside the field. */
+  readonly onChange: (nextConfig: Record<string, unknown> | undefined) => SaveResult;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
   readonly environmentId?: EnvironmentId | undefined;
+  /** Only the fields that decide how it signs in, or only the others. All without it. */
+  readonly part?: "signIn" | "launch" | undefined;
 }
 
 function SecretSettingsControl({
@@ -569,7 +584,6 @@ function SecretSettingsControl({
   readonly environmentId: EnvironmentId;
   readonly onChange: ProviderSettingsFormProps["onChange"];
 }) {
-  const { t } = useTranslation();
   const sources = useSecretSources(environmentId);
   const saved =
     value !== null && typeof value === "object"
@@ -578,7 +592,9 @@ function SecretSettingsControl({
   const reference = isSecretReference(saved) ? saved : undefined;
   const configured = reference !== undefined || (typeof saved === "string" && saved.length > 0);
   return (
-    <div className="flex w-full min-w-0 items-start gap-2 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 @min-[32rem]/settings-row:w-80">
+    <div
+      className={`flex items-start gap-2 ${WIDE_SETTINGS_CONTROL_CLASSNAME} max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11`}
+    >
       <SecretSourceInput
         id={inputId}
         aria-describedby={descriptionId}
@@ -594,15 +610,10 @@ function SecretSettingsControl({
         }
       />
       {configured ? (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost-destructive"
+        <ClearFieldButton
+          field={field.label}
           onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
-          aria-label={t("Clear {name}", { name: field.label })}
-        >
-          <XIcon className="size-3.5" />
-        </Button>
+        />
       ) : null}
     </div>
   );
@@ -660,29 +671,27 @@ function ProviderSettingsSelect({
 function ProviderSettingsTextInput({
   field,
   value,
+  invalid,
   inputId,
   descriptionId,
-  onChange,
+  onCommit,
 }: {
   readonly field: ProviderSettingsFieldModel;
-  readonly value: unknown;
+  readonly value: string;
+  readonly invalid: boolean;
   readonly inputId: string;
   readonly descriptionId: string | undefined;
-  readonly onChange: ProviderSettingsFormProps["onChange"];
+  readonly onCommit: (next: string) => void;
 }) {
   const { t } = useTranslation();
-  const persisted = readProviderConfigString(value, field.key);
-  const [rejectedState, setRejectedState] = useState<{
-    readonly persisted: string;
-    readonly value: string;
-  } | null>(null);
-  const rejected =
-    rejectedState !== null && rejectedState.persisted === persisted ? rejectedState.value : null;
-  if (rejectedState !== null && rejected === null) {
-    setRejectedState(null);
-  }
   return (
-    <div className="flex w-full min-w-0 flex-col gap-1 @min-[32rem]/settings-row:w-56">
+    <div
+      className={`flex flex-col gap-1 ${
+        field.short
+          ? "w-full min-w-0 @min-[32rem]/settings-row:w-56"
+          : WIDE_SETTINGS_CONTROL_CLASSNAME
+      }`}
+    >
       <DraftInput
         dir="ltr"
         id={inputId}
@@ -690,21 +699,13 @@ function ProviderSettingsTextInput({
         size="sm"
         type={field.control === "password" ? "password" : undefined}
         autoComplete={field.control === "password" ? "off" : undefined}
-        value={rejected ?? persisted}
+        value={value}
         placeholder={field.placeholder}
-        onCommit={(next) => {
-          const clears = field.clearWhenEmpty === "omit" && next.trim().length === 0;
-          if (!clears && field.accepts?.(next) === false) {
-            setRejectedState({ persisted, value: next });
-            return;
-          }
-          setRejectedState(null);
-          onChange(nextProviderConfigWithFieldValue(value, field, next));
-        }}
-        aria-invalid={rejected !== null || undefined}
+        onCommit={onCommit}
+        aria-invalid={invalid || undefined}
         spellCheck={false}
       />
-      {rejected !== null ? (
+      {invalid ? (
         <p role="alert" className="text-2xs text-destructive">
           {t("Enter a valid value. It was not saved.")}
         </p>
@@ -740,8 +741,29 @@ function ProviderSettingsFieldRow({
   onChange,
   environmentId,
 }: ProviderSettingsFieldRowProps) {
-  const { t } = useTranslation();
   const inputId = `${idPrefix}-${field.key}`;
+  const save = useSaveFeedback();
+  const change = (next: Record<string, unknown> | undefined) => save.track(onChange(next));
+  const persisted = readProviderConfigString(value, field.key);
+  // Typed text the saved config does not have yet. It stays in the field until the config moves on.
+  const [storedAttempt, setAttempt] = useState<{
+    readonly persisted: string;
+    readonly text: string;
+    readonly invalid: boolean;
+  } | null>(null);
+  const attempt = storedAttempt?.persisted === persisted ? storedAttempt : null;
+  if (storedAttempt !== null && attempt === null) setAttempt(null);
+  const shownText =
+    attempt !== null && (attempt.invalid || save.status !== "idle") ? attempt.text : persisted;
+  const commitText = (text: string) => {
+    const clears = field.clearWhenEmpty === "omit" && text.trim().length === 0;
+    const invalid = !clears && field.accepts?.(text) === false;
+    setAttempt({ persisted, text, invalid });
+    if (invalid) save.track();
+    else change(nextProviderConfigWithFieldValue(value, field, text));
+  };
+  const failedText = save.status === "failed" ? attempt?.text : undefined;
+  const isText = field.control === "text" && !field.secret;
   const descriptionClassName =
     variant === "dialog"
       ? "text-2xs text-muted-foreground"
@@ -765,6 +787,7 @@ function ProviderSettingsFieldRow({
               }
             >
               {field.descriptionLink.label}
+              <ExternalLinkIcon aria-hidden className="size-3" />
             </InlineButton>
           </>
         ) : null}
@@ -776,14 +799,13 @@ function ProviderSettingsFieldRow({
 
   if (variant === "settings") {
     const descriptionId = descriptionContent ? `${inputId}-description` : undefined;
-    const secretConfigured =
-      field.secret === true && readProviderConfigString(value, field.key).length > 0;
+    const secretConfigured = field.secret === true && persisted.length > 0;
     const control =
       field.control === "switch" ? (
         <Switch
           checked={readProviderConfigBoolean(value, field.key, field.defaultBooleanValue)}
           onCheckedChange={(checked) =>
-            onChange(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
+            change(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
           }
           aria-label={field.label}
           aria-describedby={descriptionId}
@@ -796,7 +818,7 @@ function ProviderSettingsFieldRow({
             value={value}
             inputId={inputId}
             size="sm"
-            onChange={onChange}
+            onChange={change}
           />
         </div>
       ) : field.control === "textarea" ? (
@@ -807,7 +829,7 @@ function ProviderSettingsFieldRow({
             aria-describedby={descriptionId}
             value={readProviderConfigString(value, field.key)}
             onChange={(event) =>
-              onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
+              change(nextProviderConfigWithFieldValue(value, field, event.target.value))
             }
             placeholder={field.placeholder}
             spellCheck={false}
@@ -820,10 +842,12 @@ function ProviderSettingsFieldRow({
           inputId={inputId}
           descriptionId={descriptionId}
           environmentId={environmentId}
-          onChange={onChange}
+          onChange={change}
         />
       ) : field.secret ? (
-        <div className="flex w-full min-w-0 items-center gap-2 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 @min-[32rem]/settings-row:w-56">
+        <div
+          className={`flex items-center gap-2 ${WIDE_SETTINGS_CONTROL_CLASSNAME} max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11`}
+        >
           <SecretInput
             id={inputId}
             aria-describedby={descriptionId}
@@ -831,34 +855,41 @@ function ProviderSettingsFieldRow({
             className="min-w-0 flex-1"
             configured={secretConfigured}
             value=""
-            onCommit={(next) => onChange(nextProviderConfigWithFieldValue(value, field, next))}
+            onCommit={(next) => change(nextProviderConfigWithFieldValue(value, field, next))}
           />
           {secretConfigured ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost-destructive"
-              onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
-              aria-label={t("Clear {name}", { name: field.label })}
-            >
-              <XIcon className="size-3.5" />
-            </Button>
+            <ClearFieldButton
+              field={field.label}
+              onClick={() => change(nextProviderConfigWithFieldValue(value, field, ""))}
+            />
           ) : null}
         </div>
       ) : (
         <ProviderSettingsTextInput
           field={field}
-          value={value}
+          value={shownText}
+          invalid={attempt?.invalid === true}
           inputId={inputId}
           descriptionId={descriptionId}
-          onChange={onChange}
+          onCommit={commitText}
         />
       );
 
     return (
       <SettingsRow
         title={
-          field.control === "switch" ? field.label : <label htmlFor={inputId}>{field.label}</label>
+          <>
+            {field.control === "switch" ? (
+              field.label
+            ) : (
+              <label htmlFor={inputId}>{field.label}</label>
+            )}
+            <SaveMark
+              // Another client's write replaced the text that was not saved.
+              status={isText && save.status === "failed" && attempt === null ? "idle" : save.status}
+              onRetry={failedText === undefined ? undefined : () => commitText(failedText)}
+            />
+          </>
         }
         description={
           descriptionContent ? <span id={descriptionId}>{descriptionContent}</span> : undefined
@@ -980,10 +1011,12 @@ export function ProviderSettingsForm({
   variant,
   onChange,
   environmentId,
+  part,
 }: ProviderSettingsFormProps) {
   const { t } = useTranslation();
   const fields = deriveProviderSettingsFields(definition, value ?? {})
     .filter((field) => fieldKeys === undefined || fieldKeys.includes(field.key))
+    .filter((field) => part === undefined || (field.signIn === true) === (part === "signIn"))
     .map((field) => ({
       ...field,
       label: t(field.label),
@@ -995,6 +1028,7 @@ export function ProviderSettingsForm({
       options: field.options?.map((option) => ({ ...option, label: t(option.label) })),
     }));
   const isLocalAcp =
+    part !== "signIn" &&
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";
 

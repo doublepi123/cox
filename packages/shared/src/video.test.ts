@@ -15,6 +15,13 @@ describe("videoMimeType", () => {
     );
   });
 
+  it("keeps text files out of video when Windows labels them as video", () => {
+    expect(videoMimeType({ name: "go.mod", mimeType: "video/mpeg" })).toBeNull();
+    expect(videoMimeType({ name: "go.mod", mimeType: "audio/x-mod" })).toBeNull();
+    expect(videoMimeType({ name: "radio.asx", mimeType: "video/x-ms-asf" })).toBeNull();
+    expect(videoMimeType({ name: "movie.asf", mimeType: "video/x-ms-asf" })).toBe("video/x-ms-asf");
+  });
+
   it("recognizes MPEG transport-stream recordings without treating TypeScript files as video", () => {
     expect(videoMimeType({ name: "clamp.ts", mimeType: "video/mp2t" })).toBeNull();
     expect(videoMimeType({ name: "clamp.ts", mimeType: "video/vnd.dlna.mpeg-tts" })).toBeNull();

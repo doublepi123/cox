@@ -1,4 +1,8 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -302,6 +306,28 @@ describe("composerDraftStore addImages", () => {
     const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
     expect(draft?.images.map((image) => image.id)).toEqual(["img-a"]);
     expect(revokeSpy).toHaveBeenCalledWith("blob:b");
+  });
+
+  it("keeps images in the order they were added when an earlier one is ready last", () => {
+    const store = useComposerDraftStore.getState();
+    const slow = beginAttachmentAddition();
+    const fast = beginAttachmentAddition();
+    store.addImages(threadRef, [makeImage({ id: "fast", previewUrl: "blob:fast" })], {
+      addition: fast,
+    });
+    endAttachmentAddition(fast);
+    store.addImages(threadRef, [makeImage({ id: "slow", previewUrl: "blob:slow", sizeBytes: 6 })], {
+      addition: slow,
+    });
+    endAttachmentAddition(slow);
+    // No addition, like the preview element picker's screenshot: appended.
+    store.addImage(threadRef, makeImage({ id: "picked", previewUrl: "blob:picked", sizeBytes: 7 }));
+
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.images.map((image) => image.id)).toEqual([
+      "slow",
+      "fast",
+      "picked",
+    ]);
   });
 
   it("replaces an edited image in place and keeps its last save on disk when moved", () => {
@@ -925,6 +951,32 @@ describe("composerDraftStore context persistence", () => {
       await vi.advanceTimersByTimeAsync(300);
       expect(sharedStorage.getItem("cox:composer-draft-image:draft-image")).toBeNull();
       expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toContain("Keep this draft");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("asks the local desktop to commit the latest saved draft", async () => {
+    const storage = createMemoryStorage();
+    const committed: unknown[] = [];
+    const flushLocalStorage = async () => {
+      committed.push(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY));
+    };
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { coxDesktop: { flushLocalStorage } }),
+    );
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { useComposerDraftStore } = await import("./composerDraftStore");
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("desktop-draft"));
+      useComposerDraftStore.getState().setPrompt(threadRef, "latest draft");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(committed.at(-1)).toContain("latest draft");
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

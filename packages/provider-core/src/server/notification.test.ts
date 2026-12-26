@@ -62,13 +62,14 @@ describe("backgroundWorkNotification", () => {
     );
   });
 
-  it("names every piece of work that ended together, without opening one of them", () => {
+  it("names every piece of work that ended together and links only the subagent", () => {
     const notification = backgroundWorkNotification([
       { kind: "subagent", label: "Agent B", outcome: "cancelled", childThreadId },
       { kind: "command", label: "Sleep 60 seconds", outcome: "cancelled" },
     ]);
     assert.deepEqual(notification, {
       source: { kind: "background_task" },
+      threads: [{ threadId: childThreadId, title: "Agent B" }],
       outcome: "cancelled",
       summary: 'Subagent "Agent B" and command "Sleep 60 seconds" were stopped',
     });
@@ -157,8 +158,13 @@ describe("notificationTurnItem", () => {
       task("b", "Write tests", "completed"),
       task("c", "Update docs", "completed"),
     ];
-    assert.deepInclude(notificationTurnItem(userMessage, delivery(["a", "b", "c"]), mixed), {
+    assert.deepInclude(notificationTurnItem(userMessage, delivery(["b", "a", "c"]), mixed), {
       outcome: "failed",
+      threads: [
+        { threadId: ThreadId.make("thread:a"), title: "Review src/math.ts" },
+        { threadId: ThreadId.make("thread:b"), title: "Write tests" },
+        { threadId: ThreadId.make("thread:c"), title: "Update docs" },
+      ],
       summary:
         "1 delegated task failed (Review src/math.ts) and 2 finished (Write tests, Update docs)",
     });

@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -363,6 +364,30 @@ function appendCustomCodexModels(
   }));
 }
 
+export const makeCodexPluginSkillsReady = Effect.fn("makeCodexPluginSkillsReady")(function* (
+  client: CodexClient.CodexAppServerClient["Service"],
+) {
+  const changed = yield* Deferred.make<void>();
+  yield* client.handleServerNotification("skills/changed", () =>
+    Deferred.succeed(changed, undefined).pipe(Effect.asVoid),
+  );
+  return yield* Effect.cached(
+    Effect.gen(function* () {
+      if (yield* Deferred.isDone(changed)) return;
+      const installed = yield* client.request("plugin/installed", {});
+      if (
+        installed.marketplaces.some(({ plugins }) =>
+          plugins.some(
+            (plugin) => plugin.source.type === "remote" && plugin.installed && plugin.enabled,
+          ),
+        )
+      ) {
+        yield* Deferred.await(changed);
+      }
+    }).pipe(Effect.timeoutOption("2 seconds"), Effect.ignore),
+  );
+});
+
 function parseCodexSkillsListResponse(
   response: CodexSchema.V2SkillsListResponse,
   cwd: string,
@@ -390,6 +415,11 @@ function parseCodexSkillsListResponse(
     }
     if (skill.interface?.displayName) {
       parsedSkill.displayName = skill.interface.displayName;
+    } else if (
+      skill.pluginId === "audiogen@openai-curated-remote" &&
+      skill.name === "audiogen:generate-audio"
+    ) {
+      parsedSkill.displayName = "Sound";
     }
     if (shortDescription) {
       parsedSkill.shortDescription = shortDescription;
@@ -567,9 +597,15 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
     Effect.provide(clientContext),
   );
+  const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
   const initialize = yield* client.request("initialize", buildCodexInitializeParams());
   yield* client.notify("initialized", undefined);
-  return { client, initialize };
+  const listSkills = (cwd: string) =>
+    pluginSkillsReady.pipe(
+      Effect.andThen(client.request("skills/list", { cwds: [cwd] })),
+      Effect.map((response) => parseCodexSkillsListResponse(response, cwd)),
+    );
+  return { client, initialize, listSkills };
 });
 
 const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(function* (input: {
@@ -581,7 +617,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   readonly skipNativeUsage?: boolean;
 }) {
   const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
-  const { client, initialize } = yield* withCodexAppServerClient(input);
+  const { client, initialize, listSkills } = yield* withCodexAppServerClient(input);
 
   const versionMatch = initialize.userAgent.match(/\/([^\s]+)/);
   const version = versionMatch ? versionMatch[1] : undefined;
@@ -600,7 +636,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   const deadlineMs = spawnedAtMs + CODEX_AUTH_PROBE_TIMEOUT_MS - CODEX_DISCOVERY_MARGIN_MS;
   const [skillsResponse, models, serviceTier, rateLimits, requirements] = yield* Effect.all(
     [
-      withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
+      withCodexDiscoveryDeadline(listSkills(input.cwd), deadlineMs),
       accountResponse.account?.type === "chatgpt"
         ? requestCodexChatGptModels({
             client,
@@ -643,7 +679,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     version,
     models,
     serviceTier,
-    skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
+    skills: skillsResponse ?? [],
     supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
   } satisfies CodexAppServerProviderSnapshot;
 });
@@ -732,9 +768,8 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
-  const { client } = yield* withCodexAppServerClient(input);
-  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+  const { listSkills } = yield* withCodexAppServerClient(input);
+  return yield* listSkills(input.cwd);
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
@@ -1054,7 +1089,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         auth: { status: "unknown" },
         message: installed
           ? `Codex app-server provider probe failed: ${error.message}.`
-          : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
+          : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Command.` +
             (codexSettings.binaryPath === "codex"
               ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
               : " Make sure the configured executable exists and can be run."),

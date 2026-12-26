@@ -14,6 +14,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
+import { hasPendingKeys, stagePastedKeys } from "../components/chat/pendingKeys";
 import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
@@ -91,6 +92,20 @@ beforeEach(() => {
 });
 
 describe("moveDraftToProject", () => {
+  it("moves key-only drafts locally without serializing values and forgets discarded keys", () => {
+    const fake = `ghp_${"aB34".repeat(9)}`;
+    expect(stagePastedKeys(draftId, fake, "")).toBe("");
+    const store = useComposerDraftStore.getState();
+    expect(
+      moveDraftToProject(draftId, { ...added, environmentId: EnvironmentId.make("other") }),
+    ).toBe(false);
+    expect(moveDraftToProject(draftId, added)).toBe(true);
+    expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
+    expect(hasPendingKeys(draftId)).toBe(true);
+    expect(JSON.stringify(useComposerDraftStore.getState())).not.toContain(fake);
+    store.clearDraftThread(draftId);
+    expect(hasPendingKeys(draftId)).toBe(false);
+  });
   it("moves a draft the user wrote in, leaving no draft behind in its old project", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(draftId, "Plan the next project");

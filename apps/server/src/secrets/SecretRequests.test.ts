@@ -36,6 +36,29 @@ const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
 const projectId = ProjectId.make("project-1");
 
+it.effect("composer secrets stay volatile, project-bound and single use", () =>
+  withService(({ service, stored, dispatched }) =>
+    Effect.gen(function* () {
+      const before = [...stored.keys()];
+      const ref = yield* service.savePasted({ projectId, value: "fake-value" });
+      assert.deepEqual([...stored.keys()], before);
+      assert.deepEqual(dispatched, []);
+      assert.match(ref, /^secret-ref:[0-9a-f]{32}$/);
+      yield* service.consume({ ref, projectId: ProjectId.make("other") }).pipe(Effect.flip);
+      assert.equal(yield* service.consume({ ref, projectId }), "fake-value");
+      yield* service.consume({ ref, projectId }).pipe(Effect.flip);
+      const fromVault = yield* service.savePasted({
+        projectId,
+        reference: { provider: vault, reference: "fake://github/token" },
+      });
+      assert.equal(yield* service.consume({ ref: fromVault, projectId }), "ghp_from_vault");
+      const expires = yield* service.savePasted({ projectId, value: "fake-expiring" });
+      yield* TestClock.adjust("25 hours");
+      yield* service.consume({ ref: expires, projectId }).pipe(Effect.flip);
+    }),
+  ),
+);
+
 const FAKE_KIND = SecretProviderKind.make("fake");
 const vault = SecretProviderId.make("vault");
 const fakeVault = () => {

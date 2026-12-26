@@ -848,7 +848,15 @@ function resolveShellCandidates(
   shellResolver: () => string,
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
+  terminalShell: string | undefined,
 ): ShellCandidate[] {
+  // This is an executable path, not a command line; spaces belong to the path.
+  const name = terminalShell?.trim();
+  // Windows node-pty checks the exact file name on PATH without appending .exe.
+  const configured = shellCandidateFromCommand(
+    platform === "win32" && name && !/[:.\\/]/.test(name) ? `${name}.exe` : name || null,
+    platform,
+  );
   const requested = shellCandidateFromCommand(
     normalizeShellCommand(shellResolver(), platform),
     platform,
@@ -856,6 +864,7 @@ function resolveShellCandidates(
 
   if (platform === "win32") {
     return uniqueShellCandidates([
+      configured,
       requested,
       shellCandidateFromCommand("pwsh.exe", platform),
       shellCandidateFromCommand(windowsPowerShellPath(env), platform),
@@ -867,6 +876,7 @@ function resolveShellCandidates(
   }
 
   return uniqueShellCandidates([
+    configured,
     requested,
     shellCandidateFromCommand(normalizeShellCommand(env.SHELL, platform), platform),
     shellCandidateFromCommand("/bin/zsh", platform),
@@ -3429,10 +3439,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               session.runtimeEnv?.T3CODE_TERMINAL_SHELL ??
               baseEnv.COX_TERMINAL_SHELL ??
               baseEnv.T3CODE_TERMINAL_SHELL;
-            const shellCandidates = uniqueShellCandidates([
-              shellCandidateFromCommand(normalizeShellCommand(configuredShell, platform), platform),
-              ...resolveShellCandidates(shellResolver, platform, baseEnv),
-            ]);
+            const shellCandidates = uniqueShellCandidates(
+              resolveShellCandidates(shellResolver, platform, baseEnv, configuredShell),
+            );
             const terminalEnv = createTerminalSpawnEnv(
               baseEnv,
               session.runtimeEnv,
@@ -3857,7 +3866,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const killFibers = yield* modifyManagerState(
         (state) => [[...state.killFibers.values()], state] as const,
       );
-      yield* Fiber.awaitAll(killFibers);
+      // Closing workerScope next would interrupt escalations of already stopped terminals.
+      yield* Effect.all(
+        [
+          Effect.forEach(sessions, cleanupSession, { concurrency: "unbounded", discard: true }),
+          Fiber.awaitAll(killFibers),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
     }).pipe(Effect.ignoreCause({ log: true })),
   );
 

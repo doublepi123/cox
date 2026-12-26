@@ -260,6 +260,49 @@ it("offers a way back when the environment filter hides every thread", async () 
   expect(useUiStateStore.getState().sidebarExcludedEnvironmentIds).toEqual([]);
 });
 
+// regression: #33251 opening a thread outside the project filter reset it to All projects
+it("keeps unrelated projects filtered out when a thread outside the filter opens", async () => {
+  using stack = new DisposableStack();
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  const [filtered, opened, unrelated] = [project("web"), project("api"), project("docs")];
+  useUiStateStore.setState({
+    sidebarProjectScopeKeys: [`local:${filtered.workspaceRoot}`],
+    sidebarExcludedEnvironmentIds: [],
+  });
+  const openedThread = threadShell(opened.id, 1);
+  vi.mocked(useProjects).mockReturnValue([filtered, opened, unrelated]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threadShell(filtered.id, 0),
+    openedThread,
+    threadShell(unrelated.id, 2),
+  ]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  stack.defer(() => vi.mocked(useThreadRouteTarget).mockRestore());
+  const routeReveal = { observedKey: null, pendingKey: null };
+  const sidebar = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={routeReveal} />
+    </SidebarProvider>
+  );
+
+  await using screen = await render(sidebar());
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 1")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
+
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(openedThread.environmentId, openedThread.id),
+  });
+  await screen.rerender(sidebar());
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  expect(useUiStateStore.getState().sidebarProjectScopeKeys).not.toEqual([]);
+  await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
+});
+
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {
@@ -425,6 +468,52 @@ describe("sidebar project labels for older records", () => {
 });
 
 describe("sidebar render isolation", () => {
+  it("only renders search rows whose highlight changes", async () => {
+    using _observer = stubGlobal("IntersectionObserver", undefined);
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = Array.from({ length: 6 }, (_, index) => threadShell(activeProject.id, index));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    using _timers = fakeTimers();
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(search, "Threa");
+    const results = screen
+      .getByRole("listbox", { name: "Thread search results" })
+      .getByRole("option");
+    await expect.element(results).toHaveLength(6);
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    vi.advanceTimersByTime(1_000);
+    const untouched = new Set(threads.slice(4).map((thread) => thread.id));
+    const untouchedRenders = () =>
+      vi
+        .mocked(useThreadRunningTerminalIds)
+        .mock.calls.filter(([ref]) => ref.threadId !== null && untouched.has(ref.threadId)).length;
+    expect(untouchedRenders()).toBeGreaterThan(0);
+    vi.mocked(useThreadRunningTerminalIds).mockClear();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(1)).toHaveAttribute("aria-selected", "true");
+    vi.mocked(useQuietThreadShells).mockClear();
+    await userEvent.hover(results.nth(2));
+    await expect.element(results.nth(2)).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(3)).toHaveAttribute("aria-selected", "true");
+    expect(useQuietThreadShells).not.toHaveBeenCalled();
+    expect(untouchedRenders()).toBe(0);
+    await userEvent.fill(search, "Thread");
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    expect(untouchedRenders()).toBe(0);
+  });
+
   it("does not rerender unrelated rows when navigating to another thread", async () => {
     using _observer = stubGlobal("IntersectionObserver", undefined);
     const activeProject = project("active");

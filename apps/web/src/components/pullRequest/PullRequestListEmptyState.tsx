@@ -74,6 +74,11 @@ export function PullRequestListEmptyState({
 }) {
   const { t } = useTranslation();
   const shownQuery = query.length > 48 ? `${graphemePrefix(query, 48).trimEnd()}…` : query;
+  const loadMoreButton = canLoadMore ? (
+    <Button size="sm" variant="outline" disabled={loadingMore} onClick={onLoadMore}>
+      {loadingMore ? t("Loading...") : t("Load more pull requests")}
+    </Button>
+  ) : null;
   if (!hasProjects) {
     return (
       <Empty>
@@ -117,9 +122,13 @@ export function PullRequestListEmptyState({
           </EmptyTitle>
           <EmptyDescription>
             {searchError === undefined
-              ? t(
-                  "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
-                )
+              ? canLoadMore
+                ? t(
+                    "Nothing loaded so far matches it. Load more pull requests to search older ones, or try fewer words.",
+                  )
+                : t(
+                    "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
+                  )
               : otherErrorCount === 0
                 ? searchError.message
                 : otherErrorCount === 1
@@ -134,6 +143,7 @@ export function PullRequestListEmptyState({
           </EmptyDescription>
         </EmptyHeader>
         <div className="flex flex-wrap justify-center gap-2">
+          {loadMoreButton}
           <Button size="sm" variant="outline" onClick={onClearQuery}>
             <SearchIcon className="size-3.5" />
             {t("Clear search")}
@@ -161,11 +171,7 @@ export function PullRequestListEmptyState({
         </EmptyDescription>
       </EmptyHeader>
       <div className="flex flex-wrap justify-center gap-2">
-        {canLoadMore ? (
-          <Button size="sm" variant="outline" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? t("Loading...") : t("Load more pull requests")}
-          </Button>
-        ) : null}
+        {loadMoreButton}
         <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
           <RefreshIcon size="sm" refreshing={refreshing} />
           {refreshing ? t("Checking...") : t("Check again")}

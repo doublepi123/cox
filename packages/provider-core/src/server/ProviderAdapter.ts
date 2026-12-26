@@ -134,6 +134,7 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
   attachments: Schema.Array(ChatAttachment),
   createdBy: OrchestrationV2ConversationMessage.fields.createdBy,
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
+  delegatedCompletion: OrchestrationV2ConversationMessage.fields.delegatedCompletion,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
   /** Pending steers included in this prompt, in delivery order. */
@@ -178,6 +179,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     appThread: OrchestrationV2AppThread,
     createOnly: Schema.optional(Schema.Boolean),
+    /** The run that shows this child, which takes it in even after its root turn ended. */
+    runId: Schema.optional(RunId),
   }),
   Schema.Struct({
     type: Schema.Literal("provider_session.updated"),
@@ -236,6 +239,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     sessionScoped: Schema.optional(Schema.Boolean),
     turnItem: OrchestrationV2TurnItem,
+    rateLimited: Schema.optional(Schema.Boolean),
+    retryModel: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("steer.updated"),
@@ -308,6 +313,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     failureItemId: Schema.optional(TurnItemId),
     status: Schema.Literal("failed"),
     failure: OrchestrationV2ProviderFailure,
+    rateLimited: Schema.optional(Schema.Boolean),
     retry: Schema.optional(OrchestrationV2ProviderRetry),
     retryStartedAt: Schema.optional(Schema.DateTimeUtc),
     threadDisposition: Schema.Literals(["reusable", "broken"]),
@@ -589,6 +595,11 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
+  /**
+   * Fail when `initialNativeThreadId` cannot be loaded instead of opening another session. For a
+   * caller with nothing to carry into a replacement: a history read, or an import T3 holds no copy of.
+   */
+  readonly requireExistingSession?: boolean;
   readonly initialProviderItemIdentityVersion?: 2;
 }
 
@@ -614,6 +625,12 @@ export interface ProviderAdapterV2TurnInput {
   readonly rootNodeId: NodeId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly message: ProviderAdapterV2TurnMessage;
+  /**
+   * Run right before the prompt can first reach the provider, after every wait that sends nothing.
+   * A start interrupted before this delivered nothing, so the native session stays usable. If it
+   * fails, fail the start without sending the prompt.
+   */
+  readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly appContext?: ReadonlyArray<{
@@ -687,11 +704,15 @@ export interface ProviderAdapterV2ForkThreadInput {
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
+  /** Whether the boundary run saved a reply. Omitted means unknown, so adapters must not skip it. */
+  readonly sourceRunHasAssistantMessage?: Effect.Effect<boolean>;
+  /** The message that started the run `providerTurnId` belongs to. */
+  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments"> &
+    Partial<Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">>;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
-  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
 }
 
 /** A native compaction run on a copy of a session while the session kept working. */
@@ -820,6 +841,13 @@ export interface ProviderAdapterV2SessionRuntime {
    * resume the conversation, and Cox sees the background work and dev servers it started.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
+  /** Whether something outside T3 deleted or replaced the program this process runs. */
+  readonly programReplaced?: Effect.Effect<boolean>;
+  /**
+   * Called before Force stop closes the session. Set it when the process can outlive its session,
+   * so that this one ends with it and serves no later session.
+   */
+  readonly retireProcess?: Effect.Effect<void>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;
   readonly getModelContextWindow?: (
@@ -934,8 +962,12 @@ export interface ProviderAdapterV2SessionRuntime {
   }) => Effect.Effect<
     {
       readonly matched: ReadonlyArray<string>;
-      /** For analytics when nothing matched: whether this session ever listed one of the ids. */
-      readonly unmatchedKind?: "finished" | "never_listed";
+      /**
+       * Why nothing matched. `foreground_subagent`: the tasks run and were marked, but stop when the
+       * subagent that owns them ends its turn, so they cannot wake it. The others are for analytics:
+       * whether this session ever listed one of the ids.
+       */
+      readonly unmatchedKind?: "finished" | "never_listed" | "foreground_subagent";
     },
     ProviderAdapterV2Error
   >;

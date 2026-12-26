@@ -2,6 +2,11 @@ import { ProviderWorkflowStarter } from "./ProviderWorkflowStarter";
 import { translateCurrent, useTranslation } from "../../i18n";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { AddSecretDialog, PastedSecretChips } from "./PastedSecretChips";
+import { hasPendingKeys, stagePastedKeys, usePendingKeys } from "./pendingKeys";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useLocation } from "@tanstack/react-router";
@@ -93,11 +98,14 @@ import {
   type ComposerTrigger,
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
+  composerKeyShortcutContexts,
   composerRequiresModifier,
   composerStateAtPromptEnd,
+  sendAndNextChordMeanings,
   detectComposerTrigger,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
+  isComposerMenuShown,
   isPathSuggestionCurrent,
   extendReplacementRangeForTrailingSpace,
   parseSideChatCommand,
@@ -129,6 +137,8 @@ import {
   composerDraftHasNonPromptContent,
   composerDraftHasUserContent,
   composerTargetKey,
+  isFollowUpDraft,
+  markFollowUpDraft,
   useComposerDraftStore,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
@@ -293,6 +303,7 @@ import {
   type ComposerDispatchMode,
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import type { ContextWindowSnapshot } from "../../lib/contextWindow";
 import {
   providerSkillHasFile,
@@ -381,7 +392,7 @@ export interface ChatComposerHandle {
   ) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
-    sourceAnchor: AssistantCitationSourceAnchor,
+    sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
@@ -553,6 +564,8 @@ export interface ChatComposerProps {
     submissionIntent?: ComposerSubmissionIntent,
   ) => void;
   onSteerNextQueuedMessage?: (() => boolean) | undefined;
+  /** Queued messages, or background work the thread waits on. */
+  threadOwesWork?: (() => boolean) | undefined;
   onResume: () => void;
   onInterrupt: () => void;
   onImplementPlanInNewThread: () => void;
@@ -696,6 +709,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onCompactContext,
     onSend,
     onSteerNextQueuedMessage,
+    threadOwesWork,
     onResume,
     onInterrupt,
     onImplementPlanInNewThread,
@@ -821,6 +835,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     routeThreadRef,
   ]);
   const attachmentTargetKey = composerTargetKey(attachmentDraftTarget);
+  const supportsSecrets = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.pastedSecretRefs === true,
+  );
+  const permitted = useAtomValue(serverEnvironment.storePastedSecret.permissionAtom(environmentId));
+  const saveSecret = useAtomCommand(serverEnvironment.storePastedSecret, {
+    label: "secure composer secret",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const canSecure = supportsSecrets && permitted && canOperateThread && activeProjectId !== null;
+  const secretAvailable = canSecure && !activePendingProgress;
+  const pendingKeys = usePendingKeys(attachmentTargetKey);
+  const [secretTarget, setSecretTarget] = useState<string | null>(null);
+  if (secretTarget !== null && secretTarget !== attachmentTargetKey) setSecretTarget(null);
   // Reject async imports after a draft switch.
   const attachmentTargetKeyRef = useRef(attachmentTargetKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed attachment target key to a ref so async imports reject after a draft switch
@@ -1122,6 +1151,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
   );
   const sendDisabledReason =
+    (pendingKeys.length ? t("Secure or remove pending secrets before sending.") : null) ??
     externalSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? t("Select at least one model.") : null) ??
     (activePendingProgress
@@ -1194,8 +1224,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const {
     trigger: composerTrigger,
     setTrigger: setComposerTrigger,
+    editTrigger: editComposerTrigger,
     followCaret: followComposerCaret,
     resolveTrigger: resolveComposerTrigger,
+    settleTrigger: settleComposerTrigger,
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
   } = useComposerTriggerState(() =>
@@ -1329,6 +1361,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const {
     items: composerMenuItems,
+    settledTrigger: settledComposerTrigger,
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
@@ -1346,6 +1379,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     forkAvailable: props.onForkLatest !== undefined,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    secretAvailable,
     compactSlashCommandAvailable,
     slashCommandAtPromptStart,
     selectedProvider,
@@ -1358,7 +1392,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     questionAttachmentTarget,
   });
-  const composerMenuOpen = Boolean(composerTrigger);
+  useLayoutEffect(() => {
+    if (settledComposerTrigger !== composerTrigger) {
+      settleComposerTrigger(composerTrigger, settledComposerTrigger);
+    }
+  });
+  const composerMenuOpen = isComposerMenuShown(composerTrigger, composerMenuItems.length);
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
@@ -1469,13 +1508,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
   };
-  const addComposerImage = (image: ComposerImageAttachment) =>
-    addComposerDraftImages(attachmentDraftTarget, [image]);
-  const addComposerImagesToDraft = (images: ComposerImageAttachment[]) =>
-    addComposerDraftImages(attachmentDraftTarget, images);
+  const addComposerImage = (image: ComposerImageAttachment, addition?: AttachmentAddition) =>
+    addComposerDraftImages(attachmentDraftTarget, [image], addition ? { addition } : undefined);
+  const addComposerImagesToDraft = (
+    images: ComposerImageAttachment[],
+    addition?: AttachmentAddition,
+  ) => addComposerDraftImages(attachmentDraftTarget, images, addition ? { addition } : undefined);
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
   ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
       appendReference: questionAttachmentTarget === null,
@@ -1809,14 +1850,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     fromHistory = false,
   ) => {
     refreshWorkspaceSnapshotOnTyping();
-    const trigger = cursorAdjacentToMention
-      ? null
-      : detectComposerTrigger(nextPrompt, expandedCursor);
-    const updateTrigger = textChanged ? setComposerTrigger : followComposerCaret;
+    const updateTrigger = () => {
+      if (textChanged) {
+        editComposerTrigger(nextPrompt, expandedCursor, cursorAdjacentToMention);
+      } else {
+        followComposerCaret(nextPrompt, expandedCursor, cursorAdjacentToMention);
+      }
+    };
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
       setComposerCursor(nextCursor);
-      updateTrigger(trigger);
+      updateTrigger();
       onChangeActivePendingUserInputCustomAnswer(
         activePendingProgress.activeQuestion.id,
         nextPrompt,
@@ -1837,7 +1881,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptCursorClamper.markEditorCursor(nextPrompt, nextCursor);
     }
     setComposerCursor(nextCursor);
-    updateTrigger(trigger);
+    updateTrigger();
     if (contextIds.length === 0 && composerContextRecords.size === 0) return;
     const referenced = new Set(contextIds);
     const retained = retainedContextPayloads;
@@ -2078,7 +2122,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       snapshot,
       trigger: isLiteralPendingAnswer
         ? null
-        : resolveComposerTrigger(detectComposerTrigger(snapshot.value, snapshot.expandedCursor)),
+        : resolveComposerTrigger(snapshot.value, snapshot.expandedCursor),
     };
   };
   const { onUsageLimitsCommand } = props;
@@ -2156,14 +2200,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "slash-command") {
-      if (item.command === "model") {
+      if (item.command === "model" || item.command === "secret") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
           focusEditorAfterReplace: false,
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          setIsComposerModelPickerOpen(true);
+          if (item.command === "secret") setSecretTarget(attachmentTargetKey);
+          else setIsComposerModelPickerOpen(true);
         }
         return;
       }
@@ -2405,15 +2450,45 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       preparingComposerImages.length > 0
     );
   };
+  const turnActive = phase === "running" || phase === "connecting";
+  const draftHasContent = composerDraftHasUserContent(composerDraft);
+  useLayoutEffect(() => {
+    if (turnActive && draftHasContent) markFollowUpDraft(composerDraftTarget);
+  }, [turnActive, draftHasContent, composerDraftTarget]);
+  // Send-and-next shares its default chord with steer/queue and Send now. While the thread still
+  // looks like it means those, the chord must not leave it.
+  const readSendAndNextChord = (event: KeyboardEvent) => {
+    const { sendsQueuedMessage, followsUp } = sendAndNextChordMeanings({
+      event,
+      keybindings,
+      context: () => composerKeyShortcutContexts.get(event) ?? {},
+      isSoftwareKeyboardOpen,
+      hasSoftwareKeyboard,
+      isDraftThread: routeKind === "draft",
+      sendShortcut: settings.sendShortcut,
+      prompt: promptRef.current,
+    });
+    return {
+      sendsQueuedMessage,
+      staysInThread:
+        followsUp && (isFollowUpDraft(composerDraftTarget) || threadOwesWork?.() === true),
+    };
+  };
   const submitComposer = (
     event?: {
       preventDefault: () => void;
     },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-    options?: { readonly fromShortcut?: boolean },
+    options?: {
+      readonly fromShortcut?: boolean;
+      readonly sendsQueuedMessage?: boolean;
+      readonly staysInThread?: boolean;
+    },
   ) => {
+    const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
     if (
+      hasPendingKeys(attachmentTargetKey) ||
       noProviderAvailable ||
       isSendDisabled ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
@@ -2431,6 +2506,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (notifyIfDraftWorkPending(attachmentTargetKey)) {
       event?.preventDefault();
       return false;
+    }
+    if (
+      options?.sendsQueuedMessage &&
+      !activePendingProgress &&
+      !isEditingQueuedMessage &&
+      onSteerNextQueuedMessage?.()
+    ) {
+      return true;
     }
     if (
       options?.fromShortcut &&
@@ -2465,7 +2548,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               activeTurnDefault: followUpBehavior,
               canSteer,
             }),
-          submissionIntent,
+          sendIntent,
         );
         return !providerInputRejectedRef.current;
       },
@@ -2662,6 +2745,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submitComposer: (submitEvent, mode, intent) =>
         submitComposer(submitEvent, mode, intent, {
           fromShortcut: true,
+          ...(intent === "next" ? readSendAndNextChord(event) : {}),
         }),
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
@@ -2996,11 +3080,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!insertedAny) focusComposer();
   };
   const addComposerFoldersStable = useStableCallback(addComposerFolders);
+  const interceptSecretPaste = (clipboard: DataTransfer, plain: string, literal: boolean) => {
+    const remaining = stagePastedKeys(attachmentTargetKey, plain, promptRef.current);
+    if (remaining !== null || literal || !clipboard.types.includes("text/html")) return remaining;
+    const restored = importPastedComposerText(clipboard);
+    return restored === plain
+      ? null
+      : stagePastedKeys(attachmentTargetKey, restored, promptRef.current);
+  };
   const onComposerPaste = (event: React.ClipboardEvent<HTMLElement>, inCodeBlock: boolean) => {
     const { files, folders } = splitTransferredFiles(event.clipboardData);
     const plainText = event.clipboardData.getData("text/plain");
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
     const plainTextOnly = bypassAutoAttachment || inCodeBlock || isLiteralPendingAnswer;
+    const remaining = interceptSecretPaste(event.clipboardData, plainText, plainTextOnly);
+    if (remaining !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (remaining) insertComposerText(remaining, "cursor");
+      return;
+    }
     const pastedContextFragment = !plainTextOnly
       ? readPastedComposerContext(event.clipboardData)
       : null;
@@ -3340,6 +3439,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options?.bypassAutoAttachment === true || shortcutArmed;
         const plain = clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+        const remaining = interceptSecretPaste(
+          clipboardData,
+          plain,
+          bypassAutoAttachment || isLiteralPendingAnswer,
+        );
+        if (remaining !== null) {
+          if (remaining) insertComposerTextAtEndStable(remaining);
+          return true;
+        }
         if (composerEditorRef.current?.pasteAtCodeBlockEnd(plain)) return true;
         if (
           !bypassAutoAttachment &&
@@ -3368,7 +3476,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
           "cursor",
-          { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
+          {
+            ensureLeadingBoundary: true,
+            ...(sourceAnchor ? { citationCommentAnchor: sourceAnchor } : {}),
+          },
         ),
       openModelPicker: openModelPickerStable,
       stepReasoningEffort: (direction) => {
@@ -3652,6 +3763,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerAttachButton = showComposerAttachAction ? (
     <>
       <ComposerAttachButton
+        onAddSecret={secretAvailable ? () => setSecretTarget(attachmentTargetKey) : undefined}
         onPickFiles={addComposerAttachmentsAndFocus}
         onPickFolder={
           isLocalFolderTarget ? () => setFolderPickerTarget(attachmentTargetKey) : undefined
@@ -4040,6 +4152,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               {composerAttachmentMediaRow}
 
               {composerAttachmentFileList}
+              {pendingKeys.length > 0 && (
+                <PastedSecretChips
+                  key={JSON.stringify([environmentId, activeProjectId, attachmentTargetKey])}
+                  owner={attachmentTargetKey}
+                  save={
+                    canSecure
+                      ? async (source) => {
+                          const result = await saveSecret({
+                            environmentId,
+                            input: { projectId: activeProjectId, ...source },
+                          });
+                          return result._tag === "Success" ? result.value.ref : null;
+                        }
+                      : null
+                  }
+                  insert={(text) =>
+                    insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true })
+                  }
+                />
+              )}
 
               {(selectedProvider === "omo" || selectedProvider === "omp") &&
               multipleModelSelections === null &&
@@ -4283,6 +4415,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   return (
     <>
       {composerForm}
+      {secretAvailable && secretTarget === attachmentTargetKey && (
+        <AddSecretDialog
+          environmentId={environmentId}
+          owner={attachmentTargetKey}
+          prompt={prompt}
+          close={() => setSecretTarget(null)}
+        />
+      )}
       {addProviderRequest ? (
         <Suspense fallback={null}>
           <LazyComposerAddProviderDialog

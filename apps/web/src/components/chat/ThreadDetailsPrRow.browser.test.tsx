@@ -15,6 +15,7 @@ import "~/index.css";
 const state = vi.hoisted(() => ({
   title: "Test PR",
   headSha: "shown-head",
+  unresolvedThreadsBlockMerge: false,
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
   mergeMethods: ["merge"] as Array<"merge" | "squash" | "rebase">,
@@ -46,6 +47,7 @@ const queryData = () => ({
   title: state.title,
   state: "open",
   isDraft: false,
+  unresolvedThreadsBlockMerge: state.unresolvedThreadsBlockMerge,
   headSha: state.headSha,
   mergeability: "mergeable",
   headBranch: "feature",
@@ -164,6 +166,33 @@ it("merges with the last selected merge method", async () => {
   expect(state.perform).toHaveBeenCalledWith("merge", "squash");
 });
 
+it("names the unresolved threads that block a merge instead of asking to confirm it", async () => {
+  await using screen = await setup();
+  state.unresolvedThreadsBlockMerge = true;
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={null}
+        label="Test PR"
+        openAriaLabel="Open PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  const merge = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === "Merge",
+  )!;
+  expect(merge.getAttribute("aria-description")).toBe("Resolve all threads before merging");
+  await act(async () => {
+    merge.click();
+  });
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
 it("requires a new merge click after passing checks become pending and pass again", async () => {
   await using screen = await setup();
   const { container } = screen;
@@ -256,6 +285,7 @@ async function setup() {
   state.status = "success";
   state.extraStatus = null;
   state.mergeMethods = ["merge"];
+  state.unresolvedThreadsBlockMerge = false;
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
   return renderUi(null);
 }

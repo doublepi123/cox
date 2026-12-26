@@ -158,6 +158,8 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
+import { useStore } from "zustand";
+import { searchResultElementId, type SearchHighlight } from "./SidebarSearchResults";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -1972,17 +1974,17 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
-  isHighlighted: boolean;
-  isKeyboardHighlighted?: boolean;
-  scrollIntoView: boolean;
+  highlight: SearchHighlight;
+  fallbackHighlight: boolean;
+  restoreHighlight: boolean;
   isRouteActive: boolean;
-  resultId: string;
+  resultIndex: number;
   searchMatch: EnvironmentThreadSearchMatch | null;
   searchQuery: string;
   /** The query `searchMatch` was found for, which lags `searchQuery` while a search runs. */
   searchMatchQuery?: string;
-  onHighlight: () => void;
-  onSelect: () => void;
+  onHighlight: (index: number) => void;
+  onSelect: (index: number) => void;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
   const thread =
@@ -1998,8 +2000,18 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const { listeners: dragListeners, setNodeRef: setDragNodeRef } = useDraggable({
     id: scopedThreadKey(threadRef),
   });
+  const resultId = searchResultElementId(props.resultIndex);
+  const threadKey = scopedThreadKey(threadRef);
+  const highlight = useStore(props.highlight, (state) => {
+    const first = state.key === null && props.resultIndex === 0;
+    return state.key === threadKey || first || props.fallbackHighlight ? state : null;
+  });
+  const isHighlighted = highlight !== null;
+  const scrollIntoView =
+    isHighlighted &&
+    (highlight.scrollIntoView || props.fallbackHighlight || props.restoreHighlight);
   const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(
-    props.isHighlighted || props.isRouteActive,
+    isHighlighted || props.isRouteActive,
   );
   const rowRef = (row: HTMLElement | null) => {
     setDragNodeRef(row);
@@ -2051,7 +2063,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   });
   return (
     <li
-      ref={props.scrollIntoView ? scrollHighlightedResultIntoView : undefined}
+      ref={scrollIntoView ? scrollHighlightedResultIntoView : undefined}
       role="presentation"
       className="list-none"
       {...fileDropHandlers}
@@ -2061,25 +2073,25 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           render={
             <button
               ref={rowRef}
-              id={props.resultId}
+              id={resultId}
               type="button"
               role="option"
               tabIndex={-1}
-              aria-selected={props.isHighlighted}
+              aria-selected={isHighlighted}
               aria-current={accessibility.current}
-              aria-describedby={`${props.resultId}-pr`}
+              aria-describedby={`${resultId}-pr`}
               aria-label={accessibility.label}
               {...dragListeners}
               onMouseDown={(event) => event.preventDefault()}
-              onMouseMove={props.onHighlight}
-              onClick={props.onSelect}
+              onMouseMove={() => props.onHighlight(props.resultIndex)}
+              onClick={() => props.onSelect(props.resultIndex)}
               className={cn(
                 "group/sidebar-row group/v2-row flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none md:min-h-9",
-                props.isHighlighted || props.isRouteActive
+                isHighlighted || props.isRouteActive
                   ? "bg-sidebar-row-active text-sidebar-foreground"
                   : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
-                props.isHighlighted &&
+                highlight?.isKeyboard && "ring-2 ring-inset ring-ring",
+                isHighlighted &&
                   "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
                 isFileDragOver && "ring-1 ring-inset ring-primary/70",
                 isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
@@ -2094,7 +2106,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 "size-4 shrink-0 transition-opacity",
                 props.isSettled &&
                   !props.isRouteActive &&
-                  !props.isHighlighted &&
+                  !isHighlighted &&
                   "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
               )}
             />
@@ -2107,14 +2119,14 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   props.isSettled
                     ? "font-normal text-secondary-label/70 group-hover/sidebar-row:text-foreground"
                     : "font-medium text-foreground",
-                  (props.isHighlighted || props.isRouteActive) && "text-foreground",
+                  (isHighlighted || props.isRouteActive) && "text-foreground",
                   thread.titleRegeneration != null && "opacity-55",
                 )}
                 dir={textDirection(thread.title)}
               >
                 {thread.title}
               </span>
-              <span id={`${props.resultId}-pr`} className="contents">
+              <span id={`${resultId}-pr`} className="contents">
                 <ThreadSearchPullRequestNumber
                   thread={thread}
                   query={props.searchQuery}

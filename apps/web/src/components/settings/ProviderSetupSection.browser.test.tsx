@@ -131,7 +131,8 @@ function section(options: SectionOptions = {}) {
       binaryPath={options.binaryPath}
       enabled={options.enabled ?? true}
       readOnly={options.readOnly ?? false}
-      onEnable={vi.fn()}
+      displayName="Antigravity"
+      managedRuntime
     />
   );
 }
@@ -259,7 +260,7 @@ describe("Grok Build setup", () => {
     await publish();
     await expect.element(screen.getByText("TEST-CODE", { exact: true })).toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: "Open browser", exact: true }))
+      .element(screen.getByRole("button", { name: "Open sign-in page", exact: true }))
       .toBeEnabled();
     await screen.getByRole("button", { name: "Cancel sign-in", exact: true }).click();
     expect(setup.cancelAuth).toHaveBeenCalledWith({
@@ -851,12 +852,10 @@ describe("Antigravity setup", () => {
     });
     setup.startInstall.mockReturnValueOnce(command);
     await using screen = await renderSetup({ provider: { ...provider, installed: false } });
-
     await screen.click("Install Antigravity");
     await expect
       .element(screen.getByRole("status").filter({ hasText: "Starting installation." }))
       .toBeVisible();
-
     setup.installation = {
       ...idleInstallation,
       operationId: "install-1",
@@ -865,14 +864,39 @@ describe("Antigravity setup", () => {
       totalBytes: 2_000_000,
     };
     await publish();
-    await expect
-      .element(screen.getByRole("button", { name: "Cancel installation" }))
-      .toBeDisabled();
+    const cancel = screen.getByRole("button", { name: "Cancel installation" });
+    await expect.element(cancel).toBeDisabled();
     await act(async () => resolveStart());
-    await expect.element(screen.getByRole("button", { name: "Cancel installation" })).toBeEnabled();
+    await expect.element(cancel).toBeEnabled();
     await expect
       .element(screen.getByRole("status").filter({ hasText: "Downloading 1.0 MB of 2.0 MB." }))
       .toBeVisible();
+  });
+
+  it("offers installation once the install snapshot arrives and cancels while downloading", async () => {
+    resetSetup();
+    setup.auth = authState({ phase: "idle", flowId: null, authorizationUrl: null });
+    await using screen = await renderSetup({ provider: { ...provider, installed: false } });
+
+    await screen.click("Install Antigravity");
+    expect(setup.startInstall).toHaveBeenCalledWith({ environmentId, input: { instanceId } });
+
+    setup.installation = {
+      ...setup.installation!,
+      operationId: "install-1",
+      phase: "downloading",
+      downloadedBytes: 1_000_000,
+      totalBytes: 2_000_000,
+    };
+    await publish();
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "Downloading 1.0 MB of 2.0 MB." }))
+      .toBeVisible();
+    await screen.click("Cancel installation");
+    expect(setup.cancelInstall).toHaveBeenCalledWith({
+      environmentId,
+      input: { instanceId, operationId: "install-1" },
+    });
   });
 
   it("requests the hosted Antigravity redirect instead of a localhost URL", async () => {

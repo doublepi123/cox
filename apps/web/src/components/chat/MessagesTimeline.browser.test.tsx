@@ -37,6 +37,10 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  HTML_RENDER_SELECTION_SCRIPT,
+  injectHtmlRenderBootstrap,
+} from "@t3tools/shared/htmlRender";
 
 import "~/index.css";
 
@@ -59,6 +63,7 @@ import { THOUGHT_PREVIEW_MAX_LENGTH } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { toastManager } from "../ui/toast";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import type { CitedHistory } from "./citationProcedure";
 import type { TimelineNavigation } from "./timelineViewport";
@@ -91,6 +96,16 @@ vi.mock(import("~/state/query"), async (original) => ({
 
 const audioAsset = vi.hoisted(() => ({ url: "", failed: false }));
 const stubbedAsset = audioAsset;
+vi.mock(import("~/assets/longLivedAssetUrls"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useLongLivedAssetUrl: (environmentId, resource) =>
+      resource._tag === "attachment" && resource.attachmentId === "citation-preview"
+        ? { _tag: "Success", url: stubbedAsset.url, expiresAt: Date.now() + 3_600_000 }
+        : actual.useLongLivedAssetUrl(environmentId, resource),
+  };
+});
 vi.mock(import("~/assets/assetUrls"), async (original) => {
   const actual = await original();
   return {
@@ -639,6 +654,35 @@ describe("MessagesTimeline work rows", () => {
       }),
     ).toBeGreaterThan(500);
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("opens each thread named in a grouped notice without toggling the row", async () => {
+    setup();
+    const onOpenThread = vi.fn();
+    const summary = "2 delegated tasks finished: Review, Verify";
+    await using screen = await renderTimeline(
+      [
+        work("finished", {
+          label: summary,
+          tone: "info",
+          itemType: "notification",
+          projectedItem: v2Item("notification", {
+            source: { kind: "delegated_task", taskIds: ["a", "b"] },
+            outcome: "completed",
+            summary,
+            threads: [
+              { threadId: "one", title: "Review" },
+              { threadId: "two", title: "Verify" },
+            ],
+          }),
+        }),
+      ],
+      { onOpenThread },
+    );
+    await click(screen.button("Open thread for Verify"));
+    await click(screen.button("Open thread for Review"));
+    expect(onOpenThread.mock.calls).toEqual([["two"], ["one"]]);
+    expect(screen.container.querySelector('[aria-expanded="true"]')).toBeNull();
   });
 
   it("keeps a long command notification's status visible past its truncated command", async () => {
@@ -1992,6 +2036,59 @@ describe("MessagesTimeline messages", () => {
     expect(hero.text()).not.toContain("Send a message to start the conversation.");
   });
 
+  it.each([
+    { role: "assistant" as const, action: "Copy message" },
+    { role: "user" as const, action: "Copy message" },
+  ])("keeps $role message actions visible while the pointer is on their tooltip", async (row) => {
+    setup();
+    const at = DateTime.makeUnsafe(CREATED_AT);
+    const timelineEntries =
+      row.role === "user"
+        ? [message("A finished message.")]
+        : deriveTimelineEntriesFromVisibleTurnItems({
+            visibleTurnItems: [
+              v2Item("assistant_message", {
+                id: "tooltip-copy",
+                messageId: MessageId.make("tooltip-copy"),
+                text: "A finished message.",
+                streaming: false,
+                startedAt: at,
+                completedAt: at,
+                updatedAt: at,
+              }),
+            ],
+            optimisticMessages: [],
+          });
+    await using screen = await renderElement(
+      <SharedTooltipProvider>
+        <MessagesTimeline {...baseProps()} timelineEntries={timelineEntries} />
+      </SharedTooltipProvider>,
+    );
+    await userEvent.hover(page.getByText("A finished message.", { exact: true }));
+    const button = await vi.waitFor(() => screen.button(row.action));
+    const actions = button.closest<HTMLElement>(".transition-opacity")!;
+    await expect.element(actions).toHaveStyle({ opacity: "1" });
+
+    await userEvent.hover(button);
+    await expect.element(button).toHaveAttribute("aria-describedby");
+    const popup = await vi.waitFor(() => {
+      const element = document.getElementById(button.getAttribute("aria-describedby")!);
+      expect(element).not.toBeNull();
+      // Before its opening transition starts, the popup has no animations either. Hovering it while
+      // it scales makes Playwright scroll the page, which moves the button away and closes it.
+      expect(element!.hasAttribute("data-starting-style")).toBe(false);
+      expect(element!.getAnimations({ subtree: true })).toHaveLength(0);
+      return element!;
+    });
+    await userEvent.hover(popup);
+    await vi.waitFor(() => {
+      expect(popup.matches(":hover")).toBe(true);
+      expect(actions.getAnimations()).toHaveLength(0);
+    });
+    expect(button.getAttribute("aria-describedby")).toBe(popup.id);
+    expect(getComputedStyle(actions).opacity).toBe("1");
+  });
+
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
       '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
@@ -2073,6 +2170,51 @@ const CITATION_REQUEST = {
 } satisfies NonNullable<TimelineProps["citationRequest"]>;
 
 describe("MessagesTimeline citations", () => {
+  it("cites and asks about preview text using the thread and tool item, without a DOM anchor", async () => {
+    const html = injectHtmlRenderBootstrap("<html><body><span>Revenue</span></body></html>");
+    stubbedAsset.url = `data:text/html,${encodeURIComponent(html + HTML_RENDER_SELECTION_SCRIPT)}`;
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const onCiteAssistantText = vi.fn(() => true);
+    const onAskAssistantTextInSideChat = vi.fn(() => true);
+    await using screen = await renderTimeline(
+      [
+        {
+          id: "html-item",
+          kind: "html-render",
+          createdAt: CREATED_AT,
+          runId: null,
+          htmlRender: { title: "Chart", height: 200, attachmentId: "citation-preview" },
+        },
+      ],
+      {
+        routeThreadKey: "environment-local:thread-preview",
+        onCiteAssistantText,
+        onAskAssistantTextInSideChat,
+      },
+    );
+    const citation = {
+      version: 1,
+      environmentId: ENVIRONMENT_ID,
+      threadId: "thread-preview",
+      messageId: "html-item",
+      text: "Revenue",
+      start: 0,
+      end: 7,
+      prefix: "",
+      suffix: "",
+    };
+    const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
+    await revenue.dblClick();
+    await screen.getByRole("button", { name: "Cite selection in composer" }).click();
+    expect(onCiteAssistantText).toHaveBeenCalledExactlyOnceWith(citation);
+    await revenue.click();
+    await revenue.dblClick();
+    await screen.getByRole("button", { name: "Ask in side chat" }).click();
+    expect(onAskAssistantTextInSideChat).toHaveBeenCalledExactlyOnceWith(citation);
+  });
+
   it.each(["toolbar", "composer"])("cites the selected answer with %s focus", async (focus) => {
     const onCiteAssistantText = vi.fn(() => true);
     await using screen = await renderTimeline(
@@ -2676,12 +2818,14 @@ describe("MessagesTimeline agent messages", () => {
     expect(row.textContent).toContain("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
-    expect(screen.buttons("Open thread")).toHaveLength(0);
+    await click(screen.button("Open thread for Agent"));
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(SENDER_THREAD_ID);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
 
     await click(row);
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
-    await click(screen.button("Open thread"));
-    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID);
+    await click(screen.button("Open thread for Agent"));
+    expect(onOpenThread).toHaveBeenCalledTimes(2);
 
     await click(screen.button(/^Agent/));
     expect(screen.text()).not.toContain("drops the index");
@@ -2730,9 +2874,10 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const [label, summary] = screen.button(/^Agent/).querySelectorAll("span");
+    const label = screen.button("Open thread for Agent");
+    const summary = screen.button(/^Agent/).querySelector("span");
     expect(summary?.getAttribute("dir")).toBe("rtl");
-    expect(label?.hasAttribute("dir")).toBe(false);
+    expect(label.getAttribute("dir")).toBe("ltr");
   });
 
   it("shows file names instead of raw file links in folded agent headers", async () => {

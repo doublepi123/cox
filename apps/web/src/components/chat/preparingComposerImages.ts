@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 import * as Equal from "effect/Equal";
@@ -16,6 +17,8 @@ export interface PreparingComposerImage {
   readonly name: string;
   /** The uncompressed source, thumbnailed so the placeholder shows the image itself. */
   readonly file: File;
+  /** Places its tile where the finished image will join the draft. */
+  readonly addition?: AttachmentAddition;
 }
 
 const NO_PREPARING_IMAGES: ReadonlyArray<PreparingComposerImage> = [];
@@ -29,7 +32,7 @@ const usePreparingComposerImageStore = create<{
   readonly byTargetKey: Readonly<Record<string, ReadonlyArray<PreparingComposerImage>>>;
 }>(() => ({ byTargetKey: {} }));
 
-const movedImageThreads = new WeakMap<PreparingComposerImage, ScopedThreadRef>();
+const movedImageThreads = new WeakMap<PreparingComposerImage, ComposerThreadTarget>();
 
 export function movedPreparingImageThread(image: PreparingComposerImage) {
   return movedImageThreads.get(image);
@@ -38,11 +41,11 @@ export function movedPreparingImageThread(image: PreparingComposerImage) {
 /** Carries the live tiles to the thread, where they can still be removed or awaited. */
 export function movePreparingComposerImagesToThread(
   sourceKey: string,
-  thread: ScopedThreadRef,
+  thread: ComposerThreadTarget,
 ): void {
   const images = getPreparingComposerImages(sourceKey);
   if (images.length === 0) return;
-  const threadKey = scopedThreadKey(thread);
+  const threadKey = composerTargetKey(thread);
   for (const image of images) movedImageThreads.set(image, thread);
   cancelHeldComposerSend(sourceKey);
   heldSends.get(threadKey)?.({ status: "cancelled" });

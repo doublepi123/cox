@@ -54,9 +54,11 @@ catalog:
   ws: 8.22.0
   yaml: ^2.9.0
   mdast-util-directive: 3.1.0
+  micromark: 4.0.2
   micromark-extension-directive: 4.0.0
   micromark-util-character: 2.1.1
   micromark-util-decode-string: 2.0.1
+  micromark-util-subtokenize: 2.1.0
   micromark-util-types: 2.0.2
   rehype-raw: 7.0.0
   rehype-sanitize: 6.0.0
@@ -176,6 +178,7 @@ patchedDependencies:
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   "@opencode-ai/sdk@1.19.6": patches/@opencode-ai__sdk@1.19.6.patch
   "@pierre/diffs@1.6.1": patches/@pierre%2Fdiffs@1.6.1.patch
+  "@pierre/trees@1.0.0": patches/@pierre__trees@1.0.0.patch
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
   "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
   "@cursor/sdk@1.7.0": patches/@cursor__sdk@1.7.0.patch

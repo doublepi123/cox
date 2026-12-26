@@ -9,6 +9,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Orchestrator from "./Orchestrator.ts";
@@ -113,6 +114,7 @@ it.effect("polls pending checks and wakes the watch when they finish", () =>
               commands.push(command as unknown as Record<string, unknown>);
               return command as never;
             }),
+          streamReactorEvents: () => Stream.empty,
         } as unknown as Orchestrator.OrchestratorV2["Service"]),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
           getThreadsWithPullRequests: () => Effect.succeed([thread]),

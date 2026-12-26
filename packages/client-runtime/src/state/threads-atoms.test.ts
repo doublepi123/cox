@@ -54,6 +54,7 @@ const SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = { snapshotSequence: 7, pro
 const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?: {
   readonly snapshot?: OrchestrationV2ThreadDetailSnapshot;
   readonly snapshotUnavailable?: boolean;
+  readonly pagination?: boolean;
 }) {
   const subscriptions = yield* Queue.unbounded<{
     readonly afterSequence: number | undefined;
@@ -70,6 +71,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
   let diskLoads = 0;
   let opened = 0;
   let active = 0;
+  let savedPage: OrchestrationV2ThreadDetailSnapshot | undefined;
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly afterSequence?: number }) =>
       Stream.unwrap(
@@ -95,7 +97,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     client,
     initialConfig: Effect.succeed({
       threadResumeCompletionMarker: true,
-      threadSnapshotPagination: true,
+      threadSnapshotPagination: options?.pagination ?? true,
     } as never),
     subscribeServerConfig: (input) => client.subscribeServerConfig(input),
     ready: Effect.void,
@@ -164,9 +166,15 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
           loadThread: () =>
             Effect.sync(() => {
               diskLoads += 1;
-              return Option.none();
+              return Option.fromUndefinedOr(savedPage);
             }),
           saveThread: () => Effect.void,
+          saveThreadIfNewer: (_environmentId, page, wanted) =>
+            Effect.sync(() => {
+              if (!wanted()) return false;
+              savedPage = page;
+              return true;
+            }),
           removeThread: () => Effect.void,
           loadServerConfig: () => Effect.succeedNone,
           saveServerConfig: () => Effect.void,
@@ -224,6 +232,13 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     subscriptions,
     olderLoads,
     entries: environmentRegistry.entries,
+    savedPage: () => savedPage,
+    saveLatest: Effect.promise(() =>
+      raw.saveLatestPage.run(registry, {
+        environmentId: TARGET.environmentId,
+        input: { threadId: THREAD_ID },
+      }),
+    ),
     loadEarlier: () => historyController.loadEarlier(TARGET.environmentId, THREAD_ID),
     counts: () => ({ httpLoads, diskLoads, opened, active }),
   };
@@ -253,6 +268,37 @@ describe("createEnvironmentThreadStateAtoms", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  it.live("opens a saved bounded page without a background subscription or repeat HTTP load", () =>
+    Effect.gen(function* () {
+      const snapshot = {
+        ...SNAPSHOT,
+        historyCursor: "older",
+        hasMoreHistory: true,
+        eventLogId: "b",
+      };
+      const h = yield* makeHarness({ snapshot });
+      const entries = new Map([[TARGET.environmentId, {} as ConnectionCatalogEntry]]);
+      yield* SubscriptionRef.set(h.entries, entries);
+      expect((yield* h.saveLatest)._tag).toBe("Success");
+      expect(h.savedPage()).toMatchObject(snapshot);
+      expect(h.counts()).toEqual({ httpLoads: 1, diskLoads: 0, opened: 0, active: 0 });
+      const unmount = h.registry.mount(h.stateAtom);
+      const first = yield* Queue.take(h.subscriptions);
+      expect(first.afterSequence).toBe(snapshot.snapshotSequence);
+      expect(h.registry.get(h.stateAtom).history.historyCursor).toBe("older");
+      yield* h.saveLatest;
+      unmount();
+      yield* Deferred.await(first.closed);
+      yield* h.saveLatest;
+      expect(h.counts()).toEqual({ httpLoads: 1, diskLoads: 1, opened: 1, active: 0 });
+
+      const unpaged = yield* makeHarness({ snapshot, pagination: false });
+      yield* SubscriptionRef.set(unpaged.entries, entries);
+      yield* unpaged.saveLatest;
+      expect(unpaged.counts().httpLoads).toBe(0);
+    }),
+  );
 
   it.live("drops an open thread's detail once its environment is removed", () =>
     Effect.gen(function* () {

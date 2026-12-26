@@ -80,6 +80,7 @@ import {
   isCompactionCommandMessage,
   type MessageId,
   type OrchestrationV2IdleCompaction,
+  type OrchestrationV2ThreadReference,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
   type RunAttemptId,
@@ -778,6 +779,7 @@ type MessagesTimelineRowContent =
       agentBatch?: AgentBatchSummary | undefined;
       agentDisclosure?: AgentDisclosure | undefined;
       resourceSummary?: boolean;
+      stoppedBy?: OrchestrationV2ThreadReference | undefined;
     }
   | {
       kind: "proposed-plan";
@@ -2372,6 +2374,7 @@ export function deriveMessagesTimelineRows(input: {
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
   // continuing?" question folds into the compaction it asked for.
   const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
+  const stoppedByRunId = new Map<RunId, OrchestrationV2ThreadReference>();
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
@@ -2382,6 +2385,11 @@ export function deriveMessagesTimelineRows(input: {
       isCompactionCommandMessage(entry.message)
     ) {
       compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
+    } else if (entry.kind === "event") {
+      const { item } = entry.projectedItem;
+      if (item.type === "run_interrupt_request" && item.runId !== null && item.stoppedBy) {
+        stoppedByRunId.set(item.runId, item.stoppedBy);
+      }
     } else if (entry.kind === "work" && entry.entry.runId) {
       if (timelineEntryIsCompaction(entry)) {
         compactedRunIds.add(entry.entry.runId);
@@ -2901,6 +2909,9 @@ export function deriveMessagesTimelineRows(input: {
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         projectedItem: timelineEntry.projectedItem,
+        ...(item.type === "run_interrupt_result" && item.runId !== null
+          ? { stoppedBy: stoppedByRunId.get(item.runId) }
+          : {}),
         agentBatch: agentBatches.get(timelineEntry.id),
         agentDisclosure: agentDisclosures.get(timelineEntry.id),
       });
@@ -3449,6 +3460,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.projectedItem === (b as typeof a).projectedItem &&
         a.resourceSummary === (b as typeof a).resourceSummary &&
+        a.stoppedBy === (b as typeof a).stoppedBy &&
         shallow(a.agentBatch, (b as typeof a).agentBatch) &&
         shallow(a.agentDisclosure, (b as typeof a).agentDisclosure) &&
         Equal.equals(a.subagents, (b as typeof a).subagents)

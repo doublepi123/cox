@@ -41,6 +41,7 @@ export interface ServerDerivedPaths {
   readonly settingsPath: string;
   readonly environmentThemesDir: string;
   readonly providerStatusCacheDir: string;
+  readonly worktreeCheckoutCacheDir: string;
   readonly worktreesDir: string;
   readonly workflowsDir: string;
   readonly attachmentsDir: string;
@@ -146,6 +147,7 @@ export const deriveServerPaths = Effect.fn(function* (
   const logsDir = join(stateDir, "logs");
   const providerLogsDir = join(logsDir, "provider");
   const providerStatusCacheDir = join(baseDir, "caches");
+  const worktreeCheckoutCacheDir = join(providerStatusCacheDir, "worktree-checkouts");
   return {
     stateDir,
     dbPath,
@@ -153,6 +155,7 @@ export const deriveServerPaths = Effect.fn(function* (
     settingsPath: join(stateDir, "settings.json"),
     environmentThemesDir: join(stateDir, "themes"),
     providerStatusCacheDir,
+    worktreeCheckoutCacheDir,
     worktreesDir: join(baseDir, "worktrees"),
     workflowsDir: join(baseDir, "workflows"),
     attachmentsDir,

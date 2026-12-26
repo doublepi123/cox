@@ -23,7 +23,7 @@ import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshot
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type { ClaudeAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import { makeLazyClaudeAdapterV2 } from "../../orchestration-v2/Adapters/ClaudeAdapterV2Support.ts";
+import { ClaudeProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/ClaudeAdapterV2Support.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { withClaudeNativeRelease } from "./ClaudeMaintenance.ts";
@@ -38,6 +38,8 @@ import {
   type ClaudeCapabilitiesProbe,
 } from "../ClaudeProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
   resolveClaudeModelCatalog,
@@ -252,31 +254,43 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       });
 
     const scopedLimitNames = yield* makeClaudeScopedLimitNames;
-    const orchestrationAdapter = yield* makeLazyClaudeAdapterV2(
-      {
-        instanceId,
-        displayName,
-        accentColor,
-        environment: [
-          ...environment,
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: DRIVER_KIND,
+      hasNeedsOwnTurn: true,
+      // A restart drops the state of stdio MCP servers, and can miss the prompt cache behind a
+      // gateway. A running Claude follows external logins itself, so nothing invalidates it.
+      viewedIdlePolicy: () => ({ timeoutMs: 8 * 60 * 1000, invalidated: Effect.never }),
+      getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("../../orchestration-v2/Adapters/ClaudeAdapterV2.ts"),
+      create: (module) =>
+        module.createClaudeAdapterV2(
           {
-            name: installation.pathKey,
-            value: processEnv[installation.pathKey]!,
-            sensitive: false,
+            instanceId,
+            displayName,
+            accentColor,
+            environment: [
+              ...environment,
+              {
+                name: installation.pathKey,
+                value: processEnv[installation.pathKey]!,
+                sensitive: false,
+              },
+              ...(usingManagedInstallation
+                ? [{ name: "DISABLE_AUTOUPDATER", value: "1", sensitive: false }]
+                : []),
+            ],
+            enabled,
+            config: effectiveConfig,
           },
-          ...(usingManagedInstallation
-            ? [{ name: "DISABLE_AUTOUPDATER", value: "1", sensitive: false }]
-            : []),
-        ],
-        enabled,
-        config: effectiveConfig,
-      },
-      {
-        scopedLimitNames,
-        modelCatalog,
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-      },
-    ).pipe(
+          {
+            scopedLimitNames,
+            modelCatalog,
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+          },
+        ),
+    }).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({

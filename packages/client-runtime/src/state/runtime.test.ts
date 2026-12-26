@@ -1477,6 +1477,23 @@ describe("environment query lifecycle", () => {
     ),
   );
 
+  it.effect("ignores resume confirmations but refetches on a replacement socket", () =>
+    Effect.gen(function* () {
+      let executions = 0;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.sync(() => ++executions));
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+      const confirmed = { ...queryConnectionState(), confirmedResumes: 1 };
+      yield* SubscriptionRef.set(harness.supervisorState, confirmed);
+      yield* Effect.yieldNow;
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+      expect(executions).toBe(1);
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.some({ ...QUERY_RPC_SESSION }));
+      yield* Effect.yieldNow;
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(2);
+    }),
+  );
+
   it.effect("retains the last successful value while reconnecting", () =>
     Effect.scoped(
       Effect.gen(function* () {

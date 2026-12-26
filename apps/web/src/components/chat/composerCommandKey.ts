@@ -18,6 +18,7 @@ import {
   collapseExpandedComposerCursor,
   composerKeyShortcutContexts,
   composerSubmissionIntentForKey,
+  isComposerMenuShown,
 } from "../../composer-logic";
 import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
 import { composerTargetKey } from "../../composerDraftStore";
@@ -271,7 +272,7 @@ export function composerCommandKeyHandler(input: {
         key === "ArrowRight")
         ? resolveActiveComposerTrigger().trigger
         : null;
-    const menuIsActive = trigger !== null;
+    const menuIsActive = isComposerMenuShown(trigger, composerMenuItemsRef.current.length);
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
       if (

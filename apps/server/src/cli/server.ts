@@ -1,5 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -7,6 +9,7 @@ import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import * as ServerConfig from "../config.ts";
+import { PosixProbeTimeoutStart, readPosixPath, StartupPosixPath } from "../os-jank.ts";
 import {
   type CliServerFlags,
   normalizeServerCwdArgument,
@@ -28,7 +31,20 @@ const runServerCommand = Effect.fnUntraced(function* (
 ) {
   // First: a supervisor can also stop the server while it is still starting.
   yield* markServerRunning;
-  const { runServer } = yield* Effect.promise(() => import("../server.ts"));
+  const loaded = yield* Deferred.make<void>();
+  const probe = yield* readPosixPath().pipe(
+    Effect.provideService(PosixProbeTimeoutStart, Deferred.await(loaded)),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  const [{ runServer }, DatabaseMaintenance, DatabaseStorage] = yield* Effect.all(
+    [
+      Effect.promise(() => import("../server.ts")),
+      Effect.promise(() => import("../persistence/DatabaseMaintenance.ts")),
+      Effect.promise(() => import("../persistence/DatabaseStorage.ts")),
+    ],
+    { concurrency: "unbounded" },
+  );
+  yield* Deferred.succeed(loaded, undefined);
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveServerConfig(flags, logLevel, options);
   // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
@@ -38,9 +54,24 @@ const runServerCommand = Effect.fnUntraced(function* (
         "Project paths cannot end in whitespace. Rename the folder or start Cox from another directory.",
     });
   }
-  const run = runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
-  return yield* run;
-});
+  const initialRun = runServer.pipe(Effect.provideService(StartupPosixPath, Fiber.join(probe)));
+  if (config.port === 0) {
+    return yield* initialRun.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+  }
+  let launch = config;
+  const restart = Effect.sync(() => {
+    launch = { ...config, noBrowser: true, autoBootstrapProjectFromCwd: false };
+  });
+  return yield* DatabaseMaintenance.withReclaimOnExit(
+    config,
+    Effect.suspend(() =>
+      (launch === config ? initialRun : runServer).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, launch),
+        Effect.provideService(DatabaseStorage.ServerRestart, restart),
+      ),
+    ),
+  ).pipe(Effect.forever);
+}, Effect.scoped);
 export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {
   if (Option.isSome(flags.cwd)) {
     const cwd = yield* normalizeServerCwdArgument(flags.cwd.value);

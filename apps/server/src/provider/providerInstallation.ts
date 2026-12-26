@@ -113,7 +113,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId,
         operation,
         detail:
-          "This instance uses a custom executable. Clear its binary path to manage installation in Cox.",
+          "This provider runs a custom executable. Clear Command in its settings to manage installation in Cox.",
       });
     }
     return { installation, driver: instance.driverKind };

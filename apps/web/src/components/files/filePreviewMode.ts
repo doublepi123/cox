@@ -2,6 +2,9 @@ import type { AssetResource, ProjectReadFileError, ScopedThreadRef } from "@t3to
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 
+export const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
+export const RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY = "t3code.renderMarkdownInDialog";
+
 export function resolveFilePreviewPath(path: string | null, cwd: string): string | null {
   if (path === null) return null;
   return path === "." || workspaceRelativeFilePath(path, cwd) === "." ? null : path;

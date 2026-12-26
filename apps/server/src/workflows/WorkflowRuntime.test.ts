@@ -31,6 +31,7 @@ import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/105_W
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/115_WorkflowRunResultPreviews.ts";
 import WorkflowStudioMigration from "../persistence/Migrations/160_WorkflowStudio.ts";
 import WorkflowCheckpointsMigration from "../persistence/Migrations/162_WorkflowCheckpoints.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/163_WorkflowStepMessage.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -82,6 +83,7 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowRunResultPreviewsMigration),
       Effect.andThen(WorkflowStudioMigration),
       Effect.andThen(WorkflowCheckpointsMigration),
+      Effect.andThen(WorkflowStepMessageMigration),
     ),
     database,
   );

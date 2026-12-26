@@ -84,6 +84,7 @@ interface ChatHeaderProps {
   parentThreadLink: {
     threadId: ThreadId;
     title: string;
+    description?: string;
   } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
@@ -556,6 +557,7 @@ export const ChatHeader = memo(function ChatHeader({
                       })}
                       onClick={onNewThreadInProject}
                       className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      data-abandons-rename
                     />
                   }
                   side="top"
@@ -583,15 +585,17 @@ export const ChatHeader = memo(function ChatHeader({
                   render={
                     <button
                       type="button"
-                      aria-label={t("Open parent thread: {title}", {
-                        title: parentThreadLink.title,
-                      })}
+                      aria-label={
+                        parentThreadLink.description ??
+                        t("Open parent thread: {title}", { title: parentThreadLink.title })
+                      }
                       onClick={() => onOpenThread(parentThreadLink.threadId)}
                       className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      data-abandons-rename
                     />
                   }
                   side="top"
-                  label={parentThreadLink.title}
+                  label={parentThreadLink.description ?? parentThreadLink.title}
                 >
                   <WorkspaceBreadcrumbText
                     aria-hidden
@@ -621,9 +625,10 @@ export const ChatHeader = memo(function ChatHeader({
                 defaultValue={renamingTitle}
                 onBlur={(event) => {
                   if (renameCommittedRef.current) return;
+                  // Leaving by a breadcrumb button abandons an unfinished title; every other blur saves it.
                   if (
                     event.relatedTarget instanceof HTMLElement &&
-                    event.relatedTarget.closest("button")
+                    event.relatedTarget.closest("[data-abandons-rename]")
                   ) {
                     setRenaming(null);
                     return;

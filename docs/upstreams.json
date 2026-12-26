@@ -7,7 +7,7 @@
       "repo": "pingdotgg/t3code",
       "license": "MIT",
       "commitPrefix": "port(t3)",
-      "lastChecked": "2026-12-23",
+      "lastChecked": "2026-12-25",
       "record": "docs/upstream-sync.json"
     },
     {
@@ -434,7 +434,7 @@
       "repo": "router-for-me/CLIProxyAPI",
       "license": "MIT",
       "commitPrefix": "sync(cliproxyapi)",
-      "lastChecked": "2026-12-23",
+      "lastChecked": "2026-12-25",
       "sources": [
         {
           "type": "go",
@@ -450,31 +450,26 @@
           "name": "go-module",
           "file": "native/protocol-bridge/go.mod",
           "pattern": "github\\.com/router-for-me/CLIProxyAPI/v\\d+ (v\\S+)",
-          "value": "v8.1.36"
+          "value": "v8.1.38"
         },
         {
           "name": "license-notice",
           "file": "third-party-licenses.config.json",
           "pattern": "router-for-me/CLIProxyAPI/tree/(v[^\"]+)\"",
-          "value": "v8.1.36"
+          "value": "v8.1.38"
         }
       ],
-      "reviewedThrough": "v8.1.36",
+      "reviewedThrough": "v8.1.38",
       "latestSeen": {
-        "go github.com/router-for-me/CLIProxyAPI/v8": "v8.1.36",
-        "tags router-for-me/CLIProxyAPI": "v8.1.37"
+        "go github.com/router-for-me/CLIProxyAPI/v8": "v8.1.38",
+        "tags router-for-me/CLIProxyAPI": "v8.1.38"
       },
       "checks": [
         "pnpm test:protocol-bridge",
         "pnpm build",
         "pnpm --filter cox exec vp test run src/modelServices"
       ],
-      "open": [
-        {
-          "id": "cliproxyapi-v8-1-37-ahead",
-          "summary": "CLIProxyAPI v8.1.37 (published 2026-12-23) is ahead of the fixed v8.1.36 review target in the git tag, while the original 2026-12-22 status evidence recorded the Go module proxy latest at v8.1.36. Its compiled diff includes translator signature handling, thinking effort and configuration updates, deterministic prompt ID scoping, and Devin model catalog data; the Copilot model catalog, credential metadata and auth classification changes are outside the 57 compiled bridge packages. Review and follow it in the next round."
-        }
-      ]
+      "open": []
     },
     {
       "name": "dsh",
@@ -557,5 +552,30 @@
       ]
     }
   ],
-  "capabilityReviews": []
+  "capabilityReviews": [
+    {
+      "id": "t3-ledger",
+      "source": "github main",
+      "target": "a04b1b197514db7adea22b8011257e73ae47d1a0",
+      "decision": "adopt",
+      "reason": "T3 main advanced 455 commits past the recorded syncedThrough base, so the git-ledger track has actionable work: open a new audit round with one real row per commit, carry the 21 open deferred items, and update attribution records for newly borrowed upstream code and patches before any port.",
+      "evidence": "Baseline detached clean at 10d06bc18b23d83b34061ccf54d9a6e480892f9f; verify --upstream t3 exit 0 ('OK through 703d394c398f16bf503427c23e89f0340ea501f6', open 21); status reports github main a04b1b197514db7adea22b8011257e73ae47d1a0, 455 after syncedThrough; scratch clone confirms base..target 455 commits, 0 merges, 1573 files changed; upstream diff adds third-party-licenses.config.json packageOverride for @microsoft/copilot-sdk 2.0.16 (MIT, Copyright GitHub, Inc.) from #64534 provider-copilot, adds patches/@microsoft__copilot-sdk@2.0.16.patch and bumps @effect__platform-node-shared@4.2.2 / @legendapp__list@3.9.0 patches, and changes office viewer sheet-cells.ts (#63936) while apps/web/src/components/files/office/LICENSE.opencode and LICENSE are unchanged; Cox third-party-licenses.config.json retains 13 customNotices including opencode Office viewers/LICENSE.opencode, libghostty-vt, Symbols Nerd Font Mono, MesloLGS NF, micromark-extension-llm-math and KaTeX fonts, with 46 audit dirs and 25 patches present."
+    },
+    {
+      "id": "cliproxyapi-translator",
+      "source": "go github.com/router-for-me/CLIProxyAPI/v8",
+      "target": "v8.1.38",
+      "decision": "adopt",
+      "reason": "v8.1.36→v8.1.38 编译进 native/protocol-bridge 的 57 个 CLIProxyAPI 包保持同一集合但出现实际 translator/thinking/registry/config 变更：OpenAI→Gemini 并行工具调用 thoughtSignature 按两类输入处理——首个 functionCall 走 GeminiReplaySignatureOrBypass 保留已有签名或补 bypass；后续并行调用不再补 bypass，省略缺失/不兼容/bypass 哨兵值，但通过 DecideSignatureCompatibility 判定为 preserve 且非 bypass 的有效 Gemini 签名仍保留并规范化（测试明确要求第 4 个 tool_call 的有效签名保留，不得误删）；Gemini functionDeclarations 大小写与 Protobuf schema 类型（大写名转小写）规范化、Claude→Responses 保留 refusal 流错误详情、models.json 新增 gemini-helium 元数据（Devin catalog 更新仅 LookupDevinModel/executor 使用，bridge 的 LookupModelInfo 不可见）、Claude↔Gemini 兼容模式 thoughtSignature 保留需 context 开关且 bridge 以 context.Background() 调用时保持默认行为；bridge 编译依赖应跟进至 v8.1.38，不复制 proxy server/executor/management API。",
+      "evidence": "checks/cliproxyapi/deps-v8136.txt 与 deps-v8138.txt 均为 57 个 import path 且集合一致；correct-r1/thoughtSignature-evidence.log 记录 compiled-prod-diff.patch:2680-2705 的 openAIToolCallGeminiThoughtSignature 两类分支、compiled-prod-diff.patch:1820-1835 的 antigravity 仅首个 toolCall 设置签名，以及 v8.1.38 internal/translator/gemini/openai/chat-completions/gemini_openai_signature_test.go:56/108 两个子测试：第 56 行 unsigned_parallel_siblings_and_skipped_non_function 断言首调用为 bypass、后续 sibling 省略；第 108 行 sibling_incompatible_and_bypass_dropped_while_valid_gemini_preserved 断言首调用 bypass、第 2 个不兼容签名与第 3 个 bypass 哨兵省略、第 4 个有效 Gemini 签名原样保留。compiled-diff-stat.txt + compiled-prod-diff.patch 审查 v8.1.36..v8.1.38 编译包 31 个文件（21 非测试，+2417/-236），提交 8dbe34fb/de9cd278/5329abc5/6705c845/5fce87f5/2ce2c934/a1acccd4/06675a4b/f0e334a4/fff94cf3；scratch bridge-v8138 仅改 go.mod 版本并 mod tidy 后 go test -count=1 ./... 239 RUN/0 FAIL、go vet exit 0、CGO_ENABLED=0 build exit 0；LICENSE sha256 879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6 与 v8.1.36 一致。"
+    },
+    {
+      "id": "cliproxyapi-tags",
+      "source": "tags router-for-me/CLIProxyAPI",
+      "target": "v8.1.38",
+      "decision": "adopt",
+      "reason": "GitHub tags 与 Go module proxy 当前最新均为 v8.1.38（v8.1.37、v8.1.38 两个稳定版本，位于 review base v8.1.36 之后，无降级）；上一轮 open item cliproxyapi-v8-1-37-ahead 记录的 tag 领先差异已消失，v8.1.37/38 编译包 diff 与 go 源一致，应跟进 v8.1.38 并在记录中关闭该 open item；保持 MIT 许可、PROTOCOL_BRIDGE_NOTICES 与 sourceUrl 归属边界。",
+      "evidence": "checks/cliproxyapi/status.log: tags latest v8.1.38, 2 stable releases after v8.1.36, 1 after v8.1.37 seen on 2026-12-23；verify.log: 2 pins, upstreams OK；release-v8.1.37.txt/release-v8.1.38.txt 已读，tag SHA v8.1.36 49290bde/v8.1.37 8dbe34fb/v8.1.38 41c5a700；compiled-diff-v8136-v8138.patch 基于 tag diff；LICENSE 与上游 go.mod/go.sum 在区间内未变；scratch go test 239 PASS；pnpm test:protocol-bridge、pnpm build、src/modelServices 网关测试因只读 baseline 无 node_modules 未在此运行，已列入实现 lane 检查。"
+    }
+  ]
 }

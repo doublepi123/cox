@@ -53,7 +53,7 @@ import {
   runHasVisibleUserInput,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
-import { followStreamInEnvironment } from "./runtime.ts";
+import { createEnvironmentCommand, followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import {
@@ -1983,6 +1983,47 @@ function threadStateChanges(
   );
 }
 
+const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
+  threadId: ThreadIdType,
+  held: () => boolean,
+) {
+  const cache = yield* Persistence.EnvironmentCacheStore;
+  if (!cache.saveThreadIfNewer || held()) return;
+  const historyController = yield* Effect.serviceOption(
+    ThreadHistoryController.ThreadHistoryController,
+  );
+  if (Option.isNone(historyController)) return;
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const { environmentId } = supervisor.target;
+  const session = yield* SubscriptionRef.get(supervisor.session);
+  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+  if (Option.isNone(session) || Option.isNone(prepared)) return;
+  const wanted = () =>
+    !held() &&
+    SubscriptionRef.getUnsafe(registry.entries).has(environmentId) &&
+    Option.getOrUndefined(SubscriptionRef.getUnsafe(supervisor.session)) === session.value;
+  const config = yield* Effect.option(session.value.initialConfig);
+  if (!Option.exists(config, (value) => value.threadSnapshotPagination === true) || !wanted())
+    return;
+  const loader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+  const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
+  const result = yield* loader.load(
+    prepared.value,
+    threadId,
+    historyGap ? { historyGap: true } : undefined,
+  );
+  if (result._tag !== "present" || result.history === undefined || !wanted()) return;
+  const { snapshotSequence, eventLogId, projection } = result.snapshot;
+  const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
+  if (projection.thread.id !== threadId || !shouldPersistThread(projection, history)) return;
+  yield* cache.saveThreadIfNewer(
+    environmentId,
+    snapshotToPersist(snapshotSequence, eventLogId, projection, history, true),
+    wanted,
+  );
+});
+
 export function createEnvironmentThreadStateAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     | EnvironmentRegistry.EnvironmentRegistry
@@ -2024,12 +2065,24 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   });
 
   return {
+    saveLatestPage: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:save-latest-page",
+      execute: ({ threadId }: { readonly threadId: ThreadIdType }, registry, environmentId) => {
+        const resume = resumeFamily(threadKey({ environmentId, threadId }));
+        return saveLatestThreadPage(threadId, () => registry.getNodes().has(resume));
+      },
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => `latest-page:${environmentId}`,
+      },
+    }),
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
   };
 }
 
 export * from "./archivedThreads.ts";
+export * from "./idleThreadPages.ts";
 export * from "./checkpointDiff.ts";
 export * as BoundedThreadSnapshotLoader from "./boundedThreadSnapshotHttp.ts";
 export * as ThreadHistoryController from "./threadHistoryController.ts";

@@ -2648,7 +2648,10 @@ describe("AntigravityAdapterV2 runtime restart", () => {
 
   it.effect("activates the session again on the send after its model was rejected", () =>
     Effect.gen(function* () {
-      const thread = yield* threadAfterAgentExit({ T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1" });
+      const thread = yield* threadAfterAgentExit({
+        T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1",
+        T3_ACP_REJECT_UNLISTED_MODEL: "1",
+      });
       const rejected = yield* Effect.flip(thread.send(2));
       assert.instanceOf(rejected, ProviderAdapter.ProviderAdapterTurnStartError);
       assert.deepEqual(yield* thread.send(3), Option.some("completed"));

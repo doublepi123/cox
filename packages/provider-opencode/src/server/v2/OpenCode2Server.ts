@@ -23,6 +23,11 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly url: string;
   readonly version: string;
   readonly external: boolean;
+  readonly environment?: NodeJS.ProcessEnv;
+  /** Only owned processes have an authoritative lifetime signal. */
+  readonly processExit?: Effect.Effect<void>;
+  /** Ends an owned process once its borrowers let go, and lends it to no one else. */
+  readonly retire?: Effect.Effect<void>;
 }
 
 export class OpenCode2Server extends Context.Service<
@@ -76,7 +81,7 @@ export const serverEnvironment = (
   return env;
 };
 
-const httpFailureOf = (cause: unknown): HttpClientError.HttpClientError | undefined => {
+export const httpFailureOf = (cause: unknown): HttpClientError.HttpClientError | undefined => {
   if (HttpClientError.isHttpClientError(cause)) return cause;
   if (
     P.isTagged(cause, "ClientError") &&
@@ -153,7 +158,13 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   ) {
     const api = yield* opencode.connect({ baseUrl: url, password });
     const version = yield* verifyServer(api.client);
-    return { ...api, url, version, external } satisfies OpenCode2Connection;
+    return {
+      ...api,
+      url,
+      version,
+      external,
+      environment: input.environment,
+    } satisfies OpenCode2Connection;
   });
   let latest: OpenCode2Connection | undefined;
   const verified = yield* Effect.acquireRelease(
@@ -200,7 +211,11 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
       return owner.withServer((server) =>
         latest?.url === server.url
-          ? use(latest)
+          ? use({
+              ...latest,
+              processExit: server.exitCode.pipe(Effect.asVoid),
+              retire: owner.retire(server),
+            })
           : Effect.die(new Error("OpenCode 2 server was lent before verification.")),
       );
     }),

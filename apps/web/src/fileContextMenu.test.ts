@@ -17,6 +17,8 @@ const menuState = vi.hoisted(() => ({
     environment: { platform: { os: "linux" } },
   },
   allowed: true,
+  copyFile: vi.fn(async () => {}),
+  desktop: false,
   open: vi.fn(async () => ({ _tag: "Success" })),
 }));
 vi.mock("@effect/atom-react", () => ({
@@ -28,6 +30,26 @@ vi.mock(import("./state/session"), async (original) => ({
   useEnvironmentScope: () => menuState.allowed,
 }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => menuState.open }));
+vi.mock("./components/files/useFileCopy", () => ({
+  useFileCopy: () => (menuState.desktop ? menuState.copyFile : null),
+}));
+
+it("offers native copy for files but never directories", async () => {
+  menuState.desktop = true;
+  try {
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+    const directory = { ...BASE_TARGET, isDirectory: true };
+    expect(menu.buildItems(BASE_TARGET).map((item) => item.id)).toContain("copy-file");
+    expect(menu.buildItems(directory).map((item) => item.id)).not.toContain("copy-file");
+    await menu.activate("copy-file", directory);
+    await menu.activate("copy-file", BASE_TARGET);
+    expect(menuState.copyFile.mock.calls).toEqual([
+      ["/workspace/project", "/workspace/project/src/index.ts"],
+    ]);
+  } finally {
+    menuState.desktop = false;
+  }
+});
 
 it.each([true, false])(
   "only offers and runs host editor commands with operate access (%s)",

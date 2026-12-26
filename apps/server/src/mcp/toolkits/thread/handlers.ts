@@ -331,6 +331,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
+        const { thread } = yield* McpInvocationContext.McpInvocationContext;
         const { threads, projection, item } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
@@ -343,6 +344,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             commandId: yield* newCommandId(),
             requestId,
             answers: normalizeAnswerKeys(answers, questionIds),
+            ...(thread === undefined ? {} : { answeredBy: { threadId: thread.threadId } }),
             createdBy: "agent",
             creationSource: "mcp",
           })

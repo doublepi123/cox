@@ -44,6 +44,23 @@ function loadBridge(args: string[], globals: Record<string, unknown> = {}, proto
 }
 
 describe("desktop preload connection roles", () => {
+  it("exposes file copy and storage flush only to local windows", async () => {
+    const local = loadBridge([]);
+    const remote = loadBridge(["--cox-remote=true"]);
+    for (const name of ["copyFile", "flushLocalStorage"]) {
+      expect(remote.bridge[name]).toBeUndefined();
+    }
+    const { copyFile, flushLocalStorage } = local.bridge;
+    if (typeof copyFile !== "function" || typeof flushLocalStorage !== "function")
+      throw new Error("Missing desktop bridge methods");
+    await copyFile("asset");
+    await flushLocalStorage();
+    expect(local.invoke.mock.calls).toEqual([
+      ["cox:copy-file", "asset"],
+      ["cox:flush-local-storage"],
+    ]);
+  });
+
   it("tracks migration time and releases the clock when the backend starts", () => {
     const status = { textContent: "" };
     const hint = { textContent: "" };

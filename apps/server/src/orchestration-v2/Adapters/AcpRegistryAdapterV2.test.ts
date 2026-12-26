@@ -458,6 +458,28 @@ describe("AcpRegistryAdapterV2", () => {
       retryable: null,
     });
     assert.equal(acpRegistryPromptFailure("other-agent", limit).class, "provider_error");
+    const quota = new EffectAcpErrors.AcpRequestError({
+      code: -32003,
+      errorMessage: "Weekly limit reached",
+      data: { resetsAt: "2026-10-09T09:00:00Z" },
+    });
+    assert.deepEqual(acpRegistryPromptFailure("test-agent", quota), {
+      class: "usage_limit",
+      message: "Weekly limit reached",
+      code: "-32003",
+      retryable: null,
+      resetAt: "2026-10-09T09:00:00.000Z",
+    });
+    assert.isUndefined(
+      acpRegistryPromptFailure(
+        "test-agent",
+        new EffectAcpErrors.AcpRequestError({
+          code: -32003,
+          errorMessage: "Weekly limit reached",
+          data: { resetsAt: "2026-02-30T09:00:00Z" },
+        }),
+      ).resetAt,
+    );
     assert.equal(
       acpRegistryPromptFailure("mistral-vibe", new Error("private defect")).message,
       "Provider turn failed.",
@@ -1912,6 +1934,133 @@ describe("AcpRegistryAdapterV2", () => {
       const second = yield* session.throughMarker("after second idle");
       const secondTerminal = second.find((event) => event.type === "turn.terminal");
       assert.equal(secondTerminal?.type === "turn.terminal" ? secondTerminal.runOrdinal : null, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("a late Copilot reply cannot replace a newer turn's delivered instructions", () =>
+    Effect.gen(function* () {
+      const sessionId = "copilot-session";
+      const gate = makeProviderReplayGate(["late-reply-one", "late-reply-two"]);
+      const sessionEvent = (type: string) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "github.com/copilot/sessionEvent",
+          params: { sessionId, type, data: {} },
+        },
+      });
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const settled = (ordinal: number) => [
+        {
+          type: "expect_outbound",
+          frame: { kind: "request", method: "session/prompt", params: "<any>" },
+        },
+        sessionEvent("assistant.turn_start"),
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } }),
+        sessionEvent("assistant.idle"),
+        update({ sessionUpdate: "session_info_update", title: `turn ${ordinal} settled` }),
+      ];
+      const lateResponses = ["late-reply-one", "late-reply-two"].map((label) => ({
+        type: "emit_inbound",
+        label,
+        frame: { kind: "response", method: "session/prompt", result: { stopReason: "end_turn" } },
+      }));
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Copilot", version: "1.0.110" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          ...settled(1),
+          ...settled(2),
+          ...lateResponses,
+          update({ sessionUpdate: "session_info_update", title: "late replies" }),
+          ...settled(3),
+          ...settled(4),
+        ],
+        gate,
+        false,
+        "github-copilot-cli",
+      );
+      yield* Queue.takeAll(session.outgoing);
+      const prompts: Array<string> = [];
+      const runTurn = (ordinal: number, interactionMode: "default" | "plan") =>
+        Effect.gen(function* () {
+          const input = session.turnInput(ordinal);
+          yield* session.runtime.startTurn({
+            ...input,
+            runtimePolicy: { ...input.runtimePolicy, interactionMode },
+          });
+          const events = yield* session.throughMarker(`turn ${ordinal} settled`);
+          const frames = yield* Queue.takeAll(session.outgoing);
+          const prompt = Array.from(frames)
+            .flatMap((raw) => {
+              const frame = raw as {
+                readonly method?: unknown;
+                readonly params?: {
+                  readonly prompt?: ReadonlyArray<{ readonly text?: unknown }>;
+                };
+              };
+              if (frame.method !== "session/prompt") return [];
+              return [
+                (frame.params?.prompt ?? [])
+                  .map((block) => (typeof block.text === "string" ? block.text : ""))
+                  .join("\n"),
+              ];
+            })
+            .at(-1);
+          prompts.push(prompt ?? "");
+          return events;
+        });
+      const deliveredInstructions = (
+        events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+      ) =>
+        events
+          .flatMap((event) =>
+            event.type === "provider_thread.updated"
+              ? [event.providerThread.nativeMetadata?.deliveredInstructions]
+              : [],
+          )
+          .findLast((value) => value !== undefined);
+
+      yield* runTurn(1, "default");
+      const second = yield* runTurn(2, "plan");
+      assert.include(prompts[0]!, "Cox interaction mode: Default");
+      assert.include(prompts[1]!, "Cox interaction mode: Plan");
+      const settledInstructions = deliveredInstructions(second);
+      assert.isDefined(settledInstructions?.instructions);
+
+      gate.release("late-reply-one");
+      gate.release("late-reply-two");
+      const late = yield* session.throughMarker("late replies");
+      assert.deepEqual(deliveredInstructions(late), settledInstructions);
+
+      yield* runTurn(3, "plan");
+      assert.notInclude(prompts[2]!, "Cox interaction mode: Plan");
+      yield* runTurn(4, "default");
+      assert.include(prompts[3]!, "Cox interaction mode: Default");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -3522,7 +3671,7 @@ describe("AcpRegistryAdapterV2", () => {
       const terminal = events.at(-1);
       if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
       const cards = events.flatMap((event) => (event.type === "subagent.updated" ? [event] : []));
-      assert.deepEqual([...new Set(cards.map((event) => event.subagent.id))].length, 1);
+      assert.deepEqual(new Set(cards.map((event) => event.subagent.id)).size, 1);
       assert.equal(cards.at(-1)?.subagent.status, "completed");
       assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),

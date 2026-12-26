@@ -431,6 +431,7 @@ export function SettingsRow({
     ? context.connectedEnvironments.length > 0
     : primarySettingsAvailable;
   const unavailable = serverScoped && (!canWriteSettings || !settingsReachable);
+  const writable = !unavailable && !environmentWide && !(isProjectScope && devicePreference);
   const inheritedFrom =
     source === "environment" && context?.scope.environmentIds.length === 1
       ? (context.environments.find(
@@ -531,6 +532,8 @@ export function SettingsRow({
         environments={context.connectedEnvironments}
         keys={settingKeys}
         field={settingField}
+        // Actions save together with their shortcuts, on their own page.
+        canApplyToAll={writable && !settingKeys.includes("defaultProjectScripts")}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {

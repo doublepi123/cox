@@ -85,3 +85,27 @@ export function usageAccessReadsLabel(
       return resolve("Session history");
   }
 }
+
+/** What showing an agent in Usage does, for its settings. Null for an agent whose usage it can't read. */
+export function usageAccessReadsSentence(
+  driver: string,
+  resolve: (source: string) => string = (source) => source,
+): string | null {
+  switch (driver) {
+    case "claudeAgent":
+    case "grok":
+    case "antigravity":
+      return resolve("Counts its session history, and uses its sign-in to check limits.");
+    case "opencode":
+      return resolve("Counts its usage history, and uses its Go key to check limits.");
+    case "cursor":
+      return resolve("Gets your usage and limits from Cursor.");
+    case "codex":
+    case "pi":
+    case "muse":
+    case "githubCopilot":
+      return resolve("Counts its session history on your Usage page.");
+    default:
+      return null;
+  }
+}

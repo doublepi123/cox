@@ -3,6 +3,8 @@ import {
   CommandId,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
+  type PullRequestRef,
+  type PullRequestSummary,
   type SourceControlProviderKind,
   type ThreadId,
   type ThreadPullRequestLink,
@@ -12,10 +14,14 @@ import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-defin
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { ServerConfig } from "../../../config.ts";
 import * as GitManager from "../../../git/GitManager.ts";
+import { INLINE_PATCH_MAX_CHARS, patchFileName, patchFiles, savePatch } from "./patchFile.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -157,6 +163,49 @@ const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   } satisfies ResolvedTarget;
 });
 
+/** Whether a call names a pull request, even incompletely. One that does never gets a default. */
+const namesPullRequest = (input: PullRequestTargetInput) =>
+  input.url !== undefined ||
+  input.repository !== undefined ||
+  input.number !== undefined ||
+  input.host !== undefined;
+
+/** The PR of the thread's branch, for a call that names none. */
+const resolveBranchTarget = Effect.fn("PullRequestsToolkit.resolveBranchTarget")(function* <E>(
+  thread: OrchestrationV2ThreadShell,
+  project: OrchestrationProjectShell | undefined,
+  readSummary: (ref: PullRequestRef) => Effect.Effect<PullRequestSummary, E>,
+) {
+  // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
+  // unless it is another branch's.
+  const opened =
+    thread.branchPullRequest == null
+      ? threadPullRequestsOf(thread).findLast(
+          (link) =>
+            link.source === "created" &&
+            (link.snapshot === null || link.snapshot.headBranch === thread.branch),
+        )
+      : undefined;
+  const known = thread.branchPullRequest ?? opened;
+  if (known == null) return yield* new PullRequestBranchHasNoneError();
+  // Its own URL names its host, which a project without a recognised remote cannot.
+  const target = yield* resolveTarget(
+    { url: known.url, repository: known.repository, number: known.number },
+    project,
+  );
+  if (opened !== undefined && opened.snapshot === null) {
+    // Not synced yet, so only the host knows which branch it was opened from.
+    const summary = yield* readSummary({
+      projectId: thread.projectId,
+      host: target.host,
+      repository: target.repository,
+      number: target.number,
+    });
+    if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
+  }
+  return target;
+});
+
 function entryOf(
   link: ThreadPullRequestLink,
   chains: ReturnType<typeof resolveThreadPullRequestChains>,
@@ -229,6 +278,9 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
   const git = yield* GitManager.GitManager;
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const pullRequestSync = yield* Effect.serviceOption(
     PullRequestSyncReactor.PullRequestSyncReactor,
   );
@@ -324,7 +376,13 @@ const make = Effect.gen(function* () {
     );
     const thread = yield* requireThread(PullRequestWatchFailedError, input.threadId);
     const project = yield* projectOf(thread, PullRequestWatchFailedError);
-    const target = yield* resolveTarget(input, project);
+    const target = namesPullRequest(input)
+      ? yield* resolveTarget(input, project)
+      : yield* resolveBranchTarget(thread, project, (ref) =>
+          pullRequests
+            .summary(ref)
+            .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause }))),
+        );
     const visibleLinks = threadPullRequestsOf(thread).filter(
       (link) => link.source !== "stack-dismissed",
     );
@@ -556,6 +614,38 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  const readDiff = Effect.fn("PullRequestsToolkit.readDiff")(function* (
+    ref: PullRequestRef,
+    headSha: string | null,
+    cursor: string | undefined,
+  ) {
+    const diff = yield* pullRequests
+      .diff({ ...ref, ...(cursor && { cursor }) })
+      .pipe(
+        Effect.mapError(
+          (cause) => new PullRequestReadFailedError({ detail: cause.message, cause }),
+        ),
+      );
+    const page = { truncated: diff.truncated, nextCursor: diff.nextCursor };
+    const inline = { patch: diff.patch, ...page };
+    if (diff.patch.length <= INLINE_PATCH_MAX_CHARS || Option.isNone(config)) return inline;
+    const name = patchFileName({ ...ref, headSha, cursor });
+    return yield* savePatch(config.value.attachmentsDir, name, diff.patch).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.map((patchFile) => ({
+        files: patchFiles(diff.patch, diff.omittedFileStats),
+        patchFile,
+        ...page,
+      })),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not save the pull request diff", { cause }).pipe(
+          Effect.as(inline),
+        ),
+      ),
+    );
+  });
+
   /** The PR the input names, or the thread's branch PR when it names none. */
   const readTarget = Effect.fn("PullRequestsToolkit.readTarget")(function* (
     input: PullRequestTargetInput,
@@ -575,22 +665,14 @@ const make = Effect.gen(function* () {
         return yield* resolveTarget({ url: matches[0].url }, project);
       }
     }
-    if (input.url !== undefined || input.repository !== undefined || input.number !== undefined) {
+    if (namesPullRequest(input)) {
       return yield* resolveTarget(input, project);
     }
-    // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
-    // unless it is another branch's.
-    const opened =
-      thread.branchPullRequest == null
-        ? threadPullRequestsOf(thread).findLast(
-            (link) =>
-              link.source === "created" &&
-              (link.snapshot === null || link.snapshot.headBranch === thread.branch),
-          )
-        : undefined;
-    const branchPullRequest = thread.branchPullRequest ?? opened ?? null;
-    if (branchPullRequest === null) return yield* new PullRequestBranchHasNoneError();
-    return yield* resolveTarget({ url: branchPullRequest.url }, project);
+    return yield* resolveBranchTarget(thread, project, (ref) =>
+      pullRequests
+        .summary(ref)
+        .pipe(Effect.mapError((cause) => new PullRequestReadFailedError({ cause }))),
+    );
   });
 
   return {
@@ -744,15 +826,16 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: target.repository });
         }
+        const reference = {
+          projectId: project.id,
+          host: target.host,
+          repository: target.repository,
+          number: target.number,
+        };
         const detail = yield* git
           .pullRequestDetail({
             cwd: thread.worktreePath ?? project.workspaceRoot,
-            reference: {
-              projectId: project.id,
-              host: target.host,
-              repository: target.repository,
-              number: target.number,
-            },
+            reference,
           })
           .pipe(
             Effect.mapError(
@@ -777,6 +860,9 @@ const make = Effect.gen(function* () {
           deletions: detail.deletions,
           changedFiles: detail.changedFiles,
           updatedAt: detail.updatedAt,
+          ...((input.include?.includes("diff") || input.cursor !== undefined) && {
+            diff: yield* readDiff(reference, detail.headSha ?? null, input.cursor),
+          }),
         };
       }),
     ),
@@ -930,7 +1016,20 @@ const make = Effect.gen(function* () {
     ),
     read_pull_request_guide: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const [entry] = yield* locateAll([input]);
+        const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+        let named: Parameters<typeof locateAll>[0][number] = input;
+        if (scope.thread !== undefined && !namesPullRequest(input)) {
+          const thread = yield* requireThread(PullRequestReadFailedError, undefined);
+          named = yield* resolveBranchTarget(
+            thread,
+            yield* projectOf(thread, PullRequestReadFailedError),
+            (ref) =>
+              pullRequests
+                .summary(ref)
+                .pipe(Effect.mapError((cause) => new PullRequestReadFailedError({ cause }))),
+          );
+        }
+        const [entry] = yield* locateAll([named]);
         if (entry !== undefined && entry.target === null) {
           return yield* new PullRequestGuideFailedError({ detail: entry.failure ?? "" });
         }

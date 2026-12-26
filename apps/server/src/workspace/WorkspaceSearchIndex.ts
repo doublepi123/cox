@@ -411,7 +411,7 @@ function isLonePathSearchWord(word: string, wordCount: number): boolean {
 // Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
 // (`{a,b}`, `x{a,b}y`) as a filter, but plain mode searches it as text.
 function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
-  if (isLonePathSearchWord(word, wordCount) || !isGrepFilterWord(word)) return false;
+  if (wordCount === 1 || !isGrepFilterWord(word)) return false;
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
@@ -480,10 +480,20 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       regexMode: true,
     };
   }
-  if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
-  return foldsCase(input.query)
-    ? { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true }
-    : { searchQuery: input.query.toLowerCase(), regexMode: false };
+  if (!input.caseSensitive && foldsCase(input.query)) {
+    return { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true };
+  }
+  const lone = input.query.trim();
+  if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
+    const text = input.caseSensitive
+      ? escapeRegExp(lone).replaceAll("\\n", "\\[n]")
+      : foldCaseForLiteralSearch(lone);
+    return { searchQuery: `\\x00{0}${text}`, regexMode: true };
+  }
+  return {
+    searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
+    regexMode: false,
+  };
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
@@ -2717,6 +2727,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (mapped.entries.length === 0 && query.includes("{")) {
       const fuzzyQuery = lowercasePlainWords(query.replaceAll("{", ""));
       mapped = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
+    } else if (mapped.entries.length === 0 && query.includes("?")) {
+      // fff reads a word with "?" as a glob for the whole path. A "?" also ends a question
+      // ("@src/main.ts?"), so only paths that hold one count.
+      const fuzzyQuery = lowercasePlainWords(query.replaceAll("?", ""));
+      const { entries, truncated } = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
+      const named = entries.filter((entry) => entry.path.includes("?"));
+      mapped = { entries: named, truncated: truncated && named.length > 0 };
     }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
   });
@@ -2828,6 +2845,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (retryPage && fallbackError !== undefined) {
         regexFallbackError = stripInternalRegexFlags(fallbackError);
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
+        wordQuery = undefined;
         continue;
       }
 

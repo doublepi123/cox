@@ -15,7 +15,7 @@ import {
   writeTerminalOutputUpdate,
 } from "../../components/ThreadTerminalDrawer";
 import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, ghosttyCellText } from "./core";
-import { loadGhosttyRuntime } from "./runtime";
+import { GhosttyRuntime } from "./runtime";
 import { terminalNavigationShortcutData } from "../../keybindings";
 import { trackKeyboardLayout } from "../../keyboardLayout";
 
@@ -230,11 +230,17 @@ describe("GhosttyTerminalCore snapshots", () => {
     ).toEqual({ lineStart: 3, lineEnd: 5 });
   });
 
+  it("isolates terminal memory while sharing ABI layouts", async () => {
+    const [first, second] = await Promise.all([createCore(), createCore()]);
+    expect(first["runtime"].memory).not.toBe(second["runtime"].memory);
+    expect(first["runtime"].layouts).toBe(second["runtime"].layouts);
+  });
+
   it("formats wrapped Unicode selections without a sizing pass", async () => {
     const core = await createCore();
     core.write("abcdefghijkl日本\r\nlast");
     core.selectAll();
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     using call = vi.spyOn(runtime, "call");
     expect(core.selectionText()).toBe("abcdefghijkl日本\nlast");
     expect(core.selectionText({ unwrap: false })).toBe("abcdefghijkl\n日本\nlast");
@@ -249,7 +255,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     const core = await createCore();
     const log = "日本 👋\r\n".repeat(1_200) + "end";
     core.write(log);
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     core.selectAll();
     expect(core.selectionText()).toBe(log.replaceAll("\r\n", "\n"));
     runtime.memory.grow(1);
@@ -289,11 +295,13 @@ describe("GhosttyTerminalCore snapshots", () => {
   });
 
   it("reads unstyled cells in bulk and decodes only styled, wide, erased and selected cells", async () => {
-    const runtime = await loadGhosttyRuntime();
-    const fn = runtime.fn.bind(runtime);
+    const { fn } = GhosttyRuntime.prototype;
     let decodedCells = 0;
-    using _fn = vi.spyOn(runtime, "fn").mockImplementation((name) => {
-      const call = fn(name);
+    using _fn = vi.spyOn(GhosttyRuntime.prototype, "fn").mockImplementation(function (
+      this: GhosttyRuntime,
+      name,
+    ) {
+      const call = fn.call(this, name);
       if (name !== "ghostty_render_state_row_cells_get_multi") return call;
       return (...args) => {
         decodedCells += 1;
@@ -340,11 +348,13 @@ describe("GhosttyTerminalCore snapshots", () => {
   });
 
   it("decodes each styled ASCII run once and matches the per-cell iterator", async () => {
-    const runtime = await loadGhosttyRuntime();
-    const fn = runtime.fn.bind(runtime);
+    const { fn } = GhosttyRuntime.prototype;
     let decodedCells = 0;
-    using _fn = vi.spyOn(runtime, "fn").mockImplementation((name) => {
-      const call = fn(name);
+    using _fn = vi.spyOn(GhosttyRuntime.prototype, "fn").mockImplementation(function (
+      this: GhosttyRuntime,
+      name,
+    ) {
+      const call = fn.call(this, name);
       if (name !== "ghostty_render_state_row_cells_get_multi") return call;
       return (...args) => {
         decodedCells += 1;
@@ -527,9 +537,9 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey(optionZ)).toBe("\x1b[122;3u");
   });
 
-  it("preserves styles, wide cells, and selection after shared memory grows", async () => {
+  it("preserves styles, wide cells, and selection after WebAssembly memory grows", async () => {
     const core = await createCore();
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     const grapheme = `e${"\u0301".repeat(64)}`;
     core.write(`\x1b[1;3;4;8;9;53;38;2;123;45;67;48;2;9;8;7m${grapheme}\x1b[0m界🙂`);
     const cells = core.snapshot().rowData[0]!.cells;

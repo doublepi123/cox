@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { textDirection } from "~/textDirection";
 
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { environmentCatalog } from "../../connection/catalog";
@@ -77,7 +78,7 @@ export function SecretRequestCard(props: {
         wrapLabel
         label={
           <>
-            {item.label} · {display.label}
+            <bdi dir={textDirection(item.label)}>{item.label}</bdi> · {display.label}
           </>
         }
       />
@@ -143,7 +144,7 @@ function HostLink(props: { readonly href: string; readonly host: string }) {
   );
 }
 
-function useSecretRequestSources(environmentId: EnvironmentId) {
+export function useSecretRequestSources(environmentId: EnvironmentId) {
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const supportsReferences = useAtomValue(
     configAtom,
@@ -233,6 +234,7 @@ function PendingSecretRequestForm(props: {
   };
 
   const reason = secretRequestReasonParts(item);
+  const labelDirection = textDirection(item.label);
   const privacyNote = secretRequestPrivacyNote(item);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
@@ -277,12 +279,12 @@ function PendingSecretRequestForm(props: {
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
         <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
-          <p dir="auto" className="flex-1 truncate text-sm font-medium text-foreground">
+          <p dir={labelDirection} className="flex-1 truncate text-sm font-medium text-foreground">
             {item.label}
           </p>
         ) : (
           <label
-            dir="auto"
+            dir={labelDirection}
             htmlFor={inputId(0)}
             className="flex-1 truncate text-sm font-medium text-foreground"
           >
@@ -309,14 +311,19 @@ function PendingSecretRequestForm(props: {
             padding="compact"
             touchBackdrop
           >
-            <p className="text-sm font-medium wrap-anywhere">{item.label}</p>
+            <p dir={labelDirection} className="text-sm font-medium wrap-anywhere">
+              {item.label}
+            </p>
             <p className="text-xs text-muted-foreground">{privacyNote}</p>
           </PopoverPopup>
         </Popover>
       </div>
       <div className="flex min-w-0 flex-col gap-1">
         {item.reason.trim() || reason.link ? (
-          <p className="text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
+          <p
+            dir={textDirection(item.reason)}
+            className="text-sm wrap-anywhere whitespace-pre-line text-muted-foreground"
+          >
             {reason.before}
             {reason.link && <HostLink {...reason.link} />}
             {reason.after}
@@ -477,6 +484,7 @@ function SecretRequestField(props: {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <label
+        dir={input.labelDirection}
         htmlFor={props.id}
         className="px-1 text-xs font-medium wrap-anywhere text-muted-foreground"
       >

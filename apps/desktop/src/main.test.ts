@@ -74,6 +74,7 @@ function createSession() {
     setSpellCheckerLanguages: vi.fn(),
     setPermissionRequestHandler: vi.fn(),
     clearStorageData: vi.fn(async () => {}),
+    flushStorageData: vi.fn(),
     clearCache: vi.fn(async () => {}),
     clearAuthCache: vi.fn(async () => {}),
     fetch: (input: unknown, init?: unknown) => fixture.shellFetch(input, init),
@@ -658,6 +659,22 @@ describe("desktop connection manager windows", () => {
     }
   });
 
+  it("flushes only the trusted local renderer's storage", async () => {
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    await start();
+    const local = primary();
+    await invoke("cox:flush-local-storage", local);
+    expect(local.webContents.session.flushStorageData).toHaveBeenCalledOnce();
+    for (const channel of ["cox:flush-local-storage", "cox:copy-file"]) {
+      expect(() =>
+        fixture.handlers.get(channel)!({
+          sender: local.webContents,
+          senderFrame: { url: localOrigin },
+        }),
+      ).toThrow("Untrusted");
+    }
+  });
+
   it("opens and reuses a separate local usage window without navigating the main window", async () => {
     fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
     await start();
@@ -782,6 +799,8 @@ describe("desktop connection manager windows", () => {
     expect(remote.webContents.getURL()).toBe(inspection.origin);
     expect(() => invoke("cox:backend-update-state", target)).toThrow("Untrusted");
     expect(() => invoke("cox:client-update-state", target)).toThrow("Untrusted");
+    expect(() => invoke("cox:flush-local-storage", target)).toThrow("Untrusted");
+    expect(() => invoke("cox:copy-file", target)).toThrow("Untrusted");
     await invoke("cox:settings-open", remote, "/settings/appearance");
     send("cox:desktop-ready", target, { settingsWindow: true, usageWindow: true });
     expect(target.webContents.send).toHaveBeenCalledWith("cox:navigate", "/settings/appearance");

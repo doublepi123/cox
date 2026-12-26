@@ -14,7 +14,11 @@ import "../../index.css";
 import { AppAtomRegistryProvider, appAtomRegistry as registry } from "../../rpc/atomRegistry";
 
 const setup = vi.hoisted(() => ({
-  update: vi.fn(async () => ({ _tag: "Success" as const })),
+  update: vi.fn(
+    async (_request: {
+      input: { providerInstanceMutation: { instanceId: ProviderInstanceId } };
+    }) => ({ _tag: "Success" as const }),
+  ),
 }));
 
 const providersAtom = vi.hoisted(() => ({ current: null as unknown }));
@@ -26,7 +30,7 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => providersAtom.current) as never,
-      updateSettings: setup.update as never,
+      mutateProviderInstance: setup.update as never,
     },
     providersIgnoringCheckedAtAtom: (() => providersAtom.current) as never,
   };
@@ -70,10 +74,13 @@ function codexProvider(
 }
 
 function createdInstanceId(): ProviderInstanceId {
-  const [call] = setup.update.mock.calls as unknown as [
-    [{ input: { patch: { providerInstances: Record<string, unknown> } } }],
-  ];
-  return ProviderInstanceId.make(Object.keys(call[0].input.patch.providerInstances)[0]!);
+  expect(setup.update).toHaveBeenCalledOnce();
+  const { providerInstanceMutation } = setup.update.mock.calls[0]![0].input;
+  expect(providerInstanceMutation).toMatchObject({
+    operation: "create",
+    instance: { driver: "codex" },
+  });
+  return providerInstanceMutation.instanceId;
 }
 
 function Owner({ onClose }: { readonly onClose: () => void }) {
@@ -108,7 +115,7 @@ describe("AddCodexAccountDialog", () => {
       </AppAtomRegistryProvider>,
     );
 
-    await userEvent.click(page.getByRole("button", { name: "Continue" }));
+    await userEvent.click(page.getByRole("button", { name: "Add provider" }));
     const instanceId = createdInstanceId();
     await act(() => registry.set(atom, [codexProvider(instanceId, { status: "unauthenticated" })]));
     await expect.element(page.getByText("Sign in to ChatGPT")).toBeVisible();

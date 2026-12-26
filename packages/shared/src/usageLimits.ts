@@ -191,7 +191,7 @@ export function collectExternalUsageLinks(presentations: LimitPresentations) {
   for (const presentation of presentations.values()) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const external = provider.usageLimits?.externalUsage;
-      if (external && provider.auth.status === "authenticated") {
+      if (external && provider.auth.status !== "unauthenticated") {
         const account = `${provider.displayName ?? provider.instanceId} on ${presentation.entry.target.label}`;
         const key = `${provider.driver}\0${external.url}`;
         const existing = links.get(key);
@@ -485,7 +485,8 @@ export function collectLimitNotices(presentations: LimitPresentations): readonly
       const limits = provider.usageLimits;
       if (
         limits?.unavailable?.reason === "unsupported" &&
-        (!limits.unavailable.message || limits.externalUsage)
+        (!limits.unavailable.message ||
+          (limits.externalUsage && provider.auth.status !== "unauthenticated"))
       )
         continue;
       const notice = provider.usageLimits ? limitsNotice(provider.usageLimits) : null;

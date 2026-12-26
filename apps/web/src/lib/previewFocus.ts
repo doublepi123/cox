@@ -1,4 +1,7 @@
+export const FILE_PREVIEW_DIALOG_ID = "file-preview-dialog";
+
 export function isPreviewFocused(): boolean {
+  if (document.getElementById(FILE_PREVIEW_DIALOG_ID)) return true;
   const activeElement = document.activeElement;
   if (!(activeElement instanceof HTMLElement)) return false;
   if (!activeElement.isConnected) return false;

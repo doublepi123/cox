@@ -13,6 +13,8 @@ import {
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
+export { selectableProviderOptionChoices } from "@t3tools/shared/model";
+
 export const REASONING_SELECT_DESCRIPTOR_IDS: ReadonlySet<string> = new Set(
   REASONING_EFFORT_OPTION_IDS,
 );
@@ -57,15 +59,6 @@ export function getDescriptorStringValue(
   }
   const value = getProviderOptionCurrentValue(descriptor, selection, reportedSelection);
   return typeof value === "string" ? value : null;
-}
-
-// Prompt-injected levels such as Ultrathink still work when typed, but pickers do not offer them.
-export function selectableProviderOptionChoices(
-  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
-) {
-  return descriptor.options.filter(
-    (option) => !descriptor.promptInjectedValues?.includes(option.id),
-  );
 }
 
 export function getPromptControlledTraits(

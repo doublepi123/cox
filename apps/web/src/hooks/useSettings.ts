@@ -483,7 +483,16 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
       });
       return;
     }
-    return save({ environmentId, input: { patch: prepared } });
+    const result = await save({ environmentId, input: { patch: prepared } });
+    if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: "Model preferences not saved",
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+    return result;
   };
 }
 
@@ -620,8 +629,12 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
-  const persistServerSettings = async (request: Parameters<typeof persist>[0]) => {
+  const persistServerSettings = async (
+    request: Parameters<typeof persist>[0],
+    onFailed?: () => void,
+  ) => {
     const result = await persist(request);
+    if (result._tag === "Failure") onFailed?.();
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const label =
         environments.find((environment) => environment.environmentId === request.environmentId)
@@ -636,7 +649,21 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     return result;
   };
   const sharedSettingsSyncTargetIds = useSharedSettingsSyncTargetIds(true);
-  const updateSettings = (patch: UnifiedSettingsPatch) => {
+  const updateSettings = (
+    patch: UnifiedSettingsPatch,
+    options?: { readonly onFailed?: () => void; readonly onSaved?: () => void },
+  ) => {
+    let settled = false;
+    const saved = () => {
+      if (settled) return;
+      settled = true;
+      options?.onSaved?.();
+    };
+    const failed = () => {
+      if (settled) return;
+      settled = true;
+      options?.onFailed?.();
+    };
     const { serverPatch, clientPatch } = splitPatch(patch);
 
     const canWriteServerPatch =
@@ -645,6 +672,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         readEnvironmentScope(environmentId, scope),
       );
     if (Object.keys(serverPatch).length > 0 && !canWriteServerPatch) {
+      failed();
       toastManager.add({
         type: "warning",
         title: "Setting not saved",
@@ -662,11 +690,17 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         });
       if (Object.keys(localPatch).length > 0) {
         if (environmentId) {
-          void persistServerSettings({
-            environmentId,
-            input: { patch: localPatch },
+          void persistServerSettings(
+            {
+              environmentId,
+              input: { patch: localPatch },
+            },
+            failed,
+          ).then((result) => {
+            if (result._tag === "Success") saved();
           });
         } else {
+          failed();
           warnUnsaved();
         }
       }
@@ -704,6 +738,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
           });
         }
         if (writes.length === 0) {
+          failed();
           warnUnsaved(
             deniedLabels.length > 0
               ? `This connection lacks permission to change settings on ${deniedLabels.join(", ")}.`
@@ -727,16 +762,21 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
                 `Could not save on ${label}: ${error instanceof Error ? error.message : "The save failed. Try reconnecting and saving again."}`,
               ];
             });
-            if (failures.length === 0) return;
-            const saved = outcomes
+            if (failures.length === 0) {
+              saved();
+              return;
+            }
+            failed();
+            const savedLabels = outcomes
               .filter(({ result }) => result._tag === "Success")
               .map(({ label }) => label);
             toastManager.add({
               type: "error",
-              title: saved.length > 0 ? "Setting saved on some environments" : "Setting not saved",
+              title:
+                savedLabels.length > 0 ? "Setting saved on some environments" : "Setting not saved",
               description: [
                 ...failures,
-                ...(saved.length > 0 ? [`Saved on ${saved.join(", ")}.`] : []),
+                ...(savedLabels.length > 0 ? [`Saved on ${savedLabels.join(", ")}.`] : []),
               ].join("\n"),
             });
           });
@@ -744,7 +784,14 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
       }
     }
     if (Object.keys(clientPatch).length > 0) {
-      void persistClientSettingsPatch(clientPatch);
+      void persistClientSettingsPatch(clientPatch).then(
+        () => {
+          if (Object.keys(serverPatch).length === 0) saved();
+        },
+        () => {
+          if (Object.keys(serverPatch).length === 0) failed();
+        },
+      );
     }
   };
 

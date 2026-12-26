@@ -1,4 +1,11 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isProviderInstallActive,
+  providerRuntimeState,
+} from "@t3tools/client-runtime/provider-install";
+import { isProviderSignInActive } from "@t3tools/client-runtime/provider-sign-in";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import { textDirection } from "~/textDirection";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import {
@@ -7,24 +14,29 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  ANTIGRAVITY_AUTH_METHODS,
-  type AntigravityAuthMethod,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ServerProvider,
+import type {
+  AntigravityAuthMethod,
+  EnvironmentId,
+  ProviderInstallState,
+  ProviderInstanceId,
+  ServerProvider,
 } from "@t3tools/contracts";
-import { useRef, useState } from "react";
-import { Trash2Icon } from "lucide-react";
+import { Fragment, type ReactNode, useRef, useState } from "react";
 
+import { useFinishedToast } from "../../hooks/useFinishedToast";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Spinner } from "../ui/spinner";
+import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
-import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
+import {
+  type SignInKeyChoice,
+  ProviderAuthenticationSection,
+  SignInStatus,
+} from "./ProviderAuthenticationSection";
 
 interface ProviderSetupSectionProps {
   readonly environmentId: EnvironmentId;
@@ -32,163 +44,321 @@ interface ProviderSetupSectionProps {
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider | undefined;
   readonly binaryPath?: string | undefined;
-  readonly authMethod?: AntigravityAuthMethod | undefined;
   readonly enabled: boolean;
   readonly readOnly: boolean;
-  readonly onEnable: () => void;
+  // The name the user sees, such as "Antigravity" or "Claude Code".
+  readonly displayName: string;
+  // Antigravity can also download a runtime T3 Code manages, next to a CLI on PATH.
+  readonly managedRuntime?: boolean;
+  /** How Antigravity authenticates; a key method leaves the account row to the form's fields. */
+  readonly authMethod?: AntigravityAuthMethod | undefined;
 }
 
+type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
+
+const VENDOR_INSTALLERS: Readonly<Record<string, string>> = {
+  antigravity: "Google",
+  claudeAgent: "Anthropic",
+  codex: "OpenAI",
+};
+
+/**
+ * Said before an install that runs the vendor's own script, which works outside T3 Code's folder.
+ * Null where T3 Code downloads a copy of its own.
+ */
+function vendorInstallerNote(
+  provider: Pick<ServerProvider, "driver" | "installed" | "runtimePaths">,
+  installation: Pick<ProviderInstallState, "canRemove"> | null,
+  t: Translate,
+): string | null {
+  const vendor = VENDOR_INSTALLERS[provider.driver];
+  return vendor === undefined ||
+    provider.installed ||
+    // Only a Codex that T3 Code manages names its folders.
+    provider.runtimePaths !== undefined ||
+    installation?.canRemove === true
+    ? null
+    : t("Runs {vendor}'s installer, which may also change your shell profile.", { vendor });
+}
+
+/** The sign-in method an Antigravity instance is configured for; Google accounts by default. */
 export function readAntigravityAuthMethod(config: unknown): AntigravityAuthMethod {
-  const value =
-    config !== null && typeof config === "object" && "authMethod" in config
-      ? config.authMethod
-      : undefined;
-  return (
-    ANTIGRAVITY_AUTH_METHODS.find((method) => method.value === value)?.value ?? "oauth-personal"
-  );
+  if (config === null || typeof config !== "object" || !("authMethod" in config)) {
+    return "oauth-personal";
+  }
+  const { authMethod } = config as { readonly authMethod: unknown };
+  return authMethod === "oauth-business" ||
+    authMethod === "gemini-api-key" ||
+    authMethod === "agent-platform"
+    ? authMethod
+    : "oauth-personal";
 }
 
-export function ProviderSetupSection(props: ProviderSetupSectionProps) {
+/** Whether Antigravity signs in with a Google account, rather than a key entered in its form. */
+const usesTypedKey = (method: AntigravityAuthMethod | undefined): boolean =>
+  method === "gemini-api-key" || method === "agent-platform";
+
+export function ProviderSetupSection(
+  props: ProviderSetupSectionProps & {
+    readonly signInKey?: SignInKeyChoice | undefined;
+    /** Shown in place of the account while a key is used instead. */
+    readonly keyRow?: ReactNode;
+  },
+) {
   const { t } = useTranslation();
-  return (
-    <section
-      aria-label={t("Antigravity setup")}
-      className="@container/setup divide-y divide-border/50 text-xs [&_[data-slot=settings-row]]:rounded-none"
-    >
+  const name = props.displayName;
+  const canSetUp = !props.readOnly && props.provider?.setup !== undefined;
+  const installPhase = useEnvironmentQuery(
+    canSetUp
+      ? serverEnvironment.providerInstallState({
+          environmentId: props.environmentId,
+          input: { instanceId: props.instanceId },
+        })
+      : null,
+  ).data?.phase;
+  if (props.readOnly) {
+    return (
+      <SettingsRow title={t("Setup unavailable")} description={t("Provider setup is read-only.")} />
+    );
+  }
+  if (props.provider?.setup === undefined) {
+    return (
       <SettingsRow
-        className="@max-lg/setup:[&>div:first-child]:flex @max-lg/setup:[&>div:first-child]:items-stretch @max-lg/setup:[&>div:first-child]:gap-3"
-        title={t("Environment")}
-        description={t("Device that runs this provider.")}
-        control={
-          <div className="flex min-w-0 flex-col gap-2 sm:items-end">
-            <span
-              className="text-muted-foreground [overflow-wrap:anywhere]"
-              dir={textDirection(props.environmentLabel)}
-            >
-              {props.environmentLabel}
-            </span>
-            {!props.enabled && !props.readOnly ? (
-              <Button size="sm" variant="outline" onClick={props.onEnable}>
-                {t("Enable Antigravity")}
-              </Button>
-            ) : null}
-          </div>
-        }
+        title={t("Update required")}
+        description={t("Update this environment to manage {name}.", { name })}
       />
-      {props.readOnly ? (
-        <SettingsRow
-          title={t("Setup unavailable")}
-          description={t("Provider setup is read-only.")}
-        />
-      ) : props.provider?.setup === undefined ? (
-        <SettingsRow
-          title={t("Update required")}
-          description={t("Update this environment to manage Antigravity.")}
-        />
-      ) : (
-        <ProviderSetupActions
-          key={`${props.environmentId}:${props.instanceId}`}
-          environmentId={props.environmentId}
-          environmentLabel={props.environmentLabel}
-          instanceId={props.instanceId}
-          provider={props.provider}
-          binaryPath={props.binaryPath}
-          authMethod={props.authMethod ?? "oauth-personal"}
-          enabled={props.enabled}
-        />
-      )}
-    </section>
+    );
+  }
+  return (
+    <Fragment key={`${props.environmentId}:${props.instanceId}`}>
+      <ProviderInstallationRow {...props} provider={props.provider} />
+      {props.keyRow ??
+        (usesTypedKey(props.authMethod) && props.provider.auth.status !== "authenticated" ? null : (
+          <ProviderAuthenticationSection
+            environmentId={props.environmentId}
+            environmentLabel={props.environmentLabel}
+            instanceId={props.instanceId}
+            provider={props.provider}
+            readOnly={false}
+            justInstalled={installPhase === "succeeded"}
+            signInKey={props.signInKey}
+          />
+        ))}
+    </Fragment>
   );
 }
 
-function ProviderSetupActions({
+/** The program a provider runs, and what T3 Code can do about it. */
+function useProviderRuntime({
   environmentId,
-  environmentLabel,
   instanceId,
   provider,
   enabled,
+  readOnly,
   binaryPath,
-}: Pick<
-  ProviderSetupSectionProps,
-  "environmentId" | "environmentLabel" | "instanceId" | "enabled" | "binaryPath"
-> & {
-  readonly provider: ServerProvider;
-  readonly authMethod: AntigravityAuthMethod;
-}) {
-  const { t } = useTranslation();
+  displayName: name,
+  managedRuntime = false,
+}: Omit<ProviderSetupSectionProps, "environmentLabel">) {
   const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
   const target = { environmentId, input: { instanceId } };
-  const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
-  const installQuery = useEnvironmentQuery(serverEnvironment.providerInstallState(target));
-  const auth = authQuery.data;
-  const installation = installQuery.data;
+  const canSetUp = !readOnly && provider?.setup !== undefined;
+  const auth = useEnvironmentQuery(
+    canSetUp ? serverEnvironment.providerAuthState(target) : null,
+  ).data;
+  const query = useEnvironmentQuery(
+    canSetUp ? serverEnvironment.providerInstallState(target) : null,
+  );
+  if (!canSetUp || provider === undefined) return null;
+  const installation = query.data;
+  const customBinary = Boolean(binaryPath?.trim());
+  const runtime = providerRuntimeState(
+    provider,
+    installation,
+    { name, enabled, customBinary, managedRuntime },
+    megabytes,
+  );
+  // A provider that is off isn't checked, so only what T3 Code downloaded itself is known. The
+  // page's header offers version updates.
+  const offer =
+    runtime.install !== null &&
+    (installation !== null || !runtime.installed) &&
+    (enabled || runtime.installed) &&
+    !(
+      runtime.install.isUpdate &&
+      providerVersionState(provider, { enabled, dispatching: false }).run !== null
+    )
+      ? runtime.install
+      : null;
+  return {
+    query,
+    installation,
+    customBinary,
+    runtime,
+    offer,
+    /** Replacing a program that works is no next step, so it waits in the provider's menu. */
+    offerIsOptional: offer !== null && runtime.installed && !offer.isUpdate && !runtime.failed,
+    locked: query.error !== null || isProviderSignInActive(auth),
+  };
+}
+
+export interface ProviderMenuAction {
+  readonly label: string;
+  readonly destructive?: boolean;
+  readonly disabled: boolean;
+  readonly run: () => void;
+}
+
+/** What can be done to a program that already works, for the provider's own menu. */
+export function useProviderProgramActions(
+  props: ProviderSetupSectionProps,
+): ReadonlyArray<ProviderMenuAction> {
+  const { t } = useTranslation();
+  const { environmentId, environmentLabel, instanceId, displayName: name } = props;
+  const target = { environmentId, input: { instanceId } };
+  const options = { reportFailure: false, reportDefect: false };
+  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
+  const removeInstall = useAtomCommand(serverEnvironment.removeProviderInstallation, options);
+  const [pending, setPending] = useState(false);
+  const program = useProviderRuntime(props);
+  if (program === null) return [];
+
+  async function run<A, E>(request: () => Promise<AtomCommandResult<A, E>>, failed: string) {
+    setPending(true);
+    const settled = await settlePromise(request);
+    setPending(false);
+    if (settled._tag === "Success" && settled.value._tag === "Success") return true;
+    if (settled._tag === "Success" && isAtomCommandInterrupted(settled.value)) return false;
+    const failure =
+      settled._tag === "Success" && settled.value._tag === "Failure"
+        ? squashAtomCommandFailure(settled.value)
+        : undefined;
+    toastManager.add({
+      type: "error",
+      title: failed,
+      description: thrownErrorMessage(failure, t("Provider setup failed. Try again.")),
+    });
+    return false;
+  }
+
+  const disabled = pending || program.locked;
+  return [
+    ...(program.offer !== null && program.offerIsOptional
+      ? [
+          {
+            label: t(program.offer.label),
+            disabled,
+            // The page shows the install once it runs.
+            run: () =>
+              void run(() => startInstall(target), t("Could not install {name}", { name })),
+          },
+        ]
+      : []),
+    ...(program.runtime.canRemove
+      ? [
+          {
+            label: t("Remove downloaded runtime"),
+            destructive: true,
+            disabled,
+            run: () =>
+              void (async () => {
+                const confirmed = await ensureLocalApi().dialogs.confirm(
+                  t(
+                    "Remove the downloaded Antigravity runtime from {environment}? Google sign-in and thread history are kept.",
+                    { environment: environmentLabel },
+                  ),
+                  { variant: "destructive" },
+                );
+                if (
+                  confirmed &&
+                  (await run(
+                    () => removeInstall(target),
+                    t("Could not remove the downloaded runtime"),
+                  ))
+                ) {
+                  toastManager.add({
+                    type: "success",
+                    title: t("Removed the downloaded runtime"),
+                  });
+                }
+              })(),
+          },
+        ]
+      : []),
+  ];
+}
+
+type InstallAction = "install" | "cancel";
+
+/** The provider's program, only while it is missing, on its way, outdated or broken. */
+function ProviderInstallationRow(
+  props: ProviderSetupSectionProps & { readonly provider: ServerProvider },
+) {
+  const { environmentId, instanceId, provider, enabled, displayName: name } = props;
+  const { t } = useTranslation();
+  const target = { environmentId, input: { instanceId } };
   const commandOptions = { reportFailure: false, reportDefect: false };
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, commandOptions);
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, commandOptions);
-  const removeInstall = useAtomCommand(
-    serverEnvironment.removeProviderInstallation,
-    commandOptions,
-  );
-  const [pendingLabel, setPendingLabel] = useState<string | null>(null);
+  const [pending, setPending] = useState<InstallAction | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const authActive =
-    auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
-  const usesCustomBinary = Boolean(binaryPath?.trim());
-  const installed =
-    provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
-  const checking = !installed && isProviderCheckPending(provider);
-  const queryError = authQuery.error ?? installQuery.error;
-  const actionsDisabled = pendingLabel !== null || queryError !== null;
-  const installationStatusMessage =
-    installation === null
-      ? t("Checking the Antigravity runtime.")
-      : installation?.phase === "downloading"
-        ? t("Downloading {size} MB{total}.", {
-            size: megabytes.format(installation.downloadedBytes / 1_000_000),
-            total:
-              installation.totalBytes === null
-                ? ""
-                : ` of ${megabytes.format(installation.totalBytes / 1_000_000)} MB`,
-          })
-        : installation?.phase === "extracting"
-          ? t("Extracting Antigravity.")
-          : installation?.phase === "verifying"
-            ? t("Checking the downloaded runtime.")
-            : checking
-              ? t("Checking {provider}.", {
-                  provider: provider.displayName?.trim() || provider.driver,
-                })
-              : installed
-                ? t("Installed.")
-                : usesCustomBinary
-                  ? enabled
-                    ? t("The configured Antigravity runtime is unavailable.")
-                    : t("The configured Antigravity runtime has not been checked.")
-                  : installation?.totalBytes
-                    ? t("{size} MB download.", {
-                        size: Math.ceil(installation.totalBytes / 1_000_000),
-                      })
-                    : t("Not installed.");
+  const program = useProviderRuntime(props);
+  const installation = program?.installation;
+  useFinishedToast(
+    {
+      running: isProviderInstallActive(installation),
+      succeeded: installation?.phase === "succeeded",
+    },
+    t("Installed {name}", { name }),
+  );
+  if (program === null) return null;
+  const { query: installQuery, runtime } = program;
+  const offer = program.offerIsOptional ? null : program.offer;
+  const failure = runtime.failed ? runtime.message : null;
+  const problem = error ?? installQuery.error ?? failure;
+  if (
+    // The account row says when a check is still running.
+    (runtime.installed || !enabled || isProviderCheckPending(provider)) &&
+    runtime.running === null &&
+    offer === null &&
+    problem === null
+  ) {
+    return null;
+  }
+
+  const installerNote =
+    offer === null ? null : vendorInstallerNote(provider, program.installation, t);
+  const note =
+    runtime.running !== null || !enabled || runtime.installed
+      ? null
+      : program.customBinary
+        ? t("Check the command below.")
+        : provider.setup?.canInstall !== true
+          ? t("Cox can't install it here. Install it yourself or set its command below.")
+          : installerNote;
+  const message =
+    failure === null && runtime.message !== runtime.status && runtime.message !== note
+      ? runtime.message
+      : null;
+  const hasControl =
+    installQuery.error !== null || Boolean(runtime.running?.operationId) || offer !== null;
+  const disabled = pending !== null || program.locked;
+  const starting = pending === "install" && runtime.running === null;
 
   async function runCommand<A, E>(
-    label: string,
+    action: InstallAction,
     request: () => Promise<AtomCommandResult<A, E>>,
   ): Promise<boolean> {
     if (pendingRef.current) return false;
     pendingRef.current = true;
-    setPendingLabel(label);
+    setPending(action);
     setError(null);
     const settled = await settlePromise(request);
     pendingRef.current = false;
-    setPendingLabel(null);
+    setPending(null);
     if (settled._tag === "Failure") {
       setError(t("Provider setup failed. Try again."));
       return false;
@@ -197,176 +367,113 @@ function ProviderSetupActions({
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setError(failure instanceof Error ? failure.message : t("Provider setup failed."));
+        setError(
+          failure instanceof Error
+            ? thrownErrorMessage(failure, t("Provider setup failed."))
+            : t("Provider setup failed."),
+        );
       }
       return false;
     }
     return true;
   }
 
-  async function removeRuntime() {
-    const confirmed = await ensureLocalApi().dialogs.confirm(
-      t(
-        "Remove the downloaded Antigravity runtime from {environment}? Google sign-in and thread history are kept.",
-        { environment: environmentLabel },
-      ),
-    );
-    if (confirmed) {
-      await runCommand(t("Removing runtime"), () => removeInstall(target));
-    }
-  }
+  const install = () => void runCommand("install", () => startInstall(target));
 
   return (
-    <div className="divide-y divide-border/50">
-      {/* Keep the live region first so sibling divider rules do not add a divider after the last visible
-       * row. */}
-      <p className="sr-only" role="status">
-        {pendingLabel ? `${pendingLabel}.` : null}
-      </p>
-      <SettingsRow
-        title={t("Runtime")}
-        className="@max-lg/setup:[&>div:first-child]:flex @max-lg/setup:[&>div:first-child]:items-stretch @max-lg/setup:[&>div:first-child]:gap-3"
-        description={t("Install and manage Antigravity.")}
-        status={
-          <div className="space-y-2">
-            {usesCustomBinary ? (
-              <p className="text-muted-foreground">
-                {t("Uses the custom binary path below. Installation keeps that path.")}
-              </p>
+    <SettingsRow
+      title={t("Installation")}
+      description={
+        <SignInStatus busy={starting || runtime.running !== null}>
+          <span className="tabular-nums">
+            {starting ? t("Starting installation.") : t(runtime.status)}
+          </span>
+        </SignInStatus>
+      }
+      status={
+        runtime.running?.percent != null || note || message || problem ? (
+          <div className="space-y-1">
+            {runtime.running?.percent != null ? (
+              <DownloadProgress
+                label={t("{name} download", { name })}
+                percent={runtime.running.percent}
+              />
             ) : null}
-            {!installed && !provider.setup?.canInstall && !usesCustomBinary ? (
-              <p className="text-muted-foreground">
-                {t(
-                  "Automatic installation unavailable. Set a binary path or use another environment.",
-                )}
+            {note ? <p dir={textDirection(note)}>{note}</p> : null}
+            {message ? <p className="[overflow-wrap:anywhere]">{message}</p> : null}
+            {problem ? (
+              <p role="alert" className="text-destructive [overflow-wrap:anywhere]">
+                {problem}
               </p>
             ) : null}
           </div>
-        }
-        control={
-          <div className="flex w-full min-w-0 flex-col gap-2 @min-[32rem]/settings-row:w-56 @min-[32rem]/settings-row:text-right">
-            <p role="status" className="min-h-4 text-muted-foreground tabular-nums">
-              {installationStatusMessage}
-            </p>
-            <div className="h-1">
-              {installation?.phase === "downloading" &&
-              installation.totalBytes !== null &&
-              installation.totalBytes > 0 ? (
-                <progress
-                  aria-label={t("Antigravity download")}
-                  // Forced-colors mode repaints the track and fill as Canvas, and
-                  // appearance:auto cannot bring the native widget back: the
-                  // preflight border reset marks every <progress> as author-styled,
-                  // so Chromium keeps its fallback paint. Use system colors instead.
-                  className="block h-1 w-full appearance-none overflow-hidden rounded-full bg-muted forced-colors:border [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary forced-colors:[&::-moz-progress-bar]:bg-[Highlight] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary forced-colors:[&::-webkit-progress-value]:bg-[Highlight]"
-                  value={installation.downloadedBytes}
-                  max={installation.totalBytes}
-                />
-              ) : null}
-            </div>
-            {!installActive &&
-            installation?.message &&
-            installation.message !== installationStatusMessage ? (
-              <p className="text-muted-foreground [overflow-wrap:anywhere]">
-                {installation.message}
-              </p>
-            ) : null}
-            <div className="grid min-h-7 grid-cols-[1.75rem_minmax(0,1fr)] gap-2">
-              <div className="col-start-2 row-start-1 grid">
-                {installActive && installation.operationId ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={actionsDisabled}
-                    onClick={() => {
-                      const operationId = installation.operationId;
-                      if (!operationId) return;
-                      void runCommand(t("Cancelling installation"), () =>
-                        cancelInstall({ environmentId, input: { instanceId, operationId } }),
-                      );
-                    }}
-                  >
-                    {t("Cancel installation")}
-                  </Button>
-                ) : !installActive &&
-                  !checking &&
-                  provider.setup?.canInstall &&
-                  !usesCustomBinary ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={actionsDisabled || authActive}
-                    onClick={() =>
-                      void runCommand(t("Starting installation"), () => startInstall(target))
-                    }
-                  >
-                    {installation?.installedVersion
-                      ? installation.version &&
-                        installation.version !== installation.installedVersion
-                        ? t("Update Antigravity")
-                        : t("Reinstall Antigravity")
-                      : installation?.phase === "failed" || installation?.phase === "cancelled"
-                        ? t("Retry installation")
-                        : installed
-                          ? t("Install managed runtime")
-                          : t("Install Antigravity")}
-                  </Button>
-                ) : null}
-              </div>
-              {installation?.canRemove && !installActive ? (
-                <Tooltip>
-                  <span className="inline-flex min-w-0 col-start-1 row-start-1">
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={t("Remove downloaded runtime")}
-                          disabled={actionsDisabled || authActive}
-                          onClick={() => void removeRuntime()}
-                        />
-                      }
-                    >
-                      <Trash2Icon className="size-3.5" />
-                    </TooltipTrigger>
-                  </span>
-                  <TooltipPopup>{t("Remove downloaded runtime")}</TooltipPopup>
-                </Tooltip>
-              ) : null}
-            </div>
-          </div>
-        }
-      />
-
-      <ProviderAuthenticationSection
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        instanceId={instanceId}
-        provider={provider}
-        readOnly={false}
-      />
-
-      {error || queryError ? (
-        <div className="grid gap-2 px-3 py-3 sm:px-4">
-          <p role="alert" className="text-destructive [overflow-wrap:anywhere]">
-            {error ?? queryError}
-          </p>
-          {queryError ? (
-            <span className="inline-flex min-w-0 w-fit">
+        ) : undefined
+      }
+      control={
+        hasControl ? (
+          <>
+            {installQuery.error ? (
               <Button
                 size="sm"
                 variant="outline"
+                disabled={installQuery.isPending}
+                onClick={installQuery.refresh}
+              >
+                {installQuery.isPending ? <Spinner aria-hidden /> : null}
+                {t("Retry")}
+              </Button>
+            ) : runtime.running?.operationId ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={t("Cancel installation")}
+                disabled={pending !== null}
                 onClick={() => {
-                  authQuery.refresh();
-                  installQuery.refresh();
+                  const operationId = runtime.running?.operationId;
+                  if (!operationId) return;
+                  void runCommand("cancel", () =>
+                    cancelInstall({ environmentId, input: { instanceId, operationId } }),
+                  );
                 }}
               >
-                {t("Retry setup status")}
+                {pending === "cancel" ? <Spinner aria-hidden /> : null}
+                {t("Cancel")}
               </Button>
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
+            ) : offer ? (
+              <Button
+                size="sm"
+                variant={runtime.installed ? "outline" : "default"}
+                disabled={disabled}
+                onClick={install}
+              >
+                {pending === "install" ? <Spinner aria-hidden /> : null}
+                {t(offer.label)}
+              </Button>
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+}
+
+export function DownloadProgress({
+  label,
+  percent,
+}: {
+  readonly label: string;
+  readonly percent: number;
+}) {
+  return (
+    <progress
+      aria-label={label}
+      // Forced-colors mode repaints the track and fill as Canvas, and
+      // appearance:auto cannot bring the native widget back: the
+      // preflight border reset marks every <progress> as author-styled,
+      // so Chromium keeps its fallback paint. Use system colors instead.
+      className="block h-1 w-full max-w-80 appearance-none overflow-hidden rounded-full bg-muted forced-colors:border [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary forced-colors:[&::-moz-progress-bar]:bg-[Highlight] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary forced-colors:[&::-webkit-progress-value]:bg-[Highlight]"
+      value={percent}
+      max={100}
+    />
   );
 }

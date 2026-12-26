@@ -10,6 +10,7 @@ import type {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { pullRequestMergeReadinessTier } from "@t3tools/client-runtime/thread-pull-requests";
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 
 import {
   pullRequestHostActions,
@@ -21,7 +22,6 @@ import {
   linkedPullRequestRowDetails,
   UNDATED_PULL_REQUEST_UPDATED_AT,
   matchesPullRequestFilters,
-  matchesPullRequestQuery,
   mergePullRequestLists,
   samePullRequestListCursors,
   pullRequestListTargetsWithRetries,

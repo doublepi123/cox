@@ -14,11 +14,14 @@ import {
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "./TextGeneration.ts";
@@ -64,6 +67,10 @@ function harness(
 ) {
   return Effect.gen(function* () {
     const calls: ModelSelection[] = [];
+    const gate = ProviderInstallationGate.make({
+      isInstalling: () => Effect.succeed(true),
+      hold: () => Effect.die("unexpected update"),
+    });
     const invocations: ProviderInstanceId[] = [];
     const instances: ProviderInstance[] = Object.entries(configured.providerInstances).map(
       ([id, config]) => {
@@ -139,6 +146,7 @@ function harness(
     const generate = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
+          Layer.succeed(ProviderInstallationGate.ProviderInstallationGate, gate),
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
             listInstances: Effect.succeed(instances),
             getInstance: (id) =>
@@ -153,7 +161,7 @@ function harness(
         ),
       ),
     );
-    return { generate, calls, invocations };
+    return { generate, calls, invocations, gate };
   });
 }
 
@@ -220,6 +228,26 @@ it.effect("does not invoke a model when every bound model is unavailable", () =>
     );
     expect(error.operation).toBe("generateThreadTitle");
     expect(error.detail).toContain("No available text generation model");
+    expect(calls).toEqual([]);
+  }),
+);
+
+it.effect("does not keep a worktree waiting on a provider installation", () =>
+  Effect.gen(function* () {
+    const { generate, calls, gate } = yield* harness(settings);
+    yield* gate.setInstallationResolver(() =>
+      Effect.succeed({ provider: "codex", location: "/fixture" }),
+    );
+    const pending = yield* generate
+      .generateBranchName({
+        modelSelection: createModelSelection(primaryId, "gpt-6.1-sol"),
+        cwd: "/repo",
+        message: "hello",
+        responseTimeout: "2 seconds",
+      })
+      .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("2 seconds");
+    expect((yield* Fiber.join(pending)).detail).toBe("Timed out after 2 seconds.");
     expect(calls).toEqual([]);
   }),
 );

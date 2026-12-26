@@ -1,6 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { translateCurrent, useTranslation } from "../../i18n";
-import { pipe } from "effect/Function";
 import { ACP_REGISTRY_MAX_AGENTS, AuthProvidersManageScope } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import {
@@ -13,17 +12,18 @@ import type {
   EnvironmentId,
   ProviderInstanceConfig,
 } from "@t3tools/contracts";
-import { ExternalLinkIcon, SearchIcon } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { ChevronDownIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
+import { type FormEvent, type Ref, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Alert, AlertDescription } from "../ui/alert";
+import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { ScrollArea } from "../ui/scroll-area";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Spinner } from "../ui/spinner";
 
 import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic";
 import { ProviderDriverKind } from "@t3tools/contracts";
@@ -33,7 +33,7 @@ import { providerClients } from "./providerDriverMeta";
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message.trim()
     ? error.message
-    : translateCurrent("The ACP could not be prepared.");
+    : translateCurrent("The agent could not be downloaded. Try again.");
 }
 
 const ACP_REGISTRY_SEARCH_DEBOUNCE_MS = 300;
@@ -72,7 +72,10 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
   );
   const submittedQuery = typingSettled ? input.text.trim() : input.submitted;
   const [preparingId, setPreparingId] = useState<string | null>(null);
-  const [prepareError, setPrepareError] = useState<string | null>(null);
+  const [prepareError, setPrepareError] = useState<{
+    readonly agentId: string;
+    readonly message: string;
+  } | null>(null);
   const search = useEnvironmentQuery(
     enabled
       ? serverEnvironment.searchAcpRegistry({
@@ -120,7 +123,10 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
-        pipe(squashAtomCommandFailure(result), errorMessage, setPrepareError);
+        setPrepareError({
+          agentId: agent.id,
+          message: errorMessage(squashAtomCommandFailure(result)),
+        });
       }
     },
   };
@@ -135,6 +141,7 @@ interface AcpRegistrySearchStepProps {
   readonly onPrepared: (agent: AcpRegistrySearchAgent) => void;
   readonly onManualConfiguration: () => void;
   readonly onLocalConfiguration?: () => void;
+  readonly searchInputRef?: Ref<HTMLInputElement>;
 }
 
 export function AcpRegistrySearchStep({
@@ -144,6 +151,7 @@ export function AcpRegistrySearchStep({
   onPrepared,
   onManualConfiguration,
   onLocalConfiguration,
+  searchInputRef,
 }: AcpRegistrySearchStepProps) {
   const { t } = useTranslation();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -166,61 +174,59 @@ export function AcpRegistrySearchStep({
 
   return (
     <section className="grid gap-3" aria-labelledby="acp-registry-search-heading">
-      <h3 className="sr-only" id="acp-registry-search-heading">
-        {t("Choose an agent")}
-      </h3>
-
-      <form className="flex flex-wrap items-center gap-2" onSubmit={handleSearch}>
-        <div className="min-w-0 min-w-40 flex-1">
-          <InputGroup>
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            {/* Native search inputs clear on Escape even during IME composition. */}
-            <InputGroupInput
-              aria-label={t("Search ACP Registry")}
-              enterKeyHint="search"
-              disabled={preparingId !== null}
-              onChange={(event) => registry.type(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.defaultPrevented) return;
-                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-                if (!composing && !query && !event.repeat) return;
-                event.stopPropagation();
-                if (composing) return;
-                event.preventDefault();
-                if (query) registry.type("");
-              }}
-              maxLength={ACP_REGISTRY_QUERY_LIMIT}
-              placeholder={t("Search agents…")}
-              size="sm"
-              role="searchbox"
-              type="text"
-              value={query}
-            />
-          </InputGroup>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-medium text-foreground" id="acp-registry-search-heading">
+            {t("More agents")}
+          </h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {t("Agents from the ACP Registry, an open list of coding agents.")}
+          </p>
         </div>
-        <Button
-          disabled={preparingId !== null}
-          onClick={onManualConfiguration}
-          size="sm"
-          type="button"
-          variant="ghost-muted"
-        >
-          {t("Enter manually")}
-        </Button>
-        {onLocalConfiguration ? (
-          <Button
-            disabled={preparingId !== null}
-            onClick={onLocalConfiguration}
-            size="sm"
-            type="button"
-            variant="outline"
+        <Menu>
+          <MenuTrigger
+            render={<Button size="sm" variant="outline" disabled={preparingId !== null} />}
           >
-            {t("Local ACP command")}
-          </Button>
-        ) : null}
+            {t("Set up manually")}
+            <ChevronDownIcon aria-hidden />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem onClick={onLocalConfiguration}>{t("Run a local command")}</MenuItem>
+            <MenuItem onClick={onManualConfiguration}>{t("Enter a registry ID")}</MenuItem>
+          </MenuPopup>
+        </Menu>
+      </div>
+
+      <form onSubmit={handleSearch}>
+        <InputGroup>
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          {/* Native search inputs clear on Escape even during IME composition. */}
+          <InputGroupInput
+            ref={searchInputRef}
+            aria-label={t("Search ACP Registry")}
+            enterKeyHint="search"
+            disabled={preparingId !== null}
+            onChange={(event) => registry.type(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.defaultPrevented) return;
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+              if (!composing && !query && !event.repeat) return;
+              event.stopPropagation();
+              if (composing) return;
+              event.preventDefault();
+              if (query) registry.type("");
+            }}
+            maxLength={ACP_REGISTRY_QUERY_LIMIT}
+            placeholder={t("Search agents…")}
+            size="sm"
+            role="searchbox"
+            type="text"
+            value={query}
+          />
+        </InputGroup>
       </form>
 
       <div className="sr-only" role="status">
@@ -236,15 +242,26 @@ export function AcpRegistrySearchStep({
               : ""}
       </div>
 
-      {search.error || prepareError ? (
+      {search.error ? (
         <Alert variant="error" role="status" aria-live="polite">
-          <AlertDescription>{prepareError ?? search.error}</AlertDescription>
+          <AlertDescription>{search.error}</AlertDescription>
+          <AlertAction>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={search.isPending}
+              onClick={search.refresh}
+            >
+              {t("Try again")}
+            </Button>
+          </AlertAction>
         </Alert>
       ) : null}
 
       {isInitialSearch ? (
-        <div className="flex min-h-20 items-center justify-center text-sm text-muted-foreground">
-          {t("Searching the registry...")}
+        <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Spinner aria-hidden size="sm" />
+          {t("Loading agents…")}
         </div>
       ) : null}
 
@@ -255,20 +272,19 @@ export function AcpRegistrySearchStep({
             <p className="mt-1 text-xs text-muted-foreground">{t("Try a broader search.")}</p>
           </div>
         ) : (
-          <ScrollArea scrollFade preset="picker">
-            <div className="pr-2.5">
-              {results.map((agent) => (
-                <AcpRegistryAgentRow
-                  agent={agent}
-                  alreadyAdded={isConfiguredAcpRegistryAgent(providerInstances, agent.id)}
-                  canAdd={canManageProviders && preparingId === null}
-                  isPreparing={preparingId === agent.id}
-                  key={agent.id}
-                  onAdd={handlePrepare}
-                />
-              ))}
-            </div>
-          </ScrollArea>
+          <div>
+            {results.map((agent) => (
+              <AcpRegistryAgentRow
+                agent={agent}
+                alreadyAdded={isConfiguredAcpRegistryAgent(providerInstances, agent.id)}
+                canAdd={canManageProviders && preparingId === null}
+                error={prepareError?.agentId === agent.id ? prepareError.message : null}
+                isPreparing={preparingId === agent.id}
+                key={agent.id}
+                onChoose={handlePrepare}
+              />
+            ))}
+          </div>
         )
       ) : null}
     </section>
@@ -279,17 +295,19 @@ function AcpRegistryAgentRow({
   agent,
   alreadyAdded,
   canAdd,
+  error,
   isPreparing,
-  onAdd,
+  onChoose,
 }: {
   readonly agent: AcpRegistrySearchAgent;
   readonly alreadyAdded: boolean;
   readonly canAdd: boolean;
+  readonly error: string | null;
   readonly isPreparing: boolean;
-  readonly onAdd: (agent: AcpRegistrySearchAgent) => void;
+  readonly onChoose: (agent: AcpRegistrySearchAgent) => void;
 }) {
   const { t } = useTranslation();
-  const progressLabel = agent.distribution === "binary" ? t("Downloading") : t("Preparing");
+  const progressLabel = agent.distribution === "binary" ? t("Downloading…") : t("Preparing…");
   const aboutUrl = agent.website || agent.repository;
   return (
     <article className="min-w-0 py-2.5">
@@ -316,7 +334,7 @@ function AcpRegistryAgentRow({
             <SharedTooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost-muted"
                   aria-label={t("About {name}", { name: agent.name })}
                   render={<a href={aboutUrl} target="_blank" rel="noreferrer" />}
@@ -324,25 +342,42 @@ function AcpRegistryAgentRow({
                   <ExternalLinkIcon />
                 </Button>
               }
-              label={
-                <>
-                  {t("About")}
-                  {agent.name}
-                </>
-              }
+              label={t("About {name}", { name: agent.name })}
             />
           ) : null}
-          <Button
-            aria-label={`${alreadyAdded ? t("Already added") : isPreparing ? progressLabel : t("Add")} ${agent.name}`}
-            disabled={!canAdd || alreadyAdded}
-            onClick={() => onAdd(agent)}
-            size="xs"
-            variant={isPreparing ? "secondary" : "outline"}
-          >
-            {alreadyAdded ? t("Added") : isPreparing ? progressLabel : t("Add")}
-          </Button>
+          {alreadyAdded ? (
+            <span className="px-2 text-xs text-muted-foreground">{t("Added")}</span>
+          ) : (
+            <Button
+              aria-label={
+                isPreparing
+                  ? agent.distribution === "binary"
+                    ? t("Downloading {name}", { name: agent.name })
+                    : t("Preparing {name}", { name: agent.name })
+                  : t("Choose {name}", { name: agent.name })
+              }
+              disabled={!canAdd}
+              onClick={() => onChoose(agent)}
+              size="sm"
+              variant="outline"
+            >
+              {isPreparing ? (
+                <>
+                  <Spinner aria-hidden />
+                  {progressLabel}
+                </>
+              ) : (
+                t("Choose")
+              )}
+            </Button>
+          )}
         </div>
       </div>
+      {error ? (
+        <p role="alert" className="mt-1 ps-9 text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
     </article>
   );
 }

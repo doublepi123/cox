@@ -3552,75 +3552,94 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
 
       const listSessionEntries = (since: string | null, timeoutMs: number) =>
-        request({ type: "get_entries", ...(since === null ? {} : { since }) }, timeoutMs).pipe(
-          Effect.map((data) => piSessionListing(data, PI_PROVIDER === "omp")),
-          Effect.orElseSucceed(() => null),
-        );
+        (since === null
+          ? readAttachedListing(
+              threadState?.providerThread.nativeThreadRef?.nativeId,
+              (record) => request(record, timeoutMs),
+              PI_PROVIDER === "omp",
+            )
+          : request({ type: "get_entries", since }, timeoutMs).pipe(
+              Effect.map((data) => piSessionListing(data, PI_PROVIDER === "omp")),
+            )
+        ).pipe(Effect.orElseSucceed(() => null));
 
       // get_entries includes abandoned branches in append order; follow leaf parentId ancestry instead.
-      const captureTurnTreeRefs = Effect.fnUntraced(function* (
-        timeoutMs = PI_REQUEST_TIMEOUT_MS,
-      ): Effect.fn.Return<PiTurnTreeRefs | null> {
-        const cursorWasStale = leafCursorStale;
-        const previousLeaf = lastKnownLeaf;
-        const fullListing = cursorWasStale || previousLeaf === null;
-        const listing = yield* listSessionEntries(fullListing ? null : previousLeaf, timeoutMs);
-        const freshAssistantEntries =
-          PI_PROVIDER === "omp" && !cursorWasStale
-            ? ([] as Array<PiAssistantSessionEntry>)
-            : undefined;
-        const turnWalk =
-          listing === null
-            ? null
-            : walkPiBranch(
-                listing.entries,
-                listing.leafId,
-                previousLeaf,
-                freshAssistantEntries === undefined
-                  ? undefined
-                  : (id, entry) => {
-                      if (
-                        entry.assistantTextBlocks !== undefined &&
-                        entry.assistantTextBlocks.length > 0
-                      )
-                        freshAssistantEntries.push({ id, textBlocks: entry.assistantTextBlocks });
-                    },
-              );
-        const rewound = turnWalk !== null && previousLeaf !== null && !turnWalk.reachedStop;
-        // since ends at the previous leaf; rewound ancestry requires the whole tree.
-        const tree = rewound && !fullListing ? yield* listSessionEntries(null, timeoutMs) : listing;
-        if (listing === null || turnWalk === null || tree === null) {
-          leafCursorStale = true;
-          return null;
-        }
-        lastKnownLeaf = listing.leafId;
-        leafCursorStale = false;
-        const turnStartEntryId = turnWalk.userEntryIds.at(-1);
-        // Only a complete acyclic root walk proves all survivors.
-        // The old leaf must remain in this tree to prove rewind rather than session replacement.
-        const branch =
-          rewound && previousLeaf !== null && tree.entries.has(previousLeaf)
-            ? walkPiBranch(tree.entries, listing.leafId, null)
-            : undefined;
-        return {
-          // Stale cursors span earlier turns; keep a synthetic ref to avoid rolling back too far.
-          nativeTurnRef: cursorWasStale
-            ? undefined
-            : turnStartEntryId !== undefined
-              ? providerRef(turnStartEntryId)
-              : turnWalk.entryCount === 0
-                ? null
-                : undefined,
-          leafId: listing.leafId,
-          retainedNativeTurnIds: branch?.reachedStop === true ? branch.userEntryIds : undefined,
-          ...(freshAssistantEntries !== undefined &&
-          turnWalk !== null &&
-          turnWalk.reachedStop &&
-          freshAssistantEntries.length > 0
-            ? { freshAssistantEntries: freshAssistantEntries.reverse() }
-            : {}),
-        };
-      });
+      const captureTurnTreeRefs = Effect.fnUntraced(
+        function* (timeoutMs = PI_REQUEST_TIMEOUT_MS): Effect.fn.Return<PiTurnTreeRefs | null> {
+          const cursorWasStale = leafCursorStale;
+          const previousLeaf = lastKnownLeaf;
+          const fullListing = cursorWasStale || previousLeaf === null;
+          const listing = yield* listSessionEntries(fullListing ? null : previousLeaf, timeoutMs);
+          const freshAssistantEntries =
+            PI_PROVIDER === "omp" && !cursorWasStale
+              ? ([] as Array<PiAssistantSessionEntry>)
+              : undefined;
+          const turnWalk =
+            listing === null
+              ? null
+              : walkPiBranch(
+                  listing.entries,
+                  listing.leafId,
+                  previousLeaf,
+                  freshAssistantEntries === undefined
+                    ? undefined
+                    : (id, entry) => {
+                        if (
+                          entry.assistantTextBlocks !== undefined &&
+                          entry.assistantTextBlocks.length > 0
+                        )
+                          freshAssistantEntries.push({ id, textBlocks: entry.assistantTextBlocks });
+                      },
+                );
+          const rewound = turnWalk !== null && previousLeaf !== null && !turnWalk.reachedStop;
+          // since ends at the previous leaf; rewound ancestry requires the whole tree.
+          const tree =
+            rewound && !fullListing ? yield* listSessionEntries(null, timeoutMs) : listing;
+          if (listing === null || turnWalk === null || tree === null) {
+            leafCursorStale = true;
+            return null;
+          }
+          lastKnownLeaf = listing.leafId;
+          leafCursorStale = false;
+          const turnStartEntryId = turnWalk.userEntryIds.at(-1);
+          // Only a complete acyclic root walk proves all survivors.
+          // The old leaf must remain in this tree to prove rewind rather than session replacement.
+          const branch =
+            rewound && previousLeaf !== null && tree.entries.has(previousLeaf)
+              ? walkPiBranch(tree.entries, listing.leafId, null)
+              : undefined;
+          return {
+            // Stale cursors span earlier turns; keep a synthetic ref to avoid rolling back too far.
+            nativeTurnRef: cursorWasStale
+              ? undefined
+              : turnStartEntryId !== undefined
+                ? providerRef(turnStartEntryId)
+                : turnWalk.entryCount === 0
+                  ? null
+                  : undefined,
+            leafId: listing.leafId,
+            retainedNativeTurnIds: branch?.reachedStop === true ? branch.userEntryIds : undefined,
+            ...(freshAssistantEntries !== undefined &&
+            turnWalk !== null &&
+            turnWalk.reachedStop &&
+            freshAssistantEntries.length > 0
+              ? { freshAssistantEntries: freshAssistantEntries.reverse() }
+              : {}),
+          };
+        },
+        // Stop waits for this. One deadline covers both listings and the session file read.
+        (effect, timeoutMs = PI_REQUEST_TIMEOUT_MS) =>
+          effect.pipe(
+            Effect.timeoutOrElse({
+              duration: timeoutMs,
+              orElse: () =>
+                Effect.sync(() => {
+                  leafCursorStale = true;
+                  return null;
+                }),
+            }),
+          ),
+      );
 
       const finalizeTurn = Effect.fnUntraced(function* (state: PiThreadState, readUsage = true) {
         const turn = state.activeTurn;
@@ -3663,7 +3682,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           );
         }
         const treeRefs =
-          turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
+          turn.stopTreeRefs !== undefined
+            ? turn.stopTreeRefs
+            : yield* captureTurnTreeRefs(stopRequested ? 2_000 : PI_REQUEST_TIMEOUT_MS);
         if (PI_PROVIDER === "omp" && treeRefs?.freshAssistantEntries !== undefined)
           yield* attachFreshAssistantEntryIds(turn, treeRefs.freshAssistantEntries);
         const tokenUsage = readUsage ? yield* readTokenUsage(turn, completedAt) : undefined;
@@ -4537,10 +4558,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               if (responseTurn !== null) {
                 // Agent activity does not prove the model saw this turn's input: a buffered wake runs
                 // without it, and an accepted steer can follow an initial prompt handled locally.
+                // A finished task's notice is not the user's input, so it changes neither.
                 if (disposition !== "handled") {
-                  responseTurn.hasModelPrompt = true;
-                  if (pendingPrompt?.steer !== undefined)
-                    responseTurn.lastAcceptedSteer = pendingPrompt.steer;
+                  if (pendingPrompt?.steer?.delegatedCompletion === undefined) {
+                    responseTurn.hasModelPrompt = true;
+                    if (pendingPrompt?.steer !== undefined)
+                      responseTurn.lastAcceptedSteer = pendingPrompt.steer;
+                  }
                 } else if (pendingPrompt?.kind === "turn_start")
                   responseTurn.promptMayBeCommandOnly = true;
               }
@@ -4836,9 +4860,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 : yield* piForkEntry(
                     boundary,
                     createdAt,
-                    forkConnection
-                      .request({ type: "get_entries" })
-                      .pipe(Effect.map(piSessionListing)),
+                    readAttachedListing(sourceFile, forkConnection.request),
                   );
             if (beforeEntry !== null) {
               const result = yield* forkConnection.request({
@@ -5246,7 +5268,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         (effect) => Effect.ignore(effect),
       );
 
-      const readSessionFile = Effect.fnUntraced(function* (file: string) {
+      const readSessionFile = Effect.fnUntraced(function* (
+        file: string,
+        includeAssistantText = false,
+      ) {
         const entries = new Map<string, PiSessionEntry>();
         let leafId: string | null = null;
         const readable = yield* fileSystem.stream(file).pipe(
@@ -5254,7 +5279,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           Stream.splitLines,
           Stream.runForEach((line) =>
             Effect.sync(() => {
-              const entry = readPiSessionEntry(Option.getOrUndefined(decodeSessionHeader(line)));
+              const entry = readPiSessionEntry(
+                Option.getOrUndefined(decodeSessionHeader(line)),
+                includeAssistantText,
+              );
               if (entry === null) return;
               const [id, value] = entry;
               entries.set(id, value);
@@ -5269,11 +5297,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       // A long session's full listing can exceed the RPC record limit. Pi appends entries to its
       // file in listing order, so the persisted file plus `since` its last entry is the whole tree.
-      const readAttachedListing = Effect.fnUntraced(function* (file: string | null | undefined) {
-        const persisted = file == null ? null : yield* readSessionFile(path.resolve(cwd, file));
+      const readAttachedListing = Effect.fnUntraced(function* (
+        file: string | null | undefined,
+        send: (
+          record: PiRpcRecord,
+        ) => Effect.Effect<unknown, PiRpcError | PiRpcTimeoutError> = request,
+        includeAssistantText = false,
+      ) {
+        const persisted =
+          file == null
+            ? null
+            : yield* readSessionFile(path.resolve(cwd, file), includeAssistantText);
         if (persisted?.leafId != null) {
-          const tail = yield* request({ type: "get_entries", since: persisted.leafId }).pipe(
-            Effect.map(piSessionListing),
+          const tail = yield* send({ type: "get_entries", since: persisted.leafId }).pipe(
+            Effect.map((data) => piSessionListing(data, includeAssistantText)),
             Effect.orElseSucceed(() => null),
           );
           if (tail !== null && ![...tail.entries.keys()].some((id) => persisted.entries.has(id))) {
@@ -5283,7 +5320,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             } satisfies PiSessionListing;
           }
         }
-        return piSessionListing(yield* request({ type: "get_entries" }));
+        return piSessionListing(yield* send({ type: "get_entries" }), includeAssistantText);
       });
 
       const historicalSessionFiles = Effect.fnUntraced(function* (sessionFile: string) {
@@ -5503,7 +5540,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 );
             }
           }
-          const stateData = yield* request({ type: "get_state" });
+          const stateData = yield* request({ type: "get_state" }, PI_SESSION_TIMEOUT_MS);
           yield* applyRuntimePolicy(threadInput.runtimePolicy);
           yield* refreshNativeStatus();
           if (discoveredModels === null) yield* discoverModels();
@@ -5588,11 +5625,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (options.runtime?.todo !== undefined) yield* refreshTodoSnapshot(threadState);
           if (options.runtime?.nativeSubagents !== undefined)
             yield* refreshNativeSubagents(threadState);
-          const baselineEntries = historyEnabled
+          const baseline = historyEnabled
             ? yield* readHistory().pipe(Effect.orElseSucceed(() => undefined))
-            : yield* request({ type: "get_entries" }).pipe(Effect.orElseSucceed(() => undefined));
-          lastKnownLeaf = recordString(baselineEntries, "leafId") ?? null;
-          leafCursorStale = baselineEntries === undefined;
+            : yield* readAttachedListing(nativeId).pipe(Effect.orElseSucceed(() => null));
+          lastKnownLeaf = historyEnabled
+            ? (recordString(baseline, "leafId") ?? null)
+            : (baseline?.leafId ?? null);
+          leafCursorStale = historyEnabled ? baseline === undefined : baseline === null;
           if (publish)
             yield* emit({
               type: "provider_thread.updated",
@@ -6411,6 +6450,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               unreadSteers: [],
             };
             // Lock only install/send/start events; correlated setup must leave the pump free for dialogs.
+            yield* turnInput.onPromptOffer ?? Effect.void;
             yield* Effect.gen(function* () {
               if (
                 threadState !== state ||

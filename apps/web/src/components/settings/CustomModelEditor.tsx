@@ -4,10 +4,11 @@ import { useState } from "react";
 import type { ProviderDriverKind, ServerProviderModel } from "@t3tools/contracts";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 
-import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import {
   DESCRIPTOR_PRESETS_BY_KIND,
@@ -32,7 +33,8 @@ interface CustomModelEditorProps {
   readonly driverKind: ProviderDriverKind | null;
   readonly entry: CustomModelDefinition;
   readonly builtInModels: ReadonlyArray<ServerProviderModel>;
-  readonly onSave: (next: CustomModelDefinition) => void;
+  /** Settles once the save has landed or failed. */
+  readonly onSave: (next: CustomModelDefinition) => void | Promise<void>;
   readonly onCancel: () => void;
 }
 
@@ -47,6 +49,7 @@ export function CustomModelEditor({
   const { t } = useTranslation();
   const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry));
   const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const presets = driverKind ? (DESCRIPTOR_PRESETS_BY_KIND[driverKind] ?? []) : [];
   const startFromCandidates = builtInModels.filter((model) => model.capabilities !== null);
   const domId = (suffix: string) => `provider-instance-${instanceId}-custom-model-${suffix}`;
@@ -127,20 +130,23 @@ export function CustomModelEditor({
     }));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (isSaving) return;
     const problem = validateDraft(draft, t);
     if (problem) {
       setError(t(problem));
       return;
     }
-    onSave(definitionFromDraft(draft));
+    setIsSaving(true);
+    await onSave(definitionFromDraft(draft));
+    setIsSaving(false);
   };
 
   const idSelectValue = (descriptor: EditorDescriptor) =>
     presets.some((preset) => preset.id === descriptor.id) ? descriptor.id : CUSTOM_ID_VALUE;
 
   const renderChoice = (descriptor: EditorDescriptor, choice: EditorChoice) => (
-    <div key={choice.key} className="flex items-center gap-2">
+    <div key={choice.key} className="flex flex-wrap items-center gap-2">
       <div className="min-w-0 w-28">
         <Input
           size="compact"
@@ -152,7 +158,7 @@ export function CustomModelEditor({
           aria-label={t("Choice value")}
         />
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-24 flex-1">
         <Input
           size="compact"
           value={choice.label}
@@ -174,18 +180,23 @@ export function CustomModelEditor({
         />
         {t("Default")}
       </label>
-      <Button
-        size="icon-micro"
-        variant="ghost-muted"
-        aria-label={t("Remove choice")}
-        onClick={() =>
-          updateDescriptor(descriptor.key, {
-            choices: descriptor.choices.filter((candidate) => candidate.key !== choice.key),
-          })
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={t("Remove choice")}
+            onClick={() =>
+              updateDescriptor(descriptor.key, {
+                choices: descriptor.choices.filter((candidate) => candidate.key !== choice.key),
+              })
+            }
+          />
         }
+        label={t("Remove choice")}
       >
-        <XIcon className="size-3" />
-      </Button>
+        <XIcon />
+      </SharedTooltipTrigger>
     </div>
   );
 
@@ -236,7 +247,7 @@ export function CustomModelEditor({
             />
           </div>
         ) : null}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-24 flex-1">
           <Input
             size="compact"
             value={descriptor.label}
@@ -261,30 +272,35 @@ export function CustomModelEditor({
             <SelectItem value="boolean">{t("Toggle")}</SelectItem>
           </SelectPopup>
         </Select>
-        <Button
-          size="icon-micro"
-          variant="ghost-muted"
-          aria-label={t("Remove option {index}", { index: index + 1 })}
-          onClick={() => removeDescriptor(descriptor.key)}
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={t("Remove option {index}", { index: index + 1 })}
+              onClick={() => removeDescriptor(descriptor.key)}
+            />
+          }
+          label={t("Remove option")}
         >
-          <XIcon className="size-3" />
-        </Button>
+          <XIcon />
+        </SharedTooltipTrigger>
       </div>
       {descriptor.type === "select" ? (
-        <div className="flex flex-col gap-1.5 pl-16">
+        <div className="flex flex-col gap-1.5 sm:pl-16">
           {descriptor.choices.map((choice) => renderChoice(descriptor, choice))}
-          <span className="inline-flex min-w-0 -ml-2 self-start">
+          <span className="inline-flex min-w-0 self-start">
             <Button
               type="button"
               size="xs"
-              variant="ghost-muted"
+              variant="outline"
               onClick={() =>
                 updateDescriptor(descriptor.key, {
                   choices: [...descriptor.choices, emptyEditorChoice()],
                 })
               }
             >
-              <PlusIcon className="size-3" />
+              <PlusIcon />
               {t("Add choice")}
             </Button>
           </span>
@@ -306,7 +322,7 @@ export function CustomModelEditor({
         if (event.key !== "Enter" || event.repeat) return;
         if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text") return;
         event.preventDefault();
-        handleSave();
+        void handleSave();
       }}
     >
       <div className="flex flex-col gap-1">
@@ -403,36 +419,35 @@ export function CustomModelEditor({
           ) : null}
         </div>
         {draft.descriptors.length === 0 ? (
-          <p className="text-xs text-muted-foreground/70">
+          <p className="text-xs text-muted-foreground">
             {t("No custom options. The composer uses the provider's default options.")}
           </p>
         ) : null}
         {draft.descriptors.map(renderDescriptor)}
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-2">
           {presets
             .filter(
               (preset) => !draft.descriptors.some((descriptor) => descriptor.id === preset.id),
             )
             .map((preset) => (
-              <span key={preset.id} className={cn("inline-flex min-w-0", cn("-ml-2 first:ml-0"))}>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost-muted"
-                  onClick={() => addDescriptor(descriptorFromPreset(preset))}
-                >
-                  <PlusIcon className="size-3" />
-                  {t(preset.label)}
-                </Button>
-              </span>
+              <Button
+                key={preset.id}
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => addDescriptor(descriptorFromPreset(preset))}
+              >
+                <PlusIcon />
+                {t(preset.label)}
+              </Button>
             ))}
           <Button
             type="button"
             size="xs"
-            variant="ghost-muted"
+            variant="outline"
             onClick={() => addDescriptor(emptyEditorDescriptor())}
           >
-            <PlusIcon className="size-3" />
+            <PlusIcon />
             {t("Custom option")}
           </Button>
         </div>
@@ -445,7 +460,8 @@ export function CustomModelEditor({
       ) : null}
 
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={handleSave}>
+        <Button size="sm" disabled={isSaving} onClick={handleSave}>
+          {isSaving ? <Spinner aria-hidden /> : null}
           {t("Save")}
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>

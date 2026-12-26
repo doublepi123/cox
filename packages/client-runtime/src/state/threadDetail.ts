@@ -220,7 +220,10 @@ function toThreadStructure(
   const { updatedAt: _updatedAt, ...structure } = projection;
   return {
     ...structure,
-    thread: toThreadStructureThread(projection.thread),
+    thread:
+      held !== undefined && previousProjection?.thread === projection.thread
+        ? held.thread
+        : toThreadStructureThread(projection.thread),
     turnItems: toStructureArray(
       projection.turnItems,
       previousProjection?.turnItems,
@@ -662,6 +665,15 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-checkpoint-summaries:${key}`));
   });
 
+  const workspaceMutationIdAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) =>
+      deriveWorkspaceMutationId(
+        get(quietVisibleTurnItemsAtomFamily(key)),
+        get(checkpointSummariesAtomFamily(key)).at(-1)?.completedAt ?? null,
+      ),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-workspace-mutation:${key}`)),
+  );
+
   const lastVisitedAtAtomFamily = Atom.family((key: string) =>
     Atom.make(
       (get) =>
@@ -813,6 +825,23 @@ export function createEnvironmentThreadDetailAtoms<E>(
   });
 
   return {
+    workspaceMutationIdAtom: (ref: ScopedThreadRef) =>
+      workspaceMutationIdAtomFamily(threadKey(ref)),
+    selectQuietThread: <A>(
+      ref: ScopedThreadRef,
+      select: (
+        projection: ThreadStructure,
+        rows: ReadonlyArray<ThreadStructureVisibleTurnItem>,
+      ) => A,
+    ) => {
+      const key = threadKey(ref);
+      return Atom.make((get) => {
+        const thread = get(quietThreadAtomFamily(key));
+        return thread === null
+          ? null
+          : select(thread.projection, get(quietVisibleTurnItemsAtomFamily(key)));
+      }).pipe(Atom.withEquality(sameData), Atom.setIdleTTL(0));
+    },
     worktreePathAtom: (ref: ScopedThreadRef) => worktreePathAtomFamily(threadKey(ref)),
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),

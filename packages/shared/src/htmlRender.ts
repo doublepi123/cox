@@ -12,6 +12,8 @@ import {
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
+  SELECTION_METHOD,
+  SELECTION_TEXT_LIMIT,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
   INERT_LINKS_FRAGMENT_KEY,
@@ -23,6 +25,7 @@ import {
   base as baseCss,
   bootstrap,
   escape,
+  selection,
   nativeOpenImage,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
@@ -305,6 +308,29 @@ export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
+export const HTML_RENDER_SELECTION_PARAM = "t3-selection";
+export const HTML_RENDER_SELECTION_SCRIPT = `<script>${selection}</script>`;
+
+export function readHtmlRenderSelection(data: unknown) {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== SELECTION_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { text, left, top, bottom } = params as Record<string, unknown>;
+  if (
+    typeof text !== "string" ||
+    text.length > SELECTION_TEXT_LIMIT ||
+    typeof left !== "number" ||
+    !Number.isFinite(left) ||
+    typeof top !== "number" ||
+    !Number.isFinite(top) ||
+    typeof bottom !== "number" ||
+    !Number.isFinite(bottom) ||
+    bottom < top
+  )
+    return undefined;
+  return text.trim() ? { text, left, top, bottom } : null;
+}
 
 export function readHtmlRenderContentSize(data: unknown) {
   if (typeof data !== "object" || data === null) return undefined;

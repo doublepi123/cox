@@ -2,8 +2,9 @@ import { translateCurrent, useTranslation } from "../../i18n";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { CheckIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import {
@@ -31,40 +32,30 @@ import {
 import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { Button } from "../ui/button";
-import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
-import { Dialog } from "../ui/dialog";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { RadioGroup } from "../ui/radio-group";
+import { Radio, RadioGroup } from "../ui/radio-group";
+import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { providerClients } from "./providerDriverMeta";
+import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
+import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
+import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
+import { deriveAvailableInstanceId } from "./AddProviderInstanceDialog.logic";
+import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
+import { ModelServiceBindingFields } from "./ModelServiceBindingFields";
+import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
+import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
+import { providerClients } from "./providerDriverMeta";
+import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSettingsForm";
+import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
+import { useSecretSources } from "./SecretSourceInput";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
-import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSettingsForm";
-import { WizardPanel, WizardPopup, WizardHeader, WizardFooter } from "../ui/wizard";
-import {
-  ADD_PROVIDER_WIZARD_STEPS,
-  ACP_REGISTRY_WIZARD_STEPS,
-  LOCAL_ACP_WIZARD_STEPS,
-  deriveAvailableInstanceId,
-  resolveAcpRegistryWizardNavigation,
-  resolveWizardNavigation,
-  updateProviderIdentityDraft,
-  type ProviderIdentityDraft,
-  type WizardNavigation,
-} from "./AddProviderInstanceDialog.logic";
-import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps";
-import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
-import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
-import { ModelServiceBindingFields } from "./ModelServiceBindingFields";
-import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
-import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
-import { MultipleAccountsNote } from "./MultipleAccountsNote";
-import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
-import { useSecretSources } from "./SecretSourceInput";
 
 /** Limit the slug to 48 chars so the composed ProviderInstanceId fits its 64-char cap. */
 function slugifyLabel(value: string): string {
@@ -93,7 +84,7 @@ const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.feature
   (a, b) => Number(b.driverKind === "omp") - Number(a.driverKind === "omp"),
 );
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
-const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
+const PROVIDER_OPTIONS = [...FEATURED_DRIVER_OPTIONS, ...MORE_DRIVER_OPTIONS];
 const MODEL_SERVICE_MANAGED_CONFIG_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
   codex: ["baseUrl", "apiKey"],
   claudeAgent: ["baseUrl", "apiKey"],
@@ -116,22 +107,41 @@ function validateInstanceId(id: string, existing: ReadonlySet<string>): string |
   return null;
 }
 
+function defaultProviderName(
+  driver: ProviderDriverKind,
+  label: string,
+  taken: ReadonlySet<string>,
+): string {
+  const fallback = driver === ACP_REGISTRY_DRIVER_KIND ? `${driver}_custom` : driver;
+  const provider = providerClients.get(driver)?.label;
+  const id = deriveAvailableInstanceId(
+    (candidate) =>
+      candidate === provider ? fallback : deriveInstanceId(driver, candidate) || fallback,
+    label,
+    taken,
+  );
+  return `${label}${id.slice(driver.length).replace("_", " ")}`;
+}
+
 function ProviderOptionGrid({
   options,
+  added,
   value,
   disabled,
   onValueChange,
   ...labelProps
 }: {
   readonly options: ReadonlyArray<ProviderClientDefinition>;
+  readonly added: ReadonlySet<string>;
   readonly value: ProviderDriverKind;
   readonly disabled: boolean;
   readonly onValueChange: (value: string) => void;
   readonly "aria-label"?: string;
-  readonly "aria-labelledby"?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <RadioGroup
+      aria-label={t("Provider")}
       {...labelProps}
       disabled={disabled}
       value={value}
@@ -142,7 +152,7 @@ function ProviderOptionGrid({
         <RadioPrimitive.Root
           key={option.driverKind}
           value={option.driverKind}
-          className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
+          className="relative flex min-h-11 cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-2 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
           <ProviderInstanceIcon
             driverKind={option.driverKind}
@@ -152,29 +162,182 @@ function ProviderOptionGrid({
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {option.label}
           </span>
+          {option.badgeLabel ? (
+            <Badge variant="warning" size="sm">
+              {option.badgeLabel}
+            </Badge>
+          ) : null}
+          {added.has(option.driverKind) ? (
+            <span className="text-xs text-muted-foreground">{t("Added")}</span>
+          ) : null}
           <RadioPrimitive.Indicator
             className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
             aria-hidden
           >
             <CheckIcon className="size-3.5 shrink-0" />
           </RadioPrimitive.Indicator>
-          {option.badgeLabel ? (
-            <Badge variant="warning" size="sm">
-              {option.badgeLabel}
-            </Badge>
-          ) : null}
         </RadioPrimitive.Root>
       ))}
     </RadioGroup>
   );
 }
 
+function CodexAccountChoice({
+  value,
+  environmentLabel,
+  onChange,
+}: {
+  readonly value: "cli" | "chatgpt";
+  readonly environmentLabel: string;
+  readonly onChange: (value: "cli" | "chatgpt") => void;
+}) {
+  const { t } = useTranslation();
+  const options = [
+    {
+      value: "cli",
+      title: t("Codex CLI"),
+      description: t("Uses the Codex CLI on {environment} and its sign-in.", {
+        environment: environmentLabel,
+      }),
+    },
+    {
+      value: "chatgpt",
+      title: t("ChatGPT account"),
+      description: t("Cox installs its own copy of Codex and signs it in with your browser."),
+    },
+  ] as const;
+  return (
+    <RadioGroup
+      aria-label={t("How to run Codex")}
+      value={value}
+      onValueChange={(next) => onChange(next === "chatgpt" ? "chatgpt" : "cli")}
+      layout="cards"
+    >
+      {options.map((option) => (
+        <label
+          key={option.value}
+          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/60 bg-card/40 p-3 has-data-checked:border-primary has-data-checked:bg-primary/8"
+        >
+          <span className="mt-0.5">
+            <Radio value={option.value} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-foreground">{option.title}</span>
+            <span className="mt-0.5 block text-xs text-muted-foreground">{option.description}</span>
+          </span>
+        </label>
+      ))}
+    </RadioGroup>
+  );
+}
+
+function AgentLinks({ agent }: { readonly agent: AcpRegistrySearchAgent }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex shrink-0 flex-wrap justify-end gap-2">
+      {agent.website ? (
+        <Button
+          size="sm"
+          variant="outline"
+          render={
+            <a
+              aria-label={t("Open documentation for {name} ({url})", {
+                name: agent.name,
+                url: agent.id,
+              })}
+              href={agent.website}
+              rel="noreferrer"
+              target="_blank"
+            />
+          }
+        >
+          {t("Docs")}
+          <ExternalLinkIcon aria-hidden />
+        </Button>
+      ) : null}
+      {agent.repository ? (
+        <Button
+          size="sm"
+          variant="outline"
+          render={
+            <a
+              aria-label={t("Open source for {name} ({url})", {
+                name: agent.name,
+                url: agent.id,
+              })}
+              href={agent.repository}
+              rel="noreferrer"
+              target="_blank"
+            />
+          }
+        >
+          {t("Source")}
+          <ExternalLinkIcon aria-hidden />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+type Choice =
+  | { readonly kind: "provider"; readonly driver: ProviderDriverKind }
+  | { readonly kind: "agent"; readonly agent: AcpRegistrySearchAgent }
+  | { readonly kind: "command" }
+  | { readonly kind: "agentId" };
+
+const choiceKey = (choice: Choice): string =>
+  choice.kind === "provider"
+    ? choice.driver
+    : choice.kind === "agent"
+      ? `agent:${choice.agent.id}`
+      : choice.kind;
+
+interface Draft {
+  /** Null while the name is the suggested one. */
+  readonly label: string | null;
+  readonly accentColor: string;
+  /** Null while the ID follows the name. */
+  readonly instanceIdOverride: string | null;
+  readonly config: Record<string, unknown> | undefined;
+  readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>;
+  readonly modelService: ModelServiceBinding | undefined;
+}
+
+const agentConfig = (agent: AcpRegistrySearchAgent): Record<string, unknown> => {
+  const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
+  return {
+    agentId: agent.id,
+    distribution: "auto",
+    ...(registryIconUrl ? { registryIconUrl } : {}),
+  };
+};
+
+const newDraft = (choice: Choice): Draft => ({
+  label: null,
+  accentColor: "",
+  instanceIdOverride: null,
+  config:
+    choice.kind === "agent"
+      ? agentConfig(choice.agent)
+      : choice.kind === "command"
+        ? { source: "local", commandArgs: [] }
+        : undefined,
+  environment: [],
+  modelService: undefined,
+});
+
 interface AddProviderInstanceDialogProps {
   readonly open: boolean;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly onOpenChange: (open: boolean) => void;
-  readonly onCreated?: (instanceId: ProviderInstanceId) => void;
+  readonly onCreated?: (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => void;
+  /** Opens at the agent search instead of the built-in providers. */
+  readonly showMoreProviders?: boolean;
+  /** False leaves out the choice to connect a ChatGPT account, as the Welcome page does. */
+  readonly offerChatGptAccount?: boolean;
+  /** False where `onCreated` opens the new provider's page, which has its own sign-in. */
+  readonly signInAfterAdding?: boolean;
 }
 
 export function AddProviderInstanceDialog({
@@ -183,68 +346,104 @@ export function AddProviderInstanceDialog({
   environmentLabel,
   onOpenChange,
   onCreated,
+  offerChatGptAccount = true,
+  signInAfterAdding = true,
 }: AddProviderInstanceDialogProps) {
   const { t } = useTranslation();
   const settings = useEnvironmentSettings(environmentId);
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const formId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
-  const [wizardStep, setWizardStep] = useState(0);
+  const [step, setStep] = useState(0);
+  const [selectedDriver, setSelectedDriver] = useState<ProviderDriverKind>(DEFAULT_DRIVER_KIND);
+  const [choice, setChoice] = useState<Choice>({ kind: "provider", driver: DEFAULT_DRIVER_KIND });
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
-  const [driver, setDriver] = useState<ProviderDriverKind>(DEFAULT_DRIVER_KIND);
-  const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
-    {},
-  );
-  const [selectedAcp, setSelectedAcp] = useState<AcpRegistrySearchAgent | null>(null);
-  const [localEnvironment, setLocalEnvironment] = useState<
-    ReadonlyArray<ProviderInstanceEnvironmentVariable>
-  >([]);
-  const [isManualAcpConfiguration, setIsManualAcpConfiguration] = useState(false);
-  const [showMoreProviders, setShowMoreProviders] = useState(false);
-  const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>({});
-  const [modelServiceByDriver, setModelServiceByDriver] = useState<
-    Record<string, ModelServiceBinding | undefined>
-  >({});
-  const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [attempted, setAttempted] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
+  const [createdName, setCreatedName] = useState("");
 
-  const existingIds = new Set(Object.keys(settings.providerInstances ?? {}));
-
+  const options = PROVIDER_OPTIONS;
+  const addedDrivers = new Set<string>(
+    Object.values(settings.providerInstances ?? {}).map((instance) => instance.driver),
+  );
+  const isAcpRegistry = choice.kind !== "provider";
+  const driver = choice.kind === "provider" ? choice.driver : ACP_REGISTRY_DRIVER_KIND;
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
-  const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
-  const showRegistrySearch =
-    !createdInstanceId &&
-    !addingChatGptAccount &&
-    wizardStep === 0 &&
-    !(isAcpRegistry && isManualAcpConfiguration);
-  // Searches while Show more is closed, so the fold opens on results.
-  const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
-  const isPreparingRegistryAgent = registry.preparingId !== null;
-  const defaultIdentity: ProviderIdentityDraft = {
-    label: driverOption.label,
-    accentColor: "",
-    instanceIdOverride: null,
+  const key = choiceKey(choice);
+  const draft = drafts[key] ?? newDraft(choice);
+  const updateDraft = (patch: Partial<Draft>) => {
+    setSaveError(null);
+    setDrafts((existing) => ({
+      ...existing,
+      [key]: { ...(existing[key] ?? newDraft(choice)), ...patch },
+    }));
   };
-  const { label, accentColor, instanceIdOverride } = identityByDriver[driver] ?? defaultIdentity;
+
+  const deletedDefaults = new Set<string>(settings.deletedDefaultProviderInstances ?? []);
+  const existingIds = new Set(Object.keys(settings.providerInstances ?? {}));
+  const taken = new Set([
+    ...["codex", "claudeAgent"].filter((id) => !deletedDefaults.has(id)),
+    ...existingIds,
+  ]);
+
+  const suggestedLabel =
+    choice.kind === "provider"
+      ? defaultProviderName(driver, driverOption.label, taken)
+      : choice.kind === "agent"
+        ? choice.agent.name
+        : "";
+  const label = draft.label ?? suggestedLabel;
+  const fallbackId = isAcpRegistry ? `${driver}_custom` : driver;
+  const idLabel = draft.label ?? (choice.kind === "provider" ? driverOption.label : suggestedLabel);
   const instanceId =
-    instanceIdOverride ??
+    draft.instanceIdOverride ??
     deriveAvailableInstanceId(
-      (candidateLabel) => {
-        const fallback = isAcpRegistry ? `${driver}_custom` : driver;
-        if (candidateLabel === driverOption.label) return fallback;
-        return deriveInstanceId(driver, candidateLabel) || fallback;
-      },
-      label,
-      existingIds,
+      (candidate) =>
+        candidate === driverOption.label
+          ? fallbackId
+          : deriveInstanceId(driver, candidate) || fallbackId,
+      idLabel,
+      taken,
     );
+  const instanceIdProblem = validateInstanceId(instanceId, taken);
+  const shownIdProblem = attempted || draft.instanceIdOverride !== null ? instanceIdProblem : null;
+  const nameProblem = label.trim().length === 0 ? t("Enter a name.") : null;
+  const shownNameProblem = attempted ? nameProblem : null;
+  const commandPath =
+    typeof draft.config?.commandPath === "string" ? draft.config.commandPath.trim() : "";
+  const agentId = typeof draft.config?.agentId === "string" ? draft.config.agentId.trim() : "";
+  const requiredProblem =
+    choice.kind === "command"
+      ? commandPath.length > 0
+        ? null
+        : t("Enter the command that starts the agent.")
+      : choice.kind === "agentId"
+        ? /^[a-z0-9][a-z0-9._-]*$/.test(agentId)
+          ? null
+          : t("Enter the agent's ID as the ACP Registry lists it, such as {example}.", {
+              example: "devin",
+            })
+        : null;
+
+  const registry = useAcpRegistrySearch(environmentId, step === 0 && !addingChatGptAccount);
+  const isPreparingRegistryAgent = registry.preparingId !== null;
+
   const driverSettingsFields = deriveProviderSettingsFields(driverOption);
   const supportsModelService = (MODEL_SERVICE_AGENT_DRIVERS as ReadonlyArray<string>).includes(
     driver,
   );
   const modelServices = settings.modelServices ?? {};
-  const modelService = supportsModelService ? modelServiceByDriver[driver] : undefined;
+  const modelService = supportsModelService ? draft.modelService : undefined;
   const modelServiceError = modelService
     ? modelServiceTargets(modelServices, modelService).some(isModelServiceTargetAvailable)
       ? null
@@ -256,219 +455,125 @@ export function AddProviderInstanceDialog({
   const visibleDriverSettingsFields = driverSettingsFields.filter(
     (field) => !managedConfigFields.includes(field.key),
   );
-  const instanceIdError = validateInstanceId(instanceId, existingIds);
-  const showInstanceIdError = hasAttemptedSubmit && instanceIdError !== null;
-  const identityStep = 1;
-  const previewLabel = label.trim() || t("{name} Workspace", { name: driverOption.label });
+  const choosesCodexAccount = driver === "codex" && offerChatGptAccount;
+  const usesChatGpt = choosesCodexAccount && codexAccount === "chatgpt";
 
-  const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
-  const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
-  const localCommandPath =
-    typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
-  const manualAgentId = typeof configDraft.agentId === "string" ? configDraft.agentId.trim() : "";
-  const acpSelectionError = isLocalAcp
-    ? localCommandPath.length > 0
-      ? null
-      : t("Executable is required.")
-    : selectedAcp !== null || (isManualAcpConfiguration && manualAgentId.length > 0)
-      ? null
-      : t("Select an ACP or configure one manually.");
-  const wizardStepSummaries = isAcpRegistry
-    ? ([
-        isLocalAcp ? t("Local ACP command") : (selectedAcp?.name ?? (manualAgentId || null)),
-        previewLabel,
-        null,
-      ] as const)
-    : ([driverOption.label, previewLabel, null] as const);
-  const setConfigDraft = (config: Record<string, unknown> | undefined) => {
-    setConfigByDriver((existing) => {
-      const next = { ...existing };
-      if (config === undefined || Object.keys(config).length === 0) {
-        delete next[driver];
-      } else {
-        next[driver] = config;
+  const close = () => {
+    onOpenChange(false);
+  };
+
+  const openDetails = (next: Choice) => {
+    flushSync(() => {
+      setChoice(next);
+      if (choiceKey(next) !== key) {
+        setAdvancedOpen(false);
+        setAttempted(false);
       }
-      return next;
+      setSaveError(null);
+      setStep(1);
     });
-  };
-  const selectDriver = (value: string) => {
-    setDriver(ProviderDriverKind.make(value));
-    setIsManualAcpConfiguration(false);
-    setHasAttemptedSubmit(false);
-  };
-  const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
-    setIdentityByDriver((existing) => ({
-      ...existing,
-      [driver]: { ...(existing[driver] ?? defaultIdentity), ...update },
-    }));
+    formRef.current?.scrollIntoView?.({ block: "start" });
+    nameRef.current?.focus({ preventScroll: true });
+    nameRef.current?.select();
   };
 
-  const applyWizardNavigation = (navigation: WizardNavigation) => {
-    if (isSaving || isPreparingRegistryAgent || createdInstanceId) return;
-    if (navigation.kind === "blocked") {
-      setHasAttemptedSubmit(true);
-    }
-    if (isAcpRegistry && !isLocalAcp && navigation.kind === "navigate" && navigation.step === 2) {
-      void handleSave();
-      return;
-    }
-    setWizardStep(navigation.step);
-  };
-
-  const navigateToStep = (requestedStep: number) => {
-    applyWizardNavigation(
-      isAcpRegistry
-        ? isLocalAcp
-          ? resolveWizardNavigation(wizardStep, requestedStep, LOCAL_ACP_WIZARD_STEPS.length, {
-              instanceIdError,
-              prerequisite: { step: 0, error: acpSelectionError },
-            })
-          : resolveAcpRegistryWizardNavigation(wizardStep, requestedStep, {
-              instanceIdError,
-              selectionError: acpSelectionError,
-            })
-        : resolveWizardNavigation(wizardStep, requestedStep, ADD_PROVIDER_WIZARD_STEPS.length, {
-            instanceIdError,
-          }),
-    );
-  };
-
-  const handleAcpPrepared = (agent: AcpRegistrySearchAgent) => {
-    setDriver(ACP_REGISTRY_DRIVER_KIND);
-    const nextLabel = agent.name;
-    const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
-    const nextInstanceId = deriveAvailableInstanceId(
-      (candidateLabel) => deriveInstanceId(ACP_REGISTRY_DRIVER_KIND, candidateLabel),
-      nextLabel,
-      existingIds,
-    );
-    setSelectedAcp(agent);
-    setIsManualAcpConfiguration(false);
-    setIdentityByDriver((existing) =>
-      updateProviderIdentityDraft(existing, ACP_REGISTRY_DRIVER_KIND, {
-        label: nextLabel,
-        instanceIdOverride: nextInstanceId,
-      }),
-    );
-    setConfigByDriver((existing) => ({
-      ...existing,
-      [ACP_REGISTRY_DRIVER_KIND]: {
-        agentId: agent.id,
-        distribution: "auto",
-        ...(registryIconUrl ? { registryIconUrl } : {}),
-      },
-    }));
-    setHasAttemptedSubmit(false);
-    setWizardStep(1);
-  };
-
-  const handleManualAcpConfiguration = () => {
-    setDriver(ACP_REGISTRY_DRIVER_KIND);
-    setSelectedAcp(null);
-    setIsManualAcpConfiguration(true);
-    setConfigByDriver((existing) => {
-      const next = { ...existing };
-      delete next[ACP_REGISTRY_DRIVER_KIND];
-      return next;
-    });
-    setIdentityByDriver((existing) =>
-      updateProviderIdentityDraft(existing, ACP_REGISTRY_DRIVER_KIND, {
-        label: "",
-        instanceIdOverride: null,
-      }),
-    );
-    setHasAttemptedSubmit(false);
-  };
-
-  const handleLocalAcpConfiguration = () => {
-    setDriver(ACP_REGISTRY_DRIVER_KIND);
-    setSelectedAcp(null);
-    setIsManualAcpConfiguration(true);
-    setConfigByDriver((existing) => ({
-      ...existing,
-      [ACP_REGISTRY_DRIVER_KIND]: { source: "local", commandArgs: [] },
-    }));
-    setIdentityByDriver((existing) =>
-      updateProviderIdentityDraft(existing, ACP_REGISTRY_DRIVER_KIND, {
-        label: t("Local ACP"),
-        instanceIdOverride: null,
-      }),
-    );
-    setLocalEnvironment([]);
-    setHasAttemptedSubmit(false);
+  const goBack = () => {
+    if (isSaving) return;
+    setStep(0);
   };
 
   const handleSave = async () => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
-    setHasAttemptedSubmit(true);
-    if (
-      instanceIdError !== null ||
-      modelServiceError !== null ||
-      (isAcpRegistry && acpSelectionError !== null)
-    )
+    if (usesChatGpt) {
+      setAddingChatGptAccount(true);
       return;
+    }
+    const firstInvalid = () =>
+      formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? null;
+    const hasProblem =
+      instanceIdProblem !== null ||
+      nameProblem !== null ||
+      requiredProblem !== null ||
+      modelServiceError !== null;
+    if (hasProblem || firstInvalid() !== null) {
+      flushSync(() => {
+        setAttempted(true);
+        if (instanceIdProblem !== null || firstInvalid()?.closest("[data-advanced]")) {
+          setAdvancedOpen(true);
+        }
+      });
+      const requiredInput = formRef.current?.querySelector<HTMLElement>("[data-required] input");
+      const target = nameProblem === null && requiredProblem !== null ? requiredInput : null;
+      (target ?? firstInvalid())?.focus();
+      return;
+    }
 
     const rawConfig =
-      driver === "codex"
-        ? { ...configByDriver[driver], setupMode: "existing" }
-        : (configByDriver[driver] ?? {});
+      driver === "codex" && !usesChatGpt
+        ? { ...draft.config, setupMode: "existing" }
+        : (draft.config ?? {});
     const config = Object.fromEntries(
-      Object.entries(rawConfig).filter(([key]) => !managedConfigFields.includes(key)),
+      Object.entries(rawConfig).filter(([fieldKey]) => !managedConfigFields.includes(fieldKey)),
     );
     const hasConfig = Object.keys(config).length > 0;
-    const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
-
+    const normalizedAccentColor = normalizeProviderAccentColor(draft.accentColor);
+    const name = label.trim();
     const nextInstance: ProviderInstanceConfig = {
       driver,
       enabled: true,
-      ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
+      ...(name.length > 0 ? { displayName: name } : {}),
       ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
       ...(hasConfig ? { config } : {}),
       ...(modelService ? { modelService } : {}),
-      ...(isLocalAcp && localEnvironment.length > 0 ? { environment: localEnvironment } : {}),
+      ...(choice.kind === "command" && draft.environment.length > 0
+        ? { environment: draft.environment }
+        : {}),
     };
-    const brandedId = ProviderInstanceId.make(instanceId);
+    const id = ProviderInstanceId.make(instanceId);
     setIsSaving(true);
+    setSaveError(null);
     const result = await persistProviderInstance({
       operation: "create",
-      instanceId: brandedId,
+      instanceId: id,
       instance: nextInstance,
     });
+    setIsSaving(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
-      setIsSaving(false);
-      toastManager.add({
-        type: "error",
-        title: t("Could not add provider instance"),
-        description: error instanceof Error ? error.message : t("The settings update failed."),
-      });
+      setSaveError(error instanceof Error ? error.message : t("The settings update failed."));
       return;
     }
-    onCreated?.(brandedId);
-    if (isAcpRegistry && !isLocalAcp) {
-      setCreatedInstanceId(brandedId);
-      setIsSaving(false);
-      setWizardStep(2);
+    onCreated?.(id, driver);
+    if (
+      signInAfterAdding &&
+      (driver === "codex" || choice.kind === "agent" || choice.kind === "agentId")
+    ) {
+      setCreatedName(name || driverOption.label);
+      setCreatedInstanceId(id);
       return;
     }
     toastManager.add({
       type: "success",
-      title: t("Provider instance added"),
-      description: t("{provider} instance '{name}' was added.", {
-        provider: driverOption.label,
-        name: instanceId,
-      }),
+      title: t("{provider} added", { provider: name || driverOption.label }),
     });
     onOpenChange(false);
   };
 
-  const handleIdentityKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.defaultPrevented || e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing) return;
-    if (e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    e.preventDefault();
-    if (isAcpRegistry) void handleSave();
-    else navigateToStep(wizardStep + 1);
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void handleSave();
+  };
+
+  const handleFormKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
+    const { target } = event;
+    if (event.key !== "Enter" || event.repeat) return;
+    if (!(target instanceof HTMLInputElement) || !event.currentTarget.contains(target)) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented) {
+      flushSync(() => setSaveError(null));
+      event.currentTarget.requestSubmit();
+    }
   };
 
   if (addingChatGptAccount) {
@@ -480,378 +585,361 @@ export function AddProviderInstanceDialog({
     );
   }
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <WizardPopup size="wide">
-        <WizardHeader
-          title={t("Add provider")}
-          description={
-            <>
-              {t("Add an account or configure a provider on")} {environmentLabel}.
-            </>
-          }
-        >
-          {isAcpRegistry ? (
-            <AddProviderInstanceWizardSteps
-              currentStep={wizardStep}
-              summaries={wizardStepSummaries}
-              instanceIdError={instanceIdError}
-              steps={isLocalAcp ? LOCAL_ACP_WIZARD_STEPS : ACP_REGISTRY_WIZARD_STEPS}
-              disabled={isSaving || isPreparingRegistryAgent || createdInstanceId !== null}
-              identityStep={1}
-              prerequisite={{ step: 0, error: acpSelectionError }}
-              onNavigation={applyWizardNavigation}
-            />
-          ) : (
-            <AddProviderInstanceWizardSteps
-              currentStep={wizardStep}
-              summaries={wizardStepSummaries}
-              instanceIdError={instanceIdError}
-              disabled={isSaving || isPreparingRegistryAgent}
-              onNavigation={applyWizardNavigation}
-            />
-          )}
-        </WizardHeader>
+  const choiceName =
+    choice.kind === "provider"
+      ? driverOption.label
+      : choice.kind === "agent"
+        ? choice.agent.name
+        : choice.kind === "command"
+          ? t("Local command")
+          : t("Registry ID");
 
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+    >
+      <WizardPopup size="wide">
         {createdInstanceId ? (
-          <ProviderWizardAuthenticationStep
-            environmentId={environmentId}
-            environmentLabel={environmentLabel}
-            instanceId={createdInstanceId}
-            onFinish={() => onOpenChange(false)}
-          />
+          <>
+            <WizardHeader title={t("Sign in to {provider}", { provider: createdName })} />
+            <ProviderWizardAuthenticationStep
+              environmentId={environmentId}
+              environmentLabel={environmentLabel}
+              instanceId={createdInstanceId}
+              onFinish={() => onOpenChange(false)}
+            />
+          </>
         ) : (
           <>
-            <WizardPanel reserveSpace={isAcpRegistry && wizardStep === identityStep}>
-              <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
-                <div id="add-instance-driver-label" className="text-sm font-medium text-foreground">
-                  {t("Provider")}
-                </div>
-                <ProviderOptionGrid
-                  options={FEATURED_DRIVER_OPTIONS}
-                  value={driver}
-                  disabled={isPreparingRegistryAgent}
-                  onValueChange={selectDriver}
-                  aria-labelledby="add-instance-driver-label"
-                />
-                <MultipleAccountsNote environmentId={environmentId} driver={driver} />
-              </div>
+            <WizardHeader
+              title={t("Add provider")}
+              description={
+                <>
+                  {t("Add an account or configure a provider on")} {environmentLabel}.
+                </>
+              }
+            >
+              <WizardSteps
+                steps={[t("Provider"), t("Details")]}
+                currentStep={step}
+                summaries={[choiceName, null]}
+                showSummaries
+                isStepDisabled={(index) =>
+                  isSaving || isPreparingRegistryAgent || (index === 1 && options.length === 0)
+                }
+                onStepChange={(next) => {
+                  if (next === step) return;
+                  if (next === 0) goBack();
+                  else openDetails({ kind: "provider", driver: selectedDriver });
+                }}
+              />
+            </WizardHeader>
 
-              {wizardStep === 0 ? (
-                <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
-                  <div className="flex pt-2">
-                    <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
-                      {showMoreProviders ? t("Show less") : t("Show more")}
-                      <ChevronDownIcon
-                        aria-hidden
-                        className={cn("transition-transform", showMoreProviders && "rotate-180")}
-                      />
-                    </CollapsibleTrigger>
+            <WizardPanel>
+              {step === 0 ? (
+                <div className="grid gap-6">
+                  {options.length > 0 ? (
+                    <ProviderOptionGrid
+                      options={options}
+                      added={addedDrivers}
+                      value={selectedDriver}
+                      disabled={isPreparingRegistryAgent}
+                      onValueChange={(value) => setSelectedDriver(ProviderDriverKind.make(value))}
+                    />
+                  ) : null}
+                  <AcpRegistrySearchStep
+                    environmentId={environmentId}
+                    registry={registry}
+                    providerInstances={settings.providerInstances}
+                    onPrepared={(agent) => openDetails({ kind: "agent", agent })}
+                    onManualConfiguration={() => openDetails({ kind: "agentId" })}
+                    onLocalConfiguration={() => openDetails({ kind: "command" })}
+                    searchInputRef={searchRef}
+                  />
+                </div>
+              ) : null}
+
+              <form
+                key={key}
+                id={formId}
+                ref={formRef}
+                noValidate
+                className={cn("grid scroll-mt-5 gap-4", step === 0 && "hidden")}
+                onSubmit={handleSubmit}
+                onKeyDown={handleFormKeyDown}
+              >
+                {choice.kind === "agent" ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p dir="auto" className="truncate text-sm font-medium text-foreground">
+                        {choice.agent.name}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {t("Version {version}", { version: choice.agent.version })}
+                      </p>
+                    </div>
+                    <AgentLinks agent={choice.agent} />
                   </div>
-                  {/* WizardPanel already animates its height, so the fold opens without its own. */}
-                  <CollapsiblePanel animate={false}>
-                    <div className="space-y-4 pt-4">
-                      <ProviderOptionGrid
-                        options={MORE_DRIVER_OPTIONS}
-                        value={driver}
-                        disabled={isPreparingRegistryAgent}
-                        onValueChange={selectDriver}
-                        aria-label={t("More providers")}
-                      />
-                      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                        <div aria-hidden className="flex-1 border-t border-border/70" />
-                        <span>{t("Or choose from ACP Registry")}</span>
-                        <div aria-hidden className="flex-1 border-t border-border/70" />
-                      </div>
-                      {isAcpRegistry && isManualAcpConfiguration ? (
-                        <div className="grid gap-4">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <h3 className="text-sm font-medium text-foreground">
-                                {isLocalAcp ? t("Local ACP command") : t("Enter manually")}
-                              </h3>
-                              <p className="mt-0.5 text-xs text-muted-foreground">
-                                {isLocalAcp
-                                  ? t("Run an installed ACP executable on {environment}.", {
-                                      environment: environmentLabel,
-                                    })
-                                  : t(
-                                      "Enter an official registry ID and any local executable or auth override.",
-                                    )}
-                              </p>
-                            </div>
-                            <Button
-                              onClick={() => {
-                                setIsManualAcpConfiguration(false);
-                                setHasAttemptedSubmit(false);
-                              }}
-                              size="xs"
-                              variant="ghost"
+                ) : null}
+                {choosesCodexAccount ? (
+                  <CodexAccountChoice
+                    value={codexAccount}
+                    environmentLabel={environmentLabel}
+                    onChange={setCodexAccount}
+                  />
+                ) : null}
+                <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+
+                {usesChatGpt ? null : (
+                  <>
+                    <SettingsGroup>
+                      <SettingsRow
+                        title={<label htmlFor="add-provider-label">{t("Name")}</label>}
+                        status={
+                          shownNameProblem ? (
+                            <span
+                              id="add-provider-label-error"
+                              role="alert"
+                              className="text-destructive"
                             >
-                              {t("Search registry")}
-                            </Button>
-                          </div>
-                          <SettingsGroup variant="plain">
-                            <ProviderSettingsForm
-                              definition={driverOption}
-                              value={configDraft}
-                              idPrefix="add-provider-acpRegistry-manual"
-                              variant="settings"
-                              onChange={setConfigDraft}
-                              environmentId={environmentId}
+                              {shownNameProblem}
+                            </span>
+                          ) : undefined
+                        }
+                        control={
+                          <div className="w-full @min-[32rem]/settings-row:w-56">
+                            <Input
+                              ref={nameRef}
+                              id="add-provider-label"
+                              aria-describedby={
+                                shownNameProblem ? "add-provider-label-error" : undefined
+                              }
+                              aria-invalid={shownNameProblem !== null}
+                              size="sm"
+                              placeholder={t("e.g. Work")}
+                              value={label}
+                              onChange={(event) => updateDraft({ label: event.target.value })}
                             />
-                            {isLocalAcp ? (
-                              <ProviderEnvironmentSection
-                                environment={localEnvironment}
-                                onChange={setLocalEnvironment}
-                                secretSources={secretSources}
-                              />
-                            ) : null}
-                          </SettingsGroup>
-                          {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p role="alert" className="text-2xs text-destructive">
-                              {acpSelectionError}
+                          </div>
+                        }
+                      />
+                      {choice.kind === "command" || choice.kind === "agentId" ? (
+                        <div
+                          data-required
+                          className="flex flex-col [&>[data-slot=settings-row]:nth-child(2)]:order-2 [&>[data-slot=settings-row]:nth-child(2)]:border-t [&>[data-slot=settings-row]:nth-child(2)]:border-border/50"
+                        >
+                          <ProviderSettingsForm
+                            definition={driverOption}
+                            fieldKeys={choice.kind === "command" ? ["commandPath"] : ["agentId"]}
+                            value={draft.config}
+                            idPrefix={`add-provider-${key}`}
+                            variant="settings"
+                            onChange={(config) => updateDraft({ config })}
+                            environmentId={environmentId}
+                          />
+                          {attempted && requiredProblem ? (
+                            <p
+                              role="alert"
+                              className="order-1 px-3 pb-3 text-xs text-destructive sm:px-4"
+                            >
+                              {requiredProblem}
                             </p>
                           ) : null}
                         </div>
-                      ) : (
-                        <>
-                          <AcpRegistrySearchStep
-                            environmentId={environmentId}
-                            registry={registry}
-                            providerInstances={settings.providerInstances}
-                            onPrepared={handleAcpPrepared}
-                            onManualConfiguration={handleManualAcpConfiguration}
-                            onLocalConfiguration={handleLocalAcpConfiguration}
-                          />
-                          {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p role="alert" className="mt-2 text-2xs text-destructive">
-                              {acpSelectionError}
-                            </p>
+                      ) : null}
+                      {choice.kind === "provider" ? (
+                        <SettingsRow
+                          title={t("Model service")}
+                          description={
+                            supportsModelService
+                              ? t(
+                                  "Share a centrally managed API connection and model catalog with this agent.",
+                                )
+                              : t(
+                                  "This agent uses its native account and model configuration instead of a centrally managed model service.",
+                                )
+                          }
+                        >
+                          {supportsModelService ? (
+                            <ModelServiceBindingFields
+                              driver={driver}
+                              services={modelServices}
+                              binding={modelService}
+                              onChange={(binding) => updateDraft({ modelService: binding })}
+                            />
                           ) : null}
-                        </>
-                      )}
-                    </div>
-                  </CollapsiblePanel>
-                </Collapsible>
-              ) : null}
-
-              {isAcpRegistry && wizardStep === 1 && selectedAcp ? (
-                <div className="mb-4 flex items-start justify-between gap-3 border-b border-border/70 pb-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-foreground">
-                      {selectedAcp.name}
-                    </p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      v{selectedAcp.version} · {selectedAcp.distribution}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-2 text-2xs">
-                    {selectedAcp.website ? (
-                      <a
-                        aria-label={t("Open documentation for {name} ({url})", {
-                          name: selectedAcp.name,
-                          url: selectedAcp.id,
-                        })}
-                        className="text-muted-foreground hover:text-foreground"
-                        href={selectedAcp.website}
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        {t("Docs")}
-                      </a>
-                    ) : null}
-                    {selectedAcp.repository ? (
-                      <a
-                        aria-label={t("Open source for {name} ({url})", {
-                          name: selectedAcp.name,
-                          url: selectedAcp.id,
-                        })}
-                        className="text-muted-foreground hover:text-foreground"
-                        href={selectedAcp.repository}
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        {t("Source")}
-                      </a>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-
-              <SettingsGroup
-                variant="plain"
-                className={cn(wizardStep !== identityStep && "hidden")}
-              >
-                <SettingsRow
-                  title={<label htmlFor="add-provider-label">{t("Label")}</label>}
-                  description={
-                    <span id="add-provider-label-description">
-                      {t("Shown in the provider list.")}
-                    </span>
-                  }
-                  control={
-                    <div className="min-w-0 w-full @min-[32rem]/settings-row:w-56">
-                      <Input
-                        id="add-provider-label"
-                        aria-describedby="add-provider-label-description"
-                        size="sm"
-                        placeholder={t("e.g. Work")}
-                        value={label}
-                        onChange={(event) => setIdentityDraft({ label: event.target.value })}
-                        onKeyDown={handleIdentityKeyDown}
-                      />
-                    </div>
-                  }
-                />
-                <SettingsRow
-                  title={<label htmlFor="add-provider-instance-id">{t("Instance ID")}</label>}
-                  description={
-                    <span id="add-provider-instance-id-description">
-                      {t("Letters, digits, '-', or '_'.")}
-                    </span>
-                  }
-                  status={
-                    showInstanceIdError ? (
-                      <span
-                        id="add-provider-instance-id-error"
-                        role="alert"
-                        className="text-destructive"
-                      >
-                        {instanceIdError}
-                      </span>
-                    ) : undefined
-                  }
-                  control={
-                    <div className="min-w-0 w-full @min-[32rem]/settings-row:w-56">
-                      <Input
-                        id="add-provider-instance-id"
-                        aria-describedby={
-                          showInstanceIdError
-                            ? "add-provider-instance-id-description add-provider-instance-id-error"
-                            : "add-provider-instance-id-description"
-                        }
-                        size="sm"
-                        placeholder={`${driver}_work`}
-                        value={instanceId}
-                        onChange={(event) => {
-                          setIdentityDraft({ instanceIdOverride: event.target.value });
-                        }}
-                        onKeyDown={handleIdentityKeyDown}
-                        aria-invalid={showInstanceIdError}
-                      />
-                    </div>
-                  }
-                />
-                <SettingsRow
-                  title={t("Accent color")}
-                  description={t("Optional marker shown in the picker.")}
-                  control={
-                    <ProviderAccentColorPicker
-                      displayName={label || driverOption.label}
-                      value={accentColor || undefined}
-                      onCommit={(value) => setIdentityDraft({ accentColor: value })}
-                      layout="inline"
-                    />
-                  }
-                />
-              </SettingsGroup>
-
-              {!isAcpRegistry ? (
-                <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
-                  <SettingsRow
-                    title={t("Model service")}
-                    description={
-                      supportsModelService
-                        ? t(
-                            "Share a centrally managed API connection and model catalog with this agent.",
-                          )
-                        : t(
-                            "This agent uses its native account and model configuration instead of a centrally managed model service.",
-                          )
-                    }
-                  >
-                    {supportsModelService ? (
-                      <ModelServiceBindingFields
-                        driver={driver}
-                        services={modelServices}
-                        binding={modelService}
-                        onChange={(binding) =>
-                          setModelServiceByDriver((existing) => ({
-                            ...existing,
-                            [driver]: binding,
-                          }))
+                        </SettingsRow>
+                      ) : null}
+                      <SettingsRow
+                        title={t("Accent color")}
+                        description={t("Optional marker shown in the picker.")}
+                        control={
+                          <ProviderAccentColorPicker
+                            displayName={label || driverOption.label}
+                            value={draft.accentColor || undefined}
+                            onCommit={(accentColor) => updateDraft({ accentColor })}
+                            layout="inline"
+                          />
                         }
                       />
-                    ) : null}
-                  </SettingsRow>
-                  {visibleDriverSettingsFields.length > 0 ? (
-                    <ProviderSettingsForm
-                      definition={driverOption}
-                      fieldKeys={visibleDriverSettingsFields.map((field) => field.key)}
-                      value={configDraft}
-                      idPrefix={`add-provider-${driver}`}
-                      variant="settings"
-                      onChange={setConfigDraft}
-                      environmentId={environmentId}
-                    />
-                  ) : driverSettingsFields.length === 0 ? (
-                    <p className="px-3 text-sm text-muted-foreground sm:px-4">
-                      {t(
-                        "This driver has no required configuration. You can add the instance now.",
-                      )}
-                    </p>
-                  ) : null}
-                </SettingsGroup>
-              ) : null}
+                    </SettingsGroup>
+
+                    <Collapsible
+                      data-advanced
+                      open={advancedOpen}
+                      onOpenChange={(next) => setAdvancedOpen(next)}
+                    >
+                      <div className="w-fit">
+                        <CollapsibleTrigger
+                          render={<Button type="button" size="sm" variant="ghost" />}
+                        >
+                          <ChevronRightIcon
+                            aria-hidden
+                            className={cn("transition-transform", advancedOpen && "rotate-90")}
+                          />
+                          {t("Advanced")}
+                        </CollapsibleTrigger>
+                      </div>
+                      {/* WizardPanel already animates its height, so the fold opens without its own. */}
+                      <CollapsiblePanel animate={false} keepMounted>
+                        <SettingsGroup className="mt-2">
+                          <SettingsRow
+                            title={
+                              <label htmlFor="add-provider-instance-id">{t("Instance ID")}</label>
+                            }
+                            description={
+                              <span id="add-provider-instance-id-description">
+                                {t(
+                                  "How settings files refer to this provider. It can't be changed later.",
+                                )}
+                              </span>
+                            }
+                            status={
+                              shownIdProblem ? (
+                                <span
+                                  id="add-provider-instance-id-error"
+                                  role="alert"
+                                  className="text-destructive"
+                                >
+                                  {shownIdProblem}
+                                </span>
+                              ) : undefined
+                            }
+                            control={
+                              <div className="w-full @min-[32rem]/settings-row:w-56">
+                                <Input
+                                  dir="ltr"
+                                  id="add-provider-instance-id"
+                                  aria-describedby={
+                                    shownIdProblem
+                                      ? "add-provider-instance-id-description add-provider-instance-id-error"
+                                      : "add-provider-instance-id-description"
+                                  }
+                                  aria-invalid={shownIdProblem !== null}
+                                  size="sm"
+                                  spellCheck={false}
+                                  value={instanceId}
+                                  onChange={(event) =>
+                                    updateDraft({ instanceIdOverride: event.target.value })
+                                  }
+                                />
+                              </div>
+                            }
+                          />
+                          {choice.kind === "provider" && visibleDriverSettingsFields.length > 0 ? (
+                            <ProviderSettingsForm
+                              definition={driverOption}
+                              fieldKeys={visibleDriverSettingsFields.map((field) => field.key)}
+                              value={draft.config}
+                              idPrefix={`add-provider-${key}`}
+                              variant="settings"
+                              onChange={(config) => updateDraft({ config })}
+                              environmentId={environmentId}
+                            />
+                          ) : null}
+                          {choice.kind === "agentId" ? (
+                            <ProviderSettingsForm
+                              definition={driverOption}
+                              fieldKeys={["commandPath", "authMethodId"]}
+                              value={draft.config}
+                              idPrefix={`add-provider-${key}`}
+                              variant="settings"
+                              onChange={(config) => updateDraft({ config })}
+                              environmentId={environmentId}
+                            />
+                          ) : null}
+                          {choice.kind === "command" ? (
+                            <ProviderEnvironmentSection
+                              environment={draft.environment}
+                              onChange={(environment) => updateDraft({ environment })}
+                              secretSources={secretSources}
+                            />
+                          ) : null}
+                        </SettingsGroup>
+                      </CollapsiblePanel>
+                    </Collapsible>
+                  </>
+                )}
+              </form>
             </WizardPanel>
+
+            {saveError !== null || !canManageProviders ? (
+              <div className="px-6 pt-4">
+                {saveError !== null ? (
+                  <Alert variant="error">
+                    <AlertDescription>{saveError}</AlertDescription>
+                  </Alert>
+                ) : (
+                  <Alert variant="info" role="note">
+                    <AlertDescription>
+                      {t("This session can view providers but can't change their settings.")}
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </div>
+            ) : null}
 
             <WizardFooter>
               <Button
-                variant={wizardStep === 0 ? "ghost-muted" : "outline"}
                 size="sm"
-                disabled={isSaving || isPreparingRegistryAgent}
-                onClick={() => {
-                  if (wizardStep === 0) {
-                    onOpenChange(false);
-                    return;
-                  }
-                  setWizardStep((step) => Math.max(0, step - 1));
-                }}
+                variant="ghost"
+                disabled={isSaving}
+                onClick={step === 0 ? close : goBack}
               >
-                {wizardStep === 0 ? t("Cancel") : t("Back")}
+                {step === 0 ? t("Cancel") : t("Back")}
               </Button>
-              {wizardStep === 0 && driver === "codex" ? (
-                <>
-                  <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
-                    {t("Configure manually")}
-                  </Button>
-                  <ChatGptConnectionButton
-                    size="sm"
-                    onClick={() => setAddingChatGptAccount(true)}
-                  />
-                </>
-              ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
+              {step === 1 ? (
                 <Button
+                  key="add"
+                  type="submit"
+                  form={formId}
+                  size="sm"
+                  disabled={isSaving || !canManageProviders || modelServiceError !== null}
+                >
+                  {isSaving ? (
+                    <>
+                      <Spinner aria-hidden />
+                      {t("Adding...")}
+                    </>
+                  ) : usesChatGpt ? (
+                    t("Continue")
+                  ) : (
+                    t("Add provider")
+                  )}
+                </Button>
+              ) : options.length > 0 ? (
+                <Button
+                  key="next"
                   size="sm"
                   disabled={isPreparingRegistryAgent}
-                  onClick={() => navigateToStep(wizardStep + 1)}
+                  onClick={() => openDetails({ kind: "provider", driver: selectedDriver })}
                 >
                   {t("Next")}
                 </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  disabled={isSaving || !canManageProviders || modelServiceError !== null}
-                  onClick={() => void handleSave()}
-                >
-                  {isSaving
-                    ? t("Adding...")
-                    : isAcpRegistry && !isLocalAcp
-                      ? t("Continue to sign-in")
-                      : t("Add instance")}
-                </Button>
-              )}
+              ) : null}
             </WizardFooter>
           </>
         )}

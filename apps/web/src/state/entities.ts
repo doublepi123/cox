@@ -6,6 +6,7 @@ import type {
   EnvironmentThread,
   EnvironmentThreadShell,
   EnvironmentThreadStructure,
+  ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/shell";
 import {
@@ -310,6 +311,24 @@ export function useQuietThreadProjection(
 ): EnvironmentThreadStructure | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+  );
+}
+
+const selectNodes = (thread: EnvironmentThreadStructure | null) => thread?.projection.nodes;
+const selectSubagents = (thread: EnvironmentThreadStructure | null) =>
+  thread?.projection.subagents ?? null;
+
+export function useThreadNodes(ref: ScopedThreadRef | null): ThreadStructure["nodes"] | undefined {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+    selectNodes,
+  );
+}
+
+export function useThreadSubagents(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+    selectSubagents,
   );
 }
 

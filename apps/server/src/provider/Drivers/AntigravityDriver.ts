@@ -724,6 +724,7 @@ export const AntigravityDriver: ProviderDriver<
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       profileDirectory,
       instanceId,
+      environment: processEnvironment,
       selfInvocation,
       makeRuntime,
       withProcess: authFlow.withProcess,

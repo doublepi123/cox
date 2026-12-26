@@ -1,16 +1,18 @@
 # Upstream port status
 
 Procedure for a new round: [upstream porting runbook](docs/upstream-porting-runbook.md).
-Every T3 commit through `703d394c398f` has a disposition; the machine-readable record,
+Every T3 commit through `a04b1b197514` has a disposition; the machine-readable record,
 with the open deferred and unverified items, is [docs/upstream-sync.json](docs/upstream-sync.json).
 Check it with `node scripts/upstream-port.ts verify`.
 
 Cursor SDK 1.4.2 and the November Cursor adapter pass: [docs/upstream-ports-cursor-2026-11.md](docs/upstream-ports-cursor-2026-11.md).
 
-Latest audit: [December 23](docs/upstream-audit-2026-12-23/README.md), reviewing all
-457 commits `31c4531333db..703d394c398f`, with 21 deferred items open (10 carried
-from December 22 and 11 new range deferrals `#62957`, `#63123`, `#63120`, `#63563`,
-`#63576`, `#63308`, `#63851`, `#64051`, `#56412`, `#63468` and `#63185`).
+Latest audit: [December 25](docs/upstream-audit-2026-12-25/README.md), reviewing all
+455 commits `703d394c398f..a04b1b197514` and 21 carried items. The 476 decisions
+include 45 ports, 279 adaptations, 17 equivalents and 133 exclusions. Two implemented
+changes remain pending native verification: Windows checkpoint device paths
+(`#64477`) and macOS/Windows desktop file clipboard interoperability (`#63576`).
+See also the [CLIProxyAPI v8.1.38 review](docs/upstream-audit-2026-12-25-cliproxyapi/README.md).
 
 December audits: [12-03](docs/upstream-audit-2026-12-03/README.md),
 [12-04](docs/upstream-audit-2026-12-04/README.md),

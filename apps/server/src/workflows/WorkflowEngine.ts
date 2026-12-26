@@ -41,6 +41,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
+  makeSlotCorrections,
   nextScheduledRunAt,
   rezonedFixedTimeSlot,
 } from "../scheduledTasks/Schedule.ts";
@@ -63,6 +64,7 @@ import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from 
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
+  answersPullRequestQuery,
   isSettled,
   type PullRequest,
   type PullRequestAddress,
@@ -534,6 +536,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ),
   );
   const unrepresentableSchedules = new Set<string>();
+  const slotCorrections = makeSlotCorrections();
+  let schedulesSweptAt: DateTime.DateTime | undefined;
   const noteTriggerFailure = (workflow: string, trigger: string, reason: unknown) =>
     Effect.logWarning("A scheduled workflow run did not start", { trigger, reason }).pipe(
       Effect.asVoid,
@@ -575,6 +579,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
+    slotCorrections.observe(DateTime.toEpochMillis(now));
     const at = DateTime.formatIso(now);
     for (const definition of latestDefinitions) {
       // One workflow that cannot be checked does not hold back the others in this sweep.
@@ -589,6 +594,19 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           let startedRunId: string | undefined;
           if (due !== undefined) {
             const dueAt = DateTime.makeUnsafe(due);
+            const corrected = slotCorrections.correct(
+              id,
+              trigger.schedule,
+              dueAt,
+              now,
+              schedulesSweptAt,
+            );
+            if (corrected !== null) {
+              const correctedAt = DateTime.formatIso(corrected);
+              yield* store.triggerSet(id, correctedAt);
+              yield* noteTriggerNext(definition.name, correctedAt);
+              continue;
+            }
             const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
             if (rezoned !== null) {
               // A crash can leave a time saved whose run has started: its new time is that same run.
@@ -701,6 +719,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         ),
       );
     }
+    schedulesSweptAt = now;
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.
@@ -715,6 +734,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     since: number,
   ) {
     const fresh: PullRequest[] = [];
+    const excludedByQuery = new Set<PullRequest>();
     let cursors: PullRequestListCursors | undefined;
     let incomplete = false;
     const seen = new Set<string>();
@@ -726,6 +746,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         query: trigger.query,
         ...(cursors === undefined ? {} : { cursors }),
       });
+      // Nonmatches still count for paging and for advancing the trigger's mark.
+      const matches = answersPullRequestQuery(page.localSearchHosts, trigger.query);
+      for (const entry of page.entries) {
+        if (!matches(entry)) excludedByQuery.add(entry);
+      }
       fresh.push(
         ...page.entries.filter((entry) => (millisOf(entry.createdAt) ?? -Infinity) >= since),
       );
@@ -747,7 +772,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         seen.add(key);
       }
     } while (cursors !== undefined);
-    return { entries: fresh, incomplete };
+    return { entries: fresh, incomplete, excludedByQuery };
   });
   /**
    * Start a run for each pull request opened since the trigger last looked. The first
@@ -798,9 +823,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             Effect.fnUntraced(function* ({
               entries,
               incomplete,
+              excludedByQuery,
             }: {
               entries: ReadonlyArray<PullRequest>;
               incomplete: boolean;
+              excludedByQuery: ReadonlySet<PullRequest>;
             }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
@@ -815,7 +842,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 // workflow turns down is passed over, so it does not hold back the ones after it.
                 const key = `trigger:${id}:${entry.url}`;
                 let admitted = true;
-                if (!turnedDown.has(key) && !(yield* store.runSeen(definition.name, key))) {
+                if (
+                  !excludedByQuery.has(entry) &&
+                  !turnedDown.has(key) &&
+                  !(yield* store.runSeen(definition.name, key))
+                ) {
                   const attempt = yield* startRun("pullRequest", definition.name, entry, {
                     idempotencyKey: key,
                   }).pipe(

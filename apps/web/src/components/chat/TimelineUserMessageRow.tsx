@@ -49,7 +49,7 @@ import {
 } from "lucide-react";
 import { Link as LinkIconNode } from "lucide";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { Button, InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
@@ -409,7 +409,7 @@ function AutomationMessageRow({
       </div>
       {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
       {expanded ? (
-        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
+        <div className={cn("flex w-full max-w-[80%] justify-end pe-1", ACTIONS_REVEAL_CLASS_NAME)}>
           <div className="flex shrink-0 items-center gap-2">
             {scheduledTaskId ? (
               <Link
@@ -462,18 +462,29 @@ export function FoldedMessageHeader(props: {
   summary: string;
   expanded: boolean;
   onToggle: () => void;
+  onOpenLabel?: (() => void) | undefined;
 }) {
+  const { t } = useTranslation();
   const Icon = props.icon;
-  return (
+  const icon = <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />;
+  const toggle = (
     <button
       type="button"
       aria-expanded={props.expanded}
+      aria-label={props.onOpenLabel ? `${props.label} ${props.summary}`.trim() : undefined}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
+        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-3",
+      )}
     >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
-      <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{props.label}</span>
+      {props.onOpenLabel ? null : (
+        <>
+          {icon}
+          <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{props.label}</span>
+        </>
+      )}
       <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
         {props.summary.normalize("NFC")}
       </span>
@@ -484,6 +495,22 @@ export function FoldedMessageHeader(props: {
         )}
       />
     </button>
+  );
+  if (!props.onOpenLabel) return toggle;
+  return (
+    <div className="relative flex w-full min-w-0 items-center gap-1.5 pl-3 text-sm">
+      {icon}
+      <button
+        type="button"
+        className="relative z-1 max-w-1/2 shrink-0 cursor-pointer truncate rounded-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        aria-label={t("Open thread for {name}", { name: props.label })}
+        onClick={props.onOpenLabel}
+        dir={textDirection(props.label)}
+      >
+        {props.label}
+      </button>
+      {toggle}
+    </div>
   );
 }
 
@@ -879,11 +906,6 @@ function UserTimelineRow({
         floatActions ? "flex-wrap" : "shrink-0",
       )}
     >
-      {folded && senderThreadId ? (
-        <InlineButton onClick={() => ctx.onOpenThread(senderThreadId)} tone="muted">
-          {t("Open thread")}
-        </InlineButton>
-      ) : null}
       <SharedTooltipTrigger
         render={<p className="text-muted-foreground text-xs tabular-nums" />}
         label={
@@ -990,6 +1012,7 @@ function UserTimelineRow({
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
+            onOpenLabel={senderThreadId ? () => ctx.onOpenThread(senderThreadId) : undefined}
             summary={foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
@@ -1161,8 +1184,9 @@ function UserTimelineRow({
   );
 }
 
+// An open tooltip sets aria-describedby on its trigger; hovering its portaled popup ends group-hover.
 const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-describedby]]:opacity-100";
 
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const { t } = useTranslation();

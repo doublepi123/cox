@@ -36,6 +36,14 @@ import { toastManager } from "../ui/toast";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { closeThreadFindIn } from "./threadFindStore";
 
+function keepFocusInPane(chat: HTMLDivElement) {
+  const pane = chat.closest<HTMLElement>("[data-side-chat-pane]");
+  return () => {
+    if (!chat.contains(chat.ownerDocument.activeElement)) return;
+    queueMicrotask(() => pane?.focus({ preventScroll: true }));
+  };
+}
+
 /** A side chat tab: its title, Bring back, Delete and Close, over the side chat's own chat. */
 export default function SideChatPane(props: {
   readonly parentRef: ScopedThreadRef;
@@ -71,6 +79,7 @@ export default function SideChatPane(props: {
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const [bringingBack, setBringingBack] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [paneFocused, setPaneFocused] = useState(false);
   const mergeRun = projection ? resolveLatestMergeBackRun(projection) : null;
   // A pending merge-back would fail the main thread's queued message, so the server refuses it.
   const bringBackBlockedReason = !canOperate
@@ -145,7 +154,18 @@ export default function SideChatPane(props: {
   };
 
   return (
-    <div data-side-chat-pane={threadId} className="flex h-full min-h-0 flex-col">
+    <div
+      data-side-chat-pane={threadId}
+      tabIndex={paneFocused || shell === null ? -1 : undefined}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) setPaneFocused(true);
+      }}
+      onBlur={(event) => {
+        if (event.currentTarget.ownerDocument.activeElement !== event.currentTarget)
+          setPaneFocused(false);
+      }}
+      className="flex h-full min-h-0 flex-col outline-none"
+    >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
         <span className="min-w-0 flex-1 truncate text-xs font-medium">
           {shell?.title ?? t("Thread")}
@@ -212,12 +232,14 @@ export default function SideChatPane(props: {
       ) : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
-            <ChatView
-              environmentId={parentRef.environmentId}
-              threadId={threadId}
-              routeKind="server"
-              embedded={props.parentPanel}
-            />
+            <div ref={keepFocusInPane} className="contents">
+              <ChatView
+                environmentId={parentRef.environmentId}
+                threadId={threadId}
+                routeKind="server"
+                embedded={props.parentPanel}
+              />
+            </div>
           </ComposerHandleContext>
         </BackgroundThreadContext>
       )}

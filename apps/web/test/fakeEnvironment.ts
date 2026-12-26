@@ -264,6 +264,7 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly lineage?: OrchestrationV2ThreadShell["lineage"];
+  readonly launchedFrom?: OrchestrationV2ThreadProjection["thread"]["launchedFrom"];
   readonly providerSessions?: OrchestrationV2ThreadProjection["providerSessions"];
   readonly providerThreads?: OrchestrationV2ThreadProjection["providerThreads"];
   readonly providerTurns?: OrchestrationV2ThreadProjection["providerTurns"];
@@ -527,6 +528,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       worktreePath: shell.worktreePath,
       activeProviderThreadId: null,
       lineage: shell.lineage,
+      ...(thread.launchedFrom ? { launchedFrom: thread.launchedFrom } : {}),
       forkedFrom: null,
       createdBy: "user",
       creationSource: "web",

@@ -478,6 +478,13 @@ const migrationEntries = [
   [160, "WorkflowStudio", () => import("./Migrations/160_WorkflowStudio.ts")],
   [161, "OmpEvalHtmlRender", () => import("./Migrations/161_OmpEvalHtmlRender.ts")],
   [162, "WorkflowCheckpoints", () => import("./Migrations/162_WorkflowCheckpoints.ts")],
+  [163, "WorkflowStepMessage", () => import("./Migrations/163_WorkflowStepMessage.ts")],
+  [
+    164,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/164_DeletedThreadCleanupClaims.ts"),
+  ],
+  [165, "ScheduledTaskCreatedFrom", () => import("./Migrations/165_ScheduledTaskCreatedFrom.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

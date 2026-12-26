@@ -263,6 +263,41 @@ it.effect.each([
   }),
 );
 
+it.effect("carries keepDelegatedTasks from a turn interrupt into background-work settlement", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    let settled: Record<string, unknown> | undefined;
+    const layer = layerExecutorFor({
+      events,
+      threads: {
+        dispatch: (command) => {
+          settled = command as unknown as Record<string, unknown>;
+          return Ref.update(events, (current) => [...current, command.type]).pipe(
+            Effect.as({ sequence: 1, storedEvents: [] }),
+          );
+        },
+      },
+    });
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      yield* executor.execute({
+        ...restartEffect(now, { type: "detach" }),
+        request: {
+          type: "provider-turn.interrupt",
+          providerSessionId: oldSessionId,
+          providerThreadId,
+          providerTurnId,
+          keepDelegatedTasks: true,
+        },
+      });
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(yield* Ref.get(events), ["thread.background-work.settle"]);
+    assert.equal(settled?.type, "thread.background-work.settle");
+    assert.equal(settled?.keepDelegatedTasks, true);
+  }),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

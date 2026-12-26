@@ -2,7 +2,9 @@
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
+import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Context from "effect/Context";
@@ -435,6 +437,115 @@ const expectHelperPid = (stdout: string) => {
 };
 
 describe("ProcessRunner.layer", () => {
+  it.live("releases unread output descriptors when the command scope closes", () =>
+    Effect.gen(function* () {
+      const children: NodeChildProcess.ChildProcess[] = [];
+      const layer = NodeChildProcessSpawner.layerWithSpawn((command, args, options) => {
+        const child = NodeChildProcess.spawn(command, args, options);
+        children.push(child);
+        return child;
+      });
+      const spawner = Context.get(
+        yield* Layer.build(layer),
+        ChildProcessSpawner.ChildProcessSpawner,
+      );
+      const handle = yield* Effect.gen(function* () {
+        const child = yield* spawner.spawn(
+          ChildProcess.make(
+            process.execPath,
+            [
+              "-e",
+              "for (const fd of [1, 2, 3]) require('node:fs').writeSync(fd, Buffer.alloc(98304))",
+            ],
+            { additionalFds: { fd3: { type: "output" } } },
+          ),
+        );
+        expect(yield* child.exitCode).toBe(0);
+        return child;
+      }).pipe(Effect.scoped);
+      expect(children).toHaveLength(1);
+      const outputs = children[0]!.stdio.slice(1);
+      expect(outputs).toHaveLength(3);
+      for (const output of outputs) expect(output?.destroyed).toBe(true);
+      for (const stream of [handle.stdout, handle.stderr, handle.getOutputFd(3)]) {
+        const error = yield* Stream.runDrain(stream).pipe(Effect.flip);
+        expect(String(error.cause)).toContain("scope of the command was closed");
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "kills only referenced detached commands when the server process group is killed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const listen = Effect.fnUntraced(function* (name: string) {
+          const path = `${directory}/${name}`;
+          const connected = yield* Deferred.make<NodeNet.Socket>();
+          const ended = yield* Deferred.make<string>();
+          const listener = NodeNet.createServer((socket) => {
+            let text = "";
+            socket.on("data", (chunk) => {
+              text += String(chunk);
+            });
+            socket.on("error", () => socket.destroy());
+            socket.once("close", () => Deferred.doneUnsafe(ended, Exit.succeed(text)));
+            Deferred.doneUnsafe(connected, Exit.succeed(socket));
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => listener.close()));
+          yield* Effect.callback<void, Error>((resume) => {
+            listener.once("error", (error) => resume(Effect.fail(error)));
+            listener.listen(path, () => resume(Effect.void));
+          });
+          return { path, connected: Deferred.await(connected), ended: Deferred.await(ended) };
+        });
+        const editor = yield* listen("editor");
+        const agent = yield* listen("agent");
+        const server = NodeChildProcess.spawn(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `import * as NodeServices from "@effect/platform-node/NodeServices";
+             import * as Effect from "effect/Effect";
+             import * as Layer from "effect/Layer";
+             import { ChildProcess, ChildProcessSpawner } from "effect/process";
+             import * as ProcessLauncher from "./src/process/ProcessLauncher.ts";
+             await Effect.runPromise(Effect.gen(function* () {
+               const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+               const launch = path => spawner.spawn(ChildProcess.make(process.execPath, [
+                 "-e", "const s = require('node:net').connect(process.argv[1]); s.setTimeout(8000, () => s.destroy()); s.pipe(s)", path
+               ], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+               const editor = yield* launch(${JSON.stringify(editor.path)});
+               yield* editor.unref;
+               yield* launch(${JSON.stringify(agent.path)});
+               yield* Effect.never;
+             }).pipe(Effect.scoped, Effect.provide(ProcessLauncher.layerServer.pipe(Layer.provide(NodeServices.layer)))));`,
+          ],
+          {
+            cwd: `${import.meta.dirname}/..`,
+            detached: true,
+            env: { ...process.env, TMPDIR: directory },
+            stdio: ["ignore", "ignore", "inherit"],
+          },
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => server.kill("SIGKILL")));
+        const pid = server.pid;
+        if (pid === undefined || pid <= 1) return expect.fail("server not started");
+        const client = yield* editor.connected;
+        yield* Effect.addFinalizer(() => Effect.sync(() => client.destroy()));
+        const owned = yield* agent.connected;
+        yield* Effect.addFinalizer(() => Effect.sync(() => owned.destroy()));
+        const stat = yield* fs.readFileString(`/proc/${pid}/stat`);
+        expect(Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2])).toBe(pid);
+        process.kill(-pid, "SIGKILL");
+        yield* agent.ended.pipe(Effect.timeout("3 seconds"));
+        client.end("survived");
+        expect(yield* editor.ended).toBe("survived");
+      }).pipe(Effect.timeout("5 seconds"), Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   // Forking the server for every git call stalls its event loop in proportion to its RSS.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "launches commands from a helper process instead of forking the server",

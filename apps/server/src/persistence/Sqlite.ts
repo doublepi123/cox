@@ -10,7 +10,7 @@ import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
-const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+export const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
 
 const latestMigrationId = Effect.gen(function* () {

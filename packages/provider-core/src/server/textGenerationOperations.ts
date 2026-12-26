@@ -184,6 +184,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     return {
       title: sanitizeThreadTitle(generated.title),
       ...(generated.needsRefinement ? { needsRefinement: true } : {}),
+      ...("declined" in generated && generated.declined ? { declined: true } : {}),
     };
   });
 

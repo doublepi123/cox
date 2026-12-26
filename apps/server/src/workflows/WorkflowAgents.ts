@@ -1,3 +1,5 @@
+import { textDigest } from "@t3tools/shared/textDigest";
+
 import type {
   ModelSelection,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -71,6 +73,9 @@ export const launchOnContinue = new WorkflowAgentError({
 /** A project named by its folder instead of its id. */
 export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
+
+export const agentMessageId = (key: string) =>
+  `workflow:${Buffer.from(textDigest(key)).toString("hex")}`;
 
 /** Where agent steps run. The server implements it with threads; tests stand in for it. */
 export class WorkflowAgents extends Context.Service<

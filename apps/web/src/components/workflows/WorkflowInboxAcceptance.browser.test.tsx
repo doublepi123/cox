@@ -8,7 +8,7 @@ import type {
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { openWorkflowApp } from "../../../test/workflowApp";
+import { ENVIRONMENT_ID, openWorkflowApp, threadWithHistory } from "../../../test/workflowApp";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
 
@@ -108,6 +108,32 @@ describe("WorkflowInbox empty states", () => {
 });
 
 describe("WorkflowInbox decision evidence", () => {
+  it("reveals a transcript's side chat on its thread page", async () => {
+    const parent = threadWithHistory("workflow-parent", 1);
+    const child = {
+      ...threadWithHistory("workflow-child", 1),
+      lineage: {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+    };
+    const pane = encodeURIComponent(JSON.stringify([{ thread: parent.id }]));
+    await using app = await openWorkflowApp({
+      route: `/workflows?run=run-1&pane=${pane}`,
+      snapshot: { workflows: [], runs: [run()], questions: [question] },
+      threads: [parent, child],
+    });
+    await expect.element(app.screen.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+    const { useRightPanelStore } = await import("../../rightPanelStore");
+    useRightPanelStore
+      .getState()
+      .openSideChat({ environmentId: ENVIRONMENT_ID, threadId: parent.id }, child.id);
+    await expect.element(app.screen.getByText(`Answer 0 for ${child.id}.`)).toBeVisible();
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${parent.id}`);
+  });
+
   it("summarizes structured step arrays on a phone, keeps keyboard decisions, and reads the full report from the run", async () => {
     const waiting = run();
     const detail = (): WorkflowRunDetail => ({

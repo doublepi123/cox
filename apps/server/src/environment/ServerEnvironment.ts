@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { isRemoteReachableHost } from "../auth/utils.ts";
 import * as ServerConfig from "../config.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
@@ -213,8 +214,10 @@ export const make = Effect.gen(function* () {
       storageCleanup: true,
       storageCleanupRun: true,
       databaseStorage: true,
+      deleteOldToolCalls: !isRemoteReachableHost(serverConfig.host),
       otlpEndpointCheck: true,
       agentMcpServerUpdates: true,
+      projectMcpServerEdits: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
       worktreesDirectory: true,

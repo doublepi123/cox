@@ -1269,6 +1269,13 @@ it.effect(
           ["childToken", scopeFor("childToken", true)],
         ]);
         const ProbeToolkit = Toolkit.make(
+          Tool.make("cox_submit_output", {
+            description: "Submit the caller's structured output.",
+            parameters: Schema.Struct({ json: Schema.String }),
+            success: Schema.Struct({ ok: Schema.Boolean }),
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          }),
           Tool.make("probe", {
             description: "Takes no arguments.",
             parameters: Tool.EmptyParams,
@@ -1284,6 +1291,7 @@ it.effect(
             McpHttpServer.toolkitRegistration(
               ProbeToolkit,
               McpToolAccess.toLayer(ProbeToolkit, {
+                cox_submit_output: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
                 probe: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
               }),
             ),
@@ -1347,13 +1355,30 @@ it.effect(
         expect(listed).toMatchObject({
           result: {
             tools: expect.arrayContaining(
-              [{ name: "cox_tool_search" }, { name: "cox_tool_call" }].map((tool) =>
-                expect.objectContaining(tool),
-              ),
+              [
+                { name: "cox_tool_search" },
+                { name: "cox_tool_call" },
+                { name: "cox_submit_output" },
+              ].map((tool) => expect.objectContaining(tool)),
             ),
           },
         });
         expect(JSON.stringify(listed)).not.toContain("watch_pull_request");
+        const pullRequests = yield* parent("tools/call", {
+          name: "cox_tool_search",
+          arguments: { query: "pull_request" },
+        });
+        expect(pullRequests).toMatchObject({
+          result: {
+            structuredContent: {
+              tools: expect.arrayContaining([
+                expect.objectContaining({ name: "pull_request_create" }),
+                expect.objectContaining({ name: "pull_request_read" }),
+              ]),
+              notice: expect.stringContaining("omitted"),
+            },
+          },
+        });
         const searchParams = {
           name: "cox_tool_search",
           arguments: { query: "watch_pull_request" },

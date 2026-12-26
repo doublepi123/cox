@@ -201,6 +201,23 @@ interface EncodedRow {
   readonly length: number;
 }
 
+export function storedThreadIsOlderThan(
+  raw: unknown,
+  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "eventLogId">,
+): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== "string") return false;
+  const stored =
+    /"snapshot":\{"snapshotSequence":(\d+)(?:,"eventLogId":("(?:[^"\\]|\\.)*"))?[,}]/.exec(raw);
+  if (stored === null) return false;
+  const [, sequence, encodedLogId] = stored;
+  const restored =
+    encodedLogId !== undefined &&
+    snapshot.eventLogId !== undefined &&
+    encodedLogId !== JSON.stringify(snapshot.eventLogId);
+  return restored || Number(sequence) < snapshot.snapshotSequence;
+}
+
 export function makeThreadCacheWriteOrder() {
   const inFlight = new Map<string, { readonly environmentId: string; current: boolean }>();
   const threadKey = (environmentId: string, threadId: string) =>

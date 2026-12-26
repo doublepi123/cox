@@ -15,7 +15,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
-  type OrchestratorMcpThreadListItem,
+  type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
@@ -34,7 +34,6 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
@@ -246,12 +245,16 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+  const runtimeState = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath).pipe(
+    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
+  );
+  if (Option.isNone(runtimeState)) {
+    return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+  }
+  const origin = runtimeState.value.origin;
+  // Loads the database code, which help and a stopped server never need.
+  const EnvironmentAuth = yield* Effect.promise(() => import("../auth/EnvironmentAuth.ts"));
   return yield* Effect.gen(function* () {
-    const runtimeState = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
@@ -372,9 +375,13 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
-  // An unknown id would otherwise resolve as a not-yet-created path under the cwd's project.
-  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(identifier)) {
-    return yield* new ThreadProjectNotFoundError({ identifier });
+  // A shell can leave a trailing CR on an id read from a CRLF file. Respect literal
+  // paths first, but never treat a padded id as a new file in the cwd's project.
+  const trimmedId = identifier.trim();
+  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(trimmedId)) {
+    const project = projects.find((project) => project.id === trimmedId);
+    if (project !== undefined) return project;
+    return yield* new ThreadProjectNotFoundError({ identifier: trimmedId });
   }
   const target = resolvedTarget ?? requestedPath;
   const roots = yield* Effect.forEach(projects, (project) =>
@@ -871,7 +878,7 @@ export const listProjectThreads = Effect.fn("cli.thread.listProjectThreads")(fun
   tools: ThreadTools,
   projectId: ProjectId,
 ) {
-  const threads: Array<OrchestratorMcpThreadListItem> = [];
+  const threads: Array<OrchestratorMcpThreadListRow> = [];
   let cursor: number | null = 0;
   while (cursor !== null) {
     const page: OrchestratorMcpThreadListResult = yield* tools.call(
@@ -1224,16 +1231,7 @@ const threadShowCommand = Command.make("show", {
           );
           const messages = yield* Effect.forEach(latest, (item) =>
             readFullText(tools, threadId, item).pipe(
-              Effect.map((text) => ({
-                role:
-                  item.type === "assistant_message"
-                    ? "assistant"
-                    : item.createdBy === "system"
-                      ? "system"
-                      : "user",
-                runId: item.runId,
-                text,
-              })),
+              Effect.map((text) => presentThreadMessage(item, text)),
             ),
           );
           const error = yield* latestRunError(tools, thread);
@@ -1316,6 +1314,58 @@ const threadConfigureCommand = Command.make("configure", {
   ),
 );
 
+export const presentThreadMessage = (item: OrchestratorMcpThreadTimelineItem, text: string) => ({
+  role:
+    item.type === "assistant_message"
+      ? "assistant"
+      : item.createdBy === "system"
+        ? "system"
+        : "user",
+  runId: item.runId,
+  createdBy: item.createdBy,
+  creationSource: item.creationSource,
+  senderThreadId: item.senderThreadId ?? null,
+  text,
+});
+
+const ThreadOrganized = Schema.Union([
+  Schema.Struct({ sequence: NonNegativeInt }),
+  Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
+]);
+
+export const organizeThread = (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  action: "settle" | "unsettle",
+) => tools.call("cox_thread_organize", { threadId, action }, ThreadOrganized);
+
+const makeSettlementCommand = (action: "settle" | "unsettle") =>
+  Command.make(action, {
+    ...projectLocationFlags,
+    thread: threadArgument,
+    json: jsonFlag,
+  }).pipe(
+    Command.withDescription(
+      action === "settle"
+        ? "Settle a thread so it leaves the active list. A new message brings it back."
+        : "Bring a settled thread back to the active list.",
+    ),
+    Command.withHandler((flags) =>
+      Effect.gen(function* () {
+        const threadId = yield* decodeThreadId(flags.thread);
+        yield* withThreadTools(
+          flags,
+          Effect.fn("cli.thread.organize")(function* (tools) {
+            yield* organizeThread(tools, threadId, action);
+            yield* flags.json
+              ? printJson({ threadId, settled: action === "settle" })
+              : Console.log(action === "settle" ? "Settled." : "Unsettled.");
+          }),
+        );
+      }).pipe(reportThreadErrors),
+    ),
+  );
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1324,5 +1374,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+    makeSettlementCommand("settle"),
+    makeSettlementCommand("unsettle"),
   ]),
 );

@@ -25,11 +25,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import {
-  isAutoSettlementCandidate,
-  isSnoozed,
-  resolveAutoSettlementAt,
-} from "./ThreadSettlementService.ts";
+import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 
 const layerSql = ProjectionStore.layer.pipe(
   Layer.provide(NodeCrypto.layerDigest),
@@ -194,7 +190,10 @@ it.effect.each([["sql", layerSql]] as const)(
           const projection = yield* store.getThreadProjection(threadId);
           for (const candidate of [shell, ProjectionStore.threadShellFromProjection(projection)]) {
             assert.equal(candidate.pendingRuntimeRequest?.id, expected);
-            assert.equal(isSnoozed(candidate, DateTime.toEpochMillis(now)), snoozed);
+            assert.equal(
+              ThreadSettlementService.isSnoozed(candidate, DateTime.toEpochMillis(now)),
+              snoozed,
+            );
           }
         });
       yield* setRequest({
@@ -360,7 +359,7 @@ it.effect(
       const candidates = yield* store.getSettlementCandidates();
       const shell = yield* store.getShellSnapshot({ location: "active" });
       const eligible = candidates.filter((thread) =>
-        isAutoSettlementCandidate(thread, DateTime.toEpochMillis(now)),
+        ThreadSettlementService.isAutoSettlementCandidate(thread, DateTime.toEpochMillis(now)),
       );
       assert.deepEqual(
         new Set(eligible.map((thread) => thread.id)),
@@ -384,7 +383,12 @@ it.effect(
         new Set(eligible.map((thread) => thread.id)),
         new Set(
           shell.threads
-            .filter((thread) => isAutoSettlementCandidate(thread, DateTime.toEpochMillis(now)))
+            .filter((thread) =>
+              ThreadSettlementService.isAutoSettlementCandidate(
+                thread,
+                DateTime.toEpochMillis(now),
+              ),
+            )
             .map((thread) => thread.id),
         ),
       );
@@ -405,8 +409,8 @@ it.effect(
           autoSettleOnMerge: false,
         };
         assert.deepEqual(
-          resolveAutoSettlementAt({ ...settings, thread: candidate }),
-          resolveAutoSettlementAt({
+          ThreadSettlementService.resolveAutoSettlementAt({ ...settings, thread: candidate }),
+          ThreadSettlementService.resolveAutoSettlementAt({
             ...settings,
             thread: {
               ...expected,

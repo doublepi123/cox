@@ -6,6 +6,7 @@ import { render } from "../../../test/render";
 import { Sidebar, SidebarContent, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./SidebarThreadHeader";
+import { createSearchHighlight } from "./SidebarSearchResults";
 
 vi.mock("../../hooks/useSettings", async (original) => ({
   ...(await original<typeof import("../../hooks/useSettings")>()),
@@ -44,8 +45,8 @@ function MobileSidebar() {
                 onSearchFocus={() => {}}
                 onSearchKeyDown={() => {}}
                 isSearching={false}
-                searchResultCount={0}
-                activeSearchResultIndex={0}
+                searchResultKeys={[]}
+                searchHighlight={createSearchHighlight()}
                 onClearSearch={() => {}}
               />
             </div>

@@ -1753,6 +1753,142 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       deletedAt: null,
     };
   };
+  it.effect("a shared branch lookup settles only threads that linked the PR before merge", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = DateTime.makeUnsafe(NOW);
+      yield* TestClock.setTime(DateTime.toEpochMillis(now));
+      const old = DateTime.subtract(now, { days: 10 });
+      const mergedAt = DateTime.formatIso(DateTime.subtract(now, { hours: 2 }));
+      const link = {
+        ...persistedLink("merged", old),
+        source: "agent" as const,
+        snapshot: {
+          state: "merged" as const,
+          title: "Branch change",
+          headBranch: "feature",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: mergedAt,
+          syncedAt: mergedAt,
+          mergedAt,
+        },
+      };
+      const create = Effect.fnUntraced(function* (
+        id: string,
+        pullRequests: OrchestrationV2AppThread["pullRequests"],
+        overrides: Partial<OrchestrationV2AppThread> = {},
+      ) {
+        const thread = appThread(id, null);
+        yield* projections.apply({
+          type: "thread.created",
+          id: EventId.make(`create:${id}`),
+          threadId: thread.id,
+          occurredAt: old,
+          payload: {
+            ...thread,
+            createdAt: old,
+            updatedAt: old,
+            branch: "feature",
+            pullRequests,
+            ...overrides,
+          },
+        });
+        return thread.id;
+      });
+      const unlinked = yield* create("unlinked", []);
+      const owner = yield* create("owner", [link]);
+      const missingTime = yield* create("missing-time", [
+        { ...link, snapshot: { ...link.snapshot, mergedAt: null } },
+      ]);
+      const late = yield* create("late", [{ ...link, linkedAt: NOW }]);
+      const other = yield* create("other", [
+        {
+          ...link,
+          repository: "other/repository",
+          url: "https://example.test/other/repository/pull/42",
+        },
+      ]);
+      const unfinished = yield* create("unfinished", [
+        link,
+        {
+          ...link,
+          source: "manual",
+          number: 43,
+          url: "https://example.test/owner/repository/pull/43",
+          snapshot: null,
+        },
+      ]);
+      const stack = yield* create(
+        "stack",
+        [
+          link,
+          {
+            ...link,
+            number: 43,
+            source: "stack",
+            url: "https://example.test/owner/repository/pull/43",
+            snapshot: {
+              ...link.snapshot,
+              headBranch: "next",
+              baseBranch: "feature",
+              mergedAt: NOW,
+            },
+          },
+        ],
+        {
+          settledOverride: "active",
+          snoozedAt: DateTime.subtract(now, { hours: 1 }),
+          snoozedUntil: DateTime.add(now, { hours: 1 }),
+        },
+      );
+      let stale = true;
+      const fixture = yield* makeHarness({
+        projections,
+        snapshot: makeSnapshot([]),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleAfterDays: 30,
+          sidebarAutoSettleKeepPullRequests: true,
+        },
+        branchPullRequest: () =>
+          Effect.succeed({
+            number: link.number,
+            url: link.url,
+            repositoryKey: `${link.host}/${link.repository}`,
+            title: link.snapshot.title,
+            headRef: "feature",
+            baseRef: "main",
+            updatedAt: mergedAt,
+            ...(stale
+              ? {
+                  state: "closed" as const,
+                  closedAt: DateTime.formatIso(DateTime.subtract(now, { hours: 3 })),
+                }
+              : { state: "merged" as const, mergedAt }),
+          }),
+        pullRequestSummary: () => Effect.die(new Error("Unexpected pull request summary")),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        assert.isNotEmpty(yield* Ref.get(fixture.branchCalls));
+        assert.deepEqual(yield* Ref.get(fixture.commands), []);
+        stale = false;
+        yield* fixture.updateSettings({ sidebarAutoSettleOnMerge: true });
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        const ids = [unlinked, owner, missingTime, late, other, unfinished, stack];
+        const settledIds = (yield* Ref.get(fixture.commands)).map((command) => command.threadId);
+        assert.deepEqual(
+          ids.filter((id) => settledIds.includes(id)),
+          [owner, missingTime, stack],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
   const settledEvent = (thread: OrchestrationV2AppThread): OrchestrationV2DomainEvent => ({
     type: "thread.settled",
     id: EventId.make(`event:settled:${thread.id}`),

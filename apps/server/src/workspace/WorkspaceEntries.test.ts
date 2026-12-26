@@ -972,6 +972,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("finds file names containing literal question marks", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-question-mark-" });
+        yield* writeTextFile(cwd, "src/main.ts");
+        yield* writeTextFile(cwd, "src/notes.md");
+        const platform = yield* HostProcess.Platform;
+        if (platform !== "win32") yield* writeTextFile(cwd, "docs/What is new?.md");
+
+        const search = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 10 }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path)),
+          );
+
+        if (platform !== "win32") {
+          expect(yield* search("what is new?")).toEqual(["docs/What is new?.md"]);
+        }
+        expect(yield* search("src/ma?n.ts")).toEqual(["src/main.ts"]);
+        expect(yield* search("src/main.ts?")).toEqual([]);
+      }),
+    );
+
     it.effect.skipIf(process.platform === "win32")("preserves POSIX filename backslashes", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "cox-workspace-backslash-" });

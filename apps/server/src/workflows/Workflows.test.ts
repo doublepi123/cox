@@ -54,6 +54,7 @@ import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/105_W
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/115_WorkflowRunResultPreviews.ts";
 import WorkflowStudioMigration from "../persistence/Migrations/160_WorkflowStudio.ts";
 import WorkflowCheckpointsMigration from "../persistence/Migrations/162_WorkflowCheckpoints.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/163_WorkflowStepMessage.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/095_WorkflowPools.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
@@ -989,7 +990,7 @@ const triage = workflow(
     version: 1,
     payload: PullRequest,
     returns: Schema.String,
-    triggers: [pullRequests.opened({ project: PROJECT, query: "bug" })],
+    triggers: [pullRequests.opened({ project: PROJECT, query: "Pull request" })],
   },
   Effect.fn(function* (pullRequest) {
     yield* step(
@@ -1098,6 +1099,7 @@ const fakeForge = () => {
             );
             return {
               entries: sorted.slice(from, to),
+              localSearchHosts: new Set(["github.com"]),
               cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
               incomplete: readable.length < open.length,
             };
@@ -1148,6 +1150,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
       Effect.andThen(WorkflowRunResultPreviewsMigration),
       Effect.andThen(WorkflowStudioMigration),
       Effect.andThen(WorkflowCheckpointsMigration),
+      Effect.andThen(WorkflowStepMessageMigration),
     ),
     database,
   );
@@ -3289,7 +3292,9 @@ it.effect(
           yield* workflows.sweep;
           yield* TestClock.adjust("2 minutes");
           // One the workflow turns down comes first, and does not hold back the one after it.
-          forge.open.push({ ...pullRequestAt(4, "1970-01-01T00:00:30.000Z"), title: 5 } as never);
+          forge.open.push({ ...pullRequestAt(4, "1970-01-01T00:00:30.000Z"), url: 5 } as never);
+          // A row the query does not match starts nothing, even on a host without search.
+          forge.open.push({ ...pullRequestAt(5, "1970-01-01T00:00:45.000Z"), title: "Other" });
           forge.open.push(pullRequestAt(2, "1970-01-01T00:01:00.000Z"));
           for (let number = 10; number < 130; number++) {
             forge.open.push(
@@ -3330,7 +3335,7 @@ it.effect(
                 query.project === PROJECT &&
                 query.state === "all" &&
                 query.limit === 100 &&
-                query.query === "bug",
+                query.query === "Pull request",
             ),
           );
         }),
@@ -5441,12 +5446,12 @@ it.effect.each(["finds the queue just opened", "was kept as the queue opened"] a
         Effect.map(WorkflowStore.make, (real) =>
           WorkflowStore.WorkflowStore.of({
             ...real,
-            stepStarted: (runId, name, kind) =>
+            stepStarted: (runId, name, kind, ...rest) =>
               Effect.andThen(
                 kind === "queue" && armed
                   ? Effect.andThen(Deferred.succeed(atQueue, undefined), Deferred.await(open))
                   : Effect.void,
-                real.stepStarted(runId, name, kind),
+                real.stepStarted(runId, name, kind, ...rest),
               ),
             signalSeen: (id) =>
               Effect.andThen(

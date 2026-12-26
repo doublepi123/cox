@@ -64,6 +64,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./composer-editor/trigger-continuation": {
+      "types": "./src/composerEditor/triggerContinuation.ts",
+      "default": "./src/composerEditor/triggerContinuation.ts"
+    },
     "./composer-model-mentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
@@ -75,6 +79,10 @@
     "./handoff": {
       "types": "./src/handoff.ts",
       "default": "./src/handoff.ts"
+    },
+    "./preview/epub-location": {
+      "types": "./src/preview/epubLocation.ts",
+      "default": "./src/preview/epubLocation.ts"
     },
     "./preview/server-browser-stream": {
       "types": "./src/preview/serverBrowserStream.ts",
@@ -575,6 +583,30 @@
     "./typed-text": {
       "types": "./src/typedText.ts",
       "default": "./src/typedText.ts"
+    },
+    "./custom-model-editor": {
+      "types": "./src/customModelEditor.ts",
+      "default": "./src/customModelEditor.ts"
+    },
+    "./provider-install": {
+      "types": "./src/providerInstall.ts",
+      "default": "./src/providerInstall.ts"
+    },
+    "./provider-models": {
+      "types": "./src/providerModels.ts",
+      "default": "./src/providerModels.ts"
+    },
+    "./provider-sign-in": {
+      "types": "./src/providerSignIn.ts",
+      "default": "./src/providerSignIn.ts"
+    },
+    "./provider-update": {
+      "types": "./src/providerUpdate.ts",
+      "default": "./src/providerUpdate.ts"
+    },
+    "./usage-sources": {
+      "types": "./src/usageSources.ts",
+      "default": "./src/usageSources.ts"
     },
     "./provider-clients": {
       "types": "./src/providerClients.ts",

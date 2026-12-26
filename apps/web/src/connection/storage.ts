@@ -10,6 +10,7 @@ import {
   makeServerConfigReuse,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
 } from "@t3tools/client-runtime/platform";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
@@ -233,10 +234,13 @@ function writeDatabaseValueOnConnection(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  replaces?: (stored: unknown) => boolean,
 ) {
-  return Effect.callback<void, ConnectionTransientError>((resume) => {
+  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
     try {
       const transaction = database.transaction(storeName, "readwrite");
+      const store = transaction.objectStore(storeName);
+      let wrote = false;
       // Commit failures can fire abort without error; every failed write fires abort.
       transaction.addEventListener("abort", () => {
         resume(
@@ -244,9 +248,17 @@ function writeDatabaseValueOnConnection(
         );
       });
       transaction.addEventListener("complete", () => {
-        resume(Effect.void);
+        resume(Effect.succeed(wrote));
       });
-      transaction.objectStore(storeName).put(value, key);
+      const write = () => {
+        store.put(value, key);
+        wrote = true;
+      };
+      if (!replaces) return write();
+      const read = store.get(key);
+      read.addEventListener("success", () => {
+        if (replaces(read.result)) write();
+      });
     } catch (cause) {
       resume(Effect.fail(catalogError("write", cause)));
     }
@@ -398,7 +410,7 @@ function writeDatabaseValue(
   value: unknown,
 ) {
   return withDatabase(database, (opened) =>
-    writeDatabaseValueOnConnection(opened, storeName, key, value),
+    Effect.asVoid(writeDatabaseValueOnConnection(opened, storeName, key, value)),
   );
 }
 
@@ -624,6 +636,34 @@ export const layer = Layer.effectContext(
                 onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
               });
             }),
+          );
+        },
+        Effect.mapError((cause) =>
+          cause._tag === "ConnectionPersistenceError"
+            ? cause
+            : persistenceError("save-thread", cause),
+        ),
+      ),
+      saveThreadIfNewer: Effect.fn("storage.saveThreadIfNewer")(
+        function* (environmentId, snapshot, wanted) {
+          if (!wanted()) return false;
+          const threadId = snapshot.projection.thread.id;
+          const encoded = yield* encodeStoredThreadSnapshot({
+            environmentId,
+            threadId,
+            snapshot,
+          }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+          if (Option.isNone(encoded)) return false;
+          return yield* withDatabase(database, (opened) =>
+            writeDatabaseValueOnConnection(
+              opened,
+              THREAD_STORE_NAME,
+              threadCacheKey(environmentId, threadId),
+              encoded.value,
+              (stored) =>
+                wanted() &&
+                storedThreadIsOlderThan(isPackedThread(stored) ? stored.head : stored, snapshot),
+            ),
           );
         },
         Effect.mapError((cause) =>

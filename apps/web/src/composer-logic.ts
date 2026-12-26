@@ -11,9 +11,9 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import type { ComposerContextReferenceOccurrence } from "@t3tools/shared/composerContextReferences";
 import {
-  detectComposerPathTrigger,
-  detectComposerSkillTrigger,
-  isPathWord,
+  detectComposerTokenTrigger,
+  type ComposerTrigger,
+  type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
@@ -28,8 +28,9 @@ import {
 
 export const composerKeyShortcutContexts = new WeakMap<KeyboardEvent, ShortcutMatchContext>();
 
-export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+export type { ComposerTrigger, ComposerTriggerKind };
 export type ComposerSlashCommand =
+  | "secret"
   | "model"
   | "plan"
   | "default"
@@ -40,11 +41,11 @@ export type ComposerSlashCommand =
   | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
-export interface ComposerTrigger {
-  kind: ComposerTriggerKind;
-  query: string;
-  rangeStart: number;
-  rangeEnd: number;
+/** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
+export function isComposerMenuShown(trigger: ComposerTrigger | null, itemCount: number): boolean {
+  return (
+    trigger !== null && (itemCount > 0 || trigger.kind !== "path" || !/\s/u.test(trigger.query))
+  );
 }
 
 export function isPathSuggestionCurrent(
@@ -57,7 +58,8 @@ export function isPathSuggestionCurrent(
     trigger?.kind === "path" &&
     searchTarget.environmentId === environmentId &&
     searchTarget.cwd === cwd &&
-    searchTarget.query === trigger.query.trim()
+    // Past a space the menu only offers names that contain the query, whichever search found them.
+    (searchTarget.query === trigger.query.trim() || /\s/u.test(trigger.query))
   );
 }
 
@@ -73,6 +75,28 @@ export function composerRequiresModifier(
     sendShortcut === "mod-enter" ||
     (sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(prompt))
   );
+}
+
+/**
+ * What else a send-and-next chord means in the same thread. A key bound only to send-and-next
+ * means nothing else and always leaves.
+ */
+export function sendAndNextChordMeanings(
+  input: Parameters<typeof composerSubmissionIntentForKey>[0],
+): { readonly sendsQueuedMessage: boolean; readonly followsUp: boolean } {
+  const sendsQueuedMessage =
+    resolveShortcutCommand(input.event, input.keybindings, {
+      ...(input.platform === undefined ? {} : { platform: input.platform }),
+      // The queued row resolves the chord it shows with this same context. Left out, editableFocus
+      // would be read from the focused composer.
+      context: { terminalFocus: false, editableFocus: false },
+    }) === "thread.steerQueuedMessage";
+  return {
+    sendsQueuedMessage,
+    followsUp:
+      sendsQueuedMessage ||
+      composerSubmissionIntentForKey({ ...input, isRunning: true }) === "alternate",
+  };
 }
 
 export function composerSubmissionIntentForKey(input: {
@@ -307,18 +331,7 @@ export function collapseExpandedComposerCursor(
 
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
-  const tokenStart = tokenStartForCursor(text, cursor);
-  const token = text.slice(tokenStart, cursor);
-  if (token.startsWith("/")) {
-    if (isPathWord(text, tokenStart, cursor, isWhitespace)) return null;
-    return {
-      kind: "slash-command",
-      query: token.slice(1),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  if (token.length === 0 && cursor > 0 && text[cursor - 1] === " ") {
+  if (cursor > 0 && text[cursor - 1] === " ") {
     const before = text.slice(0, cursor - 1);
     const commandStart = tokenStartForCursor(before, before.length);
     const commandToken = before.slice(commandStart);
@@ -331,18 +344,7 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
       };
     }
   }
-  const pullRequestMatch = /^#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$/u.exec(token);
-  if (pullRequestMatch) {
-    return {
-      kind: "pull-request",
-      query: pullRequestMatch[1] ?? "",
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
-  if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  return detectComposerTokenTrigger(text, cursor);
 }
 
 export function pastedPathQueryLength(
@@ -397,7 +399,7 @@ export function usesNativeSideQuestion(input: {
 
 export function parseStandaloneComposerSlashCommand(
   text: string,
-): Exclude<ComposerSlashCommand, "model" | "side" | "btw" | "computer" | "clear" | "fork"> | null {
+): Extract<ComposerSlashCommand, "plan" | "default"> | null {
   const match = /^\/(plan|default)\s*$/i.exec(text.trim());
   if (!match) {
     return null;

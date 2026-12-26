@@ -8,10 +8,13 @@ import {
   type UncontrolledCodeViewProps,
 } from "@pierre/diffs/react";
 /* oxlint-enable eslint/no-restricted-imports */
-import type { Ref } from "react";
+import { type Ref, useEffect, useState } from "react";
 
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
+import { isScopedSelectAllEvent } from "../files/fileSurfaceChrome";
+import { isEditableOrSearchTarget } from "../files/sourceSelection";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+import { DiffTextSelection } from "./diffTextSelection";
 
 const SCREEN_READER_MAX_LINE_CHARS = 100_000;
 
@@ -260,6 +263,8 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   const added = t("Added");
   const noteLongLines = useLongLineNotes({ "change-deletion": removed, "change-addition": added });
   const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
+  const [selection] = useState(() => new DiffTextSelection<LAnnotation>());
+  useEffect(() => () => selection.stop(), [selection]);
   const lineKindCss = `[data-indicators="bars"] [data-line][data-line-type="change-deletion"]::before {
     content: "" / ${JSON.stringify(removed)};
   }
@@ -267,38 +272,48 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
     content: "" / ${JSON.stringify(added)};
   }`;
   return (
-    <DiffWorkerPoolProvider>
-      <CodeView<LAnnotation>
-        {...props}
-        {...(viewerRef ? { ref: viewerRef } : {})}
-        className={
-          className
-            ? `diff-render-surface [--code-background:var(--background)] outline-none ${className}`
-            : "diff-render-surface [--code-background:var(--background)] outline-none"
-        }
-        options={{
-          ...options,
-          onPostRender: (container, ...rest) => {
-            noteLongLines(container);
-            return onPostRender?.(container, ...rest);
-          },
-          unsafeCSS: unsafeCSSExtra
-            ? `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}\n${unsafeCSSExtra}`
-            : `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}`,
-          itemMetrics: {
-            diffHeaderHeight: 32,
-            hunkSeparatorHeight: 24,
-            // Zero both spacing and paddingTop; Pierre's expanded-file fallback otherwise adds an 8px header
-            // gap.
-            spacing: 0,
-            paddingTop: 0,
-            // Include Pierre's 8px --diffs-gap-fallback in metrics or each expanded file loses a scrollable
-            // row.
-            paddingBottom: 8,
-          },
-          layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
-        }}
-      />
-    </DiffWorkerPoolProvider>
+    <div
+      className="contents"
+      onKeyDown={(event) => {
+        if (!isScopedSelectAllEvent(event) || isEditableOrSearchTarget(event.nativeEvent)) return;
+        if (selection.selectAll(event.currentTarget)) event.preventDefault();
+      }}
+      onPointerDown={(event) => selection.press(event.currentTarget, event.nativeEvent)}
+    >
+      <DiffWorkerPoolProvider>
+        <CodeView<LAnnotation>
+          {...props}
+          {...(viewerRef ? { ref: viewerRef } : {})}
+          className={
+            className
+              ? `diff-render-surface [--code-background:var(--background)] outline-none ${className}`
+              : "diff-render-surface [--code-background:var(--background)] outline-none"
+          }
+          options={{
+            ...options,
+            onPostRender: (container, instance, phase) => {
+              noteLongLines(container);
+              if ("fileDiff" in instance) selection.onPostRender(container, instance, phase);
+              return onPostRender?.(container, instance, phase);
+            },
+            unsafeCSS: unsafeCSSExtra
+              ? `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}\n${unsafeCSSExtra}`
+              : `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}`,
+            itemMetrics: {
+              diffHeaderHeight: 32,
+              hunkSeparatorHeight: 24,
+              // Zero both spacing and paddingTop; Pierre's expanded-file fallback otherwise adds an 8px header
+              // gap.
+              spacing: 0,
+              paddingTop: 0,
+              // Include Pierre's 8px --diffs-gap-fallback in metrics or each expanded file loses a scrollable
+              // row.
+              paddingBottom: 8,
+            },
+            layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
+          }}
+        />
+      </DiffWorkerPoolProvider>
+    </div>
   );
 }

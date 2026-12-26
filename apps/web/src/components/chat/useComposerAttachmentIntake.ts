@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts";
 import {
   type ComposerContextReference,
-  collectInlineContextIds,
   stripInlineContextReferences,
 } from "~/lib/composerContextReferences";
 import {
@@ -32,6 +31,9 @@ import {
   normalizeComposerImageFileMimeType,
 } from "./composerAttachmentFiles";
 import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
@@ -49,7 +51,6 @@ import {
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   prepareImageForAttachment,
 } from "../../lib/imageCompression";
-import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
@@ -64,7 +65,7 @@ import {
 
 /**
  * Takes files into the draft: validates and reserves slots, compresses images, inserts
- * their inline chips, folds large pastes into text attachments, and confirms removing a referenced image.
+ * their inline chips, and folds large pastes into text attachments.
  */
 export function useComposerAttachmentIntake(input: {
   readonly activeThreadId: ChatComposerProps["activeThreadId"];
@@ -88,11 +89,17 @@ export function useComposerAttachmentIntake(input: {
   readonly isRevertingCheckpointRef: RefObject<boolean>;
   readonly setThreadError: ChatComposerProps["setThreadError"];
   readonly countReservedAttachments: () => number;
-  readonly addComposerImage: (image: ComposerImageAttachment) => string[];
-  readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
+  readonly addComposerImage: (
+    image: ComposerImageAttachment,
+    addition?: AttachmentAddition,
+  ) => string[];
+  readonly addComposerImagesToDraft: (
+    images: ComposerImageAttachment[],
+    addition?: AttachmentAddition,
+  ) => string[];
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
   ) => {
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -121,7 +128,6 @@ export function useComposerAttachmentIntake(input: {
     indirectUploadRoute,
     existingAttachmentNames,
     promptRef,
-    composerImagesRef,
     composerFilesRef,
     composerEditorRef,
     isRevertingCheckpointRef,
@@ -135,7 +141,8 @@ export function useComposerAttachmentIntake(input: {
   } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
 
-  const stageComposerAttachments = async (
+  const stageAddition = async (
+    addition: AttachmentAddition,
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
@@ -267,7 +274,7 @@ export function useComposerAttachmentIntake(input: {
     if (acceptedFiles.length > 0) {
       const heldFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
       const heldDedupKeys = new Set(heldFiles.map(composerFileDedupKey));
-      const storedIds = new Set(addComposerFilesToDraft(acceptedFiles).committedIds);
+      const storedIds = new Set(addComposerFilesToDraft(acceptedFiles, { addition }).committedIds);
       const repeatedFiles = acceptedFiles.filter(
         (file) => !storedIds.has(file.id) && heldDedupKeys.has(composerFileDedupKey(file)),
       );
@@ -293,7 +300,10 @@ export function useComposerAttachmentIntake(input: {
               held = nextHeld();
             }
             if (drop) continue;
-            const { committedIds } = addComposerFilesToDraft([file], { allowDuplicates: true });
+            const { committedIds } = addComposerFilesToDraft([file], {
+              allowDuplicates: true,
+              addition,
+            });
             if (committedIds.length === 0) {
               setThreadError(
                 threadId,
@@ -339,6 +349,7 @@ export function useComposerAttachmentIntake(input: {
       id: randomUUID(),
       name: file.name.trim() ? file.name : "image",
       file,
+      addition,
     }));
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
     if (questionAttachmentTarget)
@@ -403,11 +414,12 @@ export function useComposerAttachmentIntake(input: {
           movedThread
             ? store.addImages(movedThread, nextImages, {
                 onCapacityExceeded: ({ name }) => rejectedNames.push(name),
+                addition,
               })
             : nextImages.length === 1 && nextImages[0]
-              ? addComposerImage(nextImages[0])
+              ? addComposerImage(nextImages[0], addition)
               : nextImages.length > 1
-                ? addComposerImagesToDraft(nextImages)
+                ? addComposerImagesToDraft(nextImages, addition)
                 : [],
         ),
     );
@@ -461,6 +473,17 @@ export function useComposerAttachmentIntake(input: {
     return { inserted: insertedAny, staged: staged + storedImages.length };
   };
 
+  /** Resolves with whether inline references were inserted and how many attachments the draft took. */
+  const stageComposerAttachments = (
+    files: File[],
+    options?: Parameters<typeof stageAddition>[2],
+  ): ReturnType<typeof stageAddition> => {
+    // Opened in the tick the user added them, so whatever joins the draft while these compress
+    // or are read goes behind them. A .finally() call: the React Compiler cannot compile try/finally.
+    const addition = beginAttachmentAddition();
+    return stageAddition(addition, files, options).finally(() => endAttachmentAddition(addition));
+  };
+
   const addComposerAttachments = async (
     files: File[],
     options?: Parameters<typeof stageComposerAttachments>[1],
@@ -475,33 +498,11 @@ export function useComposerAttachmentIntake(input: {
       // Its compression finishes in the background and is dropped.
       if (questionAttachmentTarget)
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
+      composerEditorRef.current?.focus();
       return;
     }
-    const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
-    const referenced = collectInlineContextIds(promptRef.current).includes(
-      image ? imageContextReference(image).contextId : "",
-    );
-    if (!referenced) {
-      removeComposerImageFromDraft(imageId);
-      return;
-    }
-    const editor = composerEditorRef.current;
-    const confirmation = requestConfirmDialog(
-      t(
-        "Remove {name} from the message?\nIt is referenced in your text; removing it also removes every reference.",
-        { name: image?.name ?? t("this image") },
-      ),
-      { variant: "destructive" },
-    );
-    if (!confirmation) {
-      removeComposerImageFromDraft(imageId);
-      return;
-    }
-    void confirmation.then((confirmed) => {
-      if (!confirmed) return;
-      removeComposerImageFromDraft(imageId);
-      if (composerEditorRef.current === editor) editor?.focus();
-    });
+    removeComposerImageFromDraft(imageId);
+    composerEditorRef.current?.focus();
   };
 
   const foldPastedText = (

@@ -680,6 +680,18 @@ function environmentConnectionAtoms<R, ER>(
             Effect.map((supervisor) =>
               SubscriptionRef.changes(supervisor.state).pipe(
                 Stream.zipLatest(SubscriptionRef.changes(supervisor.session)),
+                Stream.changesWith(
+                  ([previous, previousSession], [next, nextSession]) =>
+                    Option.getOrUndefined(previousSession) === Option.getOrUndefined(nextSession) &&
+                    previous.phase === next.phase &&
+                    previous.generation === next.generation &&
+                    previous.desired === next.desired &&
+                    previous.network === next.network &&
+                    previous.stage === next.stage &&
+                    previous.attempt === next.attempt &&
+                    previous.lastFailure === next.lastFailure &&
+                    previous.retryAt === next.retryAt,
+                ),
               ),
             ),
           ),

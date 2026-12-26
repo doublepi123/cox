@@ -25,6 +25,19 @@ type Thread = Threads[number];
 type Filtered = { readonly source: Threads; readonly threads: Threads };
 const releasedThreads = new WeakMap<Threads, Threads>();
 const releasedRows = new WeakMap<Thread, Thread>();
+const appliedRows = new WeakMap<object, { readonly source: Thread; readonly row: Thread }>();
+
+export function applyThreadUpdateOnce(
+  update: object,
+  source: Thread,
+  apply: (thread: Thread) => Thread,
+): Thread {
+  const held = appliedRows.get(update);
+  if (held?.source === source) return held.row;
+  const row = apply(source);
+  appliedRows.set(update, { source, row });
+  return row;
+}
 
 function released(thread: Thread) {
   let row = releasedRows.get(thread);
@@ -116,7 +129,7 @@ export function createOptimisticThreadLifecycle(
             ...snapshot,
             threads: snapshot.threads.map((thread) =>
               (byThread.get(thread.id) ?? []).reduce(
-                (current, update) => update.apply(current),
+                (current, update) => applyThreadUpdateOnce(update, current, update.apply),
                 thread,
               ),
             ),
@@ -167,6 +180,7 @@ export function createOptimisticThreadLifecycle(
           const result = await command.run(registry, target);
           if (result._tag === "Success") {
             update.sequence = result.value.sequence;
+            appliedRows.delete(update);
             registry.update(pending, (current) => [...current]);
             const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
               if (snapshot === null || snapshot.snapshotSequence >= result.value.sequence) {

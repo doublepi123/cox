@@ -46,6 +46,16 @@ const settings = {
 } satisfies ServerSettings;
 
 describe("listAgentTools", () => {
+  it("includes eager command choices in the session fingerprint but never marks HTTP servers", () => {
+    const configured = { ...settings, eagerMcpServers: ["docs", "github", "tracker"] };
+    const overrides = { mcpServers: { github: true } };
+    const tools = resolveAgentTools(configured, projectId, overrides);
+    expect(tools.servers.map(({ eager }) => eager)).toEqual([true, undefined, true]);
+    expect(tools.fingerprint).not.toBe(
+      resolveAgentTools(settings, projectId, overrides).fingerprint,
+    );
+  });
+
   it("shows the thread's switches next to what settings give", () => {
     const overrides = { mcpServers: { github: true, docs: false }, skills: { "grill-me": true } };
     const listed = listAgentTools({

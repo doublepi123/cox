@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type AtomCommandSuccess, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { Atom, type AtomRegistry } from "effect/reactivity";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import type { TimelineEntry } from "../../session-logic";
 import { translateCurrent } from "../../i18n";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
@@ -106,7 +107,8 @@ export function resolveCitationPhase(input: {
   const source = input.entries.find(
     (entry) =>
       (entry.kind === "message" && entry.message.id === input.messageId) ||
-      (entry.kind === "proposed-plan" && entry.id === input.messageId),
+      ((entry.kind === "html-render" || entry.kind === "proposed-plan") &&
+        entry.id === input.messageId),
   );
   // The history store can hold the message a render before the entries do.
   if (!source) return { _tag: "loading" };
@@ -114,7 +116,8 @@ export function resolveCitationPhase(input: {
   const row = input.rows.find(
     (candidate) =>
       (candidate.kind === "message" && candidate.message.id === input.messageId) ||
-      (candidate.kind === "proposed-plan" && candidate.id === input.messageId),
+      ((candidate.kind === "html-render" || candidate.kind === "proposed-plan") &&
+        candidate.id === input.messageId),
   );
   if (row) return { _tag: "ready", rowId: row.id };
   return { _tag: "expanding" };
@@ -148,6 +151,10 @@ export function citedThreadSnapshot(input: {
   const item = input.thread.projection.visibleTurnItems.find(
     (row) =>
       (row.item.type === "proposed_plan" && row.item.id === input.messageId) ||
+      (row.item.type === "dynamic_tool" &&
+        row.item.id === input.messageId &&
+        row.item.status === "completed" &&
+        htmlRenderFromToolItem(row.item) !== undefined) ||
       ((row.item.type === "assistant_message" || row.item.type === "user_message") &&
         row.item.messageId === input.messageId),
   )?.item;
@@ -155,12 +162,7 @@ export function citedThreadSnapshot(input: {
     (row) => row.item.deferredWork?.deferredTurn === true,
   ).length;
   return {
-    message:
-      item === undefined
-        ? null
-        : item.type === "assistant_message" || item.type === "proposed_plan"
-          ? "assistant"
-          : "other",
+    message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
     // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
     hasMoreHistory:
       input.history.hasMoreHistory ||

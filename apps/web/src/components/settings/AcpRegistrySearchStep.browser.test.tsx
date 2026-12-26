@@ -1,6 +1,8 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import * as Cause from "effect/Cause";
+import { setLanguagePreference } from "~/i18n";
 
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
@@ -105,6 +107,17 @@ function setup() {
   });
 }
 
+it("explains an unknown agent download failure in Chinese", async () => {
+  setup();
+  setLanguagePreference("zh");
+  using _locale = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  state.result = { agents: [gemini] };
+  state.prepare.mockResolvedValueOnce({ _tag: "Failure", cause: Cause.fail({}) });
+  await using screen = await render(<Step />);
+  await screen.getByRole("button", { name: "选择 Gemini CLI" }).click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("无法下载智能体，请重试。");
+});
+
 it("rechecks the grant before preparing an agent", async () => {
   setup();
   state.result = { agents: [gemini] };
@@ -112,7 +125,7 @@ it("rechecks the grant before preparing an agent", async () => {
   await using _screen = await render(<Step onPrepared={onPrepared} />);
   state.canManage = false;
 
-  await page.getByRole("button", { name: "Add Gemini CLI" }).click();
+  await page.getByRole("button", { name: "Choose Gemini CLI" }).click();
 
   expect(state.prepare).not.toHaveBeenCalled();
   expect(onPrepared).not.toHaveBeenCalled();
@@ -123,8 +136,8 @@ it("leaves out Registry agents that Cox supports as their own providers", async 
   state.result = { agents: [gemini, { ...gemini, id: "codex-acp", name: "Codex" }] };
   await using _screen = await render(<Step />);
 
-  expect(page.getByRole("button", { name: "Add Gemini CLI" }).query()).not.toBeNull();
-  expect(page.getByRole("button", { name: "Add Codex" }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "Choose Gemini CLI" }).query()).not.toBeNull();
+  expect(page.getByRole("button", { name: "Choose Codex" }).query()).toBeNull();
 });
 
 it("bounds pasted registry searches before debounce and submission", async () => {

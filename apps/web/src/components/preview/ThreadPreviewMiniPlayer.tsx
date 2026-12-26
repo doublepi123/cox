@@ -37,6 +37,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import {
   streamedSourceKey,
   useBrowserMiniPlayerSource,
+  useControlBarHeight,
   useStreamedSourceSize,
 } from "./threadPreviewMiniPlayerState";
 import { PreviewUnreachable } from "./PreviewUnreachable";
@@ -46,6 +47,7 @@ import {
   PREVIEW_MINI_PLAYER_CORNER_RADIUS,
   PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX,
   type PreviewMiniPlayerFrame,
+  type PreviewMiniPlayerSourceSize,
   resizePreviewMiniPlayer,
   resolvePreviewMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
@@ -188,6 +190,7 @@ function BrowserMiniPlayer({
                 true,
               )
             }
+            onControlBarHeight={(height) => useControlBarHeight.setState(height, true)}
             onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "floating")}
             className={cn("size-full", loadFailed && "invisible")}
           />
@@ -219,7 +222,7 @@ function MiniPlayerShell({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly miniPlayer: PreviewMiniPlayerState;
-  readonly sourceSize: PreviewMiniPlayerSize;
+  readonly sourceSize: PreviewMiniPlayerSourceSize;
   readonly label: string;
   readonly onOpenInPanel: () => void;
   readonly pillActions?: ReactNode;

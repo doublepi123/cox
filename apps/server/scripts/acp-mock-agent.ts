@@ -27,6 +27,7 @@ const antigravityResumeThoughtLevel = process.env.T3_ACP_RESUME_THOUGHT_LEVEL;
 // Google-account agy can answer a reopened session without its model list.
 const loadOmitsConfigOptions = process.env.T3_ACP_LOAD_OMITS_CONFIG_OPTIONS === "1";
 let resumesOmittingConfigOptions = Number(process.env.T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS ?? 0);
+let rejectNextModel = false;
 // GitHub Copilot CLI advertises URL-shaped session mode ids.
 const copilotModesProfile = process.env.T3_ACP_COPILOT_MODES === "1";
 const copilotModeId = (name: string) =>
@@ -736,6 +737,7 @@ const program = Effect.gen(function* () {
         yield* publishAntigravityCommands(request.sessionId);
       }
       const omitConfigOptions = resumesOmittingConfigOptions > 0;
+      rejectNextModel = omitConfigOptions && process.env.T3_ACP_REJECT_UNLISTED_MODEL === "1";
       if (omitConfigOptions) resumesOmittingConfigOptions -= 1;
       return {
         modes: modeState(),
@@ -950,6 +952,13 @@ const program = Effect.gen(function* () {
         // goes out first, then this one.
         yield* Deferred.await(delayedLoadReplied);
         yield* Effect.sleep(100);
+      }
+      if (rejectNextModel && request.configId === "model") {
+        rejectNextModel = false;
+        return yield* AcpError.AcpRequestError.invalidParams("Model unavailable on resume", {
+          method: "session/set_config_option",
+          params: request,
+        });
       }
       if (failSetModeConfigOption && request.configId === "mode") {
         return yield* AcpError.AcpRequestError.invalidParams(

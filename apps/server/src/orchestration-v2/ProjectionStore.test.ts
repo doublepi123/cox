@@ -13,8 +13,12 @@ import {
   CheckpointScopeId,
   MessageId,
   type ModelSelection,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2WorkflowGraph,
@@ -106,6 +110,267 @@ const traceSqlStatements = () => {
   });
   return { statements, tracer };
 };
+
+function makeThread(
+  threadId: ThreadId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2AppThread> = {},
+): OrchestrationV2AppThread {
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    id: threadId,
+    projectId: ProjectId.make(`project:${threadId}`),
+    title: `Thread ${threadId}`,
+    providerInstanceId,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: threadId,
+    },
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function makeRun(
+  threadId: ThreadId,
+  runId: RunId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2Run> = {},
+): OrchestrationV2Run {
+  const status = overrides.status ?? "completed";
+  return {
+    id: runId,
+    threadId,
+    ordinal: 1,
+    providerInstanceId,
+    modelSelection,
+    providerThreadId: null,
+    userMessageId: MessageId.make(`message:${runId}`),
+    rootNodeId: null,
+    activeAttemptId: null,
+    status,
+    requestedAt: now,
+    startedAt: status === "starting" || status === "queued" ? null : now,
+    completedAt: status === "completed" ? now : null,
+    checkpointId: null,
+    contextHandoffId: null,
+    ...overrides,
+  };
+}
+
+function makeProviderThread(
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2ProviderThread> = {},
+): OrchestrationV2ProviderThread {
+  return {
+    id: providerThreadId,
+    driver,
+    providerInstanceId,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    pendingBackgroundTasks: [],
+    contextUsage: null,
+    nativeMetadata: null,
+    goal: null,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function makeNode(
+  threadId: ThreadId,
+  nodeId: NodeId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2ExecutionNode> = {},
+): OrchestrationV2ExecutionNode {
+  const status = overrides.status ?? "running";
+  return {
+    id: nodeId,
+    threadId,
+    runId: null,
+    parentNodeId: null,
+    rootNodeId: nodeId,
+    kind: "assistant_message",
+    status,
+    countsForRun: false,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: now,
+    completedAt: status === "running" ? null : now,
+    ...overrides,
+  };
+}
+
+type BuiltTurnItem = Exclude<OrchestrationV2TurnItem, { readonly type: "fork" }>;
+type TurnItemOf<Type> = Extract<BuiltTurnItem, { readonly type: Type }>;
+type TurnItemBaseKey = Exclude<keyof OrchestrationV2TurnItem, "type">;
+type TurnItemFields<Item> = Item extends BuiltTurnItem
+  ? Omit<Item, TurnItemBaseKey> & Partial<Pick<Item, TurnItemBaseKey>>
+  : never;
+
+function makeTurnItem<Type extends BuiltTurnItem["type"]>(
+  threadId: ThreadId,
+  itemId: TurnItemId,
+  now: DateTime.Utc,
+  fields: { readonly type: Type } & TurnItemFields<TurnItemOf<Type>>,
+): TurnItemOf<Type>;
+function makeTurnItem(
+  threadId: ThreadId,
+  itemId: TurnItemId,
+  now: DateTime.Utc,
+  fields: TurnItemFields<BuiltTurnItem>,
+): BuiltTurnItem {
+  const status = fields.status ?? "completed";
+  return {
+    id: itemId,
+    threadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status,
+    title: null,
+    startedAt: now,
+    completedAt: status === "running" ? null : now,
+    updatedAt: now,
+    ...fields,
+  };
+}
+
+function makeDynamicToolItem(
+  threadId: ThreadId,
+  itemId: TurnItemId,
+  now: DateTime.Utc,
+  overrides: Partial<TurnItemOf<"dynamic_tool">> = {},
+) {
+  return makeTurnItem(threadId, itemId, now, {
+    type: "dynamic_tool",
+    toolName: "mcp__test_tool",
+    input: {},
+    output: { ok: true },
+    ...overrides,
+  });
+}
+
+function threadCreatedEvent(
+  eventId: string,
+  thread: OrchestrationV2AppThread,
+  occurredAt: DateTime.Utc = thread.createdAt,
+): Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }> {
+  return {
+    id: EventId.make(eventId),
+    type: "thread.created",
+    threadId: thread.id,
+    providerInstanceId: thread.providerInstanceId,
+    occurredAt,
+    payload: thread,
+  };
+}
+
+function runEvent(
+  eventId: string,
+  type: "run.created" | "run.updated",
+  run: OrchestrationV2Run,
+  occurredAt: DateTime.Utc = run.requestedAt,
+): Extract<OrchestrationV2DomainEvent, { readonly type: "run.created" | "run.updated" }> {
+  return {
+    id: EventId.make(eventId),
+    type,
+    threadId: run.threadId,
+    runId: run.id,
+    ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+    providerInstanceId: run.providerInstanceId,
+    occurredAt,
+    payload: run,
+  };
+}
+
+function providerThreadUpdatedEvent(
+  eventId: string,
+  providerThread: OrchestrationV2ProviderThread,
+  occurredAt: DateTime.Utc = providerThread.updatedAt,
+  threadId?: ThreadId,
+): Extract<OrchestrationV2DomainEvent, { readonly type: "provider-thread.updated" }> {
+  const resolvedThreadId = threadId ?? providerThread.appThreadId;
+  if (resolvedThreadId === null) {
+    throw new Error(
+      `providerThreadUpdatedEvent(${eventId}) requires threadId when appThreadId is null`,
+    );
+  }
+  return {
+    id: EventId.make(eventId),
+    type: "provider-thread.updated",
+    threadId: resolvedThreadId,
+    driver: providerThread.driver,
+    providerInstanceId: providerThread.providerInstanceId,
+    occurredAt,
+    payload: providerThread,
+  };
+}
+
+function nodeUpdatedEvent(
+  eventId: string,
+  node: OrchestrationV2ExecutionNode,
+  occurredAt: DateTime.Utc = node.startedAt ?? DateTime.makeUnsafe(0),
+): Extract<OrchestrationV2DomainEvent, { readonly type: "node.updated" }> {
+  return {
+    id: EventId.make(eventId),
+    type: "node.updated",
+    threadId: node.threadId,
+    ...(node.runId === null ? {} : { runId: node.runId }),
+    nodeId: node.id,
+    occurredAt,
+    payload: node,
+  };
+}
+
+function turnItemUpdatedEvent(
+  eventId: string,
+  item: OrchestrationV2TurnItem,
+  occurredAt: DateTime.Utc = item.updatedAt,
+): Extract<OrchestrationV2DomainEvent, { readonly type: "turn-item.updated" }> {
+  return {
+    id: EventId.make(eventId),
+    type: "turn-item.updated",
+    threadId: item.threadId,
+    ...(item.runId === null ? {} : { runId: item.runId }),
+    ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+    occurredAt,
+    payload: item,
+  };
+}
 
 /** The shell index flags every live shell and matches its shells on the fields subscriber trims read. */
 const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
@@ -2685,6 +2950,157 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
 
 it.effect("SQL projection keeps background thread updates out of updatedAt", () =>
   backgroundThreadUpdatesKeepTimestamp.pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lists as idle only the delegated children Stop has nothing to do for", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const parentId = ThreadId.make("thread:idle-children");
+    const childId = (state: string) => ThreadId.make(`thread:idle-children:${state}`);
+    const delegate = (parentId: ThreadId, childId: ThreadId) => {
+      const taskId = NodeId.make(`task:${childId}`);
+      return [
+        threadCreatedEvent(`created:${childId}`, makeThread(childId, now)),
+        runEvent(
+          `run:${childId}`,
+          "run.created",
+          makeRun(childId, RunId.make(`run:${childId}`), now),
+        ),
+        {
+          id: EventId.make(taskId),
+          type: "subagent.updated",
+          threadId: parentId,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId: parentId,
+            runId: null,
+            parentNodeId: NodeId.make("parent-node"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: childId,
+            nativeTaskRef: null,
+            prompt: "Do child work",
+            title: null,
+            model: null,
+            status: "completed",
+            result: "Done",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+      ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
+    };
+    const laterRun = (threadId: ThreadId, overrides: Parameters<typeof makeRun>[3]) =>
+      runEvent(
+        `later:${threadId}`,
+        "run.created",
+        makeRun(threadId, RunId.make(`later:${threadId}`), now, { ordinal: 2, ...overrides }),
+      );
+    const changed = (id: ThreadId, overrides: Parameters<typeof makeThread>[2]) => [
+      threadCreatedEvent(`changed:${id}`, makeThread(id, now, overrides)),
+    ];
+    const backgroundTask = (id: ThreadId, overrides: Parameters<typeof makeProviderThread>[3]) =>
+      providerThreadUpdatedEvent(
+        `provider:${id}`,
+        makeProviderThread(id, ProviderThreadId.make(`provider:${id}`), now, {
+          pendingBackgroundTasks: [{ taskId: "shell", kind: "command" }],
+          ...overrides,
+        }),
+        now,
+        id,
+      );
+    const states: Record<string, (id: ThreadId) => ReadonlyArray<OrchestrationV2DomainEvent>> = {
+      finished: () => [],
+      unreadable: () => [],
+      "unreadable-link": () => [],
+      running: (id) => [laterRun(id, { status: "running" })],
+      queued: (id) => [laterRun(id, { status: "queued" })],
+      failed: (id) => [laterRun(id, { status: "failed" })],
+      cancelled: (id) => [laterRun(id, { status: "cancelled" })],
+      "owed-wake": (id) => [
+        laterRun(id, {
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: 2,
+            delivery: { generation: 1, messageId: MessageId.make("wake"), taskIds: [] },
+          },
+        }),
+      ],
+      "open-item": (id) => [
+        turnItemUpdatedEvent(
+          `item:${id}`,
+          makeDynamicToolItem(id, TurnItemId.make(`item:${id}`), now, { status: "running" }),
+        ),
+      ],
+      "background-task": (id) => [backgroundTask(id, {})],
+      "node-background-task": (id) => {
+        const node = makeNode(id, NodeId.make(`node:${id}`), now, { status: "completed" });
+        return [
+          nodeUpdatedEvent(`node:${id}`, node),
+          backgroundTask(id, { appThreadId: null, ownerNodeId: node.id }),
+        ];
+      },
+      "limit-recovery": (id) =>
+        changed(id, {
+          limitRecovery: { runId: RunId.make(`run:${id}`), resetAt: nowIso, autoResume: true },
+        }),
+      "watched-pull-request": (id) =>
+        changed(id, {
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "acme/app",
+              number: 1,
+              url: "https://github.com/acme/app/pull/1",
+              source: "agent",
+              linkedAt: nowIso,
+              snapshot: null,
+              stack: null,
+              watch: {
+                startedAt: nowIso,
+                headSha: null,
+                failedChecks: [],
+                passed: false,
+                passedChecks: [],
+                remarksThrough: nowIso,
+                remarkIds: [],
+                conflicting: false,
+                wakes: 0,
+              },
+            },
+          ],
+        }),
+      // Its own delegate may still be running.
+      nested: (id) => delegate(id, ThreadId.make("thread:idle-children:grandchild")),
+    };
+    for (const event of [
+      threadCreatedEvent("parent", makeThread(parentId, now)),
+      ...Object.entries(states).flatMap(([state, events]) => [
+        ...delegate(parentId, childId(state)),
+        ...events(childId(state)),
+      ]),
+    ]) {
+      yield* store.apply(event);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+      WHERE thread_id = ${childId("unreadable")}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.pullRequests', json('["bad"]'))
+      WHERE thread_id = ${childId("unreadable-link")}`;
+
+    assert.deepEqual(
+      [...(yield* store.listIdleAppOwnedChildThreadIds(parentId))],
+      [childId("finished")],
+    );
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("stopping a settled thread's idle provider session keeps its updatedAt", () =>
@@ -9947,6 +10363,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* store.getLimitRecoveryWakeAt(reset),
         DateTime.toEpochMillis(DateTime.add(reset, { minutes: 1 })),
       );
+      const departed = {
+        state: "departed",
+        handoffId: "move",
+        environmentId: "box",
+        label: "Box",
+        threadId: "thread:moved",
+      };
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(${originalRow!.payload_json}, '$.handoff', json(${encodeUnknownJsonString(departed)}))
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
+          (row) => row.id === threadId,
+        ),
+      );
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', NULL, '$.limitRecovery.autoResume', json('false'))
         WHERE thread_id = ${threadId}`;
@@ -13367,11 +13798,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           },
         });
 
-        const run1Items = yield* store.getProviderSwitchHistory(threadId, [run1]);
+        const traced = traceSqlStatements();
+        const run1Items = yield* store
+          .getProviderSwitchHistory(threadId, [run1])
+          .pipe(Effect.withTracer(traced.tracer));
         assert.lengthOf(run1Items, 2);
         assert.equal(run1Items[0]?.id, msgId);
         assert.isFalse("skipped" in run1Items[0]!);
         assert.deepEqual(run1Items[1], { id: reasoningId, skipped: true });
+        // Rows are picked on the index alone: measuring them here would read a long thread's pages.
+        const query = traced.statements.find((statement) => statement.includes("AS eligible"));
+        assert.isDefined(query);
+        const plan = (yield* (yield* SqlClient.SqlClient).unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${query}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(
+          plan,
+          "COVERING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
+        );
         assert.deepEqual(yield* store.getProviderSwitchHistory(threadId, []), []);
         // Exceeds SQLite's default 32,766 bound-parameter limit.
         const manyRunIds = [
@@ -13386,6 +13832,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(
           (yield* store.getTurnStartHistory(threadId, manyRunIds)).map((item) => item.id),
           [msgId],
+        );
+
+        // One command more than a handoff can hold: the oldest keeps its place, unread.
+        const run3 = RunId.make("run:provider-switch-history:3");
+        const commandIds = Array.from({ length: 257 }, (_, index) =>
+          TurnItemId.make(`item:provider-switch-history:command:${index}`),
+        );
+        yield* Effect.forEach(commandIds, (id, index) =>
+          store.apply(
+            turnItemUpdatedEvent(
+              `event:provider-switch-history:command:${index}`,
+              makeTurnItem(threadId, id, at, {
+                type: "command_execution",
+                runId: run3,
+                ordinal: 4 + index,
+                input: "true",
+              }),
+            ),
+          ),
+        );
+        const commands = yield* store.getProviderSwitchHistory(threadId, [null, run3]);
+        assert.deepEqual(
+          commands.map((item) => item.id),
+          commandIds,
+        );
+        assert.deepEqual(
+          commands.filter((item) => "unread" in item).map((item) => item.id),
+          commandIds.slice(0, 1),
         );
       }),
   );

@@ -655,6 +655,33 @@ describe("RpcSessionFactory", () => {
     }),
   );
 
+  it.effect("redials without waiting for an interrupt on a socket that never opened", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const attempt = yield* Effect.forkChild(
+        factory.connect(PREPARED).pipe(
+          Effect.flatMap((session) => session.ready),
+          Effect.scoped,
+        ),
+      );
+      const opening = yield* awaitSocket(sockets);
+      yield* TestClock.adjust(0);
+      const redial = yield* Effect.forkChild(
+        Fiber.interrupt(attempt).pipe(Effect.andThen(factory.connect(PREPARED))),
+      );
+      yield* TestClock.adjust("100 millis");
+      const openedWithinBudget = sockets.length;
+      yield* TestClock.adjust("1 second");
+      const session = yield* Fiber.join(redial);
+      const next = yield* awaitSocket(sockets, 1);
+      next.open();
+      yield* completeInitialConfig(next);
+      yield* session.ready;
+      expect(opening.readyState).toBe(TestWebSocket.CLOSED);
+      expect(openedWithinBudget).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
   it.effect("ends a stream at once when its socket closes", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();

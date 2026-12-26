@@ -1,12 +1,22 @@
 import { useTranslation } from "../../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  isProviderSignedIn,
+  isProviderSignInActive,
+  providerNames,
+} from "@t3tools/client-runtime/provider-sign-in";
+import {
+  isProviderCheckPending,
+  isProviderSnapshotHealthy,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { WizardFooter, WizardPanel } from "../ui/wizard";
-import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
+import { ProviderAuthenticationSection, SignInStatus } from "./ProviderAuthenticationSection";
+import { ProviderSetupSection } from "./ProviderSetupSection";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 
@@ -29,19 +39,39 @@ export function ProviderWizardAuthenticationStep({
     serverEnvironment.providerAuthState({ environmentId, input: { instanceId } }),
   );
   const auth = query.data;
-  const active =
-    auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const signedIn =
-    provider?.auth.status === "authenticated" ||
-    (provider?.auth.status === "unknown" && auth?.phase === "succeeded");
-  const isDiscovering = !signedIn && !query.error && auth?.methods === undefined;
+  const active = isProviderSignInActive(auth);
+  const signedIn = provider !== undefined && isProviderSignedIn(provider, auth);
+  const checking =
+    provider === undefined ||
+    isProviderCheckPending(provider) ||
+    (provider.installed && !signedIn && !query.error && auth?.methods === undefined);
   const canAuthenticate = (auth?.methods?.length ?? 0) > 0;
+  const needsAccount =
+    provider !== undefined &&
+    !checking &&
+    (canAuthenticate ||
+      active ||
+      signedIn ||
+      provider.auth.status === "unauthenticated" ||
+      !isProviderSnapshotHealthy(provider));
+  const done = signedIn || (!checking && !needsAccount);
 
   return (
     <>
       <WizardPanel reserveSpace>
         <SettingsGroup variant="plain">
-          {provider && (canAuthenticate || signedIn) ? (
+          {provider?.setup?.canInstall ? (
+            // Installs the provider's CLI first when it is missing, then signs in.
+            <ProviderSetupSection
+              environmentId={environmentId}
+              environmentLabel={environmentLabel}
+              instanceId={instanceId}
+              provider={provider}
+              enabled={provider.enabled}
+              readOnly={false}
+              displayName={provider.displayName ?? provider.driver}
+            />
+          ) : provider && needsAccount ? (
             <ProviderAuthenticationSection
               environmentId={environmentId}
               environmentLabel={environmentLabel}
@@ -51,7 +81,9 @@ export function ProviderWizardAuthenticationStep({
                 setup: {
                   ...provider.setup,
                   canInstall: provider.setup?.canInstall ?? false,
-                  canAuthenticate,
+                  canAuthenticate:
+                    canAuthenticate ||
+                    (auth?.methods === undefined && provider.setup?.canAuthenticate === true),
                 },
               }}
               readOnly={false}
@@ -60,28 +92,13 @@ export function ProviderWizardAuthenticationStep({
             <SettingsRow
               title={t("Account")}
               description={
-                isDiscovering
-                  ? t("Discovering sign-in methods…")
-                  : (query.error ??
-                    auth?.message ??
-                    t("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-              }
-              control={
-                isDiscovering ? (
-                  <Button disabled size="sm" variant="outline">
-                    {t("Sign in")}
-                  </Button>
-                ) : provider?.setup?.documentationUrl ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    render={
-                      <a href={provider.setup.documentationUrl} target="_blank" rel="noreferrer" />
-                    }
-                  >
-                    {t("Open docs")}
-                  </Button>
-                ) : undefined
+                checking ? (
+                  <SignInStatus busy>{t("Checking how to sign in…")}</SignInStatus>
+                ) : (
+                  t("No sign-in needed. {provider} is ready.", {
+                    provider: providerNames(provider!).name,
+                  })
+                )
               }
             />
           )}
@@ -90,11 +107,11 @@ export function ProviderWizardAuthenticationStep({
       <WizardFooter>
         <Button
           size="sm"
-          variant={signedIn ? "default" : "outline"}
+          variant={done ? "default" : "outline"}
           disabled={active}
           onClick={onFinish}
         >
-          {signedIn ? t("Done") : t("Skip for now")}
+          {done ? t("Done") : t("Skip for now")}
         </Button>
       </WizardFooter>
     </>

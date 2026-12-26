@@ -35,7 +35,28 @@ diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
 index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a0e6645c3 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
-@@ -88,20 +88,36 @@ const isProcessAlive = (command, childProcess) => {
+@@ -57,6 +57,20 @@ const handleInputErrors = writable => {
+   writable.on("error", onError);
+   writable.once("close", () => writable.off("error", onError));
+ };
++const bufferOutput = (readable, buffers, onError) => {
++  const passThrough = new PassThrough();
++  buffers.push(passThrough);
++  passThrough.on("error", () => {});
++  readable.on("error", error => passThrough.destroy(error));
++  readable.once("close", () => {
++    if (!readable.readableEnded) passThrough.destroy();
++  });
++  readable.pipe(passThrough);
++  return Stream.suspend(() => passThrough.errored ? Stream.fail(onError(passThrough.errored)) : NodeStream.fromReadable({
++    evaluate: () => passThrough,
++    onError
++  }));
++};
+ /** Node has recorded the leader's exit, after which its PID may be reused by an unrelated process. */
+ const hasExited = childProcess => childProcess.exitCode !== null || childProcess.signalCode !== null;
+ /** Only a detached POSIX child leads its own process group. */
+@@ -88,20 +102,36 @@ const isProcessAlive = (command, childProcess) => {
      return isUnsignallableProcessGroup(error);
    }
  };
@@ -76,7 +97,67 @@ index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a
    const fs = yield* FileSystem.FileSystem;
    const path = yield* Path.Path;
    const resolveWorkingDirectory = Effect.fnUntraced(function* (options) {
-@@ -372,7 +388,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn) {
+@@ -211,7 +241,7 @@
+   // Runs a user-provided input stream into its sink, recording a failure of
+   // the source stream so that it can be surfaced by the process exit code
+   const runInputStream = (stream, sink, inputFailure) => Effect.forkScoped(Stream.run(Stream.tapError(stream, error => Deferred.fail(inputFailure, error)), sink));
+-  const setupAdditionalFds = Effect.fnUntraced(function* (command, childProcess, additionalFds, inputFailure) {
++  const setupAdditionalFds = Effect.fnUntraced(function* (command, childProcess, additionalFds, inputFailure, buffers) {
+     if (additionalFds.length === 0) {
+       return {
+         getInputFd: () => Sink.drain,
+@@ -240,20 +270,7 @@
+     const setupOutput = (fd, nodeStream, sink) => {
+       let stream = Stream.empty;
+       if (nodeStream && "read" in nodeStream) {
+-        const passThrough = new PassThrough();
+-        // Retain errors raised before anyone reads, e.g. a failed write on a
+-        // duplex fd, so they neither go uncaught nor leave later readers hanging
+-        let error = undefined;
+-        passThrough.on("error", cause => {
+-          error ??= cause;
+-        });
+-        nodeStream.on("error", cause => passThrough.destroy(cause));
+-        nodeStream.pipe(passThrough);
+-        const onError = cause => toPlatformError(`fromReadable(fd${fd})`, toError(cause), command);
+-        stream = Stream.suspend(() => error === undefined ? NodeStream.fromReadable({
+-          evaluate: () => passThrough,
+-          onError
+-        }) : Stream.fail(onError(error)));
++        stream = bufferOutput(nodeStream, buffers, error => toPlatformError(`fromReadable(fd${fd})`, toError(error), command));
+       }
+       if (sink) {
+         stream = Stream.transduce(stream, sink);
+@@ -312,25 +329,9 @@
+     }
+     return Effect.succeed(sink);
+   });
+-  const setupChildOutputStreams = (command, childProcess, stdoutConfig, stderrConfig) => {
+-    let stdout = childProcess.stdout ? (() => {
+-      const passThrough = new PassThrough();
+-      childProcess.stdout.on("error", error => passThrough.destroy(error));
+-      childProcess.stdout.pipe(passThrough);
+-      return NodeStream.fromReadable({
+-        evaluate: () => passThrough,
+-        onError: error => toPlatformError("fromReadable(stdout)", toError(error), command)
+-      });
+-    })() : Stream.empty;
+-    let stderr = childProcess.stderr ? (() => {
+-      const passThrough = new PassThrough();
+-      childProcess.stderr.on("error", error => passThrough.destroy(error));
+-      childProcess.stderr.pipe(passThrough);
+-      return NodeStream.fromReadable({
+-        evaluate: () => passThrough,
+-        onError: error => toPlatformError("fromReadable(stderr)", toError(error), command)
+-      });
+-    })() : Stream.empty;
++  const setupChildOutputStreams = (command, childProcess, stdoutConfig, stderrConfig, buffers) => {
++    let stdout = childProcess.stdout ? bufferOutput(childProcess.stdout, buffers, error => toPlatformError("fromReadable(stdout)", toError(error), command)) : Stream.empty;
++    let stderr = childProcess.stderr ? bufferOutput(childProcess.stderr, buffers, error => toPlatformError("fromReadable(stderr)", toError(error), command)) : Stream.empty;
+     if (Sink.isSink(stdoutConfig.stream)) {
+       stdout = Stream.transduce(stdout, stdoutConfig.stream);
+     }
+@@ -372,7 +373,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn) {
    const killProcessGroup = (command, childProcess, signal) => {
      if (globalThis.process.platform === "win32") {
        return Effect.callback(resume => {
@@ -85,7 +166,43 @@ index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a
            if (error) {
              resume(Effect.fail(toPlatformError("kill", toError(error), command)));
            } else {
-@@ -813,6 +829,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
+@@ -522,6 +523,7 @@
+           // settle a destroyed, backpressured stdin while the child is alive, and
+           // a child may wait for stdin EOF before exiting.
+           const inputScope = Scope.makeUnsafe();
++          const buffers = [];
+           const [childProcess, exitSignal] = yield* Effect.acquireRelease(spawn(spawnProcess, cmd, buildSpawnOptions(cmd.options, {
+             cwd,
+             env,
+@@ -529,7 +531,12 @@
+           }, process.platform)), ([childProcess, exitSignal], exit) => Effect.all([Scope.close(inputScope, exit), releaseProcess(childProcess, exitSignal)], {
+             concurrency: "unbounded",
+             discard: true
+-          }));
++          }).pipe(Effect.ensuring(Effect.sync(() => {
++            if (!isReferenced) return;
++            const error = new globalThis.Error("The scope of the command was closed before its output was read");
++            for (const buffer of buffers) buffer.destroy(error);
++            for (const stream of childProcess.stdio) stream?.destroy();
++          }))));
+           const pid = ProcessId(childProcess.pid);
+           if (ownsProcessGroup(cmd)) {
+             childProcess.on("exit", code => {
+@@ -557,11 +564,11 @@
+             all,
+             stderr,
+             stdout
+-          } = setupChildOutputStreams(cmd, childProcess, stdoutConfig, stderrConfig);
++          } = setupChildOutputStreams(cmd, childProcess, stdoutConfig, stderrConfig, buffers);
+           const {
+             getInputFd,
+             getOutputFd
+-          } = yield* Scope.provide(inputScope)(setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, inputFailure));
++          } = yield* Scope.provide(inputScope)(setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, inputFailure, buffers));
+           // Fails once the exit status can no longer be observed
+           const isRunning = Effect.suspend(() => Deferred.isDoneUnsafe(exitSignal) ? Effect.as(Deferred.await(exitSignal), false) : Effect.succeed(true));
+           // A failed input stream truncates the input of the child process, so
+@@ -813,6 +820,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
   * @category layers
   * @since 4.1.6
   */
@@ -97,7 +214,32 @@ diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
 index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..c6f1b9b0341849acd66ef85e508c40af6a2d3078 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -164,11 +164,16 @@ class Proxy {
+@@ -70,12 +70,14 @@ export class ProxiedProcess extends EventEmitter {
+     if (!this.referenced && !this.done) {
+       this.referenced = true;
+       this.proxy.ref();
++      this.proxy.send({ _tag: "Ref", id: this.id, referenced: true });
+     }
+   }
+   unref() {
+     if (this.referenced) {
+       this.referenced = false;
+       this.proxy.unref();
++      if (!this.done) this.proxy.send({ _tag: "Ref", id: this.id, referenced: false });
+     }
+   }
+   attach(fd, socket) {
+@@ -128,8 +130,8 @@ export class ProxiedProcess extends EventEmitter {
+     if (this.pendingExit !== undefined) this.onExit(...this.pendingExit);
+   }
+   finish() {
+-    this.unref();
+     this.done = true;
++    this.unref();
+     this.proxy.release(this.id);
+   }
+ }
+@@ -164,11 +166,16 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
@@ -114,16 +256,17 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..c6f1b9b0341849acd66ef85e508c40af
        if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
          throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
        }
-@@ -186,7 +191,7 @@ class Proxy {
+@@ -186,7 +193,8 @@ class Proxy {
        }
        this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
          env,
 -        stdio: ["inherit", "inherit", "inherit", "ipc"],
++        detached: globalThis.process.platform === "linux",
 +        stdio: ["inherit", "ignore", "ignore", "ipc"],
          windowsHide: true
        });
        this.pid = this.child.pid;
-@@ -295,21 +300,46 @@ class Proxy {
+@@ -295,21 +303,46 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
@@ -179,7 +322,7 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..c6f1b9b0341849acd66ef85e508c40af
      this.closeServer();
    }
    updateRef() {
-@@ -322,9 +352,19 @@ class Proxy {
+@@ -322,9 +355,19 @@ class Proxy {
      }
    }
    receive(message) {
@@ -200,7 +343,7 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..c6f1b9b0341849acd66ef85e508c40af
      switch (message._tag) {
        case "Spawned":
          this.stopTimer(message.id);
-@@ -430,9 +470,11 @@ export const make = options => {
+@@ -430,9 +473,11 @@ export const make = options => {
    const get = () => {
      if (current.exited) {
        current = new Proxy(options);
@@ -232,21 +375,21 @@ index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e
          if (errno) throw new Error(\`setBlocking failed: \${Util.getSystemErrorName(errno)}\`)
        }
        const child = ChildProcess.spawn(command, args, { ...options, stdio: values                                  })
-+      child.on("spawn", () => running.set(child, options.detached ? -child.pid : child.pid))
-+      child.on("exit", () => running.delete(child))
++      child.on("spawn", () => running.set(id, { target: options.detached ? -child.pid : child.pid, referenced: true }))
++      child.on("exit", () => running.delete(id))
        child.on("error", (error) => send({ _tag: "Error", id, error: serializeError(error) }))
        child.on("spawn", () => send({ _tag: "Spawned", id, pid: child.pid }))
        child.on("exit", (code, signal) => send({ _tag: "Exit", id, code, signal }))
-@@ -85,8 +89,19 @@ export const run = ()       => {
+@@ -85,8 +89,25 @@ export const run = ()       => {
    // the proxy process exits when its commands have exited.
    process.on("SIGINT", () => {})
    process.on("SIGTERM", () => {})
 +  // An application that was killed never stops its commands, so they die with its channel.
-+  // A deliberate close leaves them, so an unreferenced command can outlive the application.
 +  let closing = false
 +  process.on("disconnect", () => {
 +    if (closing) return
-+    for (const target of running.values()) {
++    for (const { target, referenced } of running.values()) {
++      if (!referenced) continue
 +      try {
 +        process.kill(target, "SIGKILL")
 +      } catch {}
@@ -254,7 +397,13 @@ index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e
 +  })
    process.once("message", ({ socketPath, token }                                                         ) => {
 -    process.on("message", (request         ) => spawn(socketPath, token, request))
-+    process.on("message", (request         ) => request._tag === "Close" ? closing = true : spawn(socketPath, token, request))
++    process.on("message", (request         ) => {
++      if (request._tag === "Close") closing = true
++      else if (request._tag === "Ref") {
++        const command = running.get(request.id)
++        if (command !== undefined) command.referenced = request.referenced
++      } else spawn(socketPath, token, request)
++    })
      send({ _tag: "Ready" })
    })
  }
@@ -275,21 +424,21 @@ index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d358
          ...options,
          stdio: values
        });
-+      child.on("spawn", () => running.set(child, options.detached ? -child.pid : child.pid));
-+      child.on("exit", () => running.delete(child));
++      child.on("spawn", () => running.set(id, { target: options.detached ? -child.pid : child.pid, referenced: true }));
++      child.on("exit", () => running.delete(id));
        child.on("error", error => send({
          _tag: "Error",
          id,
-@@ -103,11 +107,22 @@ export const run = () => {
+@@ -103,11 +107,28 @@ export const run = () => {
    // the proxy process exits when its commands have exited.
    process.on("SIGINT", () => {});
    process.on("SIGTERM", () => {});
 +  // An application that was killed never stops its commands, so they die with its channel.
-+  // A deliberate close leaves them, so an unreferenced command can outlive the application.
 +  let closing = false;
 +  process.on("disconnect", () => {
 +    if (closing) return;
-+    for (const target of running.values()) {
++    for (const { target, referenced } of running.values()) {
++      if (!referenced) continue;
 +      try {
 +        process.kill(target, "SIGKILL");
 +      } catch {}
@@ -300,7 +449,13 @@ index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d358
      token
    }) => {
 -    process.on("message", request => spawn(socketPath, token, request));
-+    process.on("message", request => request._tag === "Close" ? closing = true : spawn(socketPath, token, request));
++    process.on("message", request => {
++      if (request._tag === "Close") closing = true;
++      else if (request._tag === "Ref") {
++        const command = running.get(request.id);
++        if (command !== undefined) command.referenced = request.referenced;
++      } else spawn(socketPath, token, request);
++    });
      send({
        _tag: "Ready"
      });

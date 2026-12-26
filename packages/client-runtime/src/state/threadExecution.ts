@@ -9,6 +9,8 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  OrchestrationV2DispatchCommandError,
   PROVIDER_DISPLAY_NAMES,
   type ModelSelection,
   type ProviderDriverKind,
@@ -41,6 +43,7 @@ import {
 } from "@t3tools/shared/model";
 import { formatWorkflowDuration } from "@t3tools/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import {
@@ -63,7 +66,7 @@ const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
 
 /** The startup a send to this instance waits on, or null when its session is live and idle. */
 export function pendingProviderStartup(
-  projection: ThreadStructure | null,
+  projection: Pick<ThreadStructure, "thread" | "providerSessions"> | null,
   instanceId: ProviderInstanceId,
 ): { readonly phase: string | undefined } | null {
   const session = projection?.providerSessions.findLast(
@@ -78,7 +81,7 @@ function sessionNeedsLaunch(session: Pick<OrchestrationV2ProviderSession, "statu
 }
 
 function startupPhaseFor(
-  projection: ThreadStructure,
+  projection: Pick<ThreadStructure, "thread">,
   session:
     | Pick<OrchestrationV2ProviderSession, "startupPhase" | "startupPhaseThreadId">
     | undefined,
@@ -308,7 +311,9 @@ export function deriveProviderSubagentStatus(
   };
 }
 
-export function deriveReportedModelSelection(projection: ThreadStructure): ModelSelection | null {
+export function deriveReportedModelSelection(
+  projection: Pick<ThreadStructure, "thread" | "providerThreads">,
+): ModelSelection | null {
   const providerThread = projection.providerThreads.find(
     (candidate) =>
       candidate.id === projection.thread.activeProviderThreadId &&
@@ -816,6 +821,23 @@ export function splitPendingBackgroundWork(
       resolve,
     ),
   };
+}
+
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+export function isBackgroundWorkRefusal(error: unknown): boolean {
+  return (
+    isDispatchCommandError(error) && error.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
+  );
+}
+
+export function backgroundWorkRefusedRunId(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime"> | null,
+): RunId | null {
+  return thread?.runtime?.status === "failed" &&
+    thread.runtime.lastErrorCode === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
+    ? (thread.latestRun?.runId ?? null)
+    : null;
 }
 
 export interface ProviderGoalPresentation {

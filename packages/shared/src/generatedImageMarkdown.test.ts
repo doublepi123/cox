@@ -1,6 +1,12 @@
 import { expect, it } from "vite-plus/test";
 
-import { appendGeneratedImageEmbeds } from "./generatedImageMarkdown.ts";
+import { appendGeneratedImageEmbeds, generatedMediaEmbed } from "./generatedImageMarkdown.ts";
+
+it("escapes audio labels and local paths without changing the WAV extension", () => {
+  expect(generatedMediaEmbed(String.raw`C:\files\a #1.wav`, "clip [1]")).toBe(
+    String.raw`![clip \[1\]](<C:/files/a %231.wav>)`,
+  );
+});
 
 it.each([
   {

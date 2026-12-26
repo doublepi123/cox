@@ -243,6 +243,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     subagentsIdleOnTurnCompletion: true,
     // fx's cancel only stops waiting for subagent reports; close stops their work.
     closeSessionOnStop: true,
+    retainsCancelledPrompt: true,
     steersWithPrompt: fxSteersWithPrompt,
     steerPromptMeta: { fx: { steer: true } },
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
@@ -256,6 +257,7 @@ export const makeFxAdapterV2 = Effect.fn("makeFxAdapterV2")(function* (
     instanceId: options.instanceId,
     flavor: makeFxAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
+    environment: options.environment,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });

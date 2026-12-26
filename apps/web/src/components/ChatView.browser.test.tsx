@@ -28,6 +28,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "./ThreadRouteView";
 
 import { AppRoot } from "~/AppRoot";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadDetails } from "~/state/threads";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { usePromptStashStore } from "~/promptStashStore";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -43,6 +45,7 @@ import {
   answerRpc,
   assistantItem,
   dispatchedCommands,
+  emitThreadEvent,
   installFakeEnvironment,
   runningRun,
   threadWithHistory,
@@ -281,11 +284,25 @@ vi.mock(import("./chat/draftHeroTransition"), async (original) => {
   };
 });
 
+const renders = vi.hoisted(() => ({ screen: vi.fn(), composer: vi.fn() }));
+
+vi.mock(import("./chat/useComposerTriggerState"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useComposerTriggerState: (...args: Parameters<typeof actual.useComposerTriggerState>) => {
+      renders.composer();
+      return actual.useComposerTriggerState(...args);
+    },
+  };
+});
+
 vi.mock(import("./chat/useComposerSend"), async (original) => {
   const actual = await original();
   return {
     ...actual,
     useComposerSend: (input: Parameters<typeof actual.useComposerSend>[0]) => {
+      renders.screen();
       sendGate.promptRef = input.promptRef;
       return actual.useComposerSend(input);
     },
@@ -295,7 +312,10 @@ vi.mock(import("./chat/useComposerSend"), async (original) => {
 const compactHistory = threadWithHistory("compact-mid-turn", 2);
 const compactRunning = runningRun(compactHistory.id, "compact-live-run", 3, "compact-live-user");
 const stashLeaveThread = threadWithHistory("thread-stash-leave", 1);
+const toolHistory = threadWithHistory("tool-render", 1);
+const toolRun = { ...toolHistory.runs[0]!, status: "running" as const, completedAt: null };
 installFakeEnvironment([
+  { ...toolHistory, runs: [toolRun] },
   { ...compactHistory, runs: [...compactHistory.runs, compactRunning] },
   stashLeaveThread,
   threadWithHistory("thread-stream-empty", 1),
@@ -373,6 +393,52 @@ async function mountThread(threadId: ThreadId) {
 }
 
 const streamError = () => page.getByText("stream failed");
+
+it("renders tool starts and finishes in the timeline without rendering ChatView", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const history = toolHistory;
+  const run = toolRun;
+  await using _app = await mountThread(history.id);
+  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+  const rows = environmentThreadDetails.quietVisibleTurnItemsAtom(
+    scopeThreadRef(ENVIRONMENT_ID, history.id),
+  );
+  const command = async (ordinal: number, status: "running" | "completed") => {
+    const id = TurnItemId.make(`tool-${ordinal}`);
+    const base = assistantItem(history.id, run.id, id, ordinal, "");
+    await emitThreadEvent(history.id, {
+      type: "turn-item.updated",
+      payload: {
+        ...base,
+        id,
+        ordinal,
+        status,
+        completedAt: status === "completed" ? base.updatedAt : null,
+        type: "command_execution",
+        input: ordinal === 2 ? "pwd" : `echo tool-${ordinal}`,
+        output: "",
+        ...(status === "completed" ? { exitCode: 0 } : {}),
+      },
+    });
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(rows).find((row) => row.item.id === id)?.item.status).toBe(status),
+    );
+  };
+  await command(2, "running");
+  await command(2, "completed");
+  expect(renders.screen).toHaveBeenCalled();
+  expect(renders.composer).toHaveBeenCalled();
+  renders.screen.mockClear();
+  renders.composer.mockClear();
+  await command(3, "running");
+  await vi.waitFor(() => expect(document.body.innerText).toContain("Running echo"));
+  await command(3, "completed");
+  await vi.waitFor(() => expect(document.body.innerText).not.toContain("Running echo"));
+  expect(renders.screen).not.toHaveBeenCalled();
+  expect(renders.composer).not.toHaveBeenCalled();
+});
+
 it("keeps /compact in the slash menu while a turn runs", async () => {
   using _drafts = isolateComposerDrafts();
   returningUserSettings();
@@ -1168,6 +1234,52 @@ it("offers /fork and forks from the last completed response", async () => {
   ).toBe("");
 });
 
+it("opens the launching thread from the breadcrumb without a first message sender", async () => {
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const parent = threadWithHistory("launcher", 1);
+  const worker = { ...threadWithHistory("worker", 1), launchedFrom: { threadId: parent.id } };
+  using _environment = installFakeEnvironment([parent, worker]);
+  await using _app = await mountThread(worker.id);
+  const origin = page.getByRole("button", { name: `Launched by: ${parent.title}` });
+  await expect.element(origin).toBeVisible();
+  await origin.click();
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+});
+
+it("keeps typing out of the main composer when a focused side chat disappears", async () => {
+  await using _viewport = await withTestViewport(1400, 900);
+  using _drafts = isolateComposerDrafts();
+  returningUserSettings();
+  const parent = threadWithHistory("parent-focus", 1);
+  const sideChat = {
+    ...threadWithHistory("side-focus", 1),
+    lineage: {
+      rootThreadId: parent.id,
+      parentThreadId: parent.id,
+      relationshipToParent: "fork" as const,
+      sideChat: true,
+    },
+  };
+  using _environment = installFakeEnvironment([parent, sideChat]);
+  await using _app = await mountThread(parent.id);
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  await act(() => useRightPanelStore.getState().openSideChat(parentRef, sideChat.id));
+  await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+  const pane = document.querySelector<HTMLElement>(`[data-side-chat-pane="${sideChat.id}"]`)!;
+  const editor = page.elementLocator(
+    pane.querySelector<HTMLElement>('[data-testid="composer-editor"]')!,
+  );
+  await userEvent.click(editor);
+  await userEvent.keyboard("before");
+  using _removed = installFakeEnvironment([parent, { ...sideChat, deleted: true }]);
+  await expect.element(page.getByText("This thread was deleted.")).toBeVisible();
+  await userEvent.keyboard("after");
+  expect(document.activeElement).toBe(pane);
+  expect(useComposerDraftStore.getState().getComposerDraft(parentRef)?.prompt ?? "").toBe("");
+});
+
 it("/fork in an embedded side chat forks from its last completed response", async () => {
   await using _viewport = await withTestViewport(1400, 900);
   using _drafts = isolateComposerDrafts();
@@ -1550,6 +1662,34 @@ it("bare /side opens a new side chat without sending a message", async () => {
     }).filter(Boolean);
     expect(unconfirmed).not.toContainEqual(expect.stringContaining("messageId"));
   });
+});
+
+it("keeps pasted keys out of the editor and draft even on a server without secure refs", async () => {
+  using _styles = withAppStyles();
+  using _drafts = isolateComposerDrafts();
+  const thread = threadWithHistory("secret-paste", 1);
+  using _environment = installFakeEnvironment([thread]);
+  returningUserSettings();
+  await using _app = await mountThread(thread.id);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const fake = `ghp_${"aB12".repeat(9)}`;
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", `Keep this\nTOKEN=${fake}`);
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByText("TOKEN", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Secure all" })).toBeDisabled();
+  expect(editor.element().textContent).toContain("Keep this");
+  expect(editor.element().textContent).not.toContain(fake);
+  expect(JSON.stringify(useComposerDraftStore.getState())).not.toContain(fake);
+  await userEvent.keyboard("{Enter}");
+  expect(
+    dispatchedCommands().some((command) => JSON.stringify(command).includes("Keep this")),
+  ).toBe(false);
+  await userEvent.click(page.getByRole("button", { name: "Remove TOKEN" }));
 });
 
 const pastedPictureHtml = '<img src="https://example.com/shot.png">';
@@ -2259,4 +2399,25 @@ it("a failed send leaves an open queued-message edit alone", async () => {
     rejectSend.enabled = false;
     rejectSend.pending = null;
   }
+});
+
+// regression: #65493
+it("opening the sidebar sheet with its shortcut closes the composer model picker", async () => {
+  await using _viewport = await withTestViewport(700, 800);
+  returningUserSettings();
+  const thread = threadWithHistory("thread-65493", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await mountThread(thread.id);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const trigger = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!trigger) throw new Error("composer model picker trigger missing");
+  await userEvent.click(trigger);
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toBeVisible();
+
+  await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
+  );
+  await expect.element(search).not.toBeInTheDocument();
 });

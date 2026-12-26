@@ -70,8 +70,8 @@ it("regroups the list when all models are disabled and enabled again", async () 
   await toggle.click();
   await expect.element(toggle).toBeChecked();
 
-  await screen.getByRole("button", { name: "Disable all" }).click();
-  await screen.getByRole("button", { name: "Enable all" }).click();
+  await screen.getByRole("button", { name: "Hide all" }).click();
+  await screen.getByRole("button", { name: "Show all" }).click();
   await expect.element(toggle).toBeChecked();
 
   expect(rowSlugs(screen.container)).toEqual(models.map((model) => model.slug));
@@ -94,7 +94,8 @@ it("cancels adding or editing a custom model on Escape without closing Settings"
   await expect.element(addInput).not.toBeInTheDocument();
   await expect.element(settings).toHaveAttribute("data-open");
 
-  await userEvent.click(page.getByRole("button", { name: "Edit kept-model", exact: true }));
+  await userEvent.click(page.getByRole("button", { name: "More actions for kept-model" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit name and options" }));
   const displayName = page.getByRole("textbox", { name: "Display name", exact: true });
   await userEvent.click(displayName);
   await expect.element(displayName).toHaveFocus();
@@ -149,15 +150,66 @@ it("clears the model filter on Escape without closing Settings", async () => {
   await expect.element(settings).not.toBeInTheDocument();
 });
 
+it("keeps custom model drafts until they save, so a failed save can be retried", async () => {
+  const saves: Array<(saved: boolean) => void> = [];
+  const onChange = () =>
+    new Promise<boolean>((resolve) => {
+      saves.push(resolve);
+    });
+  const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
+  await using screen = await render(
+    section({ onChange, models: [{ ...kept, isCustom: true }], customModels: [kept] }),
+  );
+  const addCustomModel = screen.getByRole("button", { name: "Add custom model" });
+  const input = screen.getByRole("textbox");
+  const add = screen.getByRole("button", { name: "Add", exact: true });
+
+  await userEvent.click(addCustomModel);
+  await userEvent.type(input, "my-model{Enter}");
+  await expect.element(add).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  expect(saves).toHaveLength(1);
+  await act(() => saves[0]!(false));
+  await expect.element(add).toBeEnabled();
+  await expect.element(input).toHaveValue("my-model");
+
+  await userEvent.click(add);
+  await act(() => saves[1]!(true));
+  await expect.element(input).not.toBeInTheDocument();
+
+  // A save the user cancelled must not close the draft opened after it.
+  await userEvent.click(addCustomModel);
+  await userEvent.type(input, "other-model{Enter}");
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await userEvent.click(addCustomModel);
+  await act(() => saves[2]!(true));
+  await expect.element(add).toBeEnabled();
+
+  await userEvent.click(page.getByRole("button", { name: "More actions for kept-model" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit name and options" }));
+  const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
+  await expect.element(displayName).toHaveFocus();
+  await userEvent.fill(displayName, "Renamed");
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  await act(() => saves[3]!(false));
+  await expect.element(displayName).toHaveValue("Renamed");
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  await act(() => saves[4]!(true));
+  await expect.element(displayName).not.toBeInTheDocument();
+});
+
 it("saves the custom model editor on Enter in text inputs without affecting IME or buttons", async () => {
   const onChange = vi.fn(async () => true);
   const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
   await using screen = await render(
     section({ onChange, models: [{ ...kept, isCustom: true }], customModels: [kept] }),
   );
-  const edit = screen.getByRole("button", { name: "Edit kept-model", exact: true });
+  const openEdit = async () => {
+    await userEvent.click(page.getByRole("button", { name: "More actions for kept-model" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Edit name and options" }));
+  };
   const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
-  await userEvent.click(edit);
+  await openEdit();
   await userEvent.fill(displayName, "Renamed");
   for (const init of [{ isComposing: true, keyCode: 13 }, { keyCode: 229 }]) {
     await act(() => {
@@ -172,7 +224,7 @@ it("saves the custom model editor on Enter in text inputs without affecting IME 
   await expect.element(displayName).not.toBeInTheDocument();
   expect(onChange).not.toHaveBeenCalled();
 
-  await userEvent.click(edit);
+  await openEdit();
   await userEvent.fill(displayName, "Renamed");
   await userEvent.keyboard("{Enter}");
   await expect.element(displayName).not.toBeInTheDocument();
@@ -188,9 +240,9 @@ it("names the custom model field and links its error for screen readers", async 
   await expect.element(input).not.toHaveAttribute("aria-invalid", "true");
 
   await userEvent.type(input, "{Enter}");
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a model slug.");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a model ID.");
   await expect.element(input).toHaveAttribute("aria-invalid", "true");
-  await expect.element(input).toHaveAccessibleDescription("Enter a model slug.");
+  await expect.element(input).toHaveAccessibleDescription("Enter a model ID.");
 });
 
 it("wraps Add custom model instead of cutting it off in a narrow column", async () => {

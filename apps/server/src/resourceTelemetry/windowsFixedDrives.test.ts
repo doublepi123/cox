@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -38,7 +38,9 @@ module.exports = {
         if (name === "GetLogicalDrives") return () => 1 << 2;
         if (name === "GetDriveTypeW") return () => 3;
         return () => {
-          new BroadcastChannel(${JSON.stringify(channelName)}).postMessage("stalled");
+          const channel = new BroadcastChannel(${JSON.stringify(channelName)});
+          channel.postMessage("stalled");
+          channel.close();
           spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 5_000)"]);
           return 0;
         };
@@ -62,6 +64,7 @@ module.exports = {
         stallChannel.onmessage = resolve;
       });
 
+      using terminate = vi.spyOn(NodeWorkerThreads.Worker.prototype, "terminate");
       const fiber = yield* Effect.forkChild(
         readWindowsFixedDrivesNative().pipe(Effect.provide(layer)),
       );
@@ -69,6 +72,7 @@ module.exports = {
       yield* TestClock.adjust("2 seconds");
       const first = yield* Fiber.join(fiber);
       expect(first).toBeNull();
+      expect(terminate).not.toHaveBeenCalled();
       expect(gate.inFlight).toBe(true);
 
       const second = yield* readWindowsFixedDrivesNative().pipe(Effect.provide(layer));

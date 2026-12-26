@@ -63,12 +63,14 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
   : {
       ...shellBridge,
       getPathForFile: (file) => webUtils.getPathForFile(file),
+      flushLocalStorage: () => ipcRenderer.invoke("cox:flush-local-storage"),
       getSystemLanguage: () => {
         const prefix = "--cox-system-language=";
         return process.argv.find((value) => value.startsWith(prefix))?.slice(prefix.length);
       },
       ...(process.platform === "darwin" || process.platform === "win32"
         ? {
+            copyFile: (assetUrl: string) => ipcRenderer.invoke("cox:copy-file", assetUrl),
             startBrowserLink: (threadId: string) =>
               ipcRenderer.invoke("cox:browser-link:start", threadId),
             browserLinkStatus: (threadId: string) =>

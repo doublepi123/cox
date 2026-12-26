@@ -119,6 +119,15 @@ function reportsSummary(
   return `${joinNames(reports.map((report, index) => namedReport(report, index === 0)))} ${verb}`;
 }
 
+function reportThreads(reports: ReadonlyArray<BackgroundWorkReport>) {
+  const threads = reports.flatMap((report) => {
+    if (report.kind !== "subagent" || report.childThreadId === undefined) return [];
+    const title = reportLabel(report.label);
+    return [{ threadId: report.childThreadId, ...(title === undefined ? {} : { title }) }];
+  });
+  return threads.length > 0 ? { threads } : {};
+}
+
 function reportsSource(
   reports: readonly [BackgroundWorkReport, ...ReadonlyArray<BackgroundWorkReport>],
 ): OrchestrationV2NotificationSource {
@@ -154,6 +163,7 @@ export function backgroundWorkNotification(
     source: reportsSource([first, ...rest]),
     outcome,
     summary: reportsSummary([first, ...rest], outcome),
+    ...(rest.length === 0 ? {} : reportThreads(reports)),
     ...(command && command !== reportLabel(command) ? { detail: command } : {}),
   };
 }
@@ -208,7 +218,7 @@ function delegatedCompletionNotification(
       (report) => (report.outcome === "unknown" ? "completed" : report.outcome) === group,
     );
     const labels = members.flatMap((report) => reportLabel(report.label) ?? []);
-    return members.length === 0 ? [] : [{ group, count: members.length, labels }];
+    return members.length === 0 ? [] : [{ group, count: members.length, labels, members }];
   });
   const partial = delegatedByRun > taskIds.length;
   const count = partial ? `${taskIds.length} of ${delegatedByRun}` : `${taskIds.length}`;
@@ -224,6 +234,7 @@ function delegatedCompletionNotification(
       : `${count} delegated tasks ${verb}${groups[0]?.labels.length ? `: ${groups[0].labels.join(", ")}` : ""}`;
   return {
     source: { kind: "delegated_task", taskIds },
+    ...reportThreads(groups.flatMap((group) => group.members)),
     outcome,
     summary,
   };

@@ -10,6 +10,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
+import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import {
   composerDraftHasUserContent,
@@ -42,7 +43,11 @@ export function moveDraftToProject(
   if (
     session === null ||
     session.promotedTo != null ||
+    (session.environmentId !== project.environmentId && hasPendingKeys(draftId)) ||
+    ((session.environmentId !== project.environmentId || session.projectId !== project.id) &&
+      currentDraft?.prompt.includes("(secretRef: secret-ref:")) ||
     (!composerDraftHasUserContent(currentDraft) &&
+      !hasPendingKeys(draftId) &&
       countPreparingComposerImages(composerTargetKey(draftId)) === 0)
   ) {
     return false;

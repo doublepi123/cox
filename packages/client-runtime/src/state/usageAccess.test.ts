@@ -1,7 +1,17 @@
 import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveUsageAccess } from "./usageAccess.ts";
+import {
+  resolveUsageAccess,
+  usageAccessReadsLabel,
+  usageAccessReadsSentence,
+} from "./usageAccess.ts";
+
+it("describes only the account whose usage access is being granted", () => {
+  expect(usageAccessReadsLabel("cursor")).toBe("Account usage from Cursor");
+  expect(usageAccessReadsSentence("cursor")).toBe("Gets your usage and limits from Cursor.");
+  expect(usageAccessReadsLabel("grok")).toBe("Session history and sign-in");
+});
 
 describe("resolveUsageAccess", () => {
   it.each(["available", "offline", "error"] as const)(

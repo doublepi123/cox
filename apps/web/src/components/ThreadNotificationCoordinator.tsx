@@ -26,7 +26,11 @@ import {
 } from "lucide-react";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+import {
+  openPanelInPlace,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
@@ -208,9 +212,11 @@ export function startThreadNotifications(
       const parentThreadId =
         thread.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
       if (parentThreadId !== null) {
-        useRightPanelStore
-          .getState()
-          .openSideChat({ environmentId, threadId: parentThreadId }, thread.id);
+        openPanelInPlace(() =>
+          useRightPanelStore
+            .getState()
+            .openSideChat({ environmentId, threadId: parentThreadId }, thread.id),
+        );
         void router.navigate({
           to: "/$environmentId/$threadId",
           params: { environmentId, threadId: parentThreadId },

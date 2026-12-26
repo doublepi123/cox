@@ -60,6 +60,10 @@ export const PullRequestTargetInput = Schema.Struct({
 });
 export type PullRequestTargetInput = typeof PullRequestTargetInput.Type;
 
+const BranchDefaultNumber = Schema.optional(
+  PositiveInt.annotate({ description: "Default: branch PR." }),
+);
+
 export class PullRequestUrlInvalidError extends Schema.TaggedError<PullRequestUrlInvalidError>()(
   "PullRequestUrlInvalidError",
   {},
@@ -338,7 +342,7 @@ export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.T
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
   description:
-    "Link a PR to this thread. Cox shows its status. For several PRs, use `link_pull_requests`.",
+    "Link a PR to this thread. Needs url or number. Cox shows its status. For several PRs, use `link_pull_requests`.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
@@ -369,8 +373,7 @@ const LinkPullRequestsTool = Tool.make("link_pull_requests", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkPullRequestTool = Tool.make("unlink_pull_request", {
-  description:
-    "Remove a PR link from this thread. Succeeds with `wasLinked=false` when it was not linked.",
+  description: "Remove a PR link from this thread. Needs url or number.",
   parameters: PullRequestTargetInput,
   success: UnlinkPullRequestResult,
   failure: PullRequestToolError,
@@ -417,10 +420,19 @@ const ListThreadPullRequestsTool = Tool.make("list_thread_pull_requests", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const UnwatchPullRequestInput = Schema.Struct({
+  ...PullRequestTargetInput.fields,
+  number: BranchDefaultNumber,
+});
+
+const WatchPullRequestInput = Schema.Struct({
+  ...UnwatchPullRequestInput.fields,
+});
+
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
     "Watch an open PR for this thread, linking it if needed. Cox wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on close. Merge ends the watch. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on while open, so do not call this again on a wake. Check merge readiness yourself.",
-  parameters: PullRequestTargetInput,
+  parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
   dependencies: [...dependencies, PullRequestService.PullRequestService],
@@ -433,8 +445,8 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Stop watching a PR for this thread. It stays linked.",
-  parameters: PullRequestTargetInput,
+  description: "Stop watching a PR. It stays linked.",
+  parameters: UnwatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
   dependencies: [...dependencies, PullRequestService.PullRequestService],
@@ -479,7 +491,7 @@ export type ReadPullRequestGuideResult = typeof ReadPullRequestGuideResult.Type;
 
 const WritePullRequestGuidesTool = Tool.make("write_pull_request_guides", {
   description:
-    "Write review guides for up to 20 PRs (the tour in the PR Guide tab). Returns once runs start. Each run takes minutes in a temporary checkout. A run for the same head is joined. Read with `read_pull_request_guide`. Fails while guides are off.",
+    "Write review guides for up to 20 PRs (the tour in the PR Guide tab). Each needs url or number. Returns once runs start. Each run takes minutes in a temporary checkout. A run for the same head is joined. Read with `read_pull_request_guide`. Fails while guides are off.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     pullRequests: Schema.Array(GuideTarget).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
@@ -495,11 +507,11 @@ const WritePullRequestGuidesTool = Tool.make("write_pull_request_guides", {
   .annotate(Tool.OpenWorld, true);
 
 const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
-  description:
-    "Read a PR's stored review guide and run state. `guide` is null when none exists. Never starts a run.",
+  description: "Read the stored PR guide and run state.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...GuideTarget.fields,
+    number: BranchDefaultNumber,
   }),
   success: ReadPullRequestGuideResult,
   failure: PullRequestToolError,
@@ -631,13 +643,31 @@ export const ReadPullRequestResult = Schema.Struct({
   deletions: NonNegativeInt,
   changedFiles: NonNegativeInt,
   updatedAt: Schema.String,
+  diff: Schema.optional(
+    Schema.Struct({
+      patch: Schema.optional(Schema.String),
+      files: Schema.optional(Schema.String),
+      patchFile: Schema.optional(Schema.String),
+      truncated: Schema.Boolean,
+      nextCursor: Schema.NullOr(Schema.String),
+    }),
+  ),
 });
 export type ReadPullRequestResult = typeof ReadPullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
   description:
     "Read a pull request's current state, head commit, body and labels. Default target: this thread's branch PR. Reads it again after your own push.",
-  parameters: PullRequestTargetInput,
+  parameters: Schema.Struct({
+    ...PullRequestTargetInput.fields,
+    include: Schema.optional(
+      Schema.Array(Schema.Literal("diff")).annotate({
+        description:
+          "Large patches return a local patchFile and file stats. Continue with diff.nextCursor.",
+      }),
+    ),
+    cursor: Schema.optional(TrimmedNonEmptyString),
+  }),
   success: ReadPullRequestResult,
   failure: PullRequestToolError,
   dependencies: [...dependencies, GitManager.GitManager, PullRequestService.PullRequestService],

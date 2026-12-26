@@ -18,6 +18,7 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useRightPanelActions } from "./useRightPanelActions";
+import { getWorkspaceFocusRequestVersion } from "../../lib/workspaceFocus";
 
 const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("dock-preview"));
 const EMPTY_HOOK_INPUT = {
@@ -199,6 +200,32 @@ it("closes an open preview and floats it without preview operation permission", 
   expect(
     Object.values(usePreviewMiniPlayerStore.getState().byThreadKey).map((entry) => entry.source),
   ).toEqual([browserMiniPlayerSource(snapshot.tabId)]);
+});
+
+it.each(["docked", "other"])("restores focus only for the active page (%s)", async (id) => {
+  using _state = uiState();
+  useRightPanelStore.getState().openBrowser(thread, "docked");
+  const activeRightPanelSurface = selectSelectedRightPanelSurface(
+    useRightPanelStore.getState().byThreadKey,
+    thread,
+  );
+  await using screen = await render(
+    <>
+      <BrowserHarness
+        threadRef={thread}
+        overrides={{ previewPanelOpen: true, activeRightPanelSurface }}
+      />
+      <div data-server-browser-surface={id}>
+        <textarea aria-label="Browser page" />
+      </div>
+    </>,
+  );
+  screen.getByRole("textbox").element().focus();
+  const before = getWorkspaceFocusRequestVersion();
+  const toggle = screen.getByRole("button").element();
+  if (!(toggle instanceof HTMLButtonElement)) throw new Error("Missing preview toggle");
+  toggle.click();
+  expect(getWorkspaceFocusRequestVersion()).toBe(before + (id === "docked" ? 1 : 0));
 });
 
 it.each(["docked", "other"])(

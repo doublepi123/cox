@@ -143,7 +143,6 @@ function useFetchedTurnItem(
   source: TurnItemSource | undefined,
   skip = false,
 ) {
-  const { t } = useTranslation();
   const wireItem = projectedItem.item;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
   const detail = useTurnItemDetail(
@@ -162,22 +161,21 @@ function useFetchedTurnItem(
   return {
     item,
     output: {
-      output: turnItemOutputText(item),
+      output: item.type === "dynamic_tool" && item.outputExpired ? null : turnItemOutputText(item),
       images: turnItemOutputImages(item),
       environmentId,
       pending: item === wireItem && detail.isPending,
-      error:
-        item !== wireItem
-          ? null
-          : detail.data?.item === null
-            ? t("Output is no longer available.")
-            : detail.error,
+      unavailable:
+        (item.type === "dynamic_tool" && item.outputExpired === true) ||
+        (item === wireItem && detail.data?.item === null),
+      error: item === wireItem ? detail.error : null,
       empty: fetches && item !== wireItem,
     },
   };
 }
 
 interface ToolOutputState {
+  readonly unavailable: boolean;
   readonly output: string | null;
   readonly images: ReturnType<typeof turnItemOutputImages>;
   readonly environmentId: EnvironmentId;
@@ -233,6 +231,8 @@ function ToolOutput(props: ToolOutputState) {
     <StructuredValue value={props.output} highlightJson />
   ) : props.pending ? (
     <div className="text-muted-foreground italic">{t("Loading output…")}</div>
+  ) : props.unavailable ? (
+    <div className="text-muted-foreground italic">{t("Output is no longer available.")}</div>
   ) : props.error ? (
     <div className="text-destructive">
       {t("Couldn’t load output: {error}", { error: props.error })}
@@ -374,6 +374,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   );
   const item = fetched.item;
   const outputState = fetched.output;
+  const showsOutputStatus = outputState.pending || outputState.unavailable || outputState.error;
   const filePaths =
     item.type === "file_change" ? fileChangeInspectorPaths(item, props.workspaceRoot) : null;
   const rowNamesFile =
@@ -384,7 +385,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       className={cn("space-y-2 text-xs", item.type === "command_execution" && "pt-1")}
       data-v2-item-inspector={item.type}
     >
-      {item.type === "reasoning" && (item.text || outputState.pending || outputState.error) ? (
+      {item.type === "reasoning" && (item.text || showsOutputStatus) ? (
         <div className="space-y-1.5">
           {item.text ? (
             <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
@@ -399,9 +400,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               />
             </div>
           ) : null}
-          {outputState.pending || outputState.error ? (
-            <ToolOutput {...outputState} output={null} empty={false} />
-          ) : null}
+          {showsOutputStatus ? <ToolOutput {...outputState} output={null} empty={false} /> : null}
         </div>
       ) : null}
 

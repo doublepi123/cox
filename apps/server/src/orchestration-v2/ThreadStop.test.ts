@@ -686,6 +686,272 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
 );
 
 it.effect(
+  "a later plain run.interrupt keeps an earlier turn's delegated task for its completion wake",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parentThreadId = ThreadId.make("thread:plain-interrupt-delegation-parent");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "first", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "kept delegated child");
+      const now = yield* DateTime.now;
+      const firstRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* projections.apply({
+        id: EventId.make("event:plain-interrupt:first-run-completed"),
+        type: "run.updated",
+        threadId: parentThreadId,
+        runId: firstRun.id,
+        occurredAt: now,
+        payload: { ...firstRun, status: "completed", completedAt: now },
+      });
+      yield* send(parentThreadId, "second", "start_immediately");
+      const secondProjection = yield* orchestrator.getThreadProjection(parentThreadId);
+      const secondRun = secondProjection.runs.at(-1)!;
+      const secondProviderThread = secondProjection.providerThreads.find(
+        (candidate) => candidate.id === secondRun.providerThreadId,
+      )!;
+      const secondAttempt = secondProjection.attempts.find(
+        (attempt) => attempt.runId === secondRun.id,
+      )!;
+      yield* projections.apply({
+        id: EventId.make("event:plain-interrupt:second-attempt-started"),
+        type: "run-attempt.updated",
+        threadId: parentThreadId,
+        runId: secondRun.id,
+        nodeId: secondRun.rootNodeId!,
+        occurredAt: now,
+        payload: { ...secondAttempt, status: "running", startedAt: now, completedAt: null },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:plain-interrupt:second-run-started"),
+        type: "run.updated",
+        threadId: parentThreadId,
+        runId: secondRun.id,
+        occurredAt: now,
+        payload: {
+          ...secondRun,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+          activeAttemptId: secondAttempt.id,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:plain-interrupt:second-provider-turn"),
+        type: "provider-turn.updated",
+        threadId: parentThreadId,
+        nodeId: secondRun.rootNodeId!,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make("provider-turn:plain-interrupt-later"),
+          providerThreadId: secondProviderThread.id,
+          nodeId: secondRun.rootNodeId!,
+          runAttemptId: secondAttempt.id,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("plain-interrupt-later"),
+        threadId: parentThreadId,
+        runId: secondRun.id,
+      });
+
+      assert.deepEqual((yield* threadState(parentThreadId)).runs, ["completed", "interrupted"]);
+      assert.deepEqual((yield* threadState(childThreadId)).runs, ["starting"]);
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      const keptItem = parent.turnItems.find((item) => item.type === "subagent");
+      assert.equal(keptItem?.type === "subagent" ? keptItem.status : undefined, "running");
+      assert.equal(parent.subagents[0]?.status, "running");
+      assert.isUndefined(parent.subagents[0]?.completionDelivery);
+
+      const child = yield* orchestrator.getThreadProjection(childThreadId);
+      const childRun = child.runs[0]!;
+      const parentWake = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.created" &&
+            event.threadId === parentThreadId &&
+            event.payload.id !== firstRun.id &&
+            event.payload.id !== secondRun.id,
+        ),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* projections.apply({
+        id: EventId.make("event:plain-interrupt:child-answer"),
+        type: "message.updated",
+        threadId: childThreadId,
+        runId: childRun.id,
+        occurredAt: now,
+        payload: {
+          id: MessageId.make("message:plain-interrupt:child-answer"),
+          threadId: childThreadId,
+          runId: childRun.id,
+          nodeId: null,
+          role: "assistant",
+          text: "CHILD_DONE",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "server",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:plain-interrupt:child-completed"),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: childRun.id,
+        occurredAt: now,
+        payload: { ...childRun, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+      const [wakeCreated] = yield* Fiber.join(parentWake);
+      assert.equal(wakeCreated?.type, "run.created");
+      if (wakeCreated?.type !== "run.created") return;
+      const woke = yield* orchestrator.getThreadProjection(parentThreadId);
+      const wakeRun = woke.runs.find((run) => run.id === wakeCreated.payload.id);
+      assert.isDefined(wakeRun);
+      const wakeMessage = woke.messages.find((message) => message.id === wakeRun?.userMessageId);
+      assert.equal(wakeMessage?.delegatedCompletion?.parentRunId, firstRun.id);
+      assert.include(wakeMessage?.text ?? "", "CHILD_DONE");
+      assert.equal(woke.subagents[0]?.status, "completed");
+      assert.equal(woke.subagents[0]?.result, "CHILD_DONE");
+      assert.equal(woke.subagents[0]?.completionDelivery?.state, "claimed");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a plain interrupt keeps delegated work until an actual later Stop ends it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sql = yield* SqlClient.SqlClient;
+    const parentThreadId = ThreadId.make("thread:plain-interrupt-parent");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "first", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "kept delegated task");
+    const now = yield* DateTime.now;
+    const firstRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+    yield* projections.apply({
+      id: EventId.make("event:keep-delegated:first-run-completed"),
+      type: "run.updated",
+      threadId: parentThreadId,
+      runId: firstRun.id,
+      occurredAt: now,
+      payload: { ...firstRun, status: "completed", completedAt: now },
+    });
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+    const run = parent.runs.at(-1)!;
+    const attempt = parent.attempts.find((candidate) => candidate.runId === run.id)!;
+    const providerThread = parent.providerThreads.find(
+      (candidate) => candidate.id === run.providerThreadId,
+    )!;
+    yield* projections.apply({
+      id: EventId.make("event:keep-delegated:attempt-started"),
+      type: "run-attempt.updated",
+      threadId: parentThreadId,
+      runId: run.id,
+      nodeId: run.rootNodeId!,
+      occurredAt: now,
+      payload: { ...attempt, status: "running", startedAt: now, completedAt: null },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:keep-delegated:run-started"),
+      type: "run.updated",
+      threadId: parentThreadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: {
+        ...run,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+        activeAttemptId: attempt.id,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:keep-delegated:provider-turn"),
+      type: "provider-turn.updated",
+      threadId: parentThreadId,
+      nodeId: run.rootNodeId!,
+      occurredAt: now,
+      payload: {
+        id: ProviderTurnId.make("provider-turn:keep-delegated"),
+        providerThreadId: providerThread.id,
+        nodeId: run.rootNodeId!,
+        runAttemptId: attempt.id,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("plain-interrupt-keep-delegated"),
+      threadId: parentThreadId,
+      runId: run.id,
+    });
+    assert.deepEqual((yield* threadState(parentThreadId)).runs, ["completed", "interrupted"]);
+    assert.deepEqual((yield* threadState(childThreadId)).runs, ["starting"]);
+    const kept = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+    assert.equal(kept.status, "running");
+    assert.isUndefined(kept.completionDelivery);
+
+    const stopId = CommandId.make("stop-after-plain-interrupt");
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: stopId,
+      threadId: parentThreadId,
+    });
+    assert.equal(
+      (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.completionDelivery
+        ?.state,
+      "disposed",
+    );
+    const effects = yield* sql<{
+      readonly effect_type: string;
+      readonly payload_json: string;
+    }>`
+      SELECT effect_type, payload_json FROM orchestration_v2_effect_outbox WHERE command_id = ${stopId}
+    `;
+    const stopEffect = effects.find((row) => row.effect_type === "delegated-tasks.stop");
+    assert.isDefined(stopEffect);
+    const stopRequest = JSON.parse(stopEffect.payload_json) as {
+      readonly type: string;
+      readonly reason?: string;
+    };
+    assert.equal(stopRequest.type, "delegated-tasks.stop");
+    yield* threads.stopDelegatedTasks({
+      threadId: parentThreadId,
+      commandId: stopId,
+      ...(stopRequest.reason === undefined ? {} : { reason: stopRequest.reason }),
+    });
+    assert.deepEqual((yield* threadState(childThreadId)).runs, ["interrupted"]);
+    assert.deepEqual((yield* threadState(parentThreadId)).runs, ["completed", "interrupted"]);
+    yield* orchestrator.recoverDelegatedTasks;
+    const ended = yield* orchestrator.getThreadProjection(parentThreadId);
+    assert.deepEqual(
+      ended.runs.map((endedRun) => endedRun.status),
+      ["completed", "interrupted"],
+    );
+    assert.isFalse(ended.messages.some((message) => message.delegatedCompletion !== undefined));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
   "stopDelegatedTasks skips idle completed children while still stopping active follow-ups and grandchildren",
   () =>
     Effect.gen(function* () {

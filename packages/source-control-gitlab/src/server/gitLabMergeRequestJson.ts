@@ -82,6 +82,7 @@ const RawMergeRequestSchema = Schema.Struct({
   state: Schema.optional(Schema.NullOr(Schema.String)),
   draft: Schema.optional(Schema.Boolean),
   work_in_progress: Schema.optional(Schema.Boolean),
+  detailed_merge_status: Schema.optional(Schema.NullOr(Schema.String)),
   merge_status: Schema.optional(Schema.NullOr(Schema.String)),
   has_conflicts: Schema.optional(Schema.NullOr(Schema.Boolean)),
   created_at: Schema.String,
@@ -235,6 +236,7 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly viewerCanMerge: boolean;
   /** GitLab is still working out whether this conflicts, so a later read can answer it. */
   readonly mergeabilityPending?: boolean;
+  readonly unresolvedThreadsBlockMerge?: boolean;
 
   readonly viewerCanDeleteBranch?: boolean;
 
@@ -577,6 +579,9 @@ function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDet
     listItem.mergeability === "unknown" &&
     PENDING_MERGE_STATUSES.has(raw.merge_status?.trim().toLowerCase() ?? "")
       ? { mergeabilityPending: true }
+      : {}),
+    ...(raw.detailed_merge_status?.trim().toLowerCase() === "discussions_not_resolved"
+      ? { unresolvedThreadsBlockMerge: true }
       : {}),
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) =>
       reviewer.id === undefined ? [] : [reviewer.id],
@@ -1695,7 +1700,16 @@ const decodeListStates = decodeJsonResult(RawListStatesSchema);
 export interface GitLabMergeRequestListState {
   readonly reviewDecision?: PullRequestReviewDecision | null;
   readonly checksState: PullRequestChecksState | null;
+  /** Reviewers whose review is in. GitLab keeps them in `reviewers`. Absent when there are none. */
+  readonly reviewedLogins?: ReadonlyArray<string>;
 }
+
+// A new review request resets the reviewer to `UNREVIEWED`.
+const ANSWERED_REVIEW_STATES: ReadonlySet<string> = new Set([
+  "APPROVED",
+  "REQUESTED_CHANGES",
+  "REVIEWED",
+]);
 
 function toChecksState(pipelineStatus: string | null | undefined): PullRequestChecksState | null {
   if (pipelineStatus == null) return null;
@@ -1716,13 +1730,21 @@ function toListState(
   node: typeof RawListStateNodeSchema.Type,
   enterprise: boolean | null | undefined,
 ): GitLabMergeRequestListState {
-  const checksState = toChecksState(node.headPipeline?.status);
+  const reviewedLogins = (node.reviewers?.nodes ?? []).flatMap((reviewer) => {
+    const login = trimmed(reviewer?.username);
+    const state = reviewer?.mergeRequestInteraction?.reviewState ?? "";
+    return login !== null && ANSWERED_REVIEW_STATES.has(state) ? [login] : [];
+  });
+  const shared = {
+    checksState: toChecksState(node.headPipeline?.status),
+    ...(reviewedLogins.length === 0 ? {} : { reviewedLogins }),
+  };
   if (
     node.reviewers?.nodes?.some(
       (reviewer) => reviewer?.mergeRequestInteraction?.reviewState === "REQUESTED_CHANGES",
     )
   ) {
-    return { reviewDecision: "changes-requested", checksState };
+    return { reviewDecision: "changes-requested", ...shared };
   }
   const approvals = node.approvedBy?.nodes?.length;
   if (
@@ -1730,7 +1752,7 @@ function toListState(
     approvals === undefined ||
     (node.approved === false && approvals === 0 && enterprise == null)
   ) {
-    return { checksState };
+    return shared;
   }
   return {
     reviewDecision:
@@ -1739,7 +1761,7 @@ function toListState(
         : approvals > 0
           ? "approved"
           : null,
-    checksState,
+    ...shared,
   };
 }
 

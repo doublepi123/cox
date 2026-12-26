@@ -314,8 +314,9 @@ it("shows who sent a queued message and folds automation and agent prompts", asy
   await expect.element(page.getByText(/Follow the runbook/)).toBeVisible();
   await expect.element(page.getByRole("link", { name: "Open automation" })).toBeInTheDocument();
 
-  await expect.element(page.getByRole("button", { name: /Release lead/ })).toBeVisible();
-  await page.getByRole("button", { name: "Open thread" }).click({ force: true });
+  const sender = page.getByRole("button", { name: "Open thread for Release lead" });
+  await expect.element(sender).toBeVisible();
+  await sender.click();
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("thread:lead");
 
   await expect.element(page.getByText("Sent by Cox")).toBeVisible();

@@ -1,4 +1,9 @@
-import { CommandId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type OrchestrationV2ProviderThread,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -102,6 +107,26 @@ export const layerExecutor: Layer.Layer<
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const failUnreleasedHandoff = Effect.fn("OrchestrationEffectExecutorV2.failUnreleasedHandoff")(
+      function* (
+        threadId: ThreadId,
+        runId: RunId,
+        cause: unknown,
+        unreleasedProviderThread?: OrchestrationV2ProviderThread,
+      ) {
+        yield* Effect.logWarning("Provider account handoff could not release the source thread", {
+          runId,
+          cause,
+        });
+        yield* providerTurnStart.start({
+          threadId,
+          runId,
+          handoffFailure:
+            "The previous provider did not release this conversation. Wait a moment and try again.",
+          ...(unreleasedProviderThread === undefined ? {} : { unreleasedProviderThread }),
+        });
+      },
+    );
     return OrchestrationEffectExecutorV2.of({
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
@@ -160,22 +185,7 @@ export const layerExecutor: Layer.Layer<
 
               yield* detach.pipe(
                 Effect.catch((cause) =>
-                  Effect.logWarning(
-                    "Provider account handoff could not release the source thread",
-                    {
-                      runId: handoffRunId,
-                      cause,
-                    },
-                  ).pipe(
-                    Effect.andThen(
-                      providerTurnStart.start({
-                        threadId: effect.threadId,
-                        runId: handoffRunId,
-                        handoffFailure:
-                          "The previous provider did not release this conversation. Wait a moment and try again.",
-                      }),
-                    ),
-                  ),
+                  failUnreleasedHandoff(effect.threadId, handoffRunId, cause),
                 ),
               );
             }).pipe(
@@ -270,6 +280,9 @@ export const layerExecutor: Layer.Layer<
                           threadId: effect.threadId,
                           providerThreadId: request.providerThreadId,
                           providerTurnId: request.providerTurnId,
+                          ...(request.keepDelegatedTasks === undefined
+                            ? {}
+                            : { keepDelegatedTasks: request.keepDelegatedTasks }),
                         }),
                 ),
                 Effect.mapError(
@@ -334,6 +347,8 @@ export const layerExecutor: Layer.Layer<
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
+                    // The end of the turn already requeued this steer as its own run.
+                    if (run.userMessageId === message.id) return;
                     // Notifications must be queued messages.
                     const queued =
                       message.delegatedCompletion !== undefined ||
@@ -401,53 +416,56 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
-          case "provider-turn.restart":
-            return providerTurnControl
-              .interruptAndAwaitTerminal({
-                threadId: effect.threadId,
-                providerSessionId: effect.request.providerSessionId,
-                providerThreadId: effect.request.providerThreadId,
-                providerTurnId: effect.request.providerTurnId,
-                interruptedAttemptId: effect.request.interruptedAttemptId,
-                ...(effect.request.sessionTransition?.type === "replace"
-                  ? {
-                      replacementProviderSessionId:
-                        effect.request.sessionTransition.replacementProviderSessionId,
-                    }
+          case "provider-turn.restart": {
+            const { request, threadId } = effect;
+            const transition = request.sessionTransition;
+            return Effect.gen(function* () {
+              yield* providerTurnControl.interruptAndAwaitTerminal({
+                threadId,
+                providerSessionId: request.providerSessionId,
+                providerThreadId: request.providerThreadId,
+                providerTurnId: request.providerTurnId,
+                interruptedAttemptId: request.interruptedAttemptId,
+                ...(transition?.type === "replace"
+                  ? { replacementProviderSessionId: transition.replacementProviderSessionId }
                   : {}),
-              })
-              .pipe(
-                Effect.andThen(
-                  effect.request.sessionTransition?.type === "replace"
-                    ? providerSessions.detach({
-                        providerSessionId: effect.request.providerSessionId,
-                        threadId: effect.threadId,
-                        detail: "Selection change requires a provider session restart.",
-                      })
-                    : effect.request.sessionTransition?.type === "detach"
-                      ? providerSessions.detach({
-                          providerSessionId: effect.request.providerSessionId,
-                          threadId: effect.threadId,
-                          detail: "Provider thread handoff replaced this session binding.",
-                        })
-                      : Effect.void,
-                ),
-                Effect.andThen(
-                  providerTurnStart.start({
-                    threadId: effect.threadId,
-                    runId: effect.request.runId,
-                    willRetry,
+              });
+              if (transition !== undefined) {
+                const handoff =
+                  transition.type === "replace" ? transition.handoffProviderThread : undefined;
+                const released = yield* Effect.result(
+                  providerSessions.detach({
+                    providerSessionId: request.providerSessionId,
+                    threadId,
+                    detail:
+                      transition.type === "replace"
+                        ? "Selection change requires a provider session restart."
+                        : "Provider thread handoff replaced this session binding.",
+                    ...(handoff === undefined ? {} : { handoffProviderThread: handoff }),
                   }),
-                ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
-                ),
-              );
+                );
+                if (released._tag === "Failure") {
+                  if (handoff === undefined) return yield* released.failure;
+                  return yield* failUnreleasedHandoff(
+                    threadId,
+                    request.runId,
+                    released.failure,
+                    handoff,
+                  );
+                }
+              }
+              yield* providerTurnStart.start({ threadId, runId: request.runId, willRetry });
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           case "runtime-request.respond": {
             const requestId = effect.request.requestId;
             return runtimeRequests

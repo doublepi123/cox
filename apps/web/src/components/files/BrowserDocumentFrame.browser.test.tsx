@@ -1,11 +1,8 @@
 import {
-  FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
-  readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -13,7 +10,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
-import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
+import { HtmlRenderDocument } from "./BrowserDocumentFrame";
 
 const links = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
@@ -30,6 +27,7 @@ vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+shift+u", command: "chat.citeSelection" },
     { key: "mod+shift+]", command: "thread.next" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
@@ -42,6 +40,112 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
+  it("offers reply actions at the selected text and requires a matching keyboard release", async () => {
+    const html = injectHtmlRenderBootstrap(
+      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
+    );
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = vi.fn(() => true);
+    const onAskInSideChat = vi.fn(() => true);
+    await using screen = await render(
+      <div data-testid="scrollport" style={{ height: 300, overflowY: "auto" }}>
+        <div className="relative" style={{ height: 1500 }}>
+          <HtmlRenderDocument
+            src={src}
+            title="Chart"
+            className="block size-full"
+            onCite={onCite}
+            onAskInSideChat={onAskInSideChat}
+          />
+        </div>
+      </div>,
+    );
+    const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
+    await revenue.dblClick();
+    const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    const menu = screen.getByRole("toolbar", { name: "Selection actions" });
+    expect(menu.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      screen.getByTestId("scrollport").element().getBoundingClientRect().bottom,
+    );
+    await menu.getByRole("button", { name: "Ask in side chat" }).click();
+    expect(onAskInSideChat).toHaveBeenCalledExactlyOnceWith("Revenue");
+    expect(onCite).not.toHaveBeenCalled();
+    await expect.element(menu).not.toBeInTheDocument();
+    await revenue.click();
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(cite).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onCite).toHaveBeenCalledExactlyOnceWith("Revenue");
+    await expect.element(cite).not.toBeInTheDocument();
+
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    expect(onCite).toHaveBeenCalledTimes(1);
+
+    await revenue.click();
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toHaveFocus();
+    menu
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keyup", { ...chord, bubbles: true, ctrlKey: true, shiftKey: true }),
+      );
+    expect(onCite).toHaveBeenCalledTimes(1);
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
+    await expect.element(cite).not.toBeInTheDocument();
+
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await userEvent.keyboard("{Control>}{Shift>}{u>}");
+    await expect.element(menu).toHaveFocus();
+    await userEvent.keyboard("{/Shift}{/Control}");
+    expect(onCite).toHaveBeenCalledTimes(2);
+    await userEvent.keyboard("{/u}");
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
+  });
+
+  it("dismisses an expanded selection before Escape closes the preview", async () => {
+    const html = injectHtmlRenderBootstrap("<html><body><span>Margin</span></body></html>");
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_ESCAPE_SCRIPT, HTML_RENDER_SELECTION_SCRIPT], {
+        type: "text/html",
+      }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onClose = vi.fn();
+    const onCite = vi.fn(() => true);
+    await using _screen = await render(
+      <HtmlRenderDialog src={src} title="Chart" onClose={onClose} onCite={onCite} />,
+    );
+    const dialog = page.getByRole("dialog");
+    const margin = page.frameLocator(dialog.getByTitle("Chart")).getByText("Margin");
+    await margin.dblClick();
+    const menu = dialog.getByRole("toolbar");
+    await expect.element(menu).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    await margin.click();
+    await margin.dblClick();
+    await dialog.getByRole("button", { name: "Cite selection in composer" }).click();
+    expect(onCite).toHaveBeenCalledExactlyOnceWith("Margin");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();

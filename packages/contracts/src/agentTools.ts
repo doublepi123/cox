@@ -118,6 +118,8 @@ export type McpServerConfig = typeof McpServerConfig.Type;
 export const McpServerProjectOverride = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: Schema.optionalKey(McpServerTransport),
+  /** Whether the project's own command server starts with every Claude session. Unset follows `eagerMcpServers`. */
+  eager: Schema.optionalKey(Schema.Boolean),
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 
@@ -158,6 +160,7 @@ export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
 /** An MCP server as a provider session receives it: secrets materialized, enabled only. */
 export interface ResolvedMcpServer {
+  readonly eager?: boolean;
   readonly name: McpServerName;
   readonly transport: McpServerTransport;
 }

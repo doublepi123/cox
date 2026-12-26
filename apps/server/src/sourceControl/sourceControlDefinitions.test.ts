@@ -13,6 +13,7 @@ it("offers only Cox source control providers", () => {
     "gitcafe",
     "forgejo",
     "bitbucket",
+    "bitbucket-data-center",
     "azure-devops",
   ]);
 });

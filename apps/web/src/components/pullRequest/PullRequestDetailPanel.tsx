@@ -108,6 +108,7 @@ import {
 import { PullRequestDetailGhost, PullRequestTimelineGhost } from "./PullRequestGhosts";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   internPullRequestReference,
@@ -172,6 +173,8 @@ import {
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
+  PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+  PullRequestCommentOrderSchema,
 } from "./pullRequestDetail.logic";
 import {
   allowedPullRequestMergeMethods,
@@ -486,7 +489,11 @@ export function PullRequestDetailPanel({
     else setTab(next);
     onTabChange?.(next);
   };
-  const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
+  const [timelineOrder, setTimelineOrder] = useLocalStorage(
+    PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+    "newest",
+    PullRequestCommentOrderSchema,
+  );
   const [codeCommitScope, setCodeCommitScope] = useState<{
     readonly pullRequestKey: string;
     readonly oid: string | null;
@@ -1475,6 +1482,7 @@ export function PullRequestDetailPanel({
     !queue &&
     canMergeSinglePullRequest &&
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
+    !detail?.unresolvedThreadsBlockMerge &&
     can("merge");
   const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
   const statePresentation = detail
@@ -1683,7 +1691,12 @@ export function PullRequestDetailPanel({
                   />
                 ) : null}
                 <PullRequestPrimaryAction
-                  mergeBlockedReason={mergeBlockedReason}
+                  mergeBlockedReason={
+                    mergeBlockedReason ??
+                    (primaryAction === "merge" && detail.unresolvedThreadsBlockMerge
+                      ? t("Resolve all threads before merging")
+                      : null)
+                  }
                   pullRequestKey={pullRequestKey}
                   primaryAction={primaryAction}
                   autoMergeArmed={autoMergeArmed}

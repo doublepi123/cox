@@ -199,7 +199,6 @@ export function UsagePriceOverrides({
     ) ?? [];
   const locked = pending || failedDestinations.length > 0;
   const hasChanges = stagedDrafts.length > 0;
-  const destinationLocked = stagedDrafts.some((draft) => !isModelOnlyDraft(draft));
   const destinationLabel =
     selected.length === 1
       ? selected[0]!.label

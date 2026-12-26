@@ -209,6 +209,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     scratchWorkspaceRoot !== undefined &&
     project !== null &&
     !isScratchProject(project, scratchWorkspaceRoot);
+  // Until its new worktree exists, `gitCwd` is the project's checkout, whose changes it won't get.
+  const awaitsNewWorktree =
+    props.offersWorkspaceModes &&
+    (props.forceNewWorktree || (props.envMode === "worktree" && props.worktreePath === null));
+  const showChanges = visible.changes && !awaitsNewWorktree;
   const machine = props.availableEnvironments.find(
     (entry) => entry.environmentId === props.environmentId,
   );
@@ -248,7 +253,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         order.join(",") +
         THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
           .map((item) => item.id)
-          .join(",")
+          .join(",") +
+        `:${showChanges}`
       }
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
@@ -282,7 +288,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             props.gitCwd !== null &&
             props.activeProjectName !== undefined &&
             (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
-            (visible.gitActions || (visible.changes && folderIsRepo)),
+            (visible.gitActions || (showChanges && folderIsRepo)),
           // Also for a project that tracks nothing: a thread can change a submodule.
           repositories: offersGit && density !== "essential" && visible.repositories,
         };
@@ -388,7 +394,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                     <GitActionsControl
                       compact={density !== "full"}
                       showActions={visible.gitActions}
-                      showChanges={visible.changes}
+                      showChanges={showChanges}
                       gitCwd={props.gitCwd}
                       name={props.activeProjectName ?? ""}
                       activeThreadRef={activeThreadRef}

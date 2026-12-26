@@ -239,8 +239,8 @@ it("localizes the saved gateway secret placeholder and clear action without expo
     />,
     { router: false },
   );
-  await expect.element(screen.getByPlaceholder("已保存密钥，输入新值以替换")).toHaveValue("");
-  await screen.getByRole("button", { name: "清除API 密钥" }).click();
+  await expect.element(screen.getByPlaceholder("已保存，输入以替换")).toHaveValue("");
+  await screen.getByRole("button", { name: "清除 API 密钥" }).click();
   expect(onChange).toHaveBeenCalledWith(undefined);
 });
 
@@ -429,7 +429,10 @@ it("localizes account actions, default method and the add-variable control", asy
     </>,
     { router: false },
   );
-  await expect.element(screen.getByRole("button", { name: "切换账号", exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "管理账户", exact: true }).click();
+  await expect.element(page.getByRole("group", { name: "切换账户", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "ChatGPT" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
   await expect.element(screen.getByText("提供商默认值", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "添加变量", exact: true })).toBeVisible();
 });

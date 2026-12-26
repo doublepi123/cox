@@ -37,6 +37,7 @@ import {
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Notification,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2ThreadReference,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2Subagent,
@@ -74,6 +75,7 @@ import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
+import { ThreadNameLink } from "./ThreadNameLink";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -96,6 +98,7 @@ export function V2LifecycleRow(props: {
   readonly environmentId: EnvironmentId;
   readonly compact?: boolean | undefined;
   readonly resourceSummary?: boolean | undefined;
+  readonly stoppedBy?: OrchestrationV2ThreadReference | undefined;
   readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly onRetryWorkspacePreparation?: (() => void) | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
@@ -107,7 +110,20 @@ export function V2LifecycleRow(props: {
       <>
         <TimelineSystemDivider
           label={t("Run interrupted")}
-          detail={runStopReasonDetail(item.message, t)}
+          detail={
+            props.stoppedBy ? (
+              <span>
+                {runStopReasonDetail(item.message, t)}{" "}
+                <ThreadNameLink
+                  environmentId={props.environmentId}
+                  reference={props.stoppedBy}
+                  onOpenThread={props.onOpenThread}
+                />
+              </span>
+            ) : (
+              runStopReasonDetail(item.message, t)
+            )
+          }
           wrapDetail
           icon={CircleStopIcon}
         />

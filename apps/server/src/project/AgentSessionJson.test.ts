@@ -18,7 +18,7 @@ describe("transcript JSON projection", () => {
     for (const text of [
       '{"a":1,"a":2,"b":"before","b":"after"}',
       '{"a":{"x":1},"a":{"y":2},"b":[],"c":{}}',
-      '{"a":[null,true,false,1,-2.3e4,"😀\\u0061\\\\\\\"",{},[],[1,2]]}',
+      '{"a":[null,true,false,1,-2.3e4,"😀\\u0061\\\\\\"",{},[],[1,2]]}',
       '{"a":"s","a":null,"b":null,"b":"s","c":0,"c":false}',
       '{"__proto__":{"polluted":true},"constructor":1,"__proto__":2}',
     ])
@@ -48,7 +48,7 @@ describe("transcript JSON projection", () => {
   it("retains the import allocation and depth limits", () => {
     const limited = createTranscriptJsonReader(
       () => {
-        throw new TranscriptJsonLimitError("budget");
+        throw new TranscriptJsonLimitError({ message: "budget" });
       },
       () => true,
     );
@@ -70,7 +70,7 @@ describe("transcript JSON projection", () => {
       let used = 0;
       const reader = createTranscriptJsonReader((bytes) => {
         used += bytes;
-        if (used > limit) throw new TranscriptJsonLimitError("budget");
+        if (used > limit) throw new TranscriptJsonLimitError({ message: "budget" });
       }, select);
       reader.write(text);
       return reader.finish();

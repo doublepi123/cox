@@ -158,6 +158,7 @@ export const makeCursorCliAdapterV2 = Effect.fn("makeCursorCliAdapterV2")(functi
       path: yield* Path.Path,
     }),
     selfInvocation: options.selfInvocation,
+    environment: options.environment,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });

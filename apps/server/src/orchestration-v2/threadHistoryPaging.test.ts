@@ -2309,5 +2309,13 @@ describe("threadHistoryPaging", () => {
         snapshotSequence: 9,
       }),
     ).toThrow("Invalid thread history cursor.");
+    expect(
+      selectDeferredWorkPage({
+        items: [makeRow(1), ...tailChunk],
+        cursor: turnCursor,
+        throughEntryId: anchor.sourceItemId,
+        snapshotSequence: 9,
+      }).items.map((row) => row.sourceItemId),
+    ).toEqual(tailChunk.map((row) => row.sourceItemId));
   });
 });

@@ -176,7 +176,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const keepFileSurfaceStable = useStableCallback(keepFileSurface);
   const closePreviewPanel = (floatPreview = true) => {
-    if (activeThreadRef) closeRightPanel(activeThreadRef, activeRightPanelSurface, floatPreview);
+    if (!activeThreadRef) return;
+    const focusedTab = document.activeElement?.closest<HTMLElement>("[data-server-browser-surface]")
+      ?.dataset.serverBrowserSurface;
+    if (
+      focusedTab &&
+      activeRightPanelSurface?.kind === "preview" &&
+      activeRightPanelSurface.resourceId === focusedTab
+    )
+      requestWorkspaceContentFocus();
+    closeRightPanel(activeThreadRef, activeRightPanelSurface, floatPreview);
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
   const closePreviewPanelWithoutFloating = () => closePreviewPanel(false);

@@ -10,7 +10,8 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
-  type OrchestratorMcpThreadListResult,
+  OrchestratorMcpThreadListResult,
+  OrchestratorMcpThreadListItem,
   OrchestratorMcpTarget,
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
@@ -76,6 +77,8 @@ import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
+const isFullThreadRow = Schema.is(OrchestratorMcpThreadListItem);
+const isThreadListResult = Schema.is(OrchestratorMcpThreadListResult);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(
@@ -1524,8 +1527,9 @@ describe("OrchestratorMcpService provider resolution", () => {
                   options: [
                     { id: "low", label: "Low", description: "Fast." },
                     { id: "high", label: "High", isDefault: true },
+                    { id: "ultrathink", label: "Ultrathink" },
                   ],
-                  promptInjectedValues: ["high"],
+                  promptInjectedValues: ["ultrathink"],
                 },
                 { id: "fastMode", label: "Fast", type: "boolean" },
                 {
@@ -3241,6 +3245,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             assert.equal(started.threads[0]?.threadId, child.threadId);
             const before = yield* orchestrator.getThreadProjection(child.threadId);
             assert.deepEqual(before.runs[0]?.modelSelection, selection);
+            assert.deepEqual(before.thread.launchedFrom, { threadId: scope.thread!.threadId });
             assert.equal(before.messages.length, 1);
             const empty = yield* service.createThreads(scope, {
               ...request,
@@ -4160,7 +4165,48 @@ describe("OrchestratorMcpService provider resolution", () => {
           { id: "reasoningEffort", value: "retired" },
         ] as const;
         const override = [{ id: "reasoningEffort", value: "max" }] as const;
+        const saved = {
+          instanceId: peerId,
+          model: "peer-second-previous",
+          options: [...inherited.options, { id: "_t3/session-mode", value: "yolo" }],
+        } as const;
         const cases = [
+          {
+            name: "saved default matches aliases, drops mode and merges overrides",
+            settings: { defaultModelSelection: saved },
+            target: { providerInstanceId: peerId, model: "peer-second", options: override },
+            expected: {
+              instanceId: peerId,
+              model: "peer-second",
+              options: [...override, inherited.options[1]],
+            },
+          },
+          {
+            name: "saved fallback inherits effort but not an advertised mode",
+            settings: {
+              fallbackModelSelection: {
+                instanceId: codexInstanceId,
+                model: "ultracode-model",
+                options: [
+                  { id: "effort", value: "high" },
+                  { id: "agent_mode", value: "yolo" },
+                ],
+              },
+            },
+            target: { model: "ultracode-model" },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "ultracode-model",
+              options: [{ id: "effort", value: "high" }],
+            },
+          },
+          {
+            name: "a retry ignores newly saved options",
+            retry: true,
+            settings: { defaultModelSelection: saved },
+            target: { providerInstanceId: peerId, model: "peer-second" },
+            expected: { instanceId: peerId, model: "peer-second" },
+          },
           {
             name: "reuse capabilities options",
             target: { options: inherited.options },
@@ -4345,6 +4391,13 @@ describe("OrchestratorMcpService provider resolution", () => {
                           ],
                         },
                         { id: "ultracode", label: "Ultracode", type: "boolean" },
+                        {
+                          id: "agent_mode",
+                          role: "mode",
+                          label: "Mode",
+                          type: "select",
+                          options: [{ id: "yolo", label: "YOLO" }],
+                        },
                       ],
                     },
                   },
@@ -5129,6 +5182,7 @@ describe("OrchestratorMcpService thread list", () => {
           Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             recoveredQuestionPending: () => Effect.succeed(false),
+            getThreadRecords: (id) => Effect.succeed(idleThreadProjection(liveThreadShell(id))),
             listProjectThreads: (input) =>
               Effect.succeed(
                 listed.filter(
@@ -5176,6 +5230,49 @@ describe("OrchestratorMcpService thread list", () => {
     );
   const service = serviceFor(shells);
 
+  it.effect("only agents get compact rows and keep project ids across projects", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const agent: McpInvocationScope = {
+        ...client,
+        client: undefined,
+        thread: {
+          threadId: ThreadId.make("thread:agent"),
+          providerSessionId: "agent",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      };
+      const input = { projectId: ProjectId.make("project:a") };
+      const full = yield* mcp.listThreads(client, input);
+      assert.isTrue(isFullThreadRow(full.threads[0]));
+      const compact = yield* mcp.listThreads(agent, input);
+      assert.isTrue(isThreadListResult(compact));
+      const row = compact.threads[0]!;
+      assert.equal(row.snoozedUntil, "2099-01-01T00:00:00.000Z");
+      assert.isNull(row.settledAt);
+      for (const key of [
+        "projectId",
+        "latestRunId",
+        "interactionMode",
+        "linkedPullRequest",
+        "pullRequests",
+        "settled",
+        "snoozed",
+        "waitingForInput",
+        "parentThreadId",
+        "relationshipToParent",
+      ]) {
+        assert.property(full.threads[0], key);
+        assert.notProperty(row, key);
+      }
+      const all = yield* mcp.listThreads(agent, { allProjects: true });
+      assert.deepStrictEqual(
+        all.threads.map((thread) => thread.projectId),
+        shells.map((thread) => thread.projectId),
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
   it.effect("lists snoozed threads across every project with allProjects", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -5188,8 +5285,8 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.threadId, thread.projectId]),
         [
-          ["thread:a-snoozed", "project:a"],
-          ["thread:b-snoozed", "project:b"],
+          [ThreadId.make("thread:a-snoozed"), ProjectId.make("project:a")],
+          [ThreadId.make("thread:b-snoozed"), ProjectId.make("project:b")],
         ],
       );
     }).pipe(Effect.provide(service)),

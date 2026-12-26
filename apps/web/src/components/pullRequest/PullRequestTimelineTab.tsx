@@ -28,7 +28,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import {
   parsePullRequestAnchor,
@@ -92,6 +94,7 @@ interface ReactionSurface {
   readonly reference: PullRequestRef;
   readonly completionScope: PullRequestCompletionScope | null;
   readonly onRefresh: () => void;
+  readonly setEditingIds: Dispatch<SetStateAction<ReadonlySet<string>>>;
 }
 
 function TimelineBody({
@@ -275,6 +278,13 @@ function ConversationCard({
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const editorOpen = editing && editable !== null;
+  const { setEditingIds } = reactions;
+  useEffect(() => {
+    if (!editorOpen) return;
+    setEditingIds((ids) => new Set(ids).add(event.id));
+    return () => setEditingIds((ids) => new Set([...ids].filter((id) => id !== event.id)));
+  }, [editorOpen, event.id, setEditingIds]);
   const updateComment = useAtomCommand(pullRequestEnvironment.updateComment, {
     reportFailure: false,
   });
@@ -853,6 +863,7 @@ export function PullRequestTimelineTab({
   const listRef = useRef<LegendListRef | null>(null);
   const term = sourceControlClients.get(detail.provider).changeRequest.singular;
   const newestCommitTime = newestPullRequestCommitTime(detail.commits);
+  const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(new Set());
   const reactions: ReactionSurface = {
     revealAnchor: anchor,
     canReact: detail.capabilities.reactions === true,
@@ -862,6 +873,7 @@ export function PullRequestTimelineTab({
     reference,
     completionScope: pullRequestCompletionScope(detail, environmentId, reference),
     onRefresh,
+    setEditingIds,
   };
   const editable = new Map(
     events
@@ -878,6 +890,18 @@ export function PullRequestTimelineTab({
   const targetIndex = rows.findIndex((row) =>
     row.kind === "comments" ? row.events.some(matches) : matches(row.event),
   );
+  // An open editor holds unsaved text, which unmounting its row on scroll would drop.
+  const editingIndices =
+    editingIds.size === 0
+      ? []
+      : rows.flatMap((row, index) =>
+          (row.kind === "comments"
+            ? row.events
+            : [row.event, ...(row.event.thread?.replies ?? [])]
+          ).some((event) => editingIds.has(event.id))
+            ? [index]
+            : [],
+        );
   const stopHolding = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
   useLayoutEffect(() => {
@@ -1014,6 +1038,7 @@ export function PullRequestTimelineTab({
       keyExtractor={rowKey}
       renderItem={renderRow}
       estimatedItemSize={140}
+      {...(editingIndices.length > 0 ? { alwaysRender: { indices: editingIndices } } : {})}
       onScroll={(event) => {
         if (!restoringScroll.current) {
           timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);

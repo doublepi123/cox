@@ -15,6 +15,7 @@ import {
   RuntimeMode,
   ProviderInteractionMode,
   Project,
+  RepositoryIdentity,
   ProjectCreatePayload,
   ProjectUpdatePayload,
   ProjectId,
@@ -34,6 +35,7 @@ import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchServ
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -54,6 +56,22 @@ const shared = {
     SecureRandom.SecureRandom,
   ],
 };
+const ProjectListRow = Schema.Struct({
+  ...Project.fields,
+  repositoryIdentity: Schema.optional(
+    Schema.NullOr(RepositoryIdentity.mapFields(Struct.mapPick(["locator"], Schema.optional))),
+  ),
+  ...Struct.map(
+    Struct.pick(Project.fields, [
+      "defaultModelSelection",
+      "scripts",
+      "createdAt",
+      "updatedAt",
+      "deletedAt",
+    ]),
+    Schema.optional,
+  ),
+});
 const ProjectListTool = Tool.make("cox_project_list", {
   ...shared,
   dependencies: [...shared.dependencies, ServerSettings.ServerSettingsService],
@@ -64,7 +82,7 @@ const ProjectListTool = Tool.make("cox_project_list", {
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
   }),
   success: Schema.Struct({
-    projects: Schema.Array(Project),
+    projects: Schema.Array(ProjectListRow),
     nextCursor: Schema.NullOr(NonNegativeInt),
   }),
 })

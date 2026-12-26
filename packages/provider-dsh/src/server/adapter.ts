@@ -314,6 +314,7 @@ export const makeDshAdapterV2 = Effect.fn("makeDshAdapterV2")(function* (
       homeDirectory: options.environment.HOME || (yield* HostProcess.HomeDirectory),
     }),
     selfInvocation: options.selfInvocation,
+    environment: options.environment,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
   });
 });

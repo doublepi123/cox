@@ -7,8 +7,15 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import { usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible";
 import "~/index.css";
+
+function isolateReviewDrafts() {
+  const { commentBodies } = usePullRequestReviewStore.getState();
+  usePullRequestReviewStore.setState({ commentBodies: {} });
+  return { [Symbol.dispose]: () => usePullRequestReviewStore.setState({ commentBodies }) };
+}
 
 it("sets RTL direction on a pending review comment", async () => {
   const body = "שלום review";
@@ -54,6 +61,7 @@ it("aligns an RTL review preview with the collapsible primitive", async () => {
 });
 
 it("leaves IME keys in a review reply to the composition", async () => {
+  using _drafts = isolateReviewDrafts();
   const onReply = vi.fn(async () => true);
   await using screen = await render(
     <ReviewThreadCard
@@ -118,6 +126,7 @@ it("leaves IME keys in a review reply to the composition", async () => {
 });
 
 it("Escape cancels a review reply without closing the right panel sheet", async () => {
+  using _drafts = isolateReviewDrafts();
   const onCloseSheet = vi.fn();
   await using _screen = await render(
     <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
@@ -182,6 +191,7 @@ it("renders the outdated label in the UI language", async () => {
 });
 
 it("keeps a reply typed while the previous one was sending", async () => {
+  using _drafts = isolateReviewDrafts();
   const sends: Array<(sent: boolean) => void> = [];
   const onReply = vi.fn(() => new Promise<boolean>((resolve) => sends.push(resolve)));
   await using screen = await render(
@@ -210,9 +220,13 @@ it("keeps a reply typed while the previous one was sending", async () => {
   await reply().fill("Second");
   await act(() => sends[0]?.(true));
   await expect.element(reply()).toHaveValue("Second");
+  // The review store is what survives a reload.
+  const savedReplies = () => Object.values(usePullRequestReviewStore.getState().commentBodies);
+  expect(savedReplies()).toEqual(["Second"]);
 
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await act(() => sends[1]?.(true));
   expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(savedReplies()).toEqual([]);
   await expect.element(reply()).not.toBeInTheDocument();
 });

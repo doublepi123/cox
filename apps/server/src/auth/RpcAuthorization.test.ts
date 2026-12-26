@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   ScheduledTaskError,
   SecretProviderId,
+  SecretRef,
   ThreadId,
   TurnItemId,
   AuthOrchestrationOperateScope,
@@ -44,6 +45,40 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.modelServicePlugin)).toBe(AuthProvidersManageScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.modelServiceTest)).toBe(AuthProvidersManageScope);
   });
+  it.effect("guards composer values and provider references separately", () =>
+    Effect.gen(function* () {
+      const method = WS_METHODS.secretsStorePasted;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (key): key is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => key !== method,
+        ),
+      );
+      const handler = group.toLayerHandler(method, () =>
+        Effect.succeed({ ref: SecretRef.make("fake-ref") }),
+      );
+      const client = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+        );
+      const projectId = ProjectId.make("project");
+      const typed = { projectId, value: "fake-value" };
+      const reference = {
+        projectId,
+        reference: { provider: SecretProviderId.make("vault"), reference: "fake://test" },
+      };
+      const read = yield* client(AuthOrchestrationReadScope);
+      expect(yield* read[method](typed).pipe(Effect.flip)).toMatchObject({
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
+      const operate = yield* client(AuthOrchestrationOperateScope);
+      yield* operate[method](typed);
+      expect(yield* operate[method](reference).pipe(Effect.flip)).toMatchObject({
+        requiredPermission: AuthProvidersManageScope,
+      });
+      const both = yield* client(AuthOrchestrationOperateScope, AuthProvidersManageScope);
+      yield* both[method](reference);
+    }),
+  );
 
   it.effect("denies model service plugin management without provider management scope", () =>
     Effect.gen(function* () {
@@ -426,6 +461,20 @@ describe("settings mutation authorization", () => {
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: {},
           providerInstanceMutation,
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: {
+            setProjectMcpServer: {
+              projectId: ProjectId.make("project"),
+              name: "docs",
+              server: {
+                enabled: true,
+                transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+              },
+            },
+          },
         }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
       expect(

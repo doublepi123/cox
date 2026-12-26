@@ -1618,6 +1618,7 @@ const withoutUndeclaredToolSummary = (
 const directProxyTools = new Set([
   PROXY_SEARCH,
   PROXY_CALL,
+  "cox_submit_output",
   "orchestrator_capabilities",
   "delegate_task",
   "task_status",
@@ -1714,20 +1715,29 @@ const registerDeferredProxy = Effect.gen(function* () {
                   (name.includes(term) ? 3 : description.toLowerCase().includes(term) ? 1 : 0),
                 0,
               );
-              return score === 0 ? [] : [{ tool, score }];
+              const prefixed = terms.some((term) => name.startsWith(term));
+              return score === 0 ? [] : [{ tool, score, prefixed }];
             })
-            .sort((a, b) => b.score - a.score)
-            .slice(0, 10);
+            .sort((a, b) => b.score - a.score || Number(b.prefixed) - Number(a.prefixed));
           const tools: Array<{ name: string; description: string; inputSchema?: unknown }> = [];
-          for (const { tool } of matches) {
+          const searchResult = (selected: typeof tools) => {
+            const omitted = matches.length - selected.length;
+            return omitted === 0
+              ? { tools: selected }
+              : {
+                  tools: selected,
+                  notice: `${omitted} matching tools omitted. Search a more specific name.`,
+                };
+          };
+          for (const { tool } of matches.slice(0, 10)) {
             const compact = { name: tool.name, description: tool.description ?? "" };
             const full = { ...compact, inputSchema: tool.inputSchema };
             const size = (item: typeof compact) =>
-              Buffer.byteLength(encodeJsonText({ tools: [...tools, item] }));
+              Buffer.byteLength(encodeJsonText(searchResult([...tools, item])));
             if (size(full) <= 8000) tools.push(full);
             else if (size(compact) <= 8000) tools.push(compact);
           }
-          const result = { tools };
+          const result = searchResult(tools);
           return new McpSchema.CallToolResult({
             content: [{ type: "text", text: encodeJsonText(result) }],
             structuredContent: result,

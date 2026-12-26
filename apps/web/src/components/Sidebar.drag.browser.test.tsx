@@ -7,6 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import { makeThreadFixture } from "../test-fixtures";
 import { SidebarSearchResultRow } from "./sidebar/SidebarThreadRow";
+import { createSearchHighlight } from "./sidebar/SidebarSearchResults";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -124,10 +125,11 @@ it("keeps focus in the search box when a click picks a search result", async () 
           environmentLabel={null}
           environmentMachine="server"
           providerEntryByInstanceId={new Map()}
-          isHighlighted={false}
-          scrollIntoView={false}
+          highlight={createSearchHighlight()}
+          fallbackHighlight={false}
+          restoreHighlight={false}
           isRouteActive={false}
-          resultId="result-0"
+          resultIndex={1}
           searchMatch={null}
           searchQuery="invoice"
           onHighlight={() => {}}

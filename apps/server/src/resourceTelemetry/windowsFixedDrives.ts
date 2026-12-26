@@ -160,7 +160,6 @@ const runFixedDrivesWorker = Effect.fn("resourceTelemetry.runWindowsFixedDrivesW
     return Effect.sync(() => {
       settled = true;
       worker.unref();
-      void worker.terminate().catch(() => {});
     });
   }).pipe(Effect.timeoutOption(NATIVE_LOOKUP_TIMEOUT), Effect.map(Option.getOrElse(() => null)));
 });

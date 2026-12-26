@@ -20,6 +20,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { resolveSidebarRowAccessibility, setFileDragActive } from "../Sidebar.logic";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
+import { usePendingKeyOwners, usePendingKeys } from "../chat/pendingKeys";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
 import {
@@ -125,6 +126,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   // images mirrors persistedAttachments once rehydration finishes; before
   // that only the persisted list is populated, hence max not sum.
   const attachmentCount =
+    usePendingKeys(draftId).length +
     Math.max(composer.images.length, composer.persistedAttachments.length) +
     composer.files.length +
     composer.terminalContexts.length +
@@ -265,6 +267,7 @@ export function useSidebarDrafts(
   }
   const routeDraftComposer =
     frozenRoute.routeDraftId === routeDraftId ? frozenRoute.composer : null;
+  const keyOwners = usePendingKeyOwners();
   const draftIds = useComposerDraftStore(
     useShallow((store) => {
       const listed: [string, DraftSessionState][] = [];
@@ -278,6 +281,7 @@ export function useSidebarDrafts(
           continue;
         }
         const isListed =
+          keyOwners.has(draftKey) ||
           draftTerminalLabel(session, terminalLabels) !== null ||
           (draftKey === routeDraftId
             ? routeDraftComposer !== null

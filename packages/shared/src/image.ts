@@ -30,6 +30,18 @@ export function isSvgAttachment(attachment: {
   );
 }
 
+export function isHeicImage(attachment: {
+  readonly name: string;
+  readonly mimeType: string;
+}): boolean {
+  const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return (
+    mimeType === "image/heic" ||
+    mimeType === "image/heif" ||
+    ((mimeType === "" || GENERIC_MIME_TYPES.has(mimeType)) && /\.hei[cf]$/i.test(attachment.name))
+  );
+}
+
 export function imageMimeType(attachment: {
   readonly name: string;
   readonly mimeType: string;

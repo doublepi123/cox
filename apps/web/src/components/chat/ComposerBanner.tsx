@@ -252,8 +252,10 @@ function Scroll({
   preset?: "banner" | "banner-stash" | "banner-input" | "banner-activity";
 }) {
   return (
-    <ScrollArea radius="none" scrollFade preset={preset} {...props}>
-      <div className="[[data-has-overflow-y]>&]:pe-2">{children}</div>
+    <ScrollArea radius="none" scrollFade overflowEdgeThreshold={1} preset={preset} {...props}>
+      {/* WebKit can round a fitting card's scrollHeight 1px up. Padding for that rewraps text, which
+          clears the overflow and the padding again, forever. */}
+      <div className="[:is([data-overflow-y-start],[data-overflow-y-end])>&]:pe-2">{children}</div>
     </ScrollArea>
   );
 }

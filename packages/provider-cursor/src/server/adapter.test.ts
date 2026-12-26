@@ -2104,6 +2104,143 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("labels file changes without a path by their tool instead of failing the turn", () =>
+    Effect.gen(function* () {
+      const edited = { linesAdded: 1, linesRemoved: 0, diffString: "+x" };
+      const updates = [
+        {
+          type: "tool-call-started",
+          modelCallId: "model-call",
+          callId: "edit-started",
+          toolCall: { type: "edit", args: {} },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "model-call",
+          callId: "edit-failed",
+          toolCall: {
+            type: "edit",
+            args: {},
+            result: { status: "error", error: "path: Invalid input" },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "model-call",
+          callId: "read-failed",
+          toolCall: {
+            type: "read",
+            args: {},
+            result: { status: "error", error: "path: Invalid input" },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "model-call",
+          callId: "image-blank",
+          toolCall: {
+            type: "generateImage",
+            args: { filePath: " " },
+            result: { status: "success", value: {} },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "model-call",
+          callId: "edit-none",
+          toolCall: {
+            type: "edit",
+            args: {},
+            result: { status: "success", value: edited },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "model-call",
+          callId: "write-blank",
+          toolCall: {
+            type: "write",
+            args: { path: "  ", fileText: "x" },
+            result: { status: "success", value: {} },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "model-call",
+          callId: "delete-empty",
+          toolCall: {
+            type: "delete",
+            args: { path: "" },
+            result: { status: "success", value: {} },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "model-call",
+          callId: "edit-real",
+          toolCall: {
+            type: "edit",
+            args: { path: "src/a.ts" },
+            result: { status: "success", value: edited },
+          },
+        },
+      ] as unknown as ReadonlyArray<InteractionUpdate>;
+      const harness = yield* openCursorRepeatHarness("pathless", (sendInput) =>
+        Effect.gen(function* () {
+          for (const update of updates) {
+            yield* sendInput.onDelta!(update).pipe(Effect.orDie);
+          }
+          return {
+            agentId: "native-cursor-pathless",
+            runId: "native-cursor-run",
+            wait: Effect.succeed({
+              id: "native-cursor-run",
+              requestId: "native-request",
+              status: "finished" as const,
+              model: { id: "composer-2.5" },
+              durationMs: 1,
+            }),
+            cancel: Effect.void,
+          };
+        }),
+      );
+      const events = yield* harness.runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* harness.runtime.startTurn(harness.input("hi"));
+      const collected = yield* Fiber.join(events);
+      const terminal = collected.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+      const items = collected.flatMap((event) =>
+        event.type === "turn_item.updated" ? [event.turnItem] : [],
+      );
+      const latest = new Map(
+        items.map((item) => [item.nativeItemRef?.nativeId ?? item.id, item] as const),
+      );
+      assert.deepEqual(
+        [...latest.values()].map((item) =>
+          item.type === "file_change"
+            ? [item.nativeItemRef?.nativeId, item.fileName, item.status]
+            : item.type === "dynamic_tool"
+              ? [item.nativeItemRef?.nativeId, item.title, item.status]
+              : [item.nativeItemRef?.nativeId, item.type, item.status],
+        ),
+        [
+          ["edit-started", "edit", "interrupted"],
+          ["edit-failed", "edit", "failed"],
+          ["read-failed", "Read file", "failed"],
+          ["image-blank", "generated-image", "completed"],
+          ["edit-none", "edit", "completed"],
+          ["write-blank", "write", "completed"],
+          ["delete-empty", "delete", "completed"],
+          ["edit-real", "src/a.ts", "completed"],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("projects subagent directory trees Cursor serialized without empty lists", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

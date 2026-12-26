@@ -816,14 +816,20 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   const anchorIndex = input.items.findIndex((row) => row.sourceItemId === input.throughEntryId);
   const anchor = anchorIndex >= 0 ? input.items[anchorIndex]! : input.anchor;
   const start = anchorIndex >= 0 ? anchorIndex : 0;
-  if (anchor === undefined || (anchorIndex >= 0 && anchorIndex >= end)) {
+  if (input.throughEntryId === undefined || (anchorIndex >= 0 && anchorIndex >= end)) {
     throw new InvalidThreadHistoryCursorError();
   }
   let items: ReadonlyArray<Row>;
   // Honor the cursor's issued subagent deferral flag rather than the moving latest run,
   // so undoing a newer run cannot drop subagent rows omitted when this cursor was issued.
   const deferredSubagents = cursor.dt === true ? cursor.ds !== false : undefined;
-  if (cursor.dt === true) {
+  if (anchor === undefined) {
+    const remaining = input.items.slice(0, end).filter((row) => row.sourceThreadId === cursor.st);
+    const runId = remaining.at(-1)?.item.runId;
+    items = remaining.filter(
+      (row) => row.item.runId === runId && (cursor.dt === true || isDeferrableWorkItem(row.item)),
+    );
+  } else if (cursor.dt === true) {
     if (anchorIndex < 0) throw new InvalidThreadHistoryCursorError();
     const anchorRow = input.items[anchorIndex]!;
     const group = planDeferredWorkGroups(input.items, {

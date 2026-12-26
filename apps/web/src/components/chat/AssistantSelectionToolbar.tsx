@@ -5,8 +5,6 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useTranslation } from "../../i18n";
-import { MessagesSquareIcon, QuoteIcon } from "lucide-react";
 import {
   type MouseEvent,
   use,
@@ -28,11 +26,12 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  selectionClipRects,
   type SelectionPoint,
 } from "~/lib/selectionActions";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { SaveKnowledgeButton } from "../knowledge/SaveKnowledgeButton";
-import { Button } from "../ui/button";
+import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { BackgroundThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
@@ -50,7 +49,6 @@ export function AssistantSelectionToolbar({
   onAskInSideChat?: ((citation: AssistantCitation) => boolean) | undefined;
   onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
 }) {
-  const { t } = useTranslation();
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
     placement: Pick<
@@ -162,26 +160,7 @@ export function AssistantSelectionToolbar({
         if (!fragment.toString().trim()) continue;
         const lines = Array.from(fragment.getClientRects());
         if (!lines.some((line) => isSelectionRectVisible(line, [viewportRect]))) continue;
-        const clips: Pick<DOMRect, "left" | "right" | "top" | "bottom">[] = [viewportRect];
-        for (
-          let element = node.parentElement;
-          element && element !== viewport;
-          element = element.parentElement
-        ) {
-          const style = getComputedStyle(element);
-          const clipX = style.overflowX !== "visible";
-          const clipY = style.overflowY !== "visible";
-          if (!clipX && !clipY) continue;
-          const bounds = element.getBoundingClientRect();
-          const left = bounds.left + element.clientLeft;
-          const top = bounds.top + element.clientTop;
-          clips.push({
-            left: clipX ? left : -Infinity,
-            right: clipX ? left + element.clientWidth : Infinity,
-            top: clipY ? top : -Infinity,
-            bottom: clipY ? top + element.clientHeight : Infinity,
-          });
-        }
+        const clips = [viewportRect, ...selectionClipRects(node.parentElement, viewport)];
         visible = lines.some((line) => isSelectionRectVisible(line, clips));
       }
       if (!visible) {
@@ -256,40 +235,14 @@ export function AssistantSelectionToolbar({
     dismiss();
   };
   return createPortal(
-    <div
+    <AssistantSelectionMenu
       ref={toolbarRef}
-      role="toolbar"
-      aria-label={t("Selection actions")}
-      className="fixed z-50 flex max-w-[calc(100vw-1rem)] flex-wrap gap-1"
-      style={{ left: 0, top: 0 }}
-      onPointerDown={(event) => event.preventDefault()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          dismiss();
-        }
-      }}
+      citeButtonRef={citeButtonRef}
+      tooLong={tooLong}
+      onCite={cite}
+      onAskInSideChat={onAskInSideChat && askInSideChat}
+      dismiss={dismiss}
     >
-      <Button
-        type="button"
-        size="xs"
-        variant="glass"
-        ref={citeButtonRef}
-        data-assistant-cite-action={tooLong ? undefined : "enabled"}
-        disabled={tooLong}
-        aria-label={tooLong ? t("Selection is too long to cite") : t("Cite selection in composer")}
-        onClick={cite}
-      >
-        <QuoteIcon aria-hidden="true" className="size-3.5" />
-        {tooLong ? t("Shorten selection") : t("Cite")}
-      </Button>
-      {onAskInSideChat ? (
-        <Button type="button" size="xs" variant="glass" disabled={tooLong} onClick={askInSideChat}>
-          <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
-          {t("Ask in side chat")}
-        </Button>
-      ) : null}
       <SaveKnowledgeButton
         variant="selection"
         messageId={selection.citation.messageId}
@@ -299,7 +252,7 @@ export function AssistantSelectionToolbar({
           dismiss();
         }}
       />
-    </div>,
+    </AssistantSelectionMenu>,
     document.body,
   );
 }

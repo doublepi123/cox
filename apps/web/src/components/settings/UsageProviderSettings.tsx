@@ -1,23 +1,29 @@
-import { useTranslation } from "../../i18n";
-import type { EnvironmentId, UnifiedSettings } from "@t3tools/contracts";
-import { PlusIcon } from "lucide-react";
+import {
+  type UsageSourceKind,
+  usageSourceKindLabel,
+  usageSourceName,
+} from "@t3tools/client-runtime/usage-sources";
+import { type EnvironmentId, type UnifiedSettings, UsageLimitSourceId } from "@t3tools/contracts";
+import { LinkIcon, NetworkIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useTranslation } from "../../i18n";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
-import { textDirection } from "../../textDirection";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
+import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
-import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { UsageLimitSourceDialog, type UsageSourceTarget } from "./AddUsageLimitSourceDialog";
+import {
+  RemoveSettingsItemDialog,
+  SettingsItemRow,
+  useSaveEnvironmentSettings,
+} from "./SettingsItemRow";
 import { searchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+
+const KIND_ICONS = { cliproxy: NetworkIcon, http: LinkIcon };
+
+/** Rows that list, add, edit, and remove the places one environment reads usage limits from. */
 
 export function UsageProviderSettings({
   environmentId,
@@ -30,115 +36,106 @@ export function UsageProviderSettings({
   readonly sources: UnifiedSettings["usageLimitSources"];
   readonly readOnly: boolean;
 }) {
-  const { t: translateUi } = useTranslation();
+  const { t } = useTranslation();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
-  const entries = Object.entries(sources);
+  const saveSettings = useSaveEnvironmentSettings(environmentId);
+  const readings = useServerConfigs().get(environmentId)?.usageLimitSources;
+  const [editing, setEditing] = useState<UsageSourceTarget | null>(null);
+  const [removing, setRemoving] = useState<{
+    readonly id: UsageLimitSourceId;
+    readonly name: string;
+  } | null>(null);
+  const kinds: ReadonlyArray<{ readonly kind: UsageSourceKind; readonly description: string }> = [
+    { kind: "cliproxy", description: t("Limits of every account a hub pools") },
+    { kind: "http", description: t("Limits your own endpoint reports as JSON") },
+  ];
+
   return (
     <>
       <SettingsSection
         {...searchableSetting("usage-providers")}
+        description={t(
+          "Other places to read subscription limits from. They show in Usage → Limits.",
+        )}
         headerAction={
           !readOnly ? (
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button size="xs" variant="outline" onClick={() => setAdding("cliproxy")}>
+            <Menu>
+              <MenuTrigger render={<Button size="xs" variant="outline" />}>
                 <PlusIcon className="size-3" aria-hidden />
-                {translateUi("Add hub")}
-              </Button>
-              <Button size="xs" variant="outline" onClick={() => setAdding("http")}>
-                <PlusIcon className="size-3" aria-hidden />
-                {translateUi("Add HTTP source")}
-              </Button>
-            </div>
+                {t("Add source")}
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {kinds.map(({ kind, description }) => {
+                  const Icon = KIND_ICONS[kind];
+                  return (
+                    <MenuItem key={kind} onClick={() => setEditing({ kind, saved: null })}>
+                      <Icon aria-hidden />
+                      <span className="grid py-0.5">
+                        <span>{usageSourceKindLabel(kind, t)}</span>
+                        <span className="text-xs text-muted-foreground">{description}</span>
+                      </span>
+                    </MenuItem>
+                  );
+                })}
+              </MenuPopup>
+            </Menu>
           ) : null
         }
       >
-        {entries.length === 0 ? (
-          <SettingsRow title={translateUi("No usage sources configured.")} />
-        ) : (
-          entries.map(([id, source]) => {
-            const label = source.label?.trim() || source.url;
-            return (
-              <SettingsRow
-                key={id}
-                title={
-                  <span dir={label === source.url ? undefined : textDirection(label)}>{label}</span>
-                }
-                description={
-                  <span className="break-all">
-                    {source.kind === "http" ? translateUi("HTTP quota source") : "CLI Proxy"}
-                    {source.enabled ? "" : translateUi(" · Disabled")}
-                    {label !== source.url ? ` · ${source.url}` : ""}
-                  </span>
-                }
-                control={
-                  !readOnly ? (
-                    <RemoveUsageProviderButton
-                      label={label}
-                      onConfirm={() => updateSettings({ usageLimitSources: { [id]: null } })}
-                    />
-                  ) : null
-                }
-              />
-            );
-          })
-        )}
+        {Object.keys(sources).length === 0 ? (
+          <SettingsRow title={t("No usage sources yet")} />
+        ) : null}
+        {Object.entries(sources).map(([key, source]) => {
+          const id = UsageLimitSourceId.make(key);
+          const name = usageSourceName(source);
+          const Icon = KIND_ICONS[source.kind];
+          return (
+            <SettingsItemRow
+              key={id}
+              environmentId={environmentId}
+              settingPath={`usageLimitSources.${id}`}
+              icon={<Icon aria-hidden />}
+              name={name}
+              detail={
+                <>
+                  {usageSourceKindLabel(source.kind, t)} · <bdi dir="ltr">{source.url}</bdi>
+                </>
+              }
+              problem={
+                source.enabled ? readings?.find((reading) => reading.id === id)?.error : undefined
+              }
+              enabled={source.enabled}
+              readOnly={readOnly}
+              onEnabledChange={(enabled) =>
+                updateSettings({ usageLimitSources: { [id]: { ...source, enabled } } })
+              }
+              onEdit={() => setEditing({ kind: source.kind, saved: { id, source } })}
+              onRemove={() => setRemoving({ id, name })}
+            />
+          );
+        })}
       </SettingsSection>
-      {adding && !readOnly ? (
-        <AddUsageLimitSourceDialog
-          open
-          kind={adding}
-          onOpenChange={(open) => {
-            if (!open) setAdding(null);
-          }}
+      {editing !== null && !readOnly ? (
+        <UsageLimitSourceDialog
+          target={editing}
           environmentId={environmentId}
           environmentLabel={environmentLabel}
           sources={sources}
+          // A save that finishes after another dialog opened leaves that one open.
+          onClose={() => setEditing((current) => (current === editing ? null : current))}
         />
       ) : null}
-    </>
-  );
-}
-
-function RemoveUsageProviderButton({
-  label,
-  onConfirm,
-}: {
-  readonly label: string;
-  readonly onConfirm: () => void;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>
-        {t("Remove")}
-      </Button>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Remove")}
-              {label}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("The saved connection and its credentials are removed from this environment.")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>{t("Cancel")}</AlertDialogClose>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                setOpen(false);
-                onConfirm();
-              }}
-            >
-              {t("Remove")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
+      {removing !== null && !readOnly ? (
+        <RemoveSettingsItemDialog
+          name={removing.name}
+          description={t(
+            "Its limits no longer show in Usage. Any key stored on {environmentLabel} is deleted.",
+            { environmentLabel },
+          )}
+          onRemove={() => saveSettings({ usageLimitSources: { [removing.id]: null } })}
+          onClose={() => setRemoving((current) => (current === removing ? null : current))}
+        />
+      ) : null}
     </>
   );
 }

@@ -17,8 +17,8 @@ export const PiSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("pi").pipe(
       Schema.annotateKey({
-        title: "Binary path",
-        description: "Path to the Pi coding agent binary.",
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: "pi", clearWhenEmpty: "omit" },
       }),
     ),
@@ -62,7 +62,7 @@ export const PiSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Launch arguments",
         description:
-          "Additional CLI arguments passed to pi --mode rpc on session start. Cox adds --approve by default to load project resources; use --no-approve to opt out.",
+          "Extra arguments for pi --mode rpc. Cox adds --approve by default to load project resources; use --no-approve to opt out.",
         providerSettingsForm: { clearWhenEmpty: "omit" },
       }),
     ),

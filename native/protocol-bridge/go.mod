@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/MoeForge/moego v0.1.0-alpha.6
-	github.com/router-for-me/CLIProxyAPI/v8 v8.1.36
+	github.com/router-for-me/CLIProxyAPI/v8 v8.1.38
 )
 
 require (

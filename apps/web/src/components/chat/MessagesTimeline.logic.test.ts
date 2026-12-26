@@ -4283,6 +4283,7 @@ describe("v2 run and attempt history", () => {
         updatedAt: {},
         type,
         message: type === "run_interrupt_request" ? "Stopping" : "Stopped",
+        ...(type === "run_interrupt_request" ? { stoppedBy: { threadId: "agent" } } : {}),
       },
     });
     const rows = deriveMessagesTimelineRows({
@@ -4324,6 +4325,7 @@ describe("v2 run and attempt history", () => {
     });
 
     expect(rows.map((row) => row.id)).toEqual(["work-entry", "interrupt-result"]);
+    expect(rows[1]).toMatchObject({ stoppedBy: { threadId: "agent" } });
     expect(rows.some((row) => row.kind === "turn-fold")).toBe(false);
 
     const stoppedRows = deriveMessagesTimelineRows({

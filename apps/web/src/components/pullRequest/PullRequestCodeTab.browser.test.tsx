@@ -12,6 +12,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { RegistryProvider } from "@effect/atom-react";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { expect, it, vi } from "vite-plus/test";
+import { Checkbox } from "../ui/checkbox";
 
 import "~/index.css";
 
@@ -132,10 +133,23 @@ vi.mock(import("~/lib/observeIntersection"), async (original) => {
       mocks.holdNextPage ? () => {} : actual.observeIntersection(...args),
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => vi.fn()) as never,
-}));
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const command = vi.fn();
+  return { ...(await original()), useAtomCommand: (() => command) as never };
+});
+vi.mock(import("../ui/checkbox"), { spy: true });
+vi.mock(import("./filesViewedStore"), async (original) => {
+  const actual = await original();
+  const { AsyncResult } = await import("effect/reactivity");
+  const store = actual.createFilesViewedStore({
+    flushDelayMs: 400,
+    subscribeAnswers: () => () => {},
+    send: async () => AsyncResult.success(undefined),
+    refresh: () => {},
+    reportFailure: () => {},
+  });
+  return { ...actual, filesViewedScope: store.scope };
+});
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
   return {
@@ -348,6 +362,38 @@ it("hides viewed files and restores them from the empty state", async () => {
     await screen.getByRole("button", { name: "Show viewed files", exact: true }).first().click();
     await expect.element(screen.getByRole("checkbox", { name: "Viewed" })).toBeVisible();
   }
+});
+
+it("only redraws the changed Viewed control and keeps Shift ranges current", async () => {
+  setup({ paged: false });
+  mocks.orderFixture = true;
+  using _fixture = {
+    [Symbol.dispose]: () => {
+      mocks.orderFixture = false;
+    },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[1000px] w-[900px]";
+  await using screen = await render(tab(0, null, true), { container });
+  const checkboxes = screen.getByRole("checkbox", { name: "Viewed" });
+  await expect.element(checkboxes.nth(3)).toBeInTheDocument();
+  const click = (index: number, shiftKey = false) =>
+    checkboxes
+      .nth(index)
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey }));
+  vi.mocked(Checkbox).mockClear();
+  click(1);
+  await expect.element(checkboxes.nth(1)).toBeChecked();
+  const rendered = vi
+    .mocked(Checkbox)
+    .mock.calls.filter(([props]) => props["aria-label"] === "Viewed");
+  expect(rendered.length).toBeGreaterThan(0);
+  expect(rendered.every(([props]) => props.checked)).toBe(true);
+  click(3, true);
+  await expect.element(checkboxes.nth(2)).toBeChecked();
+  await expect.element(checkboxes.nth(3)).toBeChecked();
+  await expect.element(checkboxes.nth(0)).not.toBeChecked();
 });
 
 it("gives the Viewed checkbox a full touch target when the label is hidden", async () => {

@@ -14,6 +14,7 @@ import type {
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { Children, useState, type ReactNode } from "react";
 
+import { useFinishedToast } from "../../hooks/useFinishedToast";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -21,15 +22,19 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 
-import { Input } from "../ui/input";
 import { OpenAI } from "../Icons";
+import { Spinner } from "../ui/spinner";
+import { DownloadProgress } from "./ProviderSetupSection";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { SignInStatus } from "./ProviderAuthenticationSection";
 import { SettingsRow } from "./settingsLayout";
 import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
 import { getOnboardingProviderState } from "../../onboarding/providerReadiness.logic";
 import { getProviderSummary } from "./providerStatus";
 
 const noop = () => undefined;
+type CodexAction = "install" | "update" | "cancel";
+
 interface CodexSetupSectionProps {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
@@ -137,7 +142,10 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
           }
         />
       ) : (
-        <SettingsRow title={t("ChatGPT account")} description={t("Preparing sign-in.")} />
+        <SettingsRow
+          title={t("ChatGPT account")}
+          description={<SignInStatus busy>{t("Preparing sign-in…")}</SignInStatus>}
+        />
       )
     ) : (
       <ManagedCodexSetup
@@ -232,7 +240,7 @@ function ManagedCodexSetup({
     t("cancel Codex installation"),
   );
   const refresh = useAtomCommand(serverEnvironment.refreshProviders, "refresh Codex");
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<CodexAction | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const state = installation.data;
@@ -251,12 +259,30 @@ function ManagedCodexSetup({
   const canRetryReleaseCheck =
     managedRuntime === true && installed && (state?.releaseCheckError?.trim().length ?? 0) > 0;
   const operationId = state?.operationId;
+  const downloadPercent =
+    state?.phase === "downloading" && state.totalBytes !== null && state.totalBytes > 0
+      ? Math.min(100, (state.downloadedBytes / state.totalBytes) * 100)
+      : null;
+  const authenticated = provider?.auth.status === "authenticated";
+  useFinishedToast(
+    {
+      running: installing && authenticated,
+      succeeded: state?.phase === "succeeded",
+    },
+    t("Updated Codex"),
+  );
   if (mode === "existing" && installed && !managedRuntime && !installing) return null;
-  const install = async () => {
-    setPending(true);
+  const install = async (action: "install" | "update") => {
+    setPending(action);
     const result = await startInstall(target);
     if (result._tag === "Success") await refresh(target);
-    setPending(false);
+    setPending(null);
+  };
+  const cancel = async () => {
+    if (!operationId) return;
+    setPending("cancel");
+    await cancelInstall({ environmentId, input: { instanceId, operationId } });
+    setPending(null);
   };
   const checkForUpdates = async () => {
     setChecking(true);
@@ -280,9 +306,13 @@ function ManagedCodexSetup({
               : "Cox downloads and manages the local Codex CLI."),
         )}
         status={
+          downloadPercent !== null ||
           (showReleaseStatus && (state?.releaseSource || state?.releaseCheckError)) ||
           checkError ? (
             <>
+              {downloadPercent !== null ? (
+                <DownloadProgress label={t("Codex download")} percent={downloadPercent} />
+              ) : null}
               {showReleaseStatus && state?.releaseSource ? (
                 <span>
                   {t("Update source")}: <CodexReleaseSourceLabel source={state.releaseSource} />
@@ -304,19 +334,29 @@ function ManagedCodexSetup({
             {(!installed || canUpdate) && !installing && (
               <Button
                 size="sm"
-                disabled={readOnly || pending || installing || !provider?.setup?.canInstall}
-                onClick={() => void install()}
+                disabled={
+                  readOnly || pending !== null || installing || !provider?.setup?.canInstall
+                }
+                onClick={() => void install(canUpdate ? "update" : "install")}
               >
-                {t(pending ? "Installing…" : canUpdate ? "Update Codex" : "Install Codex")}
+                {pending === "install" || pending === "update" ? <Spinner aria-hidden /> : null}
+                {t(
+                  pending === "install" || pending === "update"
+                    ? "Installing…"
+                    : canUpdate
+                      ? "Update Codex"
+                      : "Install Codex",
+                )}
               </Button>
             )}
             {canRetryReleaseCheck && !canUpdate && !installing && (
               <Button
                 size="sm"
                 variant="outline"
-                disabled={readOnly || pending || checking || installing}
+                disabled={readOnly || pending !== null || checking || installing}
                 onClick={() => void checkForUpdates()}
               >
+                {checking ? <Spinner aria-hidden /> : null}
                 {t(checking ? "Checking…" : "Retry update check")}
               </Button>
             )}
@@ -324,14 +364,11 @@ function ManagedCodexSetup({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={readOnly}
-                onClick={() =>
-                  void cancelInstall({
-                    environmentId,
-                    input: { instanceId, operationId },
-                  })
-                }
+                aria-label={t("Cancel installation")}
+                disabled={readOnly || pending !== null}
+                onClick={() => void cancel()}
               >
+                {pending === "cancel" ? <Spinner aria-hidden /> : null}
                 {t("Cancel")}
               </Button>
             )}
@@ -339,7 +376,7 @@ function ManagedCodexSetup({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={readOnly || installing}
+                disabled={readOnly || pending !== null || installing}
                 onClick={() => onModeChange("existing")}
               >
                 {t("Use existing CLI")}
@@ -355,6 +392,7 @@ function ManagedCodexSetup({
           instanceId={instanceId}
           provider={provider}
           readOnly={readOnly === true}
+          justInstalled={state?.phase === "succeeded"}
         />
       )}
       {installation.error && (
@@ -381,7 +419,7 @@ export function CodexManagedRuntimeFields({
       input: { instanceId },
     }),
   );
-  const executablePath = installation.data?.executablePath ?? "";
+  const paths = provider?.runtimePaths;
   const releaseSource = installation.data?.releaseSource;
   const releaseCheckError = installation.data?.releaseCheckError;
   const installed = provider?.installed === true || installation.data?.installedVersion != null;
@@ -405,61 +443,58 @@ export function CodexManagedRuntimeFields({
           }
         />
       ) : null}
-      <SettingsRow
-        title={t("Binary path")}
-        description={t("Selected by Cox.")}
-        control={
-          <div className="w-full sm:w-80">
-            <Input
-              aria-label={t("Codex binary path")}
-              dir="ltr"
-              value={executablePath}
-              title={executablePath}
-              placeholder={
-                installation.error ? t("Could not read runtime path") : t("Not installed")
-              }
-              disabled
-            />
-          </div>
-        }
+      <ManagedPathRow
+        title={t("Command")}
+        description={t("The copy of Codex that Cox installed.")}
+        path={installation.data?.executablePath}
+        missing={installation.error ? t("Could not read runtime path") : t("Not installed")}
       />
-      <SettingsRow
-        title={t("CODEX_HOME path")}
-        description={t("Shared Codex config, sessions, and state.")}
-        control={
-          <div className="w-full sm:w-80">
-            <Input
-              aria-label={t("Codex home path")}
-              dir="ltr"
-              value={provider?.runtimePaths?.homePath ?? ""}
-              title={provider?.runtimePaths?.homePath}
-              placeholder={t("Unavailable")}
-              disabled
-            />
-          </div>
-        }
+      <ManagedPathRow
+        title={t("Config folder")}
+        description={t("Where Codex keeps its settings and sessions.")}
+        path={paths?.homePath}
+        missing={t("Unavailable")}
       />
-      <SettingsRow
-        title={t("Shadow home path")}
-        description={
-          provider?.runtimePaths?.shadowHomePath
-            ? t("Account-specific home sharing the Codex state above.")
-            : t("This instance uses the shared Codex home directly.")
-        }
-        control={
-          <div className="w-full sm:w-80">
-            <Input
-              aria-label={t("Codex shadow home path")}
-              dir="ltr"
-              value={provider?.runtimePaths?.shadowHomePath ?? ""}
-              title={provider?.runtimePaths?.shadowHomePath ?? undefined}
-              placeholder={provider?.runtimePaths ? t("Not used") : t("Unavailable")}
-              disabled
-            />
-          </div>
-        }
-      />
+      {paths?.shadowHomePath ? (
+        <ManagedPathRow
+          title={t("Account folder")}
+          description={t(
+            "Holds this account's sign-in. Everything else is shared with the config folder.",
+          )}
+          path={paths.shadowHomePath}
+          missing={null}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** A path Cox picks, shown to be read and copied, not edited. */
+function ManagedPathRow({
+  title,
+  description,
+  path,
+  missing,
+}: {
+  readonly title: string;
+  readonly description: string;
+  readonly path: string | null | undefined;
+  readonly missing: string | null;
+}) {
+  return (
+    <SettingsRow
+      title={title}
+      description={description}
+      control={
+        path ? (
+          <code className="max-w-full text-xs break-all text-muted-foreground select-all sm:max-w-80">
+            {path}
+          </code>
+        ) : (
+          <span className="text-xs text-muted-foreground">{missing}</span>
+        )
+      }
+    />
   );
 }
 function CodexSignInDescription({

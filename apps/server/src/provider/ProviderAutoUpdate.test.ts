@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -87,6 +88,17 @@ describe("ProviderAutoUpdate", () => {
         yield* ProviderAutoUpdate.sweep(Effect.succeed(false));
         assert.deepStrictEqual(installed, []);
         yield* TestClock.adjust("1 day");
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+          ) VALUES (
+            'queued', 'thread', 1, 'codex', 'queued', '2026-12-22T00:00:00.000Z', '{}'
+          )
+        `;
+        yield* ProviderAutoUpdate.sweep(Effect.succeed(false));
+        assert.deepStrictEqual(installed, []);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{"queueHeld":true}' WHERE run_id = 'queued'`;
         yield* ProviderAutoUpdate.sweep(Effect.succeed(false));
         assert.deepStrictEqual(installed, ["native-agent"]);
       }).pipe(Effect.provide(layer));

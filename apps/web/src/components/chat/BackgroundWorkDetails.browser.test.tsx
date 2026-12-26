@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
-import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
+import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/commandOutput";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

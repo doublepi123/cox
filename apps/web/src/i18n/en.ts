@@ -1,4 +1,39 @@
 export const en = {
+  "Bitbucket Data Center credentials": "Bitbucket Data Center credentials",
+  "Download {count} files": "Download {count} files",
+  "Save {count} file": "Save {count} file",
+  "Save {count} files": "Save {count} files",
+  "Downloading {count} files…": "Downloading {count} files…",
+  "Downloading file…": "Downloading file…",
+  "Could not download {name}": "Could not download {name}",
+  "Nothing loaded so far matches it. Load more pull requests to search older ones, or try fewer words.":
+    "Nothing loaded so far matches it. Load more pull requests to search older ones, or try fewer words.",
+  "These databases still hold space freed by history cleanup.":
+    "These databases still hold space freed by history cleanup.",
+  "These databases still hold space freed by history cleanup. If a machine shows a command, run it there. It restarts the background service. Quit the desktop app first if it hosts the environment.":
+    "These databases still hold space freed by history cleanup. If a machine shows a command, run it there. It restarts the background service. Quit the desktop app first if it hosts the environment.",
+  "{amount} on {environment}": "{amount} on {environment}",
+  "Reclaiming {amount} on {environment}": "Reclaiming {amount} on {environment}",
+  "The last attempt failed: {reason}": "The last attempt failed: {reason}",
+  "Shrinks on its own over time. Reclaiming it now restarts Cox there. It will be offline for about {minutes} min.":
+    "Shrinks on its own over time. Reclaiming it now restarts Cox there. It will be offline for about {minutes} min.",
+  "Restarts Cox there. It will be offline for about {minutes} min.":
+    "Restarts Cox there. It will be offline for about {minutes} min.",
+  "Reclaim {amount} on {environment}?": "Reclaim {amount} on {environment}?",
+  "Cox on {environment} stops, rebuilds its database, and starts again. It will be offline for about {minutes} min. Running agents stop when it restarts.":
+    "Cox on {environment} stops, rebuilds its database, and starts again. It will be offline for about {minutes} min. Running agents stop when it restarts.",
+  "Apply to all": "Apply to all",
+  "{size} freed": "{size} freed",
+  "Includes ignored files, except node_modules. Kept worktrees lose only node_modules.":
+    "Includes ignored files, except node_modules. Kept worktrees lose only node_modules.",
+  "Deletes untracked and ignored files, including .env. Kept worktrees lose only installed packages and build caches.":
+    "Deletes untracked and ignored files, including .env. Kept worktrees lose only installed packages and build caches.",
+  "Keeps edits and untracked files. Deletes ignored files, including .env. Kept worktrees lose only installed packages and build caches.":
+    "Keeps edits and untracked files. Deletes ignored files, including .env. Kept worktrees lose only installed packages and build caches.",
+  "This model is unavailable on {environment}. Select that environment to choose its model separately.":
+    "This model is unavailable on {environment}. Select that environment to choose its model separately.",
+  "Model unavailable on {environments}. Kept the existing selection there.":
+    "Model unavailable on {environments}. Kept the existing selection there.",
   "Reading the server's workflows folder…": "Reading the server's workflows folder…",
   "You do not have permission to read this run’s report on this environment.":
     "You do not have permission to read this run’s report on this environment.",
@@ -674,6 +709,7 @@ export const en = {
   "In this repository": "In this repository",
   "Switches the branch you are working in.": "Switches the branch you are working in.",
   "Resolve conflicts": "Resolve conflicts",
+  "Resolve all threads before merging": "Resolve all threads before merging",
   "{label}: the host will merge this on its own once its requirements are met":
     "{label}: the host will merge this on its own once its requirements are met",
   "Enabling...": "Enabling...",
@@ -1668,6 +1704,8 @@ export const en = {
   Auto: "Auto",
   "Full access": "Full access",
   "Forked from conversation": "Forked from conversation",
+  "Launched by": "Launched by",
+  "Answered by": "Answered by",
   "Conversation fork": "Conversation fork",
   "Open source conversation": "Open source conversation",
   "Open fork": "Open fork",
@@ -4847,6 +4885,14 @@ export const en = {
   "Installed.": "Installed.",
   "Cancelling installation": "Cancelling installation",
   "Starting installation": "Starting installation",
+  "Starting installation.": "Starting installation.",
+  "Counts its session history, and uses its sign-in to check limits.":
+    "Counts its session history, and uses its sign-in to check limits.",
+  "Counts its usage history, and uses its Go key to check limits.":
+    "Counts its usage history, and uses its Go key to check limits.",
+  "Gets your usage and limits from Cursor.": "Gets your usage and limits from Cursor.",
+  "Counts its session history on your Usage page.":
+    "Counts its session history on your Usage page.",
   "Update Antigravity": "Update Antigravity",
   "Reinstall Antigravity": "Reinstall Antigravity",
   "Retry installation": "Retry installation",
@@ -7146,6 +7192,16 @@ export const en = {
   "Loading output…": "Loading output…",
   "No output.": "No output.",
   "Attach files": "Attach files",
+  "Add a secret": "Add a secret",
+  "Secure all": "Secure all",
+  "Choose a unique environment variable name.": "Choose a unique environment variable name.",
+  "Select an authorized project to secure secrets.":
+    "Select an authorized project to secure secrets.",
+  "Secure or remove pending secrets before sending.":
+    "Secure or remove pending secrets before sending.",
+  "Could not secure the secret. Try again.": "Could not secure the secret. Try again.",
+  "Only a one-use secretRef goes into chat. Available to supported tools in this project for 24 hours or until Cox restarts.":
+    "Only a one-use secretRef goes into chat. Available to supported tools in this project for 24 hours or until Cox restarts.",
   "Search languages": "Search languages",
   "More approval options": "More approval options",
   "Dismiss question without answering": "Dismiss question without answering",
@@ -7263,6 +7319,9 @@ export const en = {
   "Delete settled worktrees": "Delete settled worktrees",
   "Delete unchanged worktrees": "Delete unchanged worktrees",
   "Artifacts and logs": "Artifacts and logs",
+  "Delete old tool calls": "Delete old tool calls",
+  "When the local database reaches 1 GiB, permanently delete tool calls and reasoning after 2 idle days for subagents or 30 for other threads. Shorten older tool inputs and outputs 2 days after compaction. Messages and answers stay.":
+    "When the local database reaches 1 GiB, permanently delete tool calls and reasoning after 2 idle days for subagents or 30 for other threads. Shorten older tool inputs and outputs 2 days after compaction. Messages and answers stay.",
   "Delete old browser artifacts": "Delete old browser artifacts",
   "Delete old rotated logs": "Delete old rotated logs",
   "OpenTelemetry export": "OpenTelemetry export",
@@ -7507,6 +7566,9 @@ export const en = {
   Copy: "Copy",
   Copied: "Copied",
   "Copy file path": "Copy file path",
+  "Copy file": "Copy file",
+  "Copying file…": "Copying file…",
+  "File copied": "File copied",
   Approve: "Approve",
   Reject: "Reject",
   "Allow once": "Allow once",
@@ -8342,6 +8404,18 @@ export const en = {
   "Show diffs stacked or side by side. The toggle in the diff toolbar changes this too.":
     "Show diffs stacked or side by side. The toggle in the diff toolbar changes this too.",
   "Show formatted Markdown as you type.": "Show formatted Markdown as you type.",
+  "Open file links in": "Open file links in",
+  "Scheduled from": "Scheduled from",
+  "The agent could not be downloaded. Try again.": "The agent could not be downloaded. Try again.",
+  "The provider is rate-limiting usage checks for this account. Cox retries on the next refresh.":
+    "The provider is rate-limiting usage checks for this account. Cox retries on the next refresh.",
+  "The provider is rate-limiting reset-credit redemptions for this account. Try again later.":
+    "The provider is rate-limiting reset-credit redemptions for this account. Try again later.",
+  "Bitbucket sent a response Cox could not read. Check that the server URL in Settings is the address of Bitbucket itself.":
+    "Bitbucket sent a response Cox could not read. Check that the server URL in Settings is the address of Bitbucket itself.",
+  "Bitbucket sent a pull request Cox could not read.":
+    "Bitbucket sent a pull request Cox could not read.",
+  Dialog: "Dialog",
   "Show key presses in recordings": "Show key presses in recordings",
   "Show mouse presses in recordings": "Show mouse presses in recordings",
   "Show reasoning effort in the composer as its name, such as High, or as bars.":
@@ -10233,4 +10307,191 @@ export const en = {
   "Partially completed": "Partially completed",
   "Run details were interrupted.": "Run details were interrupted.",
   "Loading result…": "Loading result…",
+  "{count} model hidden from the model picker": "{count} model hidden from the model picker",
+  "{count} model shown in the model picker": "{count} model shown in the model picker",
+  "{count} models hidden from the model picker": "{count} models hidden from the model picker",
+  "{count} models shown in the model picker": "{count} models shown in the model picker",
+  "{name} download": "{name} download",
+  "{provider} added": "{provider} added",
+  "{provider} install command copied": "{provider} install command copied",
+  "Account folder": "Account folder",
+  Adding: "Adding",
+  "Adding…": "Adding…",
+  "Agents from the ACP Registry, an open list of coding agents.":
+    "Agents from the ACP Registry, an open list of coding agents.",
+  "Another variable has this name. Only the last one is used.":
+    "Another variable has this name. Only the last one is used.",
+  "Argument {number}": "Argument {number}",
+  "Changes to the other variables are saved once the marked one is fixed.":
+    "Changes to the other variables are saved once the marked one is fixed.",
+  "Check the command below.": "Check the command below.",
+  "Checking {provider}…": "Checking {provider}…",
+  "Checking credentials and loading models…": "Checking credentials and loading models…",
+  "Checking how to sign in…": "Checking how to sign in…",
+  Choose: "Choose",
+  "Choose {name}": "Choose {name}",
+  "Clear {field}": "Clear {field}",
+  "Clear filter": "Clear filter",
+  "Codex CLI": "Codex CLI",
+  "Codex download": "Codex download",
+  "Config folder": "Config folder",
+  "Connecting…": "Connecting…",
+  "Copy install command": "Copy install command",
+  "Could not add {provider}": "Could not add {provider}",
+  "Could not copy {provider} install command": "Could not copy {provider} install command",
+  "Could not install {name}": "Could not install {name}",
+  "Could not remove the downloaded runtime": "Could not remove the downloaded runtime",
+  "Cox can't install it here. Install it yourself or set its command below.":
+    "Cox can't install it here. Install it yourself or set its command below.",
+  "Cox can't tell whether you're signed in.": "Cox can't tell whether you're signed in.",
+  "Cox installs its own copy of Codex and signs it in with your browser.":
+    "Cox installs its own copy of Codex and signs it in with your browser.",
+  "Downloading {name}": "Downloading {name}",
+  "Enter a registry ID": "Enter a registry ID",
+  "Enter the agent's ID as the ACP Registry lists it, such as {example}.":
+    "Enter the agent's ID as the ACP Registry lists it, such as {example}.",
+  "Enter the command that starts the agent.": "Enter the command that starts the agent.",
+  "Environment variable name {number}": "Environment variable name {number}",
+  "Environment variable value {number}": "Environment variable value {number}",
+  "Hide {count} match": "Hide {count} match",
+  "Hide {count} matches": "Hide {count} matches",
+  "Holds this account's sign-in. Everything else is shared with the config folder.":
+    "Holds this account's sign-in. Everything else is shared with the config folder.",
+  "How to run Codex": "How to run Codex",
+  "If {provider} needs an account, sign in outside Cox.":
+    "If {provider} needs an account, sign in outside Cox.",
+  "If empty, uses the host name": "If empty, uses the host name",
+  "Install {program} to sign in.": "Install {program} to sign in.",
+  Installation: "Installation",
+  "Installed {name}": "Installed {name}",
+  "Its limits show in Usage → Limits.": "Its limits show in Usage → Limits.",
+  "Let Cox read this provider's local usage and sign-in files.":
+    "Let Cox read this provider's local usage and sign-in files.",
+  "Limits of every account a hub pools": "Limits of every account a hub pools",
+  "Limits your own endpoint reports as JSON": "Limits your own endpoint reports as JSON",
+  "Loading agents…": "Loading agents…",
+  Manage: "Manage",
+  "Manage account": "Manage account",
+  "Mark environment variable {name} as sensitive": "Mark environment variable {name} as sensitive",
+  "Model IDs must be {max} characters or fewer.": "Model IDs must be {max} characters or fewer.",
+  "More actions for {name}": "More actions for {name}",
+  "More agents": "More agents",
+  "Name (optional)": "Name (optional)",
+  "No models yet. They appear here once this provider is set up.":
+    "No models yet. They appear here once this provider is set up.",
+  "No sign-in needed. {provider} is ready.": "No sign-in needed. {provider} is ready.",
+  "No usage sources yet": "No usage sources yet",
+  "Not connected.": "Not connected.",
+  "Not saved": "Not saved",
+  "Not saved yet. Enter a name.": "Not saved yet. Enter a name.",
+  "Plain text. Click to make it a secret that is hidden once saved.":
+    "Plain text. Click to make it a secret that is hidden once saved.",
+  "Preparing {name}": "Preparing {name}",
+  "Preparing sign-in…": "Preparing sign-in…",
+  "Preparing…": "Preparing…",
+  "Read from {source}. Click to change.": "Read from {source}. Click to change.",
+  "Registry ID": "Registry ID",
+  "Remove {name}?": "Remove {name}?",
+  "Remove argument": "Remove argument",
+  "Remove argument {number}": "Remove argument {number}",
+  "Remove environment variable {name}": "Remove environment variable {name}",
+  "Remove option": "Remove option",
+  "Removed {name}": "Removed {name}",
+  "Removed the downloaded runtime": "Removed the downloaded runtime",
+  Removing: "Removing",
+  "Reset to defaults": "Reset to defaults",
+  "Retry connection": "Retry connection",
+  "Run a local command": "Run a local command",
+  "Run it in a terminal, then refresh.": "Run it in a terminal, then refresh.",
+  "Runs {vendor}'s installer, which may also change your shell profile.":
+    "Runs {vendor}'s installer, which may also change your shell profile.",
+  "Saved {name}": "Saved {name}",
+  "Saved as a secret. Enter a new value to make it plain text.":
+    "Saved as a secret. Enter a new value to make it plain text.",
+  "Saved, type to replace": "Saved, type to replace",
+  "Secret. Click to make it plain text that stays visible.":
+    "Secret. Click to make it plain text that stays visible.",
+  "Set each time this provider starts, for example an API key or a base URL.":
+    "Set each time this provider starts, for example an API key or a base URL.",
+  "Set up manually": "Set up manually",
+  "Show {count} match": "Show {count} match",
+  "Show {count} matches": "Show {count} matches",
+  "Show {provider} in Usage": "Show {provider} in Usage",
+  "Show all {count} matches": "Show all {count} matches",
+  "Show all {count} models": "Show all {count} models",
+  "Show in Usage": "Show in Usage",
+  "Shown in the model picker and in threads.": "Shown in the model picker and in threads.",
+  "Sign in to {provider}": "Sign in to {provider}",
+  "Sign in to {provider} outside Cox.": "Sign in to {provider} outside Cox.",
+  "Sign in to use it here.": "Sign in to use it here.",
+  "Sign in to use it on {environment}.": "Sign in to use it on {environment}.",
+  "Sign in, or use an API key.": "Sign in, or use an API key.",
+  "Signed in to {provider}": "Signed in to {provider}",
+  "Signed out of {provider}": "Signed out of {provider}",
+  "Switch account": "Switch account",
+  "The copy of Codex that Cox installed.": "The copy of Codex that Cox installed.",
+  "This also removes its options, favorite and place in the list.":
+    "This also removes its options, favorite and place in the list.",
+  "This provider is no longer available on this device.":
+    "This provider is no longer available on this device.",
+  "This session can view providers but can't change their settings.":
+    "This session can view providers but can't change their settings.",
+  "This sign-in link is not a web address, so it was not opened.":
+    "This sign-in link is not a web address, so it was not opened.",
+  "This usage source no longer exists.": "This usage source no longer exists.",
+  "To rename a saved secret or make it plain text, enter its value again.":
+    "To rename a saved secret or make it plain text, enter its value again.",
+  "Turn a model off to hide it from the model picker.":
+    "Turn a model off to hide it from the model picker.",
+  "Turn on {provider} to sign in.": "Turn on {provider} to sign in.",
+  "Typed in here. Click to read it from a secret provider.":
+    "Typed in here. Click to read it from a secret provider.",
+  "Update this environment to manage {name}.": "Update this environment to manage {name}.",
+  "Updated Codex": "Updated Codex",
+  "Usage sources": "Usage sources",
+  "Use API key": "Use API key",
+  "Use letters, numbers, and underscores for the name, and don't start with a number.":
+    "Use letters, numbers, and underscores for the name, and don't start with a number.",
+  "Uses the Codex CLI on {environment} and its sign-in.":
+    "Uses the Codex CLI on {environment} and its sign-in.",
+  value: "value",
+  "Waiting for you to finish in your browser…": "Waiting for you to finish in your browser…",
+  "Where Codex keeps its settings and sessions.": "Where Codex keeps its settings and sessions.",
+  "Your organization manages this variable.": "Your organization manages this variable.",
+  "API key and Agent Platform charge per use.": "API key and Agent Platform charge per use.",
+  "Extra arguments for claude.": "Extra arguments for claude.",
+  "Extra arguments for codex app-server.": "Extra arguments for codex app-server.",
+  "Extra arguments for pi --mode rpc. Cox adds --approve by default to load project resources; use --no-approve to opt out.":
+    "Extra arguments for pi --mode rpc. Cox adds --approve by default to load project resources; use --no-approve to opt out.",
+  "For idle threads over 200,000 tokens.": "For idle threads over 200,000 tokens.",
+  "From 100,000 to 1,000,000 tokens.": "From 100,000 to 1,000,000 tokens.",
+  "Gemini or Vertex AI express key.": "Gemini or Vertex AI express key.",
+  "Google Cloud project": "Google Cloud project",
+  "Google Cloud region": "Google Cloud region",
+  "Leave empty and Cox starts one.": "Leave empty and Cox starts one.",
+  "Needed together with the project.": "Needed together with the project.",
+  "Only if that server asks for one.": "Only if that server asks for one.",
+  "Program to run, as a name or a full path.": "Program to run, as a name or a full path.",
+  "Separate sign-in for a second account.": "Separate sign-in for a second account.",
+  "The project's ID, not its name.": "The project's ID, not its name.",
+  "Where Claude keeps its settings, sign-in and sessions. Sets CLAUDE_CONFIG_DIR.":
+    "Where Claude keeps its settings, sign-in and sessions. Sets CLAUDE_CONFIG_DIR.",
+  "Where Codex keeps its settings, sign-in and sessions. Sets CODEX_HOME.":
+    "Where Codex keeps its settings, sign-in and sessions. Sets CODEX_HOME.",
+  "Cox installs its own copy of Codex, then signs in with your browser.":
+    "Cox installs its own copy of Codex, then signs in with your browser.",
+  "How settings files refer to this provider. It can't be changed later.":
+    "How settings files refer to this provider. It can't be changed later.",
+  "Its limits no longer show in Usage. Any key stored on {environmentLabel} is deleted.":
+    "Its limits no longer show in Usage. Any key stored on {environmentLabel} is deleted.",
+  "One per row, in order. Each is passed exactly as written, so leave out quotes.":
+    "One per row, in order. Each is passed exactly as written, so leave out quotes.",
+  "Other places to read subscription limits from. They show in Usage → Limits.":
+    "Other places to read subscription limits from. They show in Usage → Limits.",
+  "Shows the limits an endpoint reports. {environmentLabel} reads it and stores the token.":
+    "Shows the limits an endpoint reports. {environmentLabel} reads it and stores the token.",
+  "Shows the limits of every Codex, Claude, and Grok account the hub pools. {environmentLabel} reads it and stores the key.":
+    "Shows the limits of every Codex, Claude, and Grok account the hub pools. {environmentLabel} reads it and stores the key.",
+  "The switch applies to this project. Everything below applies to the whole environment.":
+    "The switch applies to this project. Everything below applies to the whole environment.",
 } as const;

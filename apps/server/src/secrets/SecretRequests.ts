@@ -11,6 +11,7 @@ import {
   type ProjectId,
   type SecretReference,
   type SecretRequestAnswerInput,
+  type SecretStorePastedInput,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -86,6 +87,9 @@ export class SecretRequests extends Context.Service<
   SecretRequests,
   {
     readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
+    readonly savePasted: (
+      input: SecretStorePastedInput,
+    ) => Effect.Effect<SecretRef, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId: string;
@@ -350,10 +354,40 @@ const make = Effect.gen(function* () {
     return decoded.value.value;
   });
 
+  const pasted = new Map<SecretRef, typeof StoredSecret.Type>();
+  const prunePasted = (now: number) => {
+    for (const [ref, entry] of pasted) {
+      if (now - entry.savedAt >= SECRET_REF_TTL_MS) pasted.delete(ref);
+    }
+  };
+  const savePasted: SecretRequests["Service"]["savePasted"] = Effect.fn(
+    "SecretRequests.savePasted",
+  )(function* (input) {
+    const value = "reference" in input ? yield* readReference(input.reference) : input.value;
+    if (!value.trim() || value.length > 4096 || !isSingleLineSecret(value)) {
+      return yield* new SecretRequestError({ reason: "invalid_private_input" });
+    }
+    const savedAt = yield* Clock.currentTimeMillis;
+    prunePasted(savedAt);
+    if (pasted.size >= 1024) return yield* new SecretRequestError({ reason: "store_failed" });
+    const ref = SecretRef.make(`${SECRET_REF_PREFIX}${NodeCrypto.randomBytes(16).toString("hex")}`);
+    pasted.set(ref, { projectId: input.projectId, value, savedAt });
+    return ref;
+  });
+
   const consumeRef = Effect.fn("SecretRequests.consumeRef")(function* (input: {
     readonly ref: SecretRef;
     readonly projectId: ProjectId;
   }) {
+    const entry = pasted.get(input.ref);
+    if (entry !== undefined) {
+      if (entry.projectId !== input.projectId)
+        return yield* new SecretRequestError({ reason: "ref_unavailable" });
+      pasted.delete(input.ref);
+      if ((yield* Clock.currentTimeMillis) - entry.savedAt >= SECRET_REF_TTL_MS)
+        return yield* new SecretRequestError({ reason: "ref_expired" });
+      return entry.value;
+    }
     const value = yield* readRef(input);
     // One use: the value moves into whatever consumed it. If it cannot be
     // deleted, it is not handed out, so a ref is never used twice.
@@ -432,6 +466,7 @@ const make = Effect.gen(function* () {
   });
 
   const sweepExpired = Effect.gen(function* () {
+    prunePasted(yield* Clock.currentTimeMillis);
     if (store.directory === undefined) return;
     const now = yield* Clock.currentTimeMillis;
     const names = (yield* fileSystem.readDirectory(store.directory)).flatMap((file) => {
@@ -477,7 +512,7 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile });
+  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

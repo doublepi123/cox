@@ -13,6 +13,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { ThreadDetailsUsage } from "./ThreadDetailsUsage";
+import { setLanguagePreference } from "~/i18n";
 
 vi.mock("../../hooks/useNowMinute", () => ({ useNowMinute: () => "2026-10-30T12:00" }));
 
@@ -105,6 +106,23 @@ it("renders the selected OMO instance’s weekly subscription limit", async () =
     "omo",
   );
   await expect.element(screen.getByLabelText("7d: 1% left", { exact: true })).toBeVisible();
+});
+
+it("localizes a rate-limited usage check in the row description", async () => {
+  setLanguagePreference("zh");
+  using _locale = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  await using screen = await renderUsage({
+    checkedAt,
+    windows: [],
+    unavailable: {
+      reason: "probeFailed",
+      message:
+        "The provider is rate-limiting usage checks for this account. Cox retries on the next refresh.",
+    },
+  });
+  await expect
+    .element(screen.getByLabelText(/提供商限制了此账号的用量查询。Cox 将在下次刷新时重试。/))
+    .toBeVisible();
 });
 
 it("exposes the reason a usage snapshot is unavailable", async () => {

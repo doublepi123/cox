@@ -700,6 +700,37 @@ it("keeps unchanged history rows out of structural updates during a turn", () =>
   registry.dispose();
 });
 
+it("routes tool updates to rows and workspace without notifying unchanged screen selections", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const state = (item: OrchestrationV2TurnItem) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(withItem(item)) });
+  const stateAtom = Atom.make(state(assistant));
+  const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+  const registry = AtomRegistry.make();
+  const selection = details.selectQuietThread(ref, (thread, rows) => ({
+    thread: thread.thread,
+    questions: rows.filter((row) => row.item.type === "user_input_request"),
+  }));
+  const counts = { screen: 0, rows: 0, workspace: 0 };
+  registry.subscribe(selection, () => counts.screen++);
+  registry.subscribe(details.quietVisibleTurnItemsAtom(ref), () => counts.rows++);
+  registry.subscribe(details.workspaceMutationIdAtom(ref), () => counts.workspace++);
+  const command = {
+    ...assistant,
+    type: "command_execution",
+    id: TurnItemId.make("command"),
+    input: "pwd",
+  } satisfies OrchestrationV2TurnItem;
+  registry.set(stateAtom, state(command));
+  expect(counts).toEqual({ screen: 0, rows: 1, workspace: 0 });
+  registry.set(stateAtom, state({ ...command, status: "completed", completedAt: later }));
+  expect(counts).toEqual({ screen: 0, rows: 2, workspace: 1 });
+  registry.set(stateAtom, state(questionItem("Continue?")));
+  expect(counts.screen).toBe(1);
+  expect(registry.get(selection)?.questions).toHaveLength(1);
+  registry.dispose();
+});
+
 it("matches fresh structure readers and notifies like them across active-turn updates", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
   const state = (projection: OrchestrationV2ThreadProjection | null) =>

@@ -42,6 +42,23 @@ function remember(key: string, entry: Rendered) {
   }
 }
 
+/** Passes every URL attribute in `node` through `urlTransform`, as react-markdown did. */
+export function transformMarkdownUrls(node: Nodes, urlTransform: MarkdownUrlTransform) {
+  if (!("children" in node)) return;
+  for (const child of node.children) {
+    if (child.type !== "element") continue;
+    const { properties } = child;
+    for (const key in properties) {
+      if (!Object.hasOwn(urlAttributes, key)) continue;
+      const tags = urlAttributes[key];
+      if (tags === null || tags?.includes(child.tagName)) {
+        properties[key] = urlTransform(String(properties[key] || ""), key, child);
+      }
+    }
+    transformMarkdownUrls(child, urlTransform);
+  }
+}
+
 /** Renders markdown with Words, keeping one parse cache per option set. */
 export function createMarkdownRenderer({
   markdown,
@@ -49,23 +66,6 @@ export function createMarkdownRenderer({
   urlTransform,
 }: MarkdownRendererOptions) {
   const keyPrefix = `${nextRendererId++}\u0000`;
-
-  // URL attributes, as react-markdown transformed them.
-  const prepare = (node: Nodes) => {
-    if (!("children" in node)) return;
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      const { properties } = child;
-      for (const key in properties) {
-        if (!Object.hasOwn(urlAttributes, key)) continue;
-        const tags = urlAttributes[key];
-        if (tags === null || tags?.includes(child.tagName)) {
-          properties[key] = urlTransform(String(properties[key] || ""), key, child);
-        }
-      }
-      prepare(child);
-    }
-  };
 
   const parse = (text: string, offset = 0): Rendered => {
     const key = keyPrefix + offset + "\u0000" + text;
@@ -77,7 +77,7 @@ export function createMarkdownRenderer({
       return cached;
     }
     const tree = wordsHast(text, markdown);
-    prepare(tree);
+    transformMarkdownUrls(tree, urlTransform);
     return { key, tree };
   };
 

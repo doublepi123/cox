@@ -18,6 +18,7 @@ import {
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
 
+import { dismissChatOverlaysIn } from "../chat/dismissChatOverlaysIn";
 import { Button } from "../ui/button";
 
 export interface FileLineSelectionRange {
@@ -234,7 +235,9 @@ export function FileSelectionToolbar({
     // A keystroke can change the selection before the pending refresh replaces this snapshot.
     const range = resolveSelection()?.range;
     dismiss();
-    if (range) onQuote(range);
+    if (!range) return;
+    onQuote(range);
+    if (view) dismissChatOverlaysIn(view);
   };
 
   const handleComment = () => {

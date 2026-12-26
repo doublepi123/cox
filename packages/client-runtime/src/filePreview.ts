@@ -34,6 +34,24 @@ export async function readFilePreviewSize(
   }
 }
 
+function declaresHtmlEncoding(html: string): boolean {
+  for (const [tag] of html.matchAll(/<(?:meta|\?xml)\b[^>]*/gi)) {
+    if ((tag[1] === "?" ? /\bencoding\s*=/i : /\bcharset\s*=/i).test(tag)) return true;
+  }
+  return false;
+}
+
+export function decodeUndeclaredUtf8Html(
+  bytes: ArrayBuffer | Uint8Array<ArrayBuffer>,
+): string | null {
+  try {
+    const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return declaresHtmlEncoding(html) ? null : html;
+  } catch {
+    return null;
+  }
+}
+
 const RETRY_DELAY_MS = 2_000;
 
 const refusals = new WeakSet<Error>();

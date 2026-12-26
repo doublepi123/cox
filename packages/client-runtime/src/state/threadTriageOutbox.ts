@@ -22,6 +22,7 @@ import {
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
+import { applyThreadUpdateOnce } from "./threadLifecycle.ts";
 import { type AtomCommand, type AtomCommandResult, createRuntimeCommand } from "./runtime.ts";
 
 type Target<I> = { readonly environmentId: EnvironmentId; readonly input: I };
@@ -97,8 +98,18 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
     return yield* store.update(change).pipe(
       Effect.tap((entries) =>
         Effect.sync(() => {
-          if (!sameEntries(registry.get(entriesAtom), entries)) {
-            registry.set(entriesAtom, entries);
+          const current = registry.get(entriesAtom);
+          if (!sameEntries(current, entries)) {
+            const held = new Map(current.map((entry) => [entry.commandId, entry]));
+            registry.set(
+              entriesAtom,
+              entries.map((entry) => {
+                const existing = held.get(entry.commandId);
+                return existing !== undefined && existing.attempted === entry.attempted
+                  ? existing
+                  : entry;
+              }),
+            );
           }
         }),
       ),
@@ -217,7 +228,10 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
         ...snapshot,
         threads: snapshot.threads.map((thread) => {
           const entry = byThread.get(thread.id);
-          return entry === undefined ? thread : input.apply(thread, entry.action, entry.queuedAt);
+          if (entry === undefined) return thread;
+          return applyThreadUpdateOnce(entry, thread, (row) =>
+            input.apply(row, entry.action, entry.queuedAt),
+          );
         }),
       };
     }),

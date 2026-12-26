@@ -33,6 +33,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import { copyFileToClipboard } from "../files/useFileCopy";
 
 const GENERIC_MIME_TYPES = new Set(["application/octet-stream", "binary/octet-stream"]);
 
@@ -128,7 +129,11 @@ export function useMediaActions(source: MediaActionSource) {
         : null;
     return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
   };
-  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
+  const copyFile =
+    source.asset && typeof window !== "undefined" && window.coxDesktop?.copyFile
+      ? () => copyFileToClipboard(actionUrl)
+      : null;
+  return { save, copyImage, copyFile, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
 export function MediaActions({
@@ -141,7 +146,7 @@ export function MediaActions({
   showTooltip?: boolean;
 }) {
   const { t, language } = useTranslation();
-  const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
+  const { save, copyImage, copyFile, canReadMedia, assertCanReadMedia } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
@@ -161,7 +166,7 @@ export function MediaActions({
         typeof navigator !== "undefined" &&
         Boolean(navigator.clipboard?.write) &&
         typeof ClipboardItem !== "undefined";
-      const items: ContextMenuItem<MediaActionId>[] = [];
+      const items: ContextMenuItem<MediaActionId | "copy-file">[] = [];
       if (reference?.kind === "file") {
         items.push({ id: "copy-full-path", label: t("Copy full path") });
         if (reference.relativePath)
@@ -184,6 +189,7 @@ export function MediaActions({
         });
       }
 
+      if (copyFile) items.push({ id: "copy-file", label: t("Copy file"), disabled: unavailable });
       const action = await api.contextMenu.show(items, position, menuSource);
       if (!action) return;
       const actionLabel =
@@ -210,6 +216,8 @@ export function MediaActions({
       } else if (action === "open-file") {
         assertCanReadMedia();
         source.onOpenFile?.();
+      } else if (action === "copy-file") {
+        await copyFile?.();
       } else if (action === "save" || action === "copy-image") {
         progressToast = toastManager.add({
           type: "loading",

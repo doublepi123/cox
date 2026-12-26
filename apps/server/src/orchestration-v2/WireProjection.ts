@@ -526,7 +526,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         ...projected,
         input: summarizeDynamicValue(item.input),
         ...(output === undefined ? {} : { output }),
-        ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
+        ...(item.outputExpired || hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
       };
     }
     default:

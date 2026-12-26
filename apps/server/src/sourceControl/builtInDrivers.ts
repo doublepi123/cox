@@ -42,6 +42,8 @@ const DRIVERS: Readonly<Record<string, DriverImport>> = {
   gitcafe: () => import("@t3tools/source-control-gitcafe/server/driver"),
   forgejo: () => import("@t3tools/source-control-forgejo/server/driver"),
   bitbucket: () => import("@t3tools/source-control-bitbucket/server/driver"),
+  "bitbucket-data-center": () =>
+    import("@t3tools/source-control-bitbucket-data-center/server/driver"),
   "azure-devops": () => import("@t3tools/source-control-azure-devops/server/driver"),
 };
 

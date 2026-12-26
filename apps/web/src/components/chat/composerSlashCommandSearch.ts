@@ -21,7 +21,9 @@ export function slashCommandItemsForPromptPosition(
     return [...items];
   }
   return items.filter(
-    (item) => item.type === "skill" || (item.type === "slash-command" && item.command === "model"),
+    (item) =>
+      item.type === "skill" ||
+      (item.type === "slash-command" && (item.command === "model" || item.command === "secret")),
   );
 }
 

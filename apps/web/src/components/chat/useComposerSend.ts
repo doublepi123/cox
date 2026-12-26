@@ -89,6 +89,8 @@ import {
   markPromotedDraftThreadByRef,
   restoreFailedDraftThread,
   composerDraftHasUserContent,
+  isFollowUpDraft,
+  markFollowUpDraft,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
@@ -164,6 +166,7 @@ import type {
 import type { UnifiedSettings } from "@t3tools/contracts";
 import type { Dispatch } from "react";
 import { composerTargetKey, type ComposerThreadTarget } from "../../composerDraftStore";
+import { hasPendingKeys } from "./pendingKeys";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -497,6 +500,13 @@ export function useComposerSend(input: ComposerSendInput) {
     },
   ) => {
     e?.preventDefault();
+    if (
+      !directAnnotation &&
+      hasPendingKeys(
+        composerRef.current?.getAttachmentTargetKey() ?? composerTargetKey(composerDraftTarget),
+      )
+    )
+      return;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = promptRef.current;
@@ -944,7 +954,9 @@ export function useComposerSend(input: ComposerSendInput) {
           createdAt: new Date().toISOString(),
         },
         clearDraft: () => {
+          const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
           clearComposerDraftContent(composerDraftTarget);
+          if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
           writeToEditor("");
         },
         onUpdate: (submission) => {
@@ -1586,6 +1598,7 @@ export function useComposerSend(input: ComposerSendInput) {
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
+    const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
     const messageSent = (() => {
       let resolve!: () => void;
       const promise = new Promise<void>((done) => {
@@ -1920,6 +1933,7 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         if (execution) setComposerDraftPrompt(composerDraftTarget, messageTextForSend, execution);
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
         const cursor = collapseExpandedComposerCursor(
           messageTextForSend,
           messageTextForSend.length,

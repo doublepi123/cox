@@ -211,6 +211,12 @@ export function listLoginShellCandidates(
   return candidates;
 }
 
+export const spawnPosixProbe = (file: string, args: ReadonlyArray<string>) =>
+  NodeChildProcess.spawn(file, args, {
+    detached: true,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+
 export function readPathFromLaunchctl(
   execFile: ExecFileSyncLike = NodeChildProcess.execFileSync,
 ): string | undefined {

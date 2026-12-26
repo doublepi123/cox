@@ -141,6 +141,7 @@ export function AttachmentFilePreview(props: {
    * renders its actions into this element. `null` while the host's slot is mounting.
    */
   actionsTarget?: HTMLElement | null | undefined;
+  hideSave?: boolean | undefined;
 }) {
   const { t } = useTranslation();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
@@ -654,7 +655,7 @@ export function AttachmentFilePreview(props: {
           <FolderOpenIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
-      {url ? (
+      {url && !props.hideSave ? (
         <FileSurfaceAction
           label={saving ? t("Preparing file…") : t("Save file")}
           disabled={saving}

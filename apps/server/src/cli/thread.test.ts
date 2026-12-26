@@ -19,6 +19,8 @@ import {
   answerPendingQuestion,
   latestRunError,
   listProjectThreads,
+  organizeThread,
+  presentThreadMessage,
   readLatestMessages,
   resolveProject,
   readOutputSchema,
@@ -357,6 +359,102 @@ it.effect("reports all equally deep projects for an unregistered worktree", () =
     Effect.provide(NodeServices.layer),
     Effect.provideService(HostProcess.WorkingDirectory, process.cwd()),
     Effect.provideService(HostProcess.Platform, process.platform),
+  ),
+);
+
+it.effect("settle and unsettle call cox_thread_organize with the named thread and action", () =>
+  Effect.gen(function* () {
+    const { tools, calls } = scriptedTools({
+      cox_thread_organize: [{ sequence: 3 }, { settlesWhenTurnEnds: true }],
+    });
+    const settled = yield* organizeThread(tools, threadId, "settle");
+    const unsettled = yield* organizeThread(tools, ThreadId.make("thread-2"), "unsettle");
+    assert.deepStrictEqual(settled, { sequence: 3 });
+    assert.deepStrictEqual(unsettled, { settlesWhenTurnEnds: true });
+    assert.deepStrictEqual(calls, [
+      { tool: "cox_thread_organize", args: { threadId, action: "settle" } },
+      {
+        tool: "cox_thread_organize",
+        args: { threadId: ThreadId.make("thread-2"), action: "unsettle" },
+      },
+    ]);
+  }),
+);
+
+it.effect("show messages keep sender metadata and default a missing sender to null", () =>
+  Effect.sync(() => {
+    const base = {
+      itemId: "item-1",
+      position: 1,
+      runId,
+      text: "hello",
+    };
+    assert.deepStrictEqual(
+      presentThreadMessage(
+        {
+          ...base,
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mcp",
+          senderThreadId: threadId,
+        } as never,
+        "hello",
+      ),
+      {
+        role: "user",
+        runId,
+        createdBy: "user",
+        creationSource: "mcp",
+        senderThreadId: threadId,
+        text: "hello",
+      },
+    );
+    assert.deepStrictEqual(
+      presentThreadMessage(
+        {
+          ...base,
+          type: "user_message",
+          createdBy: "system",
+          creationSource: "server",
+        } as never,
+        "system note",
+      ),
+      {
+        role: "system",
+        runId,
+        createdBy: "system",
+        creationSource: "server",
+        senderThreadId: null,
+        text: "system note",
+      },
+    );
+  }),
+);
+
+it.effect("resolves a project id with a trailing CR from a CRLF file", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "cox-thread-crlf-id-" });
+    const homeId = ProjectId.make("00000000-0000-4000-8000-000000000001");
+    const projects = [{ id: homeId, title: "Home", workspaceRoot: path.join(root, "home") }];
+    const project = yield* resolveProject(
+      scriptedTools({ cox_project_list: [{ projects, nextCursor: null }] }).tools,
+      `${homeId}\r`,
+    );
+    assert.equal(project.id, homeId);
+    const missingId = ProjectId.make("00000000-0000-4000-8000-000000000002");
+    const error = yield* Effect.flip(
+      resolveProject(
+        scriptedTools({ cox_project_list: [{ projects, nextCursor: null }] }).tools,
+        `${missingId}\r`,
+      ),
+    );
+    assert.equal(error._tag, "ThreadProjectNotFoundError");
+    assert.include(error.message, missingId);
+  }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.provideService(HostProcess.WorkingDirectory, process.cwd()),
   ),
 );
 

@@ -168,6 +168,8 @@ export interface GitCreatePullRequestResult {
   readonly headBranch: string;
   readonly title: string;
   readonly isDraft?: boolean;
+  /** Whether a created PR's base is the repository's default branch; absent when unknown. */
+  readonly intoDefaultBranch?: boolean;
   /** False when labels were asked for and could not be added; the pull request is open anyway. */
   readonly labelsAdded?: boolean;
   /** Why an open pull request asked for as a draft was not made one. */
@@ -181,6 +183,8 @@ export class GitManager extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    /** `GitVcsDriver.prepareWorktreeCheckout`, when the settings ask for a fast checkout. */
+    readonly prepareWorktreeCheckout: GitVcsDriver.GitVcsDriver["Service"]["prepareWorktreeCheckout"];
     /** Checks out the submodules of a worktree of the repository at `cwd`, as creating it does. */
     readonly updateWorktreeSubmodules: (input: {
       readonly cwd: string;
@@ -410,8 +414,6 @@ export function pullRequestRepositoryKey(value: string): string | null {
 function resolveHeadRepositoryNameWithOwner(pullRequest: PullRequestHeadRemoteInfo): string | null {
   return normalizeOptionalString(pullRequest.headRepositoryNameWithOwner);
 }
-
-const isCommitSha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
 
 function resolvePullRequestWorktreeLocalBranchName(
   pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
@@ -1015,7 +1017,7 @@ export const make = Effect.gen(function* () {
       worktreesDirectory: settings.worktreesDirectory,
       fastCheckout: settings.fastWorktreeCheckout,
     })),
-    Effect.orElseSucceed(() => ({ worktreesDirectory: "" })),
+    Effect.orElseSucceed(() => ({ worktreesDirectory: "", fastCheckout: false })),
   );
   const readWorktreesDirectory = serverSettingsService.getSettings.pipe(
     Effect.map((settings) => settings.worktreesDirectory),
@@ -1041,6 +1043,15 @@ export const make = Effect.gen(function* () {
       yield* shareBranchBase(input.cwd, input.newRefName);
     }
     return result;
+  });
+
+  const prepareWorktreeCheckout: GitManager["Service"]["prepareWorktreeCheckout"] = Effect.fn(
+    "GitManager.prepareWorktreeCheckout",
+  )(function* (cwd, refName) {
+    const { fastCheckout } = yield* readWorktreeCreationSettings;
+    return fastCheckout === true
+      ? yield* gitCore.prepareWorktreeCheckout(cwd, refName)
+      : Effect.succeed(null);
   });
 
   const updateWorktreeSubmodules: GitManager["Service"]["updateWorktreeSubmodules"] = Effect.fn(
@@ -3065,20 +3076,33 @@ export const make = Effect.gen(function* () {
           )
         : Effect.succeed({ baseBranch: requestedBase, baseRef: requestedBase });
     // A head can have open PRs into several bases; only one into the requested base is this PR.
-    const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase);
-    if (existing) {
-      return {
-        status: "opened_existing" as const,
-        url: existing.url,
-        number: existing.number,
-        baseBranch: existing.baseRefName,
-        headBranch: existing.headRefName,
-        title: existing.title,
-      };
-    }
+    const findExisting = findOpenPr(cwd, headContext, undefined, requestedBase).pipe(
+      Effect.map((existing) =>
+        existing === null
+          ? null
+          : {
+              status: "opened_existing" as const,
+              url: existing.url,
+              number: existing.number,
+              baseBranch: existing.baseRefName,
+              headBranch: existing.headRefName,
+              title: existing.title,
+            },
+      ),
+    );
+    // A PR opened from the remote branch would leave out commits not pushed yet. The ahead
+    // count is against the upstream, which a push to a separate push remote leaves behind.
+    const hasUnpushedCommits = details.hasUpstream && details.aheadCount > 0;
+    // The host refuses a duplicate only for the same base, and only where it holds the head.
+    const hostRefusesDuplicate =
+      provider.refusesDuplicateChangeRequests === true &&
+      requestedBase !== undefined &&
+      !hasUnpushedCommits &&
+      (yield* branchChangeRequestProvider(cwd, headContext.remoteName)).kind === provider.kind;
+    const existing = hostRefusesDuplicate ? null : yield* findExisting;
+    if (existing) return existing;
 
-    // A PR opened from the remote branch would leave out commits not pushed yet.
-    if (details.hasUpstream && details.aheadCount > 0) {
+    if (hasUnpushedCommits) {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,
@@ -3113,7 +3137,7 @@ export const make = Effect.gen(function* () {
       phase: "pr",
       label: `Creating ${terms.singular}...`,
     });
-    const answered = yield* gitCore.readCurrentBranch(cwd).pipe(
+    const creating = gitCore.readCurrentBranch(cwd).pipe(
       Effect.flatMap((checkedOut) =>
         requireHeadBranch({ cwd, headBranch: expectedBranch }, checkedOut),
       ),
@@ -3139,6 +3163,22 @@ export const make = Effect.gen(function* () {
       ),
       Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)),
     );
+    const { answered, found } = yield* creating.pipe(
+      Effect.map((answered) => ({ answered, found: null })),
+      Effect.catch((refusal) =>
+        hostRefusesDuplicate
+          ? findExisting.pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.filterOrFail(
+                (found) => found !== null,
+                () => refusal,
+              ),
+              Effect.map((found) => ({ answered: undefined, found })),
+            )
+          : Effect.fail(refusal),
+      ),
+    );
+    if (found) return found;
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
     const created =
@@ -3169,6 +3209,9 @@ export const make = Effect.gen(function* () {
       headBranch: created.headRefName,
       title: created.title,
       ...(created.isDraft === undefined ? {} : { isDraft: created.isDraft }),
+      ...(answered?.intoDefaultBranch === undefined
+        ? {}
+        : { intoDefaultBranch: answered.intoDefaultBranch }),
     };
   }, Effect.scoped);
 
@@ -4113,100 +4156,6 @@ export const make = Effect.gen(function* () {
         return null;
       });
 
-      const settledHeadSha =
-        pullRequest.state !== "open" &&
-        pullRequestSummary.headSha !== undefined &&
-        isCommitSha(pullRequestSummary.headSha)
-          ? pullRequestSummary.headSha
-          : null;
-
-      // Claim the branch before refreshing, but initialize submodules only after selecting its head.
-      const refreshNewWorktree = Effect.fn("refreshNewWorktree")(function* (cwd: string) {
-        const upstreamCommitBeforeFetch = yield* gitCore
-          .resolveCommit({ cwd, revision: "@{upstream}" })
-          .pipe(
-            Effect.map((resolved) => resolved.commitSha),
-            Effect.orElseSucceed(() => null),
-          );
-        yield* configurePullRequestHeadUpstream(
-          cwd,
-          pullRequestWithRemoteInfo,
-          localPullRequestBranch,
-        );
-        const target = yield* changeRequestHeadRef(cwd, pullRequest).pipe(
-          Effect.flatMap((head) => gitCore.fetchRefCommit({ cwd, ...head })),
-          Effect.filterOrFail(
-            (resolved) =>
-              pullRequestSummary.headSha === undefined ||
-              resolved.commitSha === pullRequestSummary.headSha,
-            () =>
-              new GitManagerError({
-                operation: "preparePullRequestThread",
-                cwd,
-                detail: "The fetched ref does not match the pull request head.",
-              }),
-          ),
-          Effect.catch(() =>
-            gitCore.resolveCommit({ cwd, revision: "@{upstream}" }).pipe(
-              Effect.filterOrFail(
-                (resolved) => resolved.commitSha === pullRequestSummary.headSha,
-                () =>
-                  new GitManagerError({
-                    operation: "preparePullRequestThread",
-                    cwd,
-                    detail: "The configured upstream does not match the pull request head.",
-                  }),
-              ),
-            ),
-          ),
-          // A settled request's recorded head only confirms a checkout already there; never move to it.
-          Effect.catch((error) =>
-            settledHeadSha === null
-              ? Effect.fail(error)
-              : Effect.all([
-                  gitCore.resolveCommit({ cwd, revision: settledHeadSha }),
-                  gitCore.resolveCommit({ cwd, revision: "HEAD" }),
-                ]).pipe(
-                  Effect.filterOrFail(
-                    ([recorded, head]) => recorded.commitSha === head.commitSha,
-                    () => error,
-                  ),
-                  Effect.map(([recorded]) => recorded),
-                ),
-          ),
-        );
-        const { commitSha: headCommit } = yield* gitCore.resolveCommit({ cwd, revision: "HEAD" });
-        // A head that was ever published loses nothing when reset, even if a fetch already moved its upstream.
-        const gitLines = (args: ReadonlyArray<string>) =>
-          gitCore
-            .execute({
-              operation: "GitManager.preparePullRequestThread.publishedHead",
-              cwd,
-              args,
-              allowNonZeroExit: true,
-              timeoutMs: 5_000,
-            })
-            .pipe(
-              Effect.map((result) =>
-                result.exitCode === 0 ? result.stdout.split("\n").filter(Boolean) : [],
-              ),
-            );
-        const publishedHead =
-          (yield* gitLines(["for-each-ref", "--contains", headCommit, "refs/remotes"])).length >
-            0 ||
-          (yield* gitLines(["log", "--walk-reflogs", "--format=%H", "@{upstream}"])).includes(
-            headCommit,
-          );
-        return yield* gitCore
-          .refreshCheckedOutBranch({
-            cwd,
-            branch: localPullRequestBranch,
-            targetCommit: target.commitSha,
-            resetWhenHeadCommit: publishedHead ? headCommit : upstreamCommitBeforeFetch,
-          })
-          .pipe(Effect.map((result) => result.onTarget));
-      });
-
       // Git keeps a branch reserved for a worktree whose folder was deleted by hand. Only that entry
       // goes: `git worktree prune` also drops worktrees that were moved or are on an unmounted drive.
       const releaseDeletedWorktree = Effect.fn("releaseDeletedWorktree")(function* () {
@@ -4227,7 +4176,6 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        // Not `removeWorktree`: it prunes every missing worktree when another checkout got here first.
         yield* gitCore.execute({
           operation: "GitManager.preparePullRequestThread.releaseWorktree",
           cwd: input.cwd,
@@ -4235,37 +4183,6 @@ export const make = Effect.gen(function* () {
           timeoutMs: 15_000,
         });
         return true;
-      });
-
-      const createPullRequestWorktree = Effect.fn("createPullRequestWorktree")(function* (
-        onWorktreeClaimed?: (path: string) => Effect.Effect<void>,
-      ) {
-        const create = gitCore.createWorktree(
-          {
-            cwd: input.cwd,
-            refName: localPullRequestBranch,
-            path: null,
-          },
-          {
-            ...(onWorktreeClaimed ? { progress: { onWorktreeClaimed } } : {}),
-            ...(yield* readWorktreeCreationSettings),
-            submodules: yield* projectSettingsFor(input).pipe(
-              Effect.map(({ settings }) => settings.worktreeSubmodules),
-              Effect.orElseSucceed(() => null),
-            ),
-          },
-        );
-        return yield* create.pipe(
-          Effect.catchTags({
-            // Git words the refusal differently when the new worktree gets the deleted one's path,
-            // so the entry decides, not the reason. A locked entry stays and the refusal is reported.
-            GitCommandError: (error) =>
-              releaseDeletedWorktree().pipe(
-                Effect.orElseSucceed(() => false),
-                Effect.flatMap((released) => (released ? create : Effect.fail(error))),
-              ),
-          }),
-        );
       });
 
       const existingBranchBeforeFetch = yield* findLocalHeadBranch(input.cwd);
@@ -4748,6 +4665,7 @@ export const make = Effect.gen(function* () {
 
   return GitManager.of({
     createWorktree,
+    prepareWorktreeCheckout,
     updateWorktreeSubmodules,
     readNonDefaultBranch: gitCore.readNonDefaultBranch,
     localStatus,

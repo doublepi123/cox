@@ -12,16 +12,22 @@ import type {
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import {
+  countPreparingComposerImages,
+  movePreparingComposerImagesToThread,
+} from "./preparingComposerImages";
+import {
   attachmentContextRecord,
   isSameComposerContextPayload,
 } from "../../lib/composerContextRecords";
 import { removeInlineContextReference } from "../../lib/composerContextReferences";
+import { movePendingKeys } from "./pendingKeys";
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,
@@ -80,6 +86,20 @@ export function matchRestorableQueuedAttachment(input: {
   return { attachment: match.attachment, contextId };
 }
 
+export function clearQueuedEditDraft(
+  editTarget: ComposerThreadTarget,
+  threadTarget: ComposerThreadTarget,
+) {
+  const store = useComposerDraftStore.getState();
+  const movedKeys = movePendingKeys(
+    composerTargetKey(editTarget),
+    composerTargetKey(threadTarget),
+    store.getComposerDraft(threadTarget)?.prompt ?? "",
+  );
+  store.clearDraftThread(editTarget);
+  return movedKeys;
+}
+
 export function recoverQueuedMessageEdit(input: {
   readonly editTarget: ComposerThreadTarget;
   readonly threadTarget: ComposerThreadTarget;
@@ -106,29 +126,33 @@ export function recoverQueuedMessageEdit(input: {
     draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt
       ? { ...draft, prompt: strippedPrompt }
       : draft;
+  const editPreparingImages = countPreparingComposerImages(composerTargetKey(input.editTarget));
   const recovery = resolveQueuedEditExit({
     editChanged:
       selectionChanged ||
       input.removedExistingAttachment === true ||
+      editPreparingImages > 0 ||
       (draft !== null &&
         (draft.prompt !== input.originalText || draft.images.length > 0 || draft.files.length > 0)),
     threadDraftEmpty:
-      composerDraftHasUserContent(recoveredDraft) &&
-      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
+      (composerDraftHasUserContent(recoveredDraft) || editPreparingImages > 0) &&
+      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)) &&
+      countPreparingComposerImages(composerTargetKey(input.threadTarget)) === 0,
   });
   if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
     }
     store.moveComposerPromptAndImages(input.editTarget, input.threadTarget);
+    movePreparingComposerImagesToThread(composerTargetKey(input.editTarget), input.threadTarget);
     if (selectionChanged)
       store.setModelSelection(input.threadTarget, selection, {
         explicit: true,
         replaceOptions: true,
       });
   }
-  store.clearDraftThread(input.editTarget);
-  return recovery;
+  const movedKeys = clearQueuedEditDraft(input.editTarget, input.threadTarget);
+  return movedKeys && recovery === "clean" ? "kept" : recovery;
 }
 
 export async function prepareQueuedEditAttachments(input: {

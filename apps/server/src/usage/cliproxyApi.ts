@@ -142,6 +142,8 @@ const decodeConsumeResponse = Schema.decodeUnknownEffect(
 
 const CODEX_BASE = "https://chatgpt.com/backend-api/wham";
 const CREDIT_URL = `${CODEX_BASE}/rate-limit-reset-credits`;
+const USAGE_RATE_LIMITED =
+  "The provider is rate-limiting usage checks for this account. Cox retries on the next refresh.";
 
 const CREDIT_REDEEM_NAMESPACE = new Uint8Array([
   0x6f, 0x1c, 0x2a, 0x9e, 0x2d, 0x4b, 0x4c, 0x1e, 0x9a, 0x7f, 0x3b, 0x8d, 0x5e, 0x0c, 0x1a, 0x42,
@@ -221,6 +223,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     config: UsageLimitSourceConfig,
     account: typeof AuthFile.Type,
     url: string,
+    rateLimitDetail: string,
     data?: unknown,
   ) {
     const header =
@@ -250,7 +253,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
       return yield* new UsageLimitSourceError({
-        detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
+        detail:
+          response.status_code === 429
+            ? rateLimitDetail
+            : `The provider refused the hub request (HTTP ${response.status_code}).`,
       });
     }
     return response.body;
@@ -260,7 +266,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     config: UsageLimitSourceConfig,
     account: typeof AuthFile.Type,
   ) {
-    const body = yield* apiCall(config, account, CREDIT_URL);
+    const body = yield* apiCall(config, account, CREDIT_URL, USAGE_RATE_LIMITED);
     const response = yield* decodeCreditList(body);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     return response.credits
@@ -288,7 +294,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
     };
     const read = Effect.gen(function* () {
       if (account.provider === "claude") {
-        const body = yield* apiCall(config, account, "https://api.anthropic.com/api/oauth/usage");
+        const body = yield* apiCall(
+          config,
+          account,
+          "https://api.anthropic.com/api/oauth/usage",
+          USAGE_RATE_LIMITED,
+        );
         const usage = yield* decodeClaudeUsage(body);
         const model_scoped = (usage.limits ?? []).flatMap((limit) =>
           limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
@@ -328,7 +339,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       }
       const [[usage, receivedAtMs], available] = yield* Effect.all(
         [
-          apiCall(config, account, `${CODEX_BASE}/usage`).pipe(
+          apiCall(config, account, `${CODEX_BASE}/usage`, USAGE_RATE_LIMITED).pipe(
             Effect.flatMap(decodeCodexUsage),
             Effect.zip(Clock.currentTimeMillis),
           ),
@@ -470,13 +481,19 @@ export const makeCliproxyApi = Effect.gen(function* () {
           detail: "The Codex hub account is missing or disabled.",
         });
       }
-      const body = yield* apiCall(config, account, `${CREDIT_URL}/consume`, {
-        redeem_request_id: yield* creditRedeemRequestId(
-          account.id_token?.chatgpt_account_id ?? account.id,
-          creditId,
-        ).pipe(Effect.provideService(Digest.Digest, digest)),
-        credit_id: creditId,
-      });
+      const body = yield* apiCall(
+        config,
+        account,
+        `${CREDIT_URL}/consume`,
+        "The provider is rate-limiting reset-credit redemptions for this account. Try again later.",
+        {
+          redeem_request_id: yield* creditRedeemRequestId(
+            account.id_token?.chatgpt_account_id ?? account.id,
+            creditId,
+          ).pipe(Effect.provideService(Digest.Digest, digest)),
+          credit_id: creditId,
+        },
+      );
       const response = yield* decodeConsumeResponse(body);
       const outcome = (
         {

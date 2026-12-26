@@ -15,6 +15,7 @@ import { FetchHttpClient } from "effect/http";
 import { vi } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
+import { PosixShellProbe } from "../os-jank.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
@@ -55,7 +56,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
   it.effect("runs commands that do not need them without loading them", () =>
     Effect.gen(function* () {
       hooks.importsAttempted.length = 0;
-      for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
+      for (const args of [
+        ["--version"],
+        ["--help"],
+        ["thread", "--help"],
+        ["thread", "start", "--help"],
+        ["workflow", "--help"],
+        // Last, because project commands load auth up front.
+        ["project", "--help"],
+      ]) {
         yield* runCli(args);
       }
       assert.deepEqual(hooks.importsAttempted, []);
@@ -69,8 +78,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
       const baseDir = NodePath.join(root, "state");
 
       for (const command of ["serve", "start"]) {
-        const exit = yield* runCli([command, "--base-dir", baseDir]).pipe(Effect.exit);
+        const events: string[] = [];
+        const exit = yield* runCli([command, "--base-dir", baseDir]).pipe(
+          Effect.provideService(PosixShellProbe, () =>
+            Effect.callback(() => {
+              events.push("started");
+              return Effect.sync(() => events.push("cancelled"));
+            }),
+          ),
+          Effect.exit,
+        );
         assert.isTrue(Exit.hasDies(exit));
+        if (process.platform === "linux" || process.platform === "darwin") {
+          assert.deepEqual(events, ["started", "cancelled"]);
+        }
       }
 
       assert.isFalse(yield* fs.exists(baseDir));

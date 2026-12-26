@@ -9,6 +9,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   secretRequestAnswerInput,
+  detectPastedSecrets,
+  validSecretName,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
@@ -16,7 +18,26 @@ import {
   secretRequestReasonParts,
   configuredSecretSources,
   supportsSecretReferences,
+  secretForUrl,
+  secretForUrlOrSaved,
 } from "./secretRequest.ts";
+
+it("extracts recognized credentials before draft insertion without copying keys into labels", () => {
+  const token = `ghp_${"AAab12".repeat(6)}`;
+  const second = `sk-or-v1-${"abc123de".repeat(8)}`;
+  expect(detectPastedSecrets(`before\r\nexport MY_TOKEN="${token}"\r\n${second}\r\nafter`)).toEqual(
+    {
+      text: "before\r\nafter",
+      secrets: [
+        { name: "MY_TOKEN", value: token },
+        { name: "OPENROUTER_API_KEY", value: second },
+      ],
+    },
+  );
+  expect(detectPastedSecrets(`token: ${token} and ${second}`)?.text).toBe("token:  and ");
+  expect(validSecretName(token)).toBe(false);
+  expect(detectPastedSecrets("github_token=placeholder\njust regular text")).toBeNull();
+});
 
 describe("supportsSecretReferences", () => {
   it("needs both the secret providers flag and secret references", () => {
@@ -201,5 +222,71 @@ describe("configuredSecretSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("saving an entry with a secret", () => {
+  const url = "https://hub.test";
+  const moved = "https://other.test";
+  const reference = { provider: SecretProviderId.make("work"), reference: "op://Work/Hub/key" };
+  const typed = "typed-fixture";
+  const marker = "marker-fixture";
+  it.each([
+    {
+      secret: marker,
+      to: url,
+      entered: "",
+      value: marker,
+      stored: true,
+      leftBehind: false,
+      refused: false,
+    },
+    {
+      secret: marker,
+      to: moved,
+      entered: "",
+      value: "",
+      stored: false,
+      leftBehind: true,
+      refused: false,
+    },
+    {
+      secret: marker,
+      to: moved,
+      entered: typed,
+      value: typed,
+      stored: false,
+      leftBehind: true,
+      refused: false,
+    },
+    {
+      secret: reference,
+      to: url,
+      entered: reference,
+      value: reference,
+      stored: false,
+      leftBehind: false,
+      refused: false,
+    },
+    {
+      secret: reference,
+      to: moved,
+      entered: reference,
+      value: reference,
+      stored: false,
+      leftBehind: true,
+      refused: true,
+    },
+  ])(
+    "keeps a saved secret only for its own address: %#",
+    ({ secret, to, entered, ...expected }) => {
+      expect(secretForUrl({ url, secret }, to, entered)).toEqual(expected);
+    },
+  );
+
+  it("keeps a reference that a form for several environments can't show", () => {
+    const saved = { url, secret: reference };
+    expect(secretForUrlOrSaved(saved, url, "").value).toEqual(reference);
+    expect(secretForUrlOrSaved(saved, moved, "")).toMatchObject({ value: "", leftBehind: true });
   });
 });

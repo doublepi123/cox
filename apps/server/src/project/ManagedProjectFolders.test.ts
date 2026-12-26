@@ -64,6 +64,8 @@ interface HarnessOptions {
   readonly git?: typeof layerRealGit;
   readonly projects?: (
     real: ProjectService.ProjectService["Service"],
+    fileSystem: FileSystem.FileSystem,
+    path: Path.Path,
   ) => ProjectService.ProjectService["Service"];
 }
 
@@ -74,7 +76,9 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
         ? Layer.empty
         : Layer.effect(
             ProjectService.ProjectService,
-            ProjectService.ProjectService.pipe(Effect.map(options.projects)),
+            Effect.all([ProjectService.ProjectService, FileSystem.FileSystem, Path.Path]).pipe(
+              Effect.map(([real, fileSystem, path]) => options.projects!(real, fileSystem, path)),
+            ),
           ),
     ),
     Layer.provideMerge(RuntimeLayer.layerProjectService),
@@ -544,6 +548,12 @@ it.effect("starts a named project as a committed repository, and suffixes a take
           "main",
         );
         assert.equal(yield* gitOutput(first.workspaceRoot, ["status", "--porcelain"]), "");
+
+        // The first project still owns its path after its folder is deleted from disk.
+        yield* fileSystem.remove(first.workspaceRoot, { recursive: true });
+        const third = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        assert.equal(third.workspaceRoot, path.join(root, "pinball-stats-3"));
+        assert.isFalse(yield* fileSystem.exists(first.workspaceRoot));
       }),
     ),
   ),
@@ -636,7 +646,7 @@ it.effect("identifies missing Git when a named project cannot start Git", () =>
   ),
 );
 
-it.effect("keeps a folder that another project owns when the create conflicts", () =>
+it.effect("reuses the next folder when another project owns a deleted named path", () =>
   withScratch(({ baseDir }) =>
     withGitEnv(
       TEST_IDENTITY,
@@ -655,19 +665,132 @@ it.effect("keeps a folder that another project owns when the create conflicts", 
         });
         yield* fileSystem.remove(taken, { recursive: true });
 
-        const failure = yield* Effect.flip(folders.createNamedProject({ name: "Taken" }));
+        const created = yield* folders.createNamedProject({ name: "Taken" });
 
-        assert.equal(failure._tag, "NamedProjectCreateError");
-        assert.equal(failure.message, "Failed to create the project.");
-        assert.isTrue(yield* fileSystem.exists(path.join(taken, "README.md")));
-        const owner = yield* projects.getByWorkspaceRoot(taken);
-        assert.equal(Option.getOrThrow(owner).id, ProjectId.make("project:owner"));
+        assert.equal(created.workspaceRoot, path.join(folders.namedProjectsRoot, "taken-2"));
+        const owner = Option.getOrThrow(yield* projects.getById(ProjectId.make("project:owner")));
+        assert.equal(owner.workspaceRoot, taken);
+        assert.isFalse(yield* fileSystem.exists(taken));
         assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), [
-          "taken",
+          "taken-2",
         ]);
       }),
     ),
   ),
+);
+
+it.effect(
+  "keeps a concurrent file written during an ownership lookup and moves to the next folder",
+  () => {
+    let armed = false;
+    return withScratch(
+      () =>
+        withGitEnv(
+          TEST_IDENTITY,
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const projects = yield* ProjectService.ProjectService;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const taken = path.join(folders.namedProjectsRoot, "taken");
+            yield* projects.create({
+              commandId: CommandId.make("command:owner"),
+              projectId: ProjectId.make("project:owner"),
+              title: "Owner",
+              workspaceRoot: taken,
+              createWorkspaceRootIfMissing: true,
+            });
+            yield* fileSystem.remove(taken, { recursive: true });
+            armed = true;
+
+            const created = yield* folders.createNamedProject({ name: "Taken" });
+
+            assert.equal(created.workspaceRoot, path.join(folders.namedProjectsRoot, "taken-2"));
+            assert.equal(yield* fileSystem.readFileString(path.join(taken, "keep.txt")), "written");
+            assert.deepEqual(
+              (yield* fileSystem.readDirectory(path.resolve(folders.namedProjectsRoot))).sort(),
+              ["taken", "taken-2"],
+            );
+          }),
+        ),
+      {
+        projects: (real, fileSystem, path) => ({
+          ...real,
+          getByWorkspaceRoot: (workspaceRoot, options) =>
+            armed && workspaceRoot.endsWith(`${path.sep}taken`)
+              ? fileSystem
+                  .writeFileString(path.join(workspaceRoot, "keep.txt"), "written")
+                  .pipe(
+                    Effect.orDie,
+                    Effect.andThen(real.getByWorkspaceRoot(workspaceRoot, options)),
+                  )
+              : real.getByWorkspaceRoot(workspaceRoot, options),
+        }),
+      },
+    );
+  },
+);
+
+it.effect(
+  "keeps a concurrent file written during a failed ownership lookup and removes empty claims",
+  () => {
+    let armed = false;
+    let write = true;
+    return withScratch(
+      ({ baseDir }) =>
+        withGitEnv(
+          TEST_IDENTITY,
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            armed = true;
+
+            const failed = yield* Effect.flip(folders.createNamedProject({ name: "Taken" }));
+
+            assert.equal(failed._tag, "NamedProjectFolderError");
+            const taken = path.join(folders.namedProjectsRoot, "taken");
+            assert.equal(yield* fileSystem.readFileString(path.join(taken, "keep.txt")), "written");
+            assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), [
+              "taken",
+            ]);
+
+            yield* fileSystem.remove(taken, { recursive: true });
+            write = false;
+            const emptyFailed = yield* Effect.flip(folders.createNamedProject({ name: "Taken" }));
+
+            assert.equal(emptyFailed._tag, "NamedProjectFolderError");
+            assert.deepEqual(
+              yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")),
+              [],
+            );
+          }),
+        ),
+      {
+        projects: (real, fileSystem, path) => ({
+          ...real,
+          getByWorkspaceRoot: (workspaceRoot, options) =>
+            armed && workspaceRoot.endsWith(`${path.sep}taken`)
+              ? (write
+                  ? fileSystem.writeFileString(path.join(workspaceRoot, "keep.txt"), "written")
+                  : Effect.void
+                ).pipe(
+                  Effect.orDie,
+                  Effect.andThen(
+                    Effect.fail(
+                      new ProjectService.ProjectOperationError({
+                        operation: "read-project",
+                        workspaceRoot,
+                        cause: new Error("lookup failed"),
+                      }),
+                    ),
+                  ),
+                )
+              : real.getByWorkspaceRoot(workspaceRoot, options),
+        }),
+      },
+    );
+  },
 );
 
 it.effect("removes the folder when the project create is rejected for another reason", () =>

@@ -49,6 +49,7 @@ import {
   type OrchestratorMcpThreadInterruptResult,
   type OrchestratorMcpThreadListInput,
   type OrchestratorMcpThreadListItem,
+  type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadListResult,
   type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadReadResult,
@@ -77,7 +78,11 @@ import {
   liveQuestionRequestIds,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentValue,
+  selectableProviderOptionChoices,
+  withLegacyUltracodeEffort,
+} from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -151,6 +156,7 @@ import {
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
@@ -422,7 +428,9 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
   return {
     id: descriptor.id,
     values:
-      descriptor.type === "boolean" ? [false, true] : descriptor.options.map((choice) => choice.id),
+      descriptor.type === "boolean"
+        ? [false, true]
+        : selectableProviderOptionChoices(descriptor).map((choice) => choice.id),
     ...(defaultValue === undefined ? {} : { default: defaultValue }),
   };
 }
@@ -543,7 +551,9 @@ function invalidOptionSelections(
       descriptor.type === "select" &&
       !descriptor.options.some((choice) => choice.id === selection.value)
     ) {
-      const choices = descriptor.options.map((choice) => choice.id).join(", ");
+      const choices = selectableProviderOptionChoices(descriptor)
+        .map((choice) => choice.id)
+        .join(", ");
       problems.push(`Option ${selection.id} must be one of: ${choices}.`);
     }
   }
@@ -998,27 +1008,39 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
-): OrchestratorMcpThreadListItem {
+  listedProjectId: ProjectId | null,
+): OrchestratorMcpThreadListRow {
+  const full = scope.thread === undefined;
+  const pullRequests = threadPullRequests(shell.pullRequests);
+  const { settled, settledAt } = threadSettlement(shell);
+  const { snoozed, snoozedUntil } = threadSnooze(shell, nowMs);
+  const { parentThreadId, relationshipToParent } = shell.lineage;
   return {
     threadId: shell.id,
-    projectId: shell.projectId,
+    ...(full || shell.projectId !== listedProjectId ? { projectId: shell.projectId } : {}),
     title: shell.title,
     link: threadLinkFor(scope, shell.id, shell.title),
     createdBy: shell.createdBy,
     creationSource: shell.creationSource,
     status: threadStatus(shell),
-    latestRunId: shell.latestRunId,
+    ...(full ? { latestRunId: shell.latestRunId, settled, snoozed } : {}),
     providerInstanceId: shell.modelSelection.instanceId,
     model: shell.modelSelection.model,
     runtimeMode: shell.runtimeMode,
-    interactionMode: shell.interactionMode,
-    linkedPullRequest: shell.linkedPullRequest ?? null,
-    pullRequests: threadPullRequests(shell.pullRequests),
-    ...threadSettlement(shell),
-    ...threadSnooze(shell, nowMs),
-    waitingForInput: shell.pendingRuntimeRequest != null,
-    parentThreadId: shell.lineage.parentThreadId,
-    relationshipToParent: shell.lineage.relationshipToParent,
+    ...(full || shell.interactionMode !== "default"
+      ? { interactionMode: shell.interactionMode }
+      : {}),
+    ...(full || shell.linkedPullRequest != null
+      ? { linkedPullRequest: shell.linkedPullRequest ?? null }
+      : {}),
+    ...(full || pullRequests.length > 0 ? { pullRequests } : {}),
+    settledAt,
+    snoozedUntil,
+    ...(full || shell.pendingRuntimeRequest != null
+      ? { waitingForInput: shell.pendingRuntimeRequest != null }
+      : {}),
+    ...(full || parentThreadId != null ? { parentThreadId } : {}),
+    ...(full || relationshipToParent != null ? { relationshipToParent } : {}),
     ...orchestratorMcpThreadReadOnly(shell),
     ...(shell.archivedAt == null ? {} : { archivedAt: DateTime.formatIso(shell.archivedAt) }),
     itemCount: shell.visibleItemCount,
@@ -1336,7 +1358,7 @@ const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "
  */
 function threadListRowsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadListResult, "threads" | "nextCursor">,
-  rows: ReadonlyArray<OrchestratorMcpThreadListItem>,
+  rows: ReadonlyArray<OrchestratorMcpThreadListRow>,
 ): number {
   // The page ends with `null` or a cursor below `total`: count the wider of the two.
   let bytes = Math.max(
@@ -1878,11 +1900,29 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const inheritsOptions =
-      instanceId === inheritedSelection.instanceId && model === inheritedSelection.model;
-    let options = inheritsOptions
-      ? validInheritedOptions(inheritedSelection.options, descriptors)
-      : undefined;
+    const selectsModel = (selection: ModelSelection) =>
+      instanceId === selection.instanceId &&
+      (advertisedModel(provider, selection.model)?.slug ?? selection.model) ===
+        (advertised?.slug ?? model);
+    let options: ReadonlyArray<ProviderOptionSelection> | undefined;
+    if (selectsModel(inheritedSelection)) {
+      options = validInheritedOptions(inheritedSelection.options, descriptors);
+    } else if (input.skipProjectEnablementFilter !== true) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const { defaultModelSelection, fallbackModelSelection } = resolveProjectSettings(
+        settings,
+        input.parent.thread.projectId,
+      ).settings;
+      const saved = [defaultModelSelection, fallbackModelSelection].find(
+        (selection) => selection != null && selectsModel(selection),
+      );
+      options = withoutAgentModePicks(
+        validInheritedOptions(saved?.options, descriptors),
+        descriptors ?? [],
+      );
+    }
     if (requestedOptions !== undefined) {
       const selections = new Map(
         (requestedOptions.length === 0 ? [] : (options ?? [])).map((selection) => [
@@ -2350,6 +2390,7 @@ const make = Effect.gen(function* () {
         schedule: input.schedule,
         projectId,
         threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
+        ...(parent === undefined ? {} : { createdFrom: { threadId: parent.thread.id } }),
         threadMode:
           input.freshSession === true
             ? "fresh_session"
@@ -3151,6 +3192,7 @@ const make = Effect.gen(function* () {
       const stopChild = Effect.gen(function* () {
         const commandId = stableCommandId({ scope, requestKey: key, operation: "cancel-task" });
         const reason = agentStopReason(input.reason);
+        const stoppedBy = { threadId: scope.thread.threadId };
         yield* threadManagement
           .dispatch({
             type: "thread.stop",
@@ -3158,6 +3200,7 @@ const make = Effect.gen(function* () {
             threadId: childThreadId,
             stopDelegatedTasks: false,
             reason,
+            stoppedBy,
           })
           .pipe(
             Effect.mapError((error) =>
@@ -3168,7 +3211,7 @@ const make = Effect.gen(function* () {
             ),
           );
         yield* threadManagement
-          .stopDelegatedTasks({ threadId: childThreadId, commandId, reason })
+          .stopDelegatedTasks({ threadId: childThreadId, commandId, reason, stoppedBy })
           .pipe(
             Effect.mapError((error) =>
               failure(
@@ -3363,6 +3406,7 @@ const make = Effect.gen(function* () {
                   type: "thread.create",
                   createdBy: "agent",
                   creationSource: "mcp",
+                  launchedFrom: { threadId: scope.thread.threadId },
                   commandId,
                   threadId,
                   projectId: parent.thread.projectId,
@@ -3601,7 +3645,7 @@ const make = Effect.gen(function* () {
       }
       const nowMs = yield* Clock.currentTimeMillis;
       const currentThreadId = parent?.thread.id ?? null;
-      const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs));
+      const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs, projectId));
       // A page cut short for size resumes at the first thread left out.
       const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
       const nextCursor = cursor + kept < total ? cursor + kept : null;
@@ -3953,6 +3997,7 @@ const make = Effect.gen(function* () {
       yield* resolveRuntimeMode(limits.runtimeMode, target.thread.runtimeMode);
       yield* resolveInteractionMode(limits.interactionMode, target.thread.interactionMode);
       const key = yield* requestKey(input.clientRequestId);
+      const origin = parent === undefined ? {} : { stoppedBy: { threadId: parent.thread.id } };
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
       if (input.stop === true) {
@@ -3979,12 +4024,14 @@ const make = Effect.gen(function* () {
             // Descendants are stopped below, under the same mode limit, not by the orchestrator.
             stopDelegatedTasks: false,
             reason,
+            ...origin,
           });
           // A retry with the same clientRequestId repeats only the stops that failed.
           yield* threadManagement.stopDelegatedTasks({
             threadId: input.threadId,
             commandId,
             reason,
+            ...origin,
           });
           return stopped;
         }).pipe(
@@ -4032,6 +4079,7 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           reason: agentStopReason(input.reason),
+          ...origin,
         })
         .pipe(
           Effect.mapError((error) =>

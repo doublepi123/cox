@@ -1206,6 +1206,31 @@ describe("asset conditional requests", () => {
     }).pipe(Effect.scoped, Effect.provide(layerFileResponse)),
   );
 
+  it.effect("revalidates HTML renders with their bridge but keeps downloads unchanged", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const page = path.join(directory, "report.html");
+      const html = "<h1>Report</h1>";
+      yield* fs.writeFileString(page, html);
+      const render = { path: page, htmlRenderScript: "<script>1</script>" };
+      const rendered = HttpServerResponse.toWeb(yield* assetFileResponse(render));
+      expect(yield* Effect.promise(() => rendered.text())).toBe(html + render.htmlRenderScript);
+      const ifNoneMatch = rendered.headers.get("etag")!;
+      const revalidate = (asset: Parameters<typeof assetFileResponse>[0]) =>
+        assetFileResponse(asset, undefined, undefined, "GET", false, { ifNoneMatch });
+      expect((yield* revalidate(render)).status).toBe(304);
+      expect(
+        (yield* revalidate({ ...render, htmlRenderScript: "<script>2</script>" })).status,
+      ).toBe(200);
+      const download = HttpServerResponse.toWeb(
+        yield* assetFileResponse({ ...render, download: true }),
+      );
+      expect(yield* Effect.promise(() => download.text())).toBe(html);
+    }).pipe(Effect.scoped, Effect.provide(layerFileResponse)),
+  );
+
   it.effect(
     "revalidates file-preview HTML from rendered bytes across same-size same-mtime edits and script changes",
     () =>

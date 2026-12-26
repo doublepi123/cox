@@ -1756,6 +1756,9 @@ function savedStringTerminator(text: string, start: number, osc: boolean) {
   return end.exec(text);
 }
 
+export const canceledCsiControls = (escape: string) =>
+  /^(?:\u001b\0*\[|\u009b)/u.test(escape) ? escape.replace(/[^\u0007\b\t\n\v\f\r]/gu, "") : "";
+
 // Removing a title must not let the next character finish a command its ESC canceled.
 // With `pastComplete`, that also holds for a command canceled by the complete escapes that
 // end the text, which a later strip removes.
@@ -1771,6 +1774,8 @@ export function beforeCanceledEscapes(text: string, pastComplete = false): strin
     if (size !== -1) {
       if (!pastComplete || size !== command.length) break;
       kept = raw + kept;
+    } else {
+      kept = canceledCsiControls(raw) + kept;
     }
     end = at;
   }

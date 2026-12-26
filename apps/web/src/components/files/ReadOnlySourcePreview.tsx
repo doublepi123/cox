@@ -16,7 +16,12 @@ import {
   resolveMountedLineSelectionPlacement,
   resolveVisibleSelectionPlacement,
 } from "./FileSelectionToolbar";
-import { SourceSelection } from "./sourceSelection";
+import {
+  fileRows,
+  isEditableOrSearchTarget,
+  isEditableTarget,
+  SourceSelection,
+} from "./sourceSelection";
 
 export interface ReadOnlySourceQuoteSelection {
   readonly startLine: number;
@@ -28,27 +33,6 @@ function eventElement(node: EventTarget | null): Element | null {
   return node !== null && typeof node === "object" && "nodeType" in node && node.nodeType === 1
     ? (node as Element)
     : null;
-}
-
-function isEditableElement(node: EventTarget) {
-  const element = eventElement(node);
-  return (
-    element !== null &&
-    (element.matches("input, textarea") || (element as HTMLElement).isContentEditable)
-  );
-}
-
-function isEditableTarget(event: Event) {
-  return event.composedPath().some(isEditableElement);
-}
-
-function isEditableOrSearchTarget(event: Event) {
-  return event
-    .composedPath()
-    .some(
-      (node) =>
-        isEditableElement(node) || (eventElement(node)?.matches("[data-search-panel]") ?? false),
-    );
 }
 
 // The diff surface fades a file in as it mounts; a preview appears at once, as the editable view does.
@@ -87,6 +71,7 @@ export default function ReadOnlySourcePreview(props: {
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const viewer = useRef<CodeViewHandle<unknown, undefined>>(null);
   const [selection] = useState(() => new SourceSelection());
+  const rows = fileRows(text);
   // CodeView only re-renders a reused item when its version changes; bump it as streaming or
   // refreshed files update text without remounting and losing scroll position.
   const [sourceRevision, setSourceRevision] = useState({
@@ -106,30 +91,35 @@ export default function ReadOnlySourcePreview(props: {
     const root = () => wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const sync = () => {
       const shadowRoot = root();
-      if (shadowRoot) selection.sync(shadowRoot, text);
+      if (shadowRoot) selection.sync(shadowRoot, rows);
     };
     // A drag that autoscrolls is usually released outside the preview.
-    const release = () => {
+    const release = (event: PointerEvent) => {
       const shadowRoot = root();
-      if (shadowRoot) selection.release(shadowRoot, text);
+      if (shadowRoot) selection.release(event, shadowRoot, rows);
     };
-    wrapper.current?.ownerDocument.addEventListener("selectionchange", sync);
-    const view = wrapper.current?.ownerDocument.defaultView;
-    view?.addEventListener("pointerup", release, true);
-    view?.addEventListener("pointercancel", release, true);
+    const doc = wrapper.current?.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
+    const element = wrapper.current;
+    const allowCopy = (event: Event) => selection.allowCopy(event);
+    element?.addEventListener("beforecopy", allowCopy);
+    doc.addEventListener("selectionchange", sync);
+    view.addEventListener("pointerup", release, true);
+    view.addEventListener("pointercancel", release, true);
     return () => {
-      wrapper.current?.ownerDocument.removeEventListener("selectionchange", sync);
-      view?.removeEventListener("pointerup", release, true);
-      view?.removeEventListener("pointercancel", release, true);
+      element?.removeEventListener("beforecopy", allowCopy);
+      doc.removeEventListener("selectionchange", sync);
+      view.removeEventListener("pointerup", release, true);
+      view.removeEventListener("pointercancel", release, true);
     };
-  }, [selection, text]);
+  }, [selection, rows]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const target = eventElement(event.target);
     const root =
       target?.closest("diffs-container")?.shadowRoot ??
       wrapper.current?.querySelector("diffs-container")?.shadowRoot;
-    const copied = root ? selection.copy(root, text) : undefined;
+    const copied = root ? selection.copy(root, rows) : undefined;
     if (copied === undefined) return;
     event.clipboardData.setData("text/plain", copied);
     event.preventDefault();
@@ -140,15 +130,14 @@ export default function ReadOnlySourcePreview(props: {
     const root = wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const pre = root?.querySelector("pre");
     if (!root || !pre || pre.childNodes.length === 0) return;
-    root.ownerDocument.getSelection()?.selectAllChildren(pre);
-    selection.sync(root, text);
+    selection.selectAll(root, pre, rows);
   };
   const drawSelection = (
     node: HTMLElement,
     instance: FileInstance<unknown, undefined> | FileDiff<unknown, undefined>,
     phase: PostRenderPhase,
   ) => {
-    if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, text);
+    if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, rows);
     if (onPostRender && "file" in instance) {
       onPostRender(node, instance, phase, (line) => {
         if (!viewer.current) return false;
@@ -178,7 +167,7 @@ export default function ReadOnlySourcePreview(props: {
     if (!scrollContainer) return null;
     const shadowRoot = scrollContainer.querySelector("diffs-container")?.shadowRoot;
     if (!shadowRoot) return null;
-    const range = selection.selectedLineRange(shadowRoot, text);
+    const range = selection.selectedLineRange(shadowRoot, rows);
     if (!range) return null;
     const bounds = scrollContainer.getBoundingClientRect();
     let placement: FileSelectionPlacement | null = null;
@@ -216,12 +205,13 @@ export default function ReadOnlySourcePreview(props: {
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {
         if (eventElement(event.target)?.closest("[data-search-panel]")) return;
-        selection.press(event.button !== 0 || event.shiftKey);
+        const root = event.currentTarget.querySelector("diffs-container")?.shadowRoot;
+        selection.press(event.nativeEvent, root ?? undefined, rows);
       }}
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
       onScrollCapture={(event) => {
         const root = event.currentTarget.querySelector("diffs-container")?.shadowRoot;
-        if (root) selection.sync(root, text);
+        if (root) selection.sync(root, rows);
       }}
     >
       <StyledDiffCodeView<unknown>

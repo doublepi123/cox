@@ -1,7 +1,7 @@
 import { useTranslation } from "../../i18n";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/commandOutput";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { useLayoutEffect, useRef } from "react";

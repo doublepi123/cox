@@ -13,6 +13,10 @@ type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
+type ProviderSessionSource = Pick<
+  Projection,
+  "thread" | "runs" | "providerThreads" | "providerSessions"
+>;
 
 const ACTIVE_RUN_STATUSES = new Set<Run["status"]>(["preparing", "starting", "running", "waiting"]);
 const MERGE_BACK_RUN_STATUSES = new Set<Run["status"]>(["waiting", "completed"]);
@@ -97,7 +101,7 @@ export function hasPendingMergeBack(
 }
 
 function resolveThreadProviderSession(
-  projection: Projection,
+  projection: ProviderSessionSource,
   activeRun = resolveActiveThreadRun(projection),
 ): ProviderSession | null {
   const providerThreadId = activeRun?.providerThreadId ?? projection.thread.activeProviderThreadId;
@@ -129,7 +133,10 @@ function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): 
   );
 }
 
-export function threadCanSteer(projection: Projection | null, isCompacting: boolean): boolean {
+export function threadCanSteer(
+  projection: (ProviderSessionSource & Pick<Projection, "turnItems">) | null,
+  isCompacting: boolean,
+): boolean {
   if (isCompacting) return false;
   if (projection !== null) {
     const active = resolveActiveThreadRun(projection);
@@ -154,7 +161,9 @@ export function runStopRequested(
   );
 }
 
-export function threadSupportsProviderHandoff(projection: Projection | null | undefined): boolean {
+export function threadSupportsProviderHandoff(
+  projection: ProviderSessionSource | null | undefined,
+): boolean {
   if (projection == null) return false;
   const session = resolveThreadProviderSession(projection);
   if (session !== null) {

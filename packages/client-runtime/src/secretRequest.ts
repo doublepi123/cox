@@ -1,5 +1,6 @@
 import {
   SecretReference,
+  isSecretReference,
   isSingleLineSecret,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
@@ -7,8 +8,10 @@ import {
   type SecretRequestAnswerInput,
   type ServerConfig,
   type ServerSettings,
+  type SettingsSecretValue,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
+import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -40,6 +43,8 @@ export interface SecretRequestInput {
   /** Key in the card's values: the field name, or "" for a request without fields. */
   readonly key: string;
   readonly label: string;
+  /** Read from the agent's own words: "(optional)" would count towards the interface language. */
+  readonly labelDirection: TextDirection | undefined;
   readonly placeholder: string;
   /** Masked, with a toggle to show it. */
   readonly secret: boolean;
@@ -55,6 +60,7 @@ export function secretRequestInputs(
       {
         key: "",
         label: item.label,
+        labelDirection: textDirection(item.label),
         placeholder: item.placeholder ?? SECRET_REQUEST_DEFAULT_PLACEHOLDER,
         secret: true,
         optional: false,
@@ -66,6 +72,7 @@ export function secretRequestInputs(
     return {
       key: field.name,
       label: optional ? `${field.label} (optional)` : field.label,
+      labelDirection: textDirection(field.label),
       placeholder: field.placeholder ?? "",
       secret: field.secret !== false,
       optional,
@@ -265,6 +272,117 @@ export function secretRequestReference(
     ? decoded.value
     : undefined;
 }
+
+const keyPatterns: ReadonlyArray<readonly [string, RegExp]> = [
+  ["OPENROUTER_API_KEY", /^sk-or-v1-[0-9a-f]{64}$/],
+  ["ANTHROPIC_API_KEY", /^sk-ant-(?:api03|admin01)-[\w-]{93}AA$/],
+  ["CLAUDE_CODE_OAUTH_TOKEN", /^sk-ant-oat01-[\w-]{80,120}$/],
+  ["OPENAI_API_KEY", /^sk-(?:proj|svcacct|admin)-[\w-]{56,200}$/],
+  ["OPENAI_API_KEY", /^sk-[a-zA-Z0-9]{48}$/],
+  ["GITHUB_TOKEN", /^(?:gh[pousr]_[a-zA-Z0-9]{36}|github_pat_\w{22}_\w{59})$/],
+  ["GOOGLE_API_KEY", /^AIza[\w-]{35}$/],
+  ["GROQ_API_KEY", /^gsk_\w{52}$/],
+  ["XAI_API_KEY", /^xai-\w{80}$/],
+  ["HF_TOKEN", /^hf_[A-Za-z]{34}$/],
+  ["PERPLEXITY_API_KEY", /^pplx-\w{48}$/],
+  ["REPLICATE_API_TOKEN", /^r8_\w{37}$/],
+  ["STRIPE_SECRET_KEY", /^(?:sk|rk)_(?:live|test)_\w{24,247}$/],
+  ["NPM_TOKEN", /^npm_\w{36}$/],
+  ["LINEAR_API_KEY", /^lin_api_\w{40}$/],
+  ["SENDGRID_API_KEY", /^SG\.[\w-]{22}\.[\w-]{43}$/],
+  ["SLACK_TOKEN", /^xox[bp]-\d{6,}-\d{6,}(?:-\d{6,})?-\w{24,64}$/],
+];
+
+function keyName(token: string) {
+  return keyPatterns.find(([, pattern]) => pattern.test(token))?.[0];
+}
+
+export function validSecretName(name: string) {
+  return /^[A-Za-z_]\w{0,63}$/.test(name) && !keyName(name);
+}
+
+export function detectPastedSecret(text: string) {
+  const trimmed = text.trim();
+  const assignment =
+    /^(?:export\s+)?([A-Za-z_]\w{0,63})\s*=\s*(["']?)([^\s"'#]+)\2(?:\s*#.*)?$/.exec(trimmed);
+  const value = assignment?.[3] ?? trimmed;
+  const name = keyName(value);
+  if (!name) return null;
+  const label = assignment?.[1];
+  return { value, name: label && validSecretName(label) ? label : name };
+}
+
+export function detectPastedSecrets(text: string) {
+  if (text.length < 30) return null;
+  const secrets: Array<{ name: string; value: string }> = [];
+  const remaining = text.replace(/([^\r\n]+)(\r\n?|\n|$)/g, (whole, line: string) => {
+    const single = detectPastedSecret(line);
+    if (single) {
+      secrets.push(single);
+      return "";
+    }
+    return String(whole).replace(/SG\.[\w-]{22}\.[\w-]{43}|[\w-]{30,}/g, (token) => {
+      const name = keyName(token);
+      if (!name) return token;
+      secrets.push({ name, value: token });
+      return "";
+    });
+  });
+  return secrets.length ? { secrets, text: remaining.trim() ? remaining : "" } : null;
+}
+
+interface SavedSecret {
+  readonly url: string;
+  readonly secret: SettingsSecretValue;
+}
+
+/** What a form sends for an entry's secret, which is bound to the entry's address. */
+export interface SecretForUrl {
+  readonly value: SettingsSecretValue;
+  /** A stored value is kept unless another is entered. */
+  readonly stored: boolean;
+  /** A secret is saved for another address, so it isn't sent to this one. */
+  readonly leftBehind: boolean;
+  /** `entered` is the saved reference, which the server would clear. */
+  readonly refused: boolean;
+}
+
+/**
+ * The secret to send when an entry is saved with `url`, given what was entered in its form. The
+ * server sends a saved secret only to the address it was saved for and clears it when that
+ * changes, so the form asks again instead of losing it silently.
+ */
+export function secretForUrl(
+  saved: SavedSecret | null,
+  url: string,
+  entered: SettingsSecretValue,
+): SecretForUrl {
+  const moved = saved !== null && saved.url !== url;
+  // A stored value arrives as a marker, and sending the marker back keeps it.
+  const kept = saved !== null && !moved && typeof saved.secret === "string" ? saved.secret : "";
+  return {
+    value: entered === "" ? kept : entered,
+    stored: kept !== "",
+    leftBehind: moved && saved.secret !== "",
+    refused:
+      moved &&
+      isSecretReference(entered) &&
+      isSecretReference(saved.secret) &&
+      entered.provider === saved.secret.provider &&
+      entered.reference === saved.secret.reference,
+  };
+}
+
+/**
+ * `secretForUrl` for a form that saves to several environments. It can't show the reference each
+ * one has, so entering nothing keeps that too.
+ */
+export const secretForUrlOrSaved = (
+  saved: SavedSecret | null,
+  url: string,
+  entered: SettingsSecretValue,
+): SecretForUrl =>
+  secretForUrl(saved, url, entered === "" && saved?.url === url ? saved.secret : entered);
 
 /** A card value by input key. Own keys only: a field may be named `constructor`. */
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>

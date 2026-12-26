@@ -25,6 +25,27 @@ const tree = (
   </div>
 );
 
+it.each(["שלוםעולם123456.ts", "مرحباالعالم", "שלוםעולם123456"])(
+  "keeps %s together across the truncation boundary",
+  async (path) => {
+    await using _screen = await render(
+      <div className="flex h-[400px] w-[300px]">
+        <DiffFileTree
+          ariaLabel="Files"
+          expansionKey="rtl-file"
+          entries={[{ path, status: "modified" }]}
+          onSelectFile={() => {}}
+        />
+      </div>,
+    );
+    await vi.waitFor(() => {
+      const name = findTreeRow(path)?.querySelector('[data-truncate-content="visible"]');
+      expect(name?.textContent).toBe(path);
+      expect(name && getComputedStyle(name).direction).toBe("rtl");
+    });
+  },
+);
+
 it("comes back with the folders it left collapsed when remounted under the same key", async () => {
   {
     await using _screen = await render(tree);

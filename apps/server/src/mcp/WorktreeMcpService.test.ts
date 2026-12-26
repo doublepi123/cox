@@ -298,18 +298,8 @@ const makeHarness = (options: HarnessOptions = {}) => {
       totalCount: options.existingBranchWorktreePath === undefined ? 0 : 1,
     }),
   );
-  const localStatus = vi.fn((_input: unknown) =>
-    Effect.succeed({
-      isRepo: options.notARepo !== true,
-      hasPrimaryRemote: true,
-      isDefaultRef: false,
-      refName: options.currentBranch === undefined ? "dev" : options.currentBranch,
-      hasWorkingTreeChanges: false,
-      workingTree: { files: [], insertions: 0, deletions: 0 },
-    }),
-  );
   const refreshStatus = vi.fn((_cwd: string) => Effect.die("refreshStatus stub"));
-  const refreshAfterCheckout = vi.fn((_: string) => Effect.void);
+  const refreshAfterCheckout = vi.fn((_cwd: string) => Effect.void);
   const runForThread = vi.fn((input: { readonly worktreePath: string }) => {
     switch (options.setupScript ?? "started") {
       case "no-script":
@@ -364,9 +354,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
         }),
         Layer.mock(GitWorkflowService.GitWorkflowService)({
           listRefs,
-          currentBranch: () => Effect.succeed(options.currentBranch ?? null),
+          repositoryRoot: (cwd) => Effect.succeed(options.notARepo === true ? null : cwd),
+          currentBranch: () =>
+            Effect.succeed(options.currentBranch === undefined ? "dev" : options.currentBranch),
+          prepareWorktreeCheckout: () => Effect.succeed(Effect.succeed(null)),
           listLocalBranchNames,
-          localStatus,
           fetchWorktreeBaseCommit,
           createWorktree,
           removeWorktree,
@@ -400,7 +392,6 @@ const makeHarness = (options: HarnessOptions = {}) => {
     createWorktree,
     removeWorktree,
     deleteLocalBranch,
-    localStatus,
     runForThread,
     plan,
   };
@@ -478,17 +469,14 @@ describe("cox_worktree_handoff", () => {
   it.effect("commits the continuation with the thread binding", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      const result = yield* runHandoff(harness, {
-        branch: "feature/continue",
-        continuationPrompt: "Keep going.",
-      });
-      expect(result.continuation).toEqual({ status: "scheduled", delivery: "queued" });
+      const callerRunId = RunId.make("run:caller");
+      yield* runHandoff(harness, { branch: "feature/continue" }, callerRunId);
       expect(harness.dispatch).toHaveBeenCalledTimes(1);
       expect(harness.dispatch).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "thread.metadata.update",
           worktreePath: "/worktrees/project/feature/continue",
-          continuation: expect.objectContaining({ text: "Keep going." }),
+          continuation: expect.objectContaining({ resumeRunId: callerRunId }),
         }),
       );
     });
@@ -500,7 +488,6 @@ describe("cox_worktree_handoff", () => {
       const exit = yield* Effect.exit(
         runHandoff(harness, {
           branch: "feature/dispatch-fails-continue",
-          continuationPrompt: "Keep going.",
         }),
       );
       expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "operation_failed" });
@@ -661,6 +648,7 @@ describe("cox_worktree_handoff", () => {
       });
       expect(harness.createWorktree).toHaveBeenCalledWith(
         expect.objectContaining({ refName: "dev", baseRefName: "dev" }),
+        expect.anything(),
       );
       expect(result.startedFromOrigin).toBe(false);
     });
@@ -767,12 +755,7 @@ describe("cox_worktree_handoff", () => {
       const gate = yield* Deferred.make<void>();
       const harness = makeHarness({ dispatchGate: Deferred.await(gate) });
 
-      const fiber = yield* Effect.forkChild(
-        runHandoff(harness, {
-          branch: "feature/interrupted",
-          continuationPrompt: "Keep going in the worktree.",
-        }),
-      );
+      const fiber = yield* Effect.forkChild(runHandoff(harness, { branch: "feature/interrupted" }));
       yield* Effect.yieldNow;
       const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber));
       yield* Effect.yieldNow;
@@ -793,7 +776,10 @@ describe("cox_worktree_handoff", () => {
         path: "/home/user/.ssh/checkout",
       });
       const result = yield* runHandoff(harness, input);
-      expect(harness.createWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: null }));
+      expect(harness.createWorktree).toHaveBeenCalledWith(
+        expect.objectContaining({ path: null }),
+        expect.anything(),
+      );
       expect(result.worktreePath).toBe("/worktrees/project/feature/elsewhere");
     });
   });
@@ -857,6 +843,7 @@ describe("cox_worktree_status", () => {
         worktreePath: "/worktrees/project/existing",
         branch: "feature/existing",
       },
+      currentBranch: null,
       projectNewWorktreesStartFromOrigin: true,
     });
     return Effect.gen(function* () {

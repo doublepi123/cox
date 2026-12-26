@@ -512,6 +512,22 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
+  it.effect("reports a provider 429 without exposing the upstream response", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        upstream: () => ({ status: 429, body: { token: "not-for-display" } }),
+      });
+      const api = yield* test.api;
+      const { accounts } = yield* api.readAccounts(config);
+      expect(accounts[0]?.usageLimits.unavailable).toEqual({
+        reason: "probeFailed",
+        message:
+          "The provider is rate-limiting usage checks for this account. Cox retries on the next refresh.",
+      });
+      expect(encodeJson(accounts)).not.toContain("not-for-display");
+    }),
+  );
+
   it.effect("maps Claude scoped windows without a scheduler plugin", () =>
     Effect.gen(function* () {
       const test = fixture({

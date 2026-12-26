@@ -189,6 +189,27 @@ describe("citedThreadSnapshot", () => {
     expect(citedThreadSnapshot(unloaded)).toBeNull();
   });
 
+  it("recognizes only completed HTML previews as dynamic tool citation sources", () => {
+    const snapshot = (status: string, toolName: string) => {
+      const item = {
+        type: "dynamic_tool",
+        id: "cited",
+        status,
+        toolName,
+        output: { htmlRender: { attachmentId: "attachment", title: "Report", height: 200 } },
+      };
+      return citedThreadSnapshot({
+        ...unloaded,
+        thread: {
+          projection: { visibleTurnItems: [{ item }] },
+        } as unknown as NonNullable<Parameters<typeof citedThreadSnapshot>[0]["thread"]>,
+      });
+    };
+    expect(snapshot("completed", "html_render")?.message).toBe("assistant");
+    expect(snapshot("failed", "html_render")?.message).toBeNull();
+    expect(snapshot("completed", "other")?.message).toBeNull();
+  });
+
   it("fails the citation when the thread could not load at all", async () => {
     const snapshot = citedThreadSnapshot({ ...unloaded, error: "Thread not found." });
     expect(snapshot).not.toBeNull();
@@ -314,6 +335,21 @@ describe("resolveCitationPhase", () => {
       message: { ...entry.message, role: "user" },
     } as TimelineEntry;
     expect(phase({ entries: [userEntry] })).toEqual({ _tag: "failed" });
+  });
+
+  it("reveals a folded preview by its tool item id", () => {
+    const preview = {
+      kind: "html-render",
+      id: messageId,
+      createdAt: at,
+      runId,
+      htmlRender: { attachmentId: "attachment", title: "Report", height: 200 },
+    } satisfies TimelineEntry;
+    expect(phase({ entries: [preview] })).toEqual({ _tag: "expanding" });
+    expect(phase({ entries: [preview], rows: [preview] })).toEqual({
+      _tag: "ready",
+      rowId: messageId,
+    });
   });
 
   it("finds a proposed plan by its item id and waits for its folded row", () => {

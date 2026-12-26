@@ -1,5 +1,6 @@
 import { translateCurrent } from "../../i18n";
 import { toastManager } from "../ui/toast";
+import { hasPendingKeys } from "./pendingKeys";
 
 // Count per draft so overlapping pastes cannot release each other and strand chips.
 class PendingDraftWork {
@@ -33,7 +34,7 @@ class PendingDraftWork {
   }
 
   has(draftKey: string): boolean {
-    return (this.counts.get(draftKey) ?? 0) > 0;
+    return hasPendingKeys(draftKey) || (this.counts.get(draftKey) ?? 0) > 0;
   }
 }
 
@@ -42,6 +43,13 @@ export const pendingDraftWork = new PendingDraftWork();
 
 export function notifyIfDraftWorkPending(draftKey: string): boolean {
   if (!pendingDraftWork.has(draftKey)) return false;
+  if (hasPendingKeys(draftKey)) {
+    toastManager.add({
+      type: "info",
+      title: translateCurrent("Secure or remove pending secrets before sending."),
+    });
+    return true;
+  }
   toastManager.add(
     pendingDraftWork.readingSkillText(draftKey)
       ? {

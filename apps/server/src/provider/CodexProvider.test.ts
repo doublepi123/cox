@@ -1,13 +1,122 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   applyPreferredCodexDefaultModel,
   codexSupportedRuntimeModes,
   mapCodexModelCapabilities,
   parseCodexModelListResponse,
+  probeCodexSkillsForCwd,
   shouldRefreshCodexProviderOnInterval,
 } from "./CodexProvider.ts";
+
+it.effect.each([true, false])(
+  "waits for remote plugin skills on the first scan with bounded fallback (notified: %s)",
+  (notified) =>
+    Effect.gen(function* () {
+      const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const installed = yield* Deferred.make<void>();
+      const send = (frame: unknown) =>
+        Queue.offer(output, new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
+      let ready = false;
+      let scans = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(900_001),
+            exitCode: Effect.never,
+            isRunning: Effect.succeed(true),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.forEach((chunk: string | Uint8Array) =>
+              Effect.gen(function* () {
+                const { id, method } = JSON.parse(
+                  typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+                ) as { id?: number; method: string };
+                if (id === undefined) return;
+                if (method === "initialize") {
+                  yield* send({
+                    id,
+                    result: {
+                      codexHome: "/mock",
+                      platformFamily: "unix",
+                      platformOs: "linux",
+                      userAgent: "codex/mock",
+                    },
+                  });
+                } else if (method === "plugin/installed") {
+                  const plugin = {
+                    id: "audiogen@openai-curated-remote",
+                    name: "audiogen",
+                    source: { type: "remote" },
+                    installed: true,
+                    enabled: true,
+                    authPolicy: "ON_USE",
+                    installPolicy: "AVAILABLE",
+                  };
+                  yield* send({
+                    id,
+                    result: { marketplaces: [{ name: "mock", plugins: [plugin] }] },
+                  });
+                  yield* Deferred.succeed(installed, undefined);
+                } else if (method === "skills/list") {
+                  scans++;
+                  const skill = {
+                    name: "audiogen:generate-audio",
+                    pluginId: "audiogen@openai-curated-remote",
+                    path: "/mock/SKILL.md",
+                    enabled: true,
+                    description: "Mock plugin",
+                    scope: "user",
+                  };
+                  const data = [{ cwd: "/mock", errors: [], skills: ready ? [skill] : [] }];
+                  yield* send({ id, result: { data } });
+                }
+              }),
+            ),
+            stdout: Stream.fromQueue(output),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        ),
+      );
+      const scan = yield* probeCodexSkillsForCwd({
+        binaryPath: "codex",
+        cwd: "/mock",
+        environment: {},
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(installed);
+      yield* TestClock.adjust("1 second");
+      assert.equal(scans, 0);
+      if (notified) {
+        ready = true;
+        yield* send({ method: "skills/changed", params: {} });
+      } else {
+        yield* TestClock.adjust("1 second");
+      }
+      const skills = yield* Fiber.join(scan);
+      assert.equal(scans, 1);
+      assert.deepEqual(
+        skills.map((skill) => skill.displayName),
+        notified ? ["Sound"] : [],
+      );
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+);
 
 it.each(["gpt-test", "qwen-model", "vendor/exact"])(
   "adds native Codex Ultra when %s supports max",

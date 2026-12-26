@@ -9,6 +9,34 @@ import * as Option from "effect/Option";
 import { TestClock } from "effect/testing";
 
 import * as ConnectionStorage from "./storage";
+import { makeThreadProjectionFixture } from "../test-fixtures";
+
+describe("IndexedDB thread cache", () => {
+  it.effect("compares the stored cursor at write time and replaces pre-restore copies", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const environmentId = EnvironmentId.make("thread-restored-backup");
+      const projection = makeThreadProjectionFixture();
+      const save = cache.saveThreadIfNewer;
+      if (!save) throw new Error("Missing conditional thread storage");
+      const before = { snapshotSequence: 500, eventLogId: "old", projection };
+      const restored = { snapshotSequence: 100, eventLogId: "restored", projection };
+      const load = cache.loadThread(environmentId, projection.thread.id);
+      let checks = 0;
+      expect(yield* save(environmentId, before, () => ++checks === 1)).toBe(false);
+      expect(yield* load).toEqual(Option.none());
+      expect(yield* save(environmentId, before, () => true)).toBe(true);
+      yield* cache.saveThread(environmentId, { ...before, snapshotSequence: 501 });
+      expect(yield* save(environmentId, before, () => true)).toBe(false);
+      expect(yield* save(environmentId, restored, () => true)).toBe(true);
+      expect(Option.getOrThrow(yield* load)).toMatchObject({
+        snapshotSequence: 100,
+        eventLogId: "restored",
+      });
+      yield* cache.clear(environmentId);
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+});
 
 describe("IndexedDB query cache", () => {
   it.effect("round trips per environment and clears with the environment", () =>

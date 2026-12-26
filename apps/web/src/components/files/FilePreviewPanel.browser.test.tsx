@@ -44,6 +44,7 @@ const state = vi.hoisted(() => ({
   assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
   assetVersion: 0,
   assetListeners: new Set<() => void>(),
+  browserAssetMints: 0,
   notifyAssetUrl() {
     state.assetVersion += 1;
     for (const listener of state.assetListeners) listener();
@@ -76,9 +77,32 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
+  readPreparedConnection: () => ({ httpBaseUrl: "http://environment.test" }) as never,
   useEnvironmentScope: (_environmentId, scope) =>
     scope !== AuthFilesystemWriteScope || state.canWriteFiles,
 }));
+vi.mock(import("~/state/assets"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const Effect = await import("effect/Effect");
+  // Like the real query family, a minted URL stays cached until the atom is refreshed.
+  const createUrl = Atom.family((path: string) =>
+    Atom.make(
+      Effect.sync(() => ({
+        relativeUrl: `/api/assets/mint-${++state.browserAssetMints}/${path}`,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      })),
+    ).pipe(Atom.keepAlive),
+  );
+  return {
+    ...actual,
+    assetEnvironment: {
+      ...actual.assetEnvironment,
+      createUrl: ((target: { input: { resource: { path: string } } }) =>
+        createUrl(target.input.resource.path)) as never,
+    },
+  };
+});
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
@@ -106,8 +130,20 @@ vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
-  default: ({ onRefreshSelectedFile }: { onRefreshSelectedFile?: () => void }) => (
+  default: ({
+    onRefreshSelectedFile,
+    onSelectedFilesChange,
+  }: {
+    onRefreshSelectedFile?: () => void;
+    onSelectedFilesChange?: (paths: readonly string[]) => void;
+  }) => (
     <div role="tree">
+      <button
+        type="button"
+        onClick={() => onSelectedFilesChange?.(["a.txt", "docs/b.txt", "c.txt"])}
+      >
+        Select three files
+      </button>
       {onRefreshSelectedFile ? (
         <button type="button" onClick={onRefreshSelectedFile}>
           Refresh workspace files
@@ -179,12 +215,21 @@ import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
 import VirtualTablePreview from "./VirtualTablePreview";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { markdownPieces } from "./markdownPieces";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { FilePreviewDialogHost, openFileLinkFromChat } from "./FilePreviewDialog";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
+  const keys = [
+    "t3code.fileExplorerOpen",
+    "t3code.renderMarkdown",
+    "t3code.renderMarkdownInDialog",
+  ];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
@@ -197,6 +242,7 @@ function setup() {
   state.assetUrl = { _tag: "Loading" };
   state.assetUrlForRevision = null;
   state.assetResources = [];
+  state.browserAssetMints = 0;
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   return {
     [Symbol.dispose]() {
@@ -257,6 +303,70 @@ function deepActiveElement() {
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
   return active;
 }
+
+it("opens chat files in a dialog and carries the line into the panel", async () => {
+  using _settings = setup();
+  const previous = getClientSettings();
+  using _restore = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
+  __setClientSettingsForTests({ ...previous, fileLinkOpenTarget: "dialog" });
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
+  state.file = {
+    relativePath: "tasks.md",
+    contents: "# Task\nDetails",
+    byteLength: 14,
+    truncated: false,
+  };
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <FilePreviewDialogHost
+        threadRef={threadRef}
+        cwd="/workspace"
+        projectName="Project"
+        composerDraftTarget={threadRef}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        availableEditors={[]}
+        pendingSurfaceIds={new Set()}
+        onPendingChange={vi.fn()}
+        workspaceMutationId={null}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  await act(() => openFileLinkFromChat(threadRef, "tasks.md", 2));
+  const dialog = page.getByRole("dialog", { name: "tasks.md" });
+  await expect.element(dialog).toBeVisible();
+  expect(openFile).not.toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect(
+      dialog
+        .element()
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector("[data-content]"),
+    ).toBeTruthy(),
+  );
+  await act(() =>
+    (dialog.getByRole("button", { name: "Open in panel" }).element() as HTMLElement).focus(),
+  );
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+  );
+  await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Open in panel" }).click();
+  expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "tasks.md", 2);
+  await expect.element(dialog).not.toBeInTheDocument();
+  await act(() => openFileLinkFromChat(threadRef, "tasks.md", 2));
+  await dialog.getByRole("button", { name: "Show rendered markdown" }).click();
+  await dialog.getByRole("button", { name: "Open in panel" }).click();
+  expect(openFile).toHaveBeenLastCalledWith(threadRef, "tasks.md", undefined);
+  await act(() => openFileLinkFromChat(threadRef, "docs/"));
+  expect(openFile).toHaveBeenLastCalledWith(threadRef, "docs/", undefined);
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
 
 describe("source file focus", () => {
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
@@ -1876,12 +1986,12 @@ describe("rendered Markdown scroll position", () => {
   it("waits for the saved chunk when a reopened file is still streaming in", async () => {
     using _settings = setup();
     using _style = withAppCss();
-    const { chunks, definitions } = splitMarkdown(sections, 200);
+    const pieces = markdownPieces(sections, false);
     const preview = (loaded: number, loading: boolean) =>
       sized(
         <ChunkedMarkdown
-          chunks={chunks.slice(0, loaded)}
-          definitions={definitions}
+          text={sections}
+          pieces={pieces.slice(0, loaded)}
           loading={loading}
           cwd="/workspace"
           relativePath="streaming.md"
@@ -1892,25 +2002,25 @@ describe("rendered Markdown scroll position", () => {
 
     let saved: ReturnType<typeof readingPosition>;
     {
-      await using screen = await render(preview(chunks.length, false));
+      await using screen = await render(preview(pieces.length, false));
       await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
       saved = await scrollDown(screen);
     }
-    await using screen = await render(preview(3, true));
+    await using screen = await render(preview(0, true));
     expect(document.querySelector(".scrollbar-gutter-both"), "no list before the chunk").toBeNull();
-    await screen.rerender(preview(chunks.length, false));
+    await screen.rerender(preview(pieces.length, false));
     await expectReadingPosition(saved);
   });
 
   it("keeps each thread's position when the same file stays open across threads", async () => {
     using _settings = setup();
     using _style = withAppCss();
-    const { chunks, definitions } = splitMarkdown(sections, 200);
+    const pieces = markdownPieces(sections, false);
     const preview = (threadId: string) =>
       sized(
         <ChunkedMarkdown
-          chunks={chunks}
-          definitions={definitions}
+          text={sections}
+          pieces={pieces}
           cwd="/workspace"
           relativePath="shared.md"
           threadRef={{ environmentId, threadId: ThreadId.make(threadId) }}
@@ -2157,7 +2267,7 @@ describe("rendered Markdown footnotes across chunks", () => {
     using _settings = setup();
     using _style = withAppCss();
     const paragraphs = Array.from(
-      { length: 60 },
+      { length: 120 },
       (_, i) =>
         `Paragraph ${i}. ${"Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(2)}`,
     );
@@ -2175,14 +2285,14 @@ describe("rendered Markdown footnotes across chunks", () => {
     ].join("\n");
     const onTaskListChange = vi.fn();
 
-    const split = splitMarkdown(markdown);
-    expect(split.chunks.length).toBeGreaterThan(1);
-    expect(split.footnotes).toBeDefined();
+    const pieces = markdownPieces(markdown, false);
+    expect(pieces.length).toBeGreaterThan(1);
 
     await using screen = await render(
       sized(
         <ChunkedMarkdown
-          {...split}
+          text={markdown}
+          pieces={pieces}
           cwd="/workspace"
           relativePath="footnotes.md"
           threadRef={threadRef}
@@ -2890,4 +3000,95 @@ it("drops a comment draft whose line a reload from disk removed, so lines can be
   await expect
     .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
     .toBeInTheDocument();
+});
+
+it("keeps a pending comment's quoted code when a disk reload arrives before the next edit", async () => {
+  using _settings = setup();
+  await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+  const thread = { environmentId, threadId: ThreadId.make("pending-comment-reload") };
+  const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+  const show = (contents: string) => {
+    state.file = {
+      relativePath: "src/stale.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    return (
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/stale.ts", null, thread)}
+      </div>
+    );
+  };
+  await using screen = await render(show(original));
+  const reviewComment = () =>
+    useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments[0];
+  const typeOnLine = async (line: number, key: string, loaded: string) => {
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain(loaded);
+      return content!;
+    });
+    await userEvent.click(editor.querySelector<HTMLElement>(`[data-line="${line}"]`)!);
+    await userEvent.keyboard(key);
+    await vi.waitFor(() => expect(state.optimistic?.contents).toContain(key));
+  };
+  const lineTwo = await vi.waitFor(() => {
+    const cell = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
+    expect(cell).toBeTruthy();
+    return cell!;
+  });
+  await userEvent.click(lineTwo);
+  await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Rename this");
+  await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+
+  // The composer is empty from sending until the send fails; the file changes meanwhile.
+  const sent = await vi.waitFor(() => {
+    expect(reviewComment()).toBeDefined();
+    return reviewComment()!;
+  });
+  useComposerDraftStore.getState().removeReviewComment(thread, sent.id);
+  await screen.rerender(show(original.replace("one", "uno")));
+  await typeOnLine(2, "Q", "uno");
+  useComposerDraftStore.getState().addReviewComment(thread, sent);
+  await typeOnLine(3, "Z", "uno");
+  const quoted = state.optimistic!.contents.split("\n")[1]!;
+  expect(quoted).toContain("Q");
+  expect(reviewComment()?.diff).toBe(quoted);
+  state.optimistic = null;
+
+  expect(reviewComment()?.diff).toBe(quoted);
+  expect(reviewComment()?.startIndex).toBe(1);
+});
+
+it("saves every file selected in the explorer and carries on past one that fails", async () => {
+  using _settings = setup();
+  localStorage.setItem("t3code.fileExplorerOpen", "true");
+  state.file = { relativePath: "a.txt", contents: "a\n", byteLength: 2, truncated: false };
+  await using screen = await render(filePreview("a.txt"));
+  const realFetch = globalThis.fetch;
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (!url.startsWith("http://environment.test/api/assets/")) return realFetch(input, init);
+    return url.endsWith("/a.txt") ? new Response(null, { status: 404 }) : new Response("x");
+  });
+  const saved: string[] = [];
+  using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved.push(this.download);
+  });
+
+  await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Select three files" }));
+  const save = screen.getByRole("button", { name: "Save 3 files" });
+  await userEvent.dblClick(save);
+  await vi.waitFor(() => expect(saved).toContain("c.txt"));
+  await expect.element(save).not.toHaveAttribute("aria-disabled");
+  // The second click lands while the first batch is still saving.
+  expect(saved).toEqual(["b.txt", "c.txt"]);
 });

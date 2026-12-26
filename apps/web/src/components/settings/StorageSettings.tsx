@@ -359,13 +359,17 @@ function CleanupResults({
             }
             control={
               (entry.outcome === "removed" ||
-                (entry.outcome === "kept" && entry.bytes !== null)) && (
+                (entry.outcome === "kept" &&
+                  (entry.bytes !== null || entry.bytesFreed !== undefined))) && (
                 <span className="text-xs text-muted-foreground">
                   {[
                     entry.kind !== "worktree" && entry.files !== null
                       ? `${entry.files.toLocaleString()} ${entry.files === 1 ? "file" : "files"}`
                       : null,
                     entry.bytes !== null ? formatBytes(entry.bytes) : null,
+                    entry.bytesFreed !== undefined
+                      ? t("{size} freed", { size: formatBytes(entry.bytesFreed) })
+                      : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -821,11 +825,15 @@ export function WorktreeCleanupSection() {
                   status={ruleStatus("worktreeKeepWhen")}
                   description={
                     settings.worktreeKeepWhen === "any-local-files"
-                      ? t("Includes ignored files, except node_modules.")
+                      ? t(
+                          "Includes ignored files, except node_modules. Kept worktrees lose only node_modules.",
+                        )
                       : settings.worktreeKeepWhen === "tracked-changes"
-                        ? t("Deletes untracked and ignored files, including .env.")
+                        ? t(
+                            "Deletes untracked and ignored files, including .env. Kept worktrees lose only installed packages and build caches.",
+                          )
                         : t(
-                            "Keeps edits and untracked files. Deletes ignored files, including .env.",
+                            "Keeps edits and untracked files. Deletes ignored files, including .env. Kept worktrees lose only installed packages and build caches.",
                           )
                   }
                   serverScoped={!isProjectScope}
@@ -924,6 +932,25 @@ export function StorageCleanupSections() {
   return (
     <>
       <SettingsSection id="storage-artifacts" title={t("Artifacts and logs")}>
+        {connectedEnvironments.length === 1 &&
+        connectedEnvironments[0]?.serverConfig?.environment.capabilities.deleteOldToolCalls ===
+          true ? (
+          <SettingsRow
+            title={t("Delete old tool calls")}
+            description={t(
+              "When the local database reaches 1 GiB, permanently delete tool calls and reasoning after 2 idle days for subagents or 30 for other threads. Shorten older tool inputs and outputs 2 days after compaction. Messages and answers stay.",
+            )}
+            serverScoped
+            settingKeys={["deleteOldToolCalls"]}
+            control={
+              <Switch
+                aria-label={t("Delete old tool calls")}
+                checked={scopedSettings.deleteOldToolCalls}
+                onCheckedChange={(checked) => updateSettings({ deleteOldToolCalls: checked })}
+              />
+            }
+          />
+        ) : null}
         <AnimatedHeight>
           <SettingsRow
             title={t("Delete old browser artifacts")}

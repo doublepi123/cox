@@ -136,8 +136,16 @@ const radio = (label: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
     (element) => element.innerText.trim() === label,
   );
+const choose = (provider: string) =>
+  act(async () =>
+    [...document.querySelectorAll<HTMLElement>('[role="radio"]')]
+      .find((tile) => tile.textContent?.startsWith(provider))!
+      .click(),
+  );
 async function chooseDriver(label: string) {
-  const option = radio(label);
+  const option = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((element) =>
+    element.textContent?.startsWith(label),
+  );
   expect(option, `radio ${label}`).toBeDefined();
   await act(async () => option?.click());
 }
@@ -164,8 +172,6 @@ async function prepareCodexInstance() {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await render(dialog()));
   await chooseDriver("Codex");
-  await click("Configure manually");
-  await type("#add-provider-label", "Work");
   await click("Next");
   stack.move();
   return screen;
@@ -192,8 +198,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(document.body.textContent).not.toContain("Continue with ChatGPT");
     await click("Next");
     expect(input("#add-provider-label").value).toBe("OMO Native");
-    await click("Next");
-    await click("Add instance");
+    await click("Add provider");
 
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
@@ -208,8 +213,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(radio("Grok Build")).toBeDefined();
     await chooseDriver("Cursor");
     await click("Next");
-    await click("Next");
-    await click("Add instance");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "cursor",
@@ -225,9 +229,8 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     await using _screen = await render(dialog());
     await chooseDriver("Codex");
-    await click("Configure manually");
     await click("Next");
-    await click("Add instance");
+    await click("Add provider");
 
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
@@ -251,16 +254,15 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     await using _screen = await render(dialog());
     await chooseDriver("Codex");
-    await click("Configure manually");
     await click("Next");
-    await click("Add instance");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "codex_3",
       instance: {
         driver: "codex",
         enabled: true,
-        displayName: "Codex",
+        displayName: "Codex 3",
         config: { setupMode: "existing" },
       },
     });
@@ -269,7 +271,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("includes the explicitly added default accent color when creating a provider", async () => {
     setup();
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use Kilo Code");
     await act(async () =>
       document
@@ -277,7 +278,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         .click(),
     );
     await click("Add color");
-    await click("Continue to sign-in");
+    await click("Add provider");
 
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
@@ -286,23 +287,20 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
-  it("keeps fx and the ACP Registry under Show more", async () => {
+  it("lists every provider and the ACP Registry directly", async () => {
     setup();
     await using _screen = await render(dialog());
     expect(radio("Codex")).toBeDefined();
-    expect(radio("fx")).toBeUndefined();
-    expect(document.body.textContent).not.toContain("Use Kilo Code");
-
-    await click("Show more");
+    expect(radio("fx")).toBeDefined();
     button("Use Kilo Code");
+
     await act(async () => radio("fx")!.click());
-    await click("Next");
     await click("Next");
     expect(document.body.textContent).toContain(
       "Share a centrally managed API connection and model catalog with this agent.",
     );
     expect(document.querySelector('select[id$="-connection"]')).toBeNull();
-    await click("Add instance");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "fx",
@@ -311,13 +309,13 @@ describe("AddProviderInstanceDialog environment routing", () => {
   });
 
   it.each([
-    ["codex", "Codex", "codex", { setupMode: "existing" }],
-    ["claudeAgent", "Claude", "claudeAgent", undefined],
-    ["pi", "Pi", "pi", undefined],
-    ["opencode", "OpenCode", "opencode", undefined],
+    ["codex", "Codex", "codex_2", "Codex 2", { setupMode: "existing" }],
+    ["claudeAgent", "Claude", "claudeAgent_2", "Claude 2", undefined],
+    ["pi", "Pi", "pi", "Pi", undefined],
+    ["opencode", "OpenCode", "opencode", "OpenCode", undefined],
   ] as const)(
     "binds a new %s instance directly to a model service",
-    async (driver, label, id, config) => {
+    async (driver, label, id, displayName, config) => {
       setup();
       settingsHooks.read.mockReturnValue({
         providerInstances: {},
@@ -326,15 +324,13 @@ describe("AddProviderInstanceDialog environment routing", () => {
       await using _screen = await render(dialog());
       if (driver === "codex") {
         await chooseDriver("Codex");
-        await click("Configure manually");
+        await click("Next");
+        await click("Advanced");
+        await type("#add-provider-codex-baseUrl", "https://stale.test/v1");
+        await type("#add-provider-codex-apiKey", "stale-secret");
       } else {
         await act(async () => radio(label)!.click());
         await click("Next");
-      }
-      await click("Next");
-      if (driver === "codex") {
-        await type("#add-provider-codex-baseUrl", "https://stale.test/v1");
-        await type("#add-provider-codex-apiKey", "stale-secret");
       }
       await chooseSharedModelService();
       if (driver === "codex") {
@@ -342,14 +338,14 @@ describe("AddProviderInstanceDialog environment routing", () => {
         expect(document.querySelector("#add-provider-codex-apiKey")).toBeNull();
         expect(document.querySelector("#add-provider-codex-binaryPath")).not.toBeNull();
       }
-      await click("Add instance");
+      await click("Add provider");
       expect(settingsHooks.mutate).toHaveBeenCalledWith({
         operation: "create",
         instanceId: id,
         instance: {
           driver: ProviderDriverKind.make(driver),
           enabled: true,
-          displayName: label,
+          displayName,
           ...(config ? { config } : {}),
           modelService: {
             modelIds: [],
@@ -370,17 +366,55 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     await using screen = await render(dialog());
     await chooseDriver("Codex");
-    await click("Configure manually");
     await click("Next");
     await chooseSharedModelService();
-    expect(button("Add instance").disabled).toBe(false);
+    expect(button("Add provider").disabled).toBe(false);
     settingsHooks.read.mockReturnValue({
       providerInstances: {},
       modelServices: { [sharedServiceId]: { ...sharedModelService, models: [] } },
     });
     await screen.rerender(dialog());
-    expect(button("Add instance").disabled).toBe(true);
+    expect(button("Add provider").disabled).toBe(true);
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
+  });
+
+  // regression: #2813 the wizard advanced past an invalid instance id
+  it("opens Advanced on an invalid ID, then keeps a failed save open with its reason", async () => {
+    setup();
+    settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
+    await using _screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Advanced");
+    await type("#add-provider-instance-id", "1 bad id");
+    await click("Advanced");
+    await click("Add provider");
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+    expect(button("Advanced").getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(input("#add-provider-instance-id"));
+
+    await type("#add-provider-instance-id", "claude_work");
+    await userEvent.fill(input("#add-provider-claudeAgent-binaryPath"), "/opt/claude");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("The settings update failed."),
+    );
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "claude_work",
+      instance: {
+        driver: "claudeAgent",
+        enabled: true,
+        displayName: "Claude 2",
+        config: { binaryPath: "/opt/claude" },
+      },
+    });
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+    expect(actions.toast).not.toHaveBeenCalled();
+
+    await click("Back");
+    await click("Next");
+    expect(input("#add-provider-instance-id").value).toBe("claude_work");
   });
 
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
@@ -388,11 +422,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use Kilo Code");
 
-    expect(document.body.textContent).toContain("v4.2.0 · binary");
-    await click("Continue to sign-in");
+    expect(document.body.textContent).toContain("Version 4.2.0");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "acpRegistry_kilo_code",
@@ -420,18 +453,19 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use local command");
-    await click("Next");
-    expect(document.body.textContent).toContain("Executable is required.");
+    await type("#add-provider-label", "Deepseek Harness");
+    await click("Add provider");
+    expect(document.body.textContent).toContain("Enter the command that starts the agent.");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
 
-    await type("#add-provider-acpRegistry-manual-commandPath", "dsh");
+    await type("#add-provider-command-commandPath", "dsh");
     const commandArgs = ["--profile", "acp", " literal $(value) ; ", ""];
     for (const [index, argument] of commandArgs.entries()) {
       await click("Add argument");
       if (argument) await type(`input[aria-label="Argument ${index + 1}"]`, argument);
     }
+    await click("Advanced");
     await click("Add variable");
     await type('input[aria-label="Environment variable name 1"]', "DSH_PROFILE");
     await act(async () =>
@@ -442,9 +476,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         .click(),
     );
     await type('input[aria-label="Environment variable value 1"]', "work");
-    await click("Next");
-    await type("#add-provider-label", "Deepseek Harness");
-    await click("Add instance");
+    await click("Add provider");
 
     expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
@@ -461,6 +493,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
       },
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+    expect(actions.toast).toHaveBeenCalledWith({
+      type: "success",
+      title: "Deepseek Harness added",
+    });
     expect(signInStep()).toBeNull();
   });
 
@@ -469,17 +505,16 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await using _screen = await render(dialog());
     const alerts = () =>
       [...document.querySelectorAll('[role="alert"]')].map((element) => element.textContent);
-    await click("Show more");
     await click("Use local command");
-    await click("Next");
-    expect(alerts()).toContain("Executable is required.");
+    await click("Add provider");
+    expect(alerts()).toContain("Enter the command that starts the agent.");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
   });
 
   it("rejects a queued save after the provider grant is revoked", async () => {
     setup();
     await using screen = await prepareCodexInstance();
-    const save = button("Add instance");
+    const save = button("Add provider");
     actions.canManageProviders = false;
     // Click before React renders the revoked grant.
     await act(async () => save.click());
@@ -488,6 +523,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(actions.toast).not.toHaveBeenCalled();
     expect(actions.onOpenChange).not.toHaveBeenCalled();
     await screen.rerender(dialog());
-    expect(button("Add instance").disabled).toBe(true);
+    expect(button("Add provider").disabled).toBe(true);
   });
 });

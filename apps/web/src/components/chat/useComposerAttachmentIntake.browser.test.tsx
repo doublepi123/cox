@@ -93,7 +93,7 @@ function ComposerRemovalHarness() {
   );
 }
 
-it("returns focus to the composer after removing a referenced image by keyboard", async () => {
+it("removes a referenced image by keyboard without a confirmation and restores focus", async () => {
   await using screen = await render(
     <>
       <ComposerRemovalHarness />
@@ -104,8 +104,6 @@ it("returns focus to the composer after removing a referenced image by keyboard"
   const trigger = screen.getByRole("button", { name: "Remove picture.png" });
   trigger.element().focus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("button", { name: "Cancel", exact: true })).toHaveFocus();
-  await userEvent.keyboard("{Tab}{Enter}");
   await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   await expect.element(trigger).not.toBeInTheDocument();
   await expect.element(screen.getByRole("textbox", { name: "Composer" })).toHaveFocus();

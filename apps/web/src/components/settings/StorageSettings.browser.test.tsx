@@ -47,6 +47,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
         environment: {
           capabilities: {
             storageCleanup: true,
+            deleteOldToolCalls: environmentId === "local",
             storageCleanupRun: true,
             settledWorktreeCleanup: true,
           },
@@ -165,6 +166,22 @@ it.each([
   } finally {
     setLanguagePreference("system");
   }
+});
+
+it("offers permanent tool cleanup only on a supporting local server and starts off", async () => {
+  setup();
+  state.update.mockReset();
+  setRetentionValues([null], [null], ["local"]);
+  await using screen = await render(panel());
+  const control = screen.getByRole("switch", { name: "Delete old tool calls" });
+  await expect.element(control).not.toBeChecked();
+  await act(async () => control.element().focus());
+  await userEvent.keyboard(" ");
+  expect(state.update).toHaveBeenCalledWith({ deleteOldToolCalls: true });
+  setRetentionValues([null], [null], ["unsupported"]);
+  await screen.rerender(panel());
+  expect(screen.container.textContent).not.toContain("Delete old tool calls");
+  state.update.mockReset();
 });
 
 it("keeps cleanup disabled when settled retention and all other rules are off", async () => {

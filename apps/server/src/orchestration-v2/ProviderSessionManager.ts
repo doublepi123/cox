@@ -68,6 +68,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as CommandRelay from "../mcp/CommandRelay.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -97,6 +98,9 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
+import { pullRequestWatchWillWake } from "./pullRequestWatch.ts";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import { ModelServiceGateway } from "../modelServices/ModelServiceGateway.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
@@ -249,6 +253,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly initialTurnAllowsPromptSuggestions?: boolean;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
+    readonly requireExistingSession?: boolean;
     readonly initialProviderItemIdentityVersion?: 2;
   }) => Effect.Effect<
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
@@ -290,6 +295,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly ownProviderThreadIds: ReadonlyArray<ProviderThreadId>;
     readonly throughRunOrdinal: number;
     readonly keepIf?: Effect.Effect<boolean>;
+    /** Also ends a process the provider would keep for its next session. */
+    readonly retireProcess?: boolean;
     readonly reason: ProviderSessionReleaseReason;
     readonly detail?: string;
   }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
@@ -351,6 +358,8 @@ interface LiveSessionEntry {
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
+  /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
+  readonly openScopes: Set<Scope.Scope>;
   readonly retired: boolean;
 }
 
@@ -563,6 +572,43 @@ export const layerWithOptions = (
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const agentEnds = yield* Effect.serviceOption(AgentPullRequestEnds.AgentPullRequestEnds);
+      const pendingWatch = Effect.fn("ProviderSessionManagerV2.pendingWatch")(
+        function* (threadId: ThreadId) {
+          const ending = Option.isSome(agentEnds)
+            ? [...(agentEnds.value.byThread.get(threadId)?.values() ?? [])]
+            : [];
+          const thread = yield* projectionStore.getThread(threadId);
+          if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+          const watches = threadPullRequestsOf(thread).flatMap((link) =>
+            link.watch !== undefined &&
+            pullRequestWatchWillWake(link) &&
+            !ending.some((end) => AgentPullRequestEnds.endsPullRequest(end, link.number))
+              ? [link.watch]
+              : [],
+          );
+          if (watches.length === 0) return false;
+          const { runs, providerThreads } = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["runs", "providerThreads"],
+            {
+              latestStartedRunOnly: true,
+              providerThreadIds:
+                thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId],
+            },
+          );
+          const start = providerThreads[0]?.goal?.startedAt;
+          const runStart = runs[0]?.startedAt;
+          const since =
+            start !== undefined
+              ? Date.parse(start)
+              : runStart == null
+                ? Infinity
+                : DateTime.toEpochMillis(runStart);
+          return watches.some((watch) => Date.parse(watch.requestedAt ?? watch.startedAt) >= since);
+        },
+        Effect.orElseSucceed(() => false),
+      );
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* Effect.serviceOption(ThreadViewers.ThreadViewers);
       const agentScope = yield* AgentScope;
@@ -777,6 +823,7 @@ export const layerWithOptions = (
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
       const mcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+      const commandRelay = yield* Effect.serviceOption(CommandRelay.CommandRelay);
       const mcpGatewayEnabled = Option.isSome(serverSettings);
       const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
         function* (credential: McpProviderSessionConfig, tools: McpProviderSessionTools) {
@@ -824,6 +871,9 @@ export const layerWithOptions = (
           gatewaySignInRequired: (server: string) =>
             mcpGateway.value.signInRequired(threadId, server),
           refreshGatewayTools,
+          ...(mcpGatewayEnabled && Option.isSome(commandRelay)
+            ? { relayCommands: commandRelay.value.relay }
+            : {}),
         };
       };
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
@@ -933,6 +983,7 @@ export const layerWithOptions = (
                   ...credential.config,
                   subagent,
                   mcpProject,
+                  hasPendingWake: pendingWatch(threadId),
                   ...gatewayHooks(threadId, routedFingerprint),
                   tools: yield* routeThroughGateway(credential.config, tools),
                 });
@@ -1860,6 +1911,7 @@ export const layerWithOptions = (
         readonly keepIfBusyOtherThan?: Parameters<
           ProviderSessionManagerV2Shape["releaseUnlessBusy"]
         >[0];
+        readonly retireProcess?: boolean;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
       }) =>
@@ -1870,6 +1922,10 @@ export const layerWithOptions = (
               onNone: () => Effect.void,
               onSome: (entry) =>
                 Effect.gen(function* () {
+                  // First, so a session opened while this one closes gets a new process.
+                  if (input.retireProcess === true) {
+                    yield* entry.runtime.retireProcess ?? Effect.void;
+                  }
                   const detachedThread =
                     input.detachedThreadId === undefined
                       ? {}
@@ -3998,6 +4054,19 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const openScope = yield* Effect.serviceOption(Scope.Scope);
+              const holdOpen = ({ openScopes }: LiveSessionEntry) =>
+                Option.match(openScope, {
+                  onNone: () => Effect.void,
+                  onSome: (scope) =>
+                    Effect.suspend(() => {
+                      openScopes.add(scope);
+                      return Scope.addFinalizer(
+                        scope,
+                        Effect.sync(() => openScopes.delete(scope)),
+                      );
+                    }),
+                });
               const modelSelection = yield* normalizeSelection(input.modelSelection);
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
@@ -4031,6 +4100,20 @@ export const layerWithOptions = (
                 }
                 // A session that is kept waits this once, then has a new connection.
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
+              }
+              if (existing?.runtime.programReplaced && (yield* existing.runtime.programReplaced)) {
+                // Read again: a turn or activity can have changed the entry during the file check.
+                const latest = (yield* Ref.get(sessions)).get(key);
+                const openedElsewhere = Option.isSome(openScope)
+                  ? [...(latest?.openScopes ?? [])].some((scope) => scope !== openScope.value)
+                  : false;
+                if (latest && latest.idleFiber !== null && !openedElsewhere) {
+                  yield* releaseIfStillIdle({
+                    providerSessionId: input.providerSessionId,
+                    idleFiber: latest.idleFiber,
+                  });
+                }
+                existing = (yield* Ref.get(sessions)).get(key);
               }
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -4130,7 +4213,10 @@ export const layerWithOptions = (
                   }
                   yield* touchActivity(input.providerSessionId);
                   const live = (yield* Ref.get(sessions)).get(key);
-                  if (live?.runtime === existing.runtime) return existing.exposedRuntime;
+                  if (live?.runtime === existing.runtime) {
+                    yield* holdOpen(live);
+                    return existing.exposedRuntime;
+                  }
                   // Released before the attach could hold it: open a fresh session instead.
                 }
                 hadPendingWake =
@@ -4217,6 +4303,9 @@ export const layerWithOptions = (
                     ...(input.initialNativeThreadId === undefined
                       ? {}
                       : { initialNativeThreadId: input.initialNativeThreadId }),
+                    ...(input.requireExistingSession === true
+                      ? { requireExistingSession: true }
+                      : {}),
                     ...(input.initialProviderItemIdentityVersion === undefined
                       ? {}
                       : {
@@ -4286,7 +4375,7 @@ export const layerWithOptions = (
                     ? new Map()
                     : new Map([[input.threadId, mcpCredentialId]]),
                 supportsMultipleProviderThreads: shared,
-                viewedIdlePolicy: shared ? viewedIdlePolicy : undefined,
+                viewedIdlePolicy,
                 runtime,
                 exposedRuntime,
                 eventSubscribers,
@@ -4313,6 +4402,7 @@ export const layerWithOptions = (
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
+                openScopes: new Set(),
                 retired: false,
               };
               yield* Ref.update(sessions, (current) => {
@@ -4384,6 +4474,7 @@ export const layerWithOptions = (
               if (runtime.releaseOnNetworkChange) {
                 entry.internetAddressByThread.set(input.threadId, yield* internetAddress);
               }
+              yield* holdOpen(entry);
               return exposedRuntime;
             }),
           ),
@@ -4463,6 +4554,7 @@ export const layerWithOptions = (
             reason: input.reason,
             ...(input.detail === undefined ? {} : { detail: input.detail }),
             keepIfBusyOtherThan: input,
+            ...(input.retireProcess === undefined ? {} : { retireProcess: input.retireProcess }),
           });
           const released =
             before !== undefined && (yield* Ref.get(sessions)).get(key)?.scope !== before.scope;

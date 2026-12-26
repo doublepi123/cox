@@ -414,6 +414,7 @@ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   path: "Files and folders",
   "pull-request": "Pull requests",
   "slash-command": "Commands",
+  "slash-model": "Models",
   skill: "Skills",
 };
 

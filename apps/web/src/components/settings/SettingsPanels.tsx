@@ -932,6 +932,29 @@ export function ChatSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="composer" title={t("Composer")}>
         <SettingsRow
+          {...searchableSetting("file-link-open-target")}
+          devicePreference
+          control={
+            <Select
+              value={settings.fileLinkOpenTarget}
+              onValueChange={(value) => {
+                if (value === "dialog" || value === "panel")
+                  updateSettings({ fileLinkOpenTarget: value });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={t("Open file links in")}>
+                <SelectValue>
+                  {settings.fileLinkOpenTarget === "dialog" ? t("Dialog") : t("Side panel")}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="dialog">{t("Dialog")}</SelectItem>
+                <SelectItem value="panel">{t("Side panel")}</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
           {...searchableSetting("composer-rich-text")}
           description={t("Show formatted Markdown as you type.")}
           resetAction={
@@ -1481,6 +1504,7 @@ export function ThreadsSettingsPanel() {
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
   );
   const textGenerationModelDisabledReason = useScopedModelDisabledReason(
+    "textGenerationModelSelection",
     settings,
     textGenerationModelInstanceEntries,
   );

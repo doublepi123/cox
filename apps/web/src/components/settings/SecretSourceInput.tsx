@@ -19,6 +19,7 @@ import { OnePasswordIcon } from "../Icons";
 import { serverEnvironment } from "../../state/server";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SecretInput } from "./SecretInput";
 import { classifySecretProvider } from "./SecretProviderDialog.logic";
 
@@ -71,8 +72,7 @@ export function SecretSourceSelect(props: {
   const { t } = useTranslation();
   const { value, sources } = props;
   const known = value === null || sources.some((source) => source.id === value);
-  const title =
-    value === null ? t("Value") : (sources.find((source) => source.id === value)?.label ?? value);
+  const title = sources.find((source) => source.id === value)?.label ?? value ?? "";
   return (
     <Select
       value={value ?? STORED_VALUE}
@@ -84,16 +84,22 @@ export function SecretSourceSelect(props: {
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
     >
       <div className="min-w-0 w-auto shrink-0">
-        <SelectTrigger
-          fill
-          size="sm"
-          aria-label={t("{label} source", { label: props.label })}
-          title={title}
-        >
-          <SelectValue>
-            <SourceIcon icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon} />
-          </SelectValue>
-        </SelectTrigger>
+        <SharedTooltipTrigger
+          render={
+            <SelectTrigger fill size="sm" aria-label={t("{label} source", { label: props.label })}>
+              <SelectValue>
+                <SourceIcon
+                  icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon}
+                />
+              </SelectValue>
+            </SelectTrigger>
+          }
+          label={
+            value === null
+              ? t("Typed in here. Click to read it from a secret provider.")
+              : t("Read from {source}. Click to change.", { source: title })
+          }
+        />
       </div>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectItem value={STORED_VALUE}>
@@ -118,6 +124,8 @@ type SecretSourceInputProps = Omit<ComponentProps<typeof SecretInput>, "value" |
   readonly value: string | SecretReference;
   readonly sources: ReadonlyArray<SecretSource>;
   readonly onSecretChange: (secret: SecretReference | undefined) => void;
+  /** Whether the selected source and committed field can be saved or used. */
+  readonly onValidityChange?: (valid: boolean) => void;
   /** Places the parts in the caller's layout; `source` is null when there is nothing to pick. */
   readonly children?: (parts: {
     readonly source: ReactNode;
@@ -130,6 +138,7 @@ export function SecretSourceInput({
   value,
   sources,
   onSecretChange,
+  onValidityChange,
   children,
   ...rest
 }: SecretSourceInputProps) {
@@ -155,9 +164,11 @@ export function SecretSourceInput({
           setRejectedReference(null);
           if (next === null) {
             setPendingProvider(null);
+            onValidityChange?.(true);
             if (secret !== undefined) onSecretChange(undefined);
             return;
           }
+          onValidityChange?.(next === secret?.provider);
           setPendingProvider(next === secret?.provider ? null : next);
         }}
       />
@@ -176,6 +187,7 @@ export function SecretSourceInput({
           onCommit={(next) => {
             if (next.trim().length === 0) {
               setRejectedReference(null);
+              onValidityChange?.(pendingProvider === null && secret !== undefined);
               if (pendingProvider === null && secret !== undefined) onSecretChange(undefined);
               return;
             }
@@ -185,10 +197,12 @@ export function SecretSourceInput({
               definition?.isReference(decoded.value.reference) === false
             ) {
               setRejectedReference(next);
+              onValidityChange?.(false);
               return;
             }
             setRejectedReference(null);
             setPendingProvider(null);
+            onValidityChange?.(true);
             onSecretChange(decoded.value);
           }}
           autoComplete="off"

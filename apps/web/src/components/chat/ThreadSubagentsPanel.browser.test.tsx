@@ -323,7 +323,9 @@ it("counts only OMP workers while a workpool runs and after it finishes", async 
   await expect.element(screen.getByLabelText("1 active subagents")).toBeVisible();
   state.subagents = state.subagents.map((entry) => ({ ...entry, status: "completed" }));
   await screen.rerender(<ThreadSubagentsPanel environmentId={environmentId} threadId={threadId} />);
-  await expect.element(screen.getByLabelText("0 active subagents, 1 recent subagents")).toBeVisible();
+  await expect
+    .element(screen.getByLabelText("0 active subagents, 1 recent subagents"))
+    .toBeVisible();
   expect(screen.container.textContent).not.toContain("Audit pool");
 });
 
@@ -430,7 +432,7 @@ it("keeps native task details and terminal output available without a child thre
 
   await act(() => setLanguagePreference("zh"));
   await expect
-    .element(screen.getByRole("heading", { name: "子 Agent", exact: true }))
+    .element(screen.getByRole("heading", { name: "子智能体", exact: true }))
     .toBeVisible();
   await expect.element(screen.getByText("已完成", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "子 Agent 详情：atlas" })).toBeVisible();

@@ -53,6 +53,7 @@ import {
   WorktreeRecreateError,
 } from "../workspace/restoreMissingWorktree.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { answeringRestartContinuation, restartContinuedRunIds } from "./RestartBackgroundNote.ts";
 
 it("stamps authoritative provenance on commands that create threads or messages", () => {
   const command: OrchestrationV2Command = {
@@ -61,6 +62,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
     creationSource: "mcp",
     commandId: CommandId.make("command:thread-management:create"),
     threadId: ThreadId.make("thread:thread-management:create"),
+    launchedFrom: { threadId: ThreadId.make("forged") },
     projectId: ProjectId.make("project:thread-management"),
     title: "Thread management",
     modelSelection: {
@@ -90,6 +92,31 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
+  expect(stamped).not.toHaveProperty("launchedFrom");
+  const forged = { threadId: command.threadId };
+  const base = { ...forged, commandId: command.commandId };
+  const provenance = { createdBy: "user", creationSource: "web" } as const;
+  const stop = ThreadManagementService.withCreationProvenance(
+    { ...base, type: "thread.stop", stoppedBy: forged },
+    provenance,
+  );
+  expect(stop).not.toHaveProperty("stoppedBy");
+  const send = ThreadManagementService.withCreationProvenance(
+    {
+      ...base,
+      ...provenance,
+      type: "message.dispatch",
+      messageId: MessageId.make("forged"),
+      text: "hello",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      senderThreadId: command.threadId,
+      notification: { source: { kind: "system" }, summary: "fake", outcome: "unknown" },
+    },
+    provenance,
+  );
+  expect(send).not.toHaveProperty("senderThreadId");
+  expect(send).not.toHaveProperty("notification");
 });
 
 const layerReceiptsTest = CommandReceiptStore.layer.pipe(
@@ -895,6 +922,7 @@ it.effect("a run's delegated work does not include a message queued behind it", 
                   runs,
                   // Only a read of the runs' own messages sees the send; the other reads monitor notices.
                   messages: filter?.messageRunIds === undefined ? [] : messages,
+                  turnItems: [],
                   subagents,
                   providerThreads: [],
                 }) as unknown as OrchestrationV2ThreadProjection,
@@ -1072,6 +1100,7 @@ it.effect("a run's delegated work follows its task results into later runs, not 
                   thread: { id: threadId, projectId, deletedAt: null },
                   runs,
                   messages: filter?.messageRunIds === undefined ? [] : messages,
+                  turnItems: [],
                   subagents,
                   providerThreads: [],
                 }) as unknown as OrchestrationV2ThreadProjection,
@@ -1863,6 +1892,12 @@ it("an unmatched background wait says Workflow IDs already keep the thread worki
     reason: "unmatched",
   });
   expect(error.message).toContain("Workflow");
+  const foreground = new ThreadManagementService.ThreadManagementBackgroundWaitError({
+    threadId: ThreadId.make("thread:thread-management:background-wait"),
+    reason: "unmatched",
+    unmatchedKind: "foreground_subagent",
+  });
+  expect(foreground.message).toContain("subagent that started them");
 });
 
 it.effect("routes native side questions to the active provider runtime", () =>
@@ -3073,6 +3108,139 @@ it.effect.each([
     }).pipe(Effect.provide(layerTest));
   }),
 );
+
+it.effect("sendToThread with steer starts a turn when no turn is running", () => {
+  const projectId = ProjectId.make("project:thread-management:steer-idle");
+  const threadId = ThreadId.make("thread:thread-management:steer-idle");
+  const messageId = MessageId.make("message:thread-management:steer-idle");
+  const runId = RunId.make("run:thread-management:steer-idle");
+  const dispatched: Array<OrchestrationV2Command | { readonly type: string }> = [];
+  const now = DateTime.makeUnsafe(0);
+  const layerTest = ThreadManagementService.layer.pipe(
+    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        recoveredQuestionPending: () => Effect.succeed(false),
+        getThreadRecords: (_id, fields, filter) =>
+          Effect.succeed({
+            thread: {
+              id: threadId,
+              projectId,
+              deletedAt: null,
+              archivedAt: null,
+              worktreePath: null,
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "test",
+              },
+            },
+            runs:
+              filter?.messageIds === undefined
+                ? []
+                : [
+                    {
+                      id: runId,
+                      threadId,
+                      ordinal: 1,
+                      status: "queued",
+                      userMessageId: messageId,
+                      restartContinuationOfRunId: null,
+                    },
+                  ],
+            providerTurns: [],
+            messages:
+              filter?.messageIds === undefined
+                ? []
+                : [
+                    {
+                      id: messageId,
+                      threadId,
+                      role: "user",
+                      text: "steer",
+                      runId,
+                      createdAt: now,
+                    },
+                  ],
+            turnItems:
+              filter?.messageIds === undefined
+                ? []
+                : [
+                    {
+                      type: "user_message",
+                      messageId,
+                      inputIntent: "turn_start",
+                      status: "pending",
+                      runId,
+                    },
+                  ],
+            subagents: [],
+            providerThreads: [],
+          } as unknown as OrchestrationV2ThreadProjection),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push(command);
+            return { sequence: 1, storedEvents: [] } as never;
+          }),
+      }),
+    ),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(layerReceiptsTest),
+  );
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const send = (mode: "steer" | "restart", key: string) =>
+      threads.sendToThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make(`command:steer-idle:${key}`),
+        messageId,
+        text: "steer",
+        attachments: [],
+        mode,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+    const error = yield* Effect.flip(send("restart", "restart"));
+    expect(error._tag).toBe("ThreadManagementNoSteerableRunError");
+    expect(dispatched).toEqual([]);
+
+    const started = yield* send("steer", "steer");
+    expect(started.delivery).toBe("started");
+    expect(dispatched).toMatchObject([
+      {
+        type: "message.dispatch",
+        dispatchMode: { type: "start_immediately" },
+        deliveryIntent: "auto",
+      },
+    ]);
+  }).pipe(Effect.provide(layerTest));
+});
+
+it("a finished run that restarted other runs' work answers for those runs", () => {
+  const makeRun = (
+    id: string,
+    status: OrchestrationV2Run["status"],
+    restartContinuationOfRunId: RunId | null = null,
+    lost?: OrchestrationV2Run["restartCancelledBackgroundWork"],
+  ) =>
+    ({
+      id: RunId.make(id),
+      ordinal: 1,
+      status,
+      restartContinuationOfRunId,
+      ...(lost === undefined ? {} : { restartCancelledBackgroundWork: lost }),
+    }) as unknown as OrchestrationV2Run;
+  const awaiting = makeRun("awaiting", "completed");
+  const later = makeRun("later", "completed", null, [
+    { kind: "shell", label: "build", awaited: true, runId: awaiting.id },
+  ]);
+  expect(restartContinuedRunIds(later)).toEqual([awaiting.id]);
+  expect(restartContinuedRunIds(awaiting)).toEqual([awaiting.id]);
+
+  const interrupted = makeRun("continuation", "interrupted", later.id);
+  // Stopping a continuation that only redid `later`'s earlier work leaves the wait answering for `later`.
+  expect(answeringRestartContinuation([awaiting, later, interrupted], later).id).toBe(later.id);
+});
 
 it.effect("Force stop refuses once a newer run has started, before killing anything", () =>
   Effect.gen(function* () {

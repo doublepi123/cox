@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { ChevronDownIcon } from "lucide-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { useTranslation } from "../../i18n";
+import { useFormattingLocale, useTranslation } from "../../i18n";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -251,17 +251,44 @@ function InstanceRows({
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
 export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const { language, t: translateUi } = useTranslation();
+  const locale = useFormattingLocale();
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
   const threshold = usage.autoCompactThreshold ?? null;
+  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
-  const usedTokens = formatContextWindowTokens(usage.usedTokens);
+  const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
+  // NVDA splits browse mode lines at 100 characters, so the spoken details stay shorter than the tooltip.
+  const description = [
+    maxTokens !== null
+      ? translateUi("{used} of {max} tokens", {
+          used: usedTokens,
+          max: formatContextWindowTokens(maxTokens, locale),
+        })
+      : null,
+    inputTokens !== null
+      ? translateUi("Input: {tokens}", { tokens: formatContextWindowTokens(inputTokens, locale) })
+      : null,
+    inputTokens !== null && cachedInputTokens !== null && cachedInputTokens > 0
+      ? translateUi("Cached: {tokens}", {
+          tokens: formatContextWindowTokens(cachedInputTokens, locale),
+        })
+      : null,
+    outputTokens !== null
+      ? translateUi("Output: {tokens}", { tokens: formatContextWindowTokens(outputTokens, locale) })
+      : null,
+    threshold !== null && threshold > 0
+      ? translateUi("Compacts at {tokens}", {
+          tokens: formatContextWindowTokens(threshold, locale),
+        })
+      : null,
+  ].filter((detail) => detail !== null);
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -278,7 +305,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
           muted
           value={
             maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}`
+              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
               : usedTokens
           }
           ariaValue={
@@ -286,6 +313,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
               ? translateUi("{count}% used", { count: used })
               : translateUi("{tokens} tokens used", { tokens: usedTokens })
           }
+          description={description}
           tooltip={
             <>
               <span className="text-foreground">
@@ -477,7 +505,9 @@ export function UsageRow({
     <Tooltip>
       <TooltipTrigger
         render={
+          // Without a role, NVDA browse mode ignores the label and reads the visible text.
           <div
+            role="img"
             tabIndex={0}
             aria-label={[`${label}: ${ariaValue}`, ...description].join(". ")}
             className="col-span-3 grid h-6 cursor-default grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]"
@@ -530,7 +560,7 @@ export function UsageRow({
         </span>
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
-      <TooltipPopup side="left" sideOffset={16}>
+      <TooltipPopup side="left" sideOffset={16} describesTrigger={description.length === 0}>
         <div className="flex flex-col gap-0.5">{tooltip}</div>
       </TooltipPopup>
     </Tooltip>

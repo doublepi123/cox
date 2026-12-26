@@ -5,7 +5,11 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 
+import { Atom } from "effect/reactivity";
+
+import { registerThreadOverlay } from "~/components/chat/threadOverlayRetention";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 // The pool starts its workers before showing any code, which can outlast a cold CI browser.
 vi.mock(import("~/components/DiffWorkerPoolProvider"), () => ({
@@ -212,12 +216,22 @@ describe("ReadOnlySourcePreview", () => {
       return button!;
     });
 
+    const dialog = Atom.make<{ readonly threadKey: string; readonly value: true } | null>(
+      null,
+    ).pipe(Atom.keepAlive, Atom.withLabel("test-file-dialog"));
+    registerThreadOverlay((threadKey) => {
+      const entry = appAtomRegistry.get(dialog);
+      if (entry !== null && entry.threadKey !== threadKey) appAtomRegistry.set(dialog, null);
+    });
+    appAtomRegistry.set(dialog, { threadKey: "environment:thread", value: true });
     await userEvent.click(quoteButton);
     expect(onQuoteSelection).toHaveBeenCalledWith({
       startLine: 2,
       endLine: 4,
       contents: source,
     });
+    // The quote moves the cursor to the message box, so an open dialog would hide what is typed.
+    expect(appAtomRegistry.get(dialog)).toBeNull();
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
