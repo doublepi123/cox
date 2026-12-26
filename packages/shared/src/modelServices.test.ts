@@ -405,6 +405,32 @@ describe("central model settings", () => {
     ).toEqual([["gpt-6.1-sol", "openai-chat"]]);
   });
 
+  it("promotes the allowed incoming protocol once and keeps family order for fallbacks", () => {
+    const multi = decodeModelServiceConfig({
+      name: "Multi",
+      baseUrl: "https://api.test",
+      protocols: ["openai-chat", "openai-responses", "anthropic-messages", "gemini"],
+    });
+    const model = {
+      id: "deepseek-v4.1-flash",
+      capabilities: null,
+      protocols: ["openai-chat", "openai-responses", "anthropic-messages", "openai-responses"],
+    } as const;
+    expect(modelServiceCandidateProtocols(multi, model, "openai-responses")).toEqual([
+      "openai-responses",
+      "anthropic-messages",
+      "openai-chat",
+    ]);
+    expect(modelServiceCandidateProtocols(multi, model, "gemini")).toEqual([
+      "anthropic-messages",
+      "openai-chat",
+      "openai-responses",
+    ]);
+    expect(modelServiceCandidateProtocols(service, model, "openai-responses")).toEqual([
+      "openai-chat",
+    ]);
+  });
+
   it("routes every model of a single-protocol service through its configured protocol", () => {
     const responsesService = decodeModelServiceConfig({
       name: "Responses",

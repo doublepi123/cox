@@ -27,16 +27,13 @@ describe("gateway upstream protocol", () => {
     ["gptish", "anthropic-messages"],
     ["not-kimi-k3", "anthropic-messages"],
     ["kimish", "anthropic-messages"],
-  ] as const)("routes %s independently of client protocol and configured order", (id, expected) => {
-    for (const incoming of configuredProtocols) {
-      for (const protocols of [configuredProtocols, configuredProtocols.toReversed()]) {
-        expect(
-          modelServiceUpstreamProtocol(
-            { ...service, protocols: protocols as typeof configuredProtocols },
-            { id, name: "gpt display name", capabilities: null },
-            incoming,
-          ),
-        ).toBe(expected);
+  ] as const)("prefers native requests and keeps the family default for %s", (id, expected) => {
+    for (const protocols of [configuredProtocols, configuredProtocols.toReversed()]) {
+      const configured = { ...service, protocols: protocols as typeof configuredProtocols };
+      const model = { id, name: "gpt display name", capabilities: null };
+      expect(modelServiceUpstreamProtocol(configured, model)).toBe(expected);
+      for (const incoming of configuredProtocols) {
+        expect(modelServiceUpstreamProtocol(configured, model, incoming)).toBe(incoming);
       }
     }
   });
@@ -88,12 +85,26 @@ describe("gateway upstream protocol", () => {
         { id: "gpt-6", capabilities: null },
         "anthropic-messages",
       ),
+    ).toBe("anthropic-messages");
+    expect(
+      modelServiceUpstreamProtocol(
+        { ...service, protocols: ["anthropic-messages", "openai-chat"] },
+        { id: "gpt-6", capabilities: null },
+        "openai-responses",
+      ),
     ).toBe("openai-chat");
     expect(
       modelServiceUpstreamProtocol(
         { ...service, protocols: ["anthropic-messages", "openai-responses"] },
         { id: "kimi-k3.1-pro", capabilities: null },
         "openai-responses",
+      ),
+    ).toBe("openai-responses");
+    expect(
+      modelServiceUpstreamProtocol(
+        { ...service, protocols: ["anthropic-messages", "openai-responses"] },
+        { id: "kimi-k3.1-pro", capabilities: null },
+        "openai-chat",
       ),
     ).toBe("anthropic-messages");
     expect(
@@ -115,6 +126,13 @@ describe("gateway upstream protocol", () => {
         { ...service, protocols: ["openai-chat", "gemini"] },
         { id: "gemini-3.8-flash", capabilities: null },
         "openai-chat",
+      ),
+    ).toBe("openai-chat");
+    expect(
+      modelServiceUpstreamProtocol(
+        { ...service, protocols: ["openai-chat", "gemini"] },
+        { id: "gemini-3.8-flash", capabilities: null },
+        "anthropic-messages",
       ),
     ).toBe("gemini");
   });

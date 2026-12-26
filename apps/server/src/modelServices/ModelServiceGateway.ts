@@ -994,7 +994,6 @@ export const make = Effect.gen(function* () {
                     const resolvedProtocol = modelServiceUpstreamProtocol(
                       model.service,
                       model.upstreamModel,
-                      protocol,
                     );
                     if (!resolvedProtocol) return [];
                     const nativeProtocol = multiProtocol ? resolvedProtocol : protocol;
@@ -1094,7 +1093,6 @@ export const make = Effect.gen(function* () {
               const resolvedProtocol = modelServiceUpstreamProtocol(
                 model.service,
                 model.upstreamModel,
-                protocol,
               );
               return resolvedProtocol === undefined ? [] : [{ model, resolvedProtocol }];
             });
@@ -1335,7 +1333,6 @@ export const make = Effect.gen(function* () {
                       const resolvedProtocol = modelServiceUpstreamProtocol(
                         model.service,
                         model.upstreamModel,
-                        protocol,
                       );
                       if (!resolvedProtocol) return [];
                       const nativeProtocol = multiProtocol ? resolvedProtocol : protocol;

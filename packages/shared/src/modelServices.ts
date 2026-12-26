@@ -122,7 +122,12 @@ export function modelServiceCandidateProtocols(
     ),
   );
   if (allowed.size === 0) return [];
-  return preferredModelServiceProtocols(model.id).filter((protocol) => allowed.has(protocol));
+  const candidates = preferredModelServiceProtocols(model.id).filter((protocol) =>
+    allowed.has(protocol),
+  );
+  if (incoming === undefined || !allowed.has(incoming) || candidates[0] === incoming)
+    return candidates;
+  return [incoming, ...candidates.filter((protocol) => protocol !== incoming)];
 }
 
 export function modelServiceUpstreamProtocol(

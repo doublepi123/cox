@@ -1165,6 +1165,33 @@ it.layer(layer)("model service gateway", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "passes Codex web search through native Responses for a multi-protocol DeepSeek model",
+    () =>
+      Effect.gen(function* () {
+        const model = "deepseek-v4.1-flash";
+        const tools = [{ type: "web_search", external_web_access: true }];
+        const h = yield* harness({
+          driver: "codex",
+          modelId: model,
+          protocols: ["anthropic-messages", "openai-responses"],
+          modelProtocols: ["anthropic-messages", "openai-responses"],
+          respond: (request) =>
+            request.url.endsWith("/responses")
+              ? Response.json(responsesAnswer)
+              : Response.json(
+                  { error: { message: "body.tools.1.input_schema: Field required" } },
+                  { status: 400 },
+                ),
+        });
+        const result = yield* h.invoke("/v1/responses", { model, input: "hi", tools });
+        expect(h.calls.map((call) => call.url)).toEqual(["https://upstream.test/v1/responses"]);
+        expect(sentBody(h.calls[0]!)).toMatchObject({ model, tools });
+        expect(result.status).toBe(200);
+        expect(JSON.parse(result.text)).toEqual(responsesAnswer);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps Responses state on the provider that issued it", () =>
     Effect.gen(function* () {
       const secondary = ModelServiceId.make("responses-test");
@@ -1304,6 +1331,9 @@ it.layer(layer)("model service gateway", (it) => {
               driver: "omo",
               modelId,
               protocols: ["gemini", "openai-chat", "openai-responses", "anthropic-messages"],
+              ...(convert
+                ? { modelProtocols: ["openai-responses", "anthropic-messages"] as const }
+                : {}),
               respond: () =>
                 new Response(text, { headers: { "content-type": "text/event-stream" } }),
             });
@@ -1471,6 +1501,9 @@ it.layer(layer)("model service gateway", (it) => {
         const h = yield* harness({
           modelId,
           protocols: ["openai-chat", "anthropic-messages", "openai-responses"],
+          ...(endpoint === "/chat/completions"
+            ? {}
+            : { modelProtocols: ["anthropic-messages", "openai-responses"] as const }),
           respond: () => Response.json(response),
         });
         const result = yield* h.invoke("/v1/chat/completions", {
@@ -8760,13 +8793,18 @@ it.layer(layer)("model service gateway", (it) => {
           "https://upstream.test/v1/chat/completions",
         ]);
 
-        for (const nonProtocolStatus of [401, 403, 429] as const) {
+        for (const nonProtocolStatus of [400, 401, 403, 429] as const) {
           const guarded = yield* harness({
             modelId: "gpt-6.1-sol",
             protocols: ["openai-chat", "openai-responses", "anthropic-messages"],
             respond: () =>
               Response.json(
-                { error: { message: "upstream auth or rate limit" } },
+                {
+                  error: {
+                    message:
+                      nonProtocolStatus === 400 ? "invalid input" : "upstream auth or rate limit",
+                  },
+                },
                 { status: nonProtocolStatus },
               ),
           });

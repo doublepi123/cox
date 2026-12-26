@@ -3,8 +3,10 @@
 ## Multi-protocol gateway routing
 
 Protocol availability is determined by the intersection of the service's enabled
-protocols and the model's explicit protocol list (when present). Model family
-only sets the preference order over that allowed intersection: GPT model IDs
+protocols and the model's explicit protocol list (when present). The gateway
+tries the incoming protocol first when that intersection allows it. A service
+pinned to a single `protocol` continues to use that protocol. For the remaining
+candidates, or when there is no incoming request, GPT model IDs
 prefer OpenAI Responses then OpenAI Chat, Kimi model IDs prefer OpenAI Chat,
 Gemini model IDs prefer Anthropic Messages then Gemini, and other model IDs
 prefer Anthropic Messages. Matching is case-insensitive and uses the final
@@ -12,8 +14,8 @@ slash-delimited segment (`gpt`, `gpt-*`, `openai/gpt-*`, `kimi`, `kimi-*`);
 display names do not affect routing.
 
 Catalog filtering, native agent configuration (per-model API/base URL in Pi,
-OMO and OMO Memory, per-model SDK in OpenCode), connectivity tests and gateway
-request execution resolve through the same family-ordered rule. When a
+OMO, OMP and OMO Memory, per-model SDK in OpenCode) and connectivity tests
+use family order without inventing an incoming protocol. When a
 multi-protocol service discovers models whose upstream metadata only lists a
 subset such as OpenAI Chat, discovery supplements the model family's primary
 protocol when enabled on the service (`openai-responses` for GPT, `openai-chat`
