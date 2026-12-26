@@ -47,6 +47,7 @@ import {
   codexUsesStrictConfig,
   resolveCodexLaunchArgs,
 } from "./codexLaunchArgs.ts";
+import { hasGatewayConfiguration } from "./gatewayConfiguration.ts";
 import {
   buildServerProvider,
   COMPACT_SLASH_COMMAND,
@@ -1007,7 +1008,7 @@ function accountProbeStatus({ account, rateLimits }: CodexAppServerProviderSnaps
 }
 
 export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(function* (
-  codexSettings: CodexSettings,
+  codexSettings: CodexSettings & { readonly modelServiceBound?: boolean },
   probe: (input: {
     readonly binaryPath: string;
     readonly homePath?: string;
@@ -1054,7 +1055,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     launchArgs: resolveCodexLaunchArgs(codexSettings.launchArgs, resolvedEnvironment),
     cwd: process.cwd(),
     environment: resolvedEnvironment,
-    ...(managedAuth || codexSettings.baseUrl?.trim() || codexSettings.apiKey?.trim()
+    ...(managedAuth || codexSettings.modelServiceBound || hasGatewayConfiguration(codexSettings)
       ? { skipNativeUsage: true }
       : {}),
   }).pipe(
@@ -1119,12 +1120,18 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   const accountStatus = managedAuth
     ? { status: "ready" as const, auth: managedAuth, message: undefined }
     : accountProbeStatus(snapshot);
-  const usageLimits = isCodexApiConnection(snapshot.account)
+  const subscriptionUnsupported =
+    codexSettings.modelServiceBound || isCodexApiConnection(snapshot.account);
+  const usageLimits = subscriptionUnsupported
     ? makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
-        message:
-          "Subscription limits are unavailable for API connections. Check usage with your API provider.",
+        ...(codexSettings.modelServiceBound
+          ? {}
+          : {
+              message:
+                "Subscription limits are unavailable for API connections. Check usage with your API provider.",
+            }),
       })
     : snapshot.rateLimits === undefined || "failure" in snapshot.rateLimits
       ? makeUnavailableUsageLimits({

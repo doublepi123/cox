@@ -680,7 +680,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
       }).pipe(Effect.scoped),
   );
 
-  const refreshManagedCodexUsage = (bound: boolean) =>
+  const refreshManagedCodexUsage = (mode: "native" | "bound" | "gateway") =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -705,7 +705,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             { name: "PATH", value: homePath, sensitive: false },
             { name: "T3_CODEX_COLLAB_SCRIPT", value: script, sensitive: false },
           ],
-          ...(bound
+          ...(mode !== "native"
             ? {
                 modelService: {
                   serviceId: ModelServiceId.make("service"),
@@ -717,7 +717,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
           config: {
             ...CodexDriver.defaultConfig(),
             homePath,
-            ...(bound ? { baseUrl: "http://127.0.0.1:9/v1", apiKey: "test-only" } : {}),
+            ...(mode === "gateway"
+              ? { baseUrl: "http://127.0.0.1:9/v1", apiKey: "test-only" }
+              : {}),
           },
         }).pipe(
           Effect.provideService(CodexInstallation.CodexInstallation, {
@@ -746,6 +748,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         yield* instance.snapshot.refreshUsage?.() ?? Effect.die("Missing usage refresh");
         const refreshed = yield* instance.snapshot.getSnapshot;
         return {
+          initialLimits: initial.usageLimits,
           usageLimits: refreshed.usageLimits,
           extraLaunches: (yield* fs.readFileString(launches)).length - before.length,
         };
@@ -756,20 +759,24 @@ it.layer(layerTest)("CodexDriver", (it) => {
     "refreshes limits with managed Codex when codex is missing from PATH",
     () =>
       Effect.gen(function* () {
-        const { usageLimits } = yield* refreshManagedCodexUsage(false);
+        const { usageLimits } = yield* refreshManagedCodexUsage("native");
         expect(usageLimits).toMatchObject({ windows: [{ usedPercent: 42 }] });
       }),
   );
 
-  it.effect.skipIf(windowsHost)(
-    "does not launch Codex to read a local subscription for a bound model service gateway",
-    () =>
-      Effect.gen(function* () {
-        const { usageLimits, extraLaunches } = yield* refreshManagedCodexUsage(true);
-        expect(extraLaunches).toBe(0);
-        expect(usageLimits?.unavailable?.reason).toBe("unsupported");
-      }),
-  );
+  for (const mode of ["bound", "gateway"] as const) {
+    it.effect.skipIf(windowsHost)(
+      `keeps model service limits silent without launching Codex for a subscription (${mode})`,
+      () =>
+        Effect.gen(function* () {
+          const { initialLimits, usageLimits, extraLaunches } =
+            yield* refreshManagedCodexUsage(mode);
+          expect(extraLaunches).toBe(0);
+          expect(initialLimits?.unavailable).toEqual({ reason: "unsupported" });
+          expect(usageLimits?.unavailable).toEqual({ reason: "unsupported" });
+        }),
+    );
+  }
 
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
     Effect.gen(function* () {

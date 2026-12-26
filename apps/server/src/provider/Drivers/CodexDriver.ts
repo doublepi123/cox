@@ -381,7 +381,11 @@ export const CodexDriver: ProviderDriver<
     );
 
     const resolveProbeSettings = resolveBinaryPath.pipe(
-      Effect.map((binaryPath) => ({ ...effectiveConfig, binaryPath })),
+      Effect.map((binaryPath) => ({
+        ...effectiveConfig,
+        binaryPath,
+        modelServiceBound: Boolean(modelService),
+      })),
     );
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
@@ -404,7 +408,7 @@ export const CodexDriver: ProviderDriver<
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
     const checkUsageLimits = Effect.gen(function* () {
-      if (modelService && hasGatewayConfiguration(config)) return undefined;
+      if (modelService) return undefined;
       return yield* probeCodexUsageLimits({
         helper: codexHelper,
         codexSettings: yield* resolveProbeSettings,
