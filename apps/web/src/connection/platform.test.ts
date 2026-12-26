@@ -108,7 +108,7 @@ it("uses the fast long-resume probe after a long background suspension", () => {
   unsubscribe();
 });
 
-it("does not treat a short background return as a long suspension", () => {
+it("probes a short return even when the desktop page started hidden", () => {
   vi.useFakeTimers();
   vi.setSystemTime(1000);
   const browser = new EventTarget();
@@ -120,7 +120,7 @@ it("does not treat a short background return as a long suspension", () => {
   vi.advanceTimersByTime(1000);
   document.visibilityState = "visible";
   document.dispatchEvent(new Event("visibilitychange"));
-  expect(wakeup).toHaveBeenCalledWith("application-active");
+  expect(wakeup).toHaveBeenCalledExactlyOnceWith("application-active-probe");
   unsubscribe();
 });
 
@@ -240,6 +240,7 @@ it("does not drop a new network change during a rapid background-and-return", ()
 });
 
 it.each([
+  ["desktop", desktopNavigator],
   ["phone", androidPhoneNavigator],
   ["tablet", androidTabletNavigator],
 ])("uses a fast speculative probe for a short %s background return", (_kind, identity) => {
@@ -406,7 +407,7 @@ it("ignores hidden quality changes but defers a real hidden switch", () => {
   connection.dispatchEvent(new Event("change"));
   document.visibilityState = "visible";
   document.dispatchEvent(new Event("visibilitychange"));
-  expect(wakeup.mock.calls).toEqual([["application-active"]]);
+  expect(wakeup.mock.calls).toEqual([["application-active-probe"]]);
   document.visibilityState = "hidden";
   document.dispatchEvent(new Event("visibilitychange"));
   connection.type = "cellular";
@@ -414,7 +415,7 @@ it("ignores hidden quality changes but defers a real hidden switch", () => {
   expect(wakeup).toHaveBeenCalledOnce();
   document.visibilityState = "visible";
   document.dispatchEvent(new Event("visibilitychange"));
-  expect(wakeup.mock.calls).toEqual([["application-active"], ["network-changed"]]);
+  expect(wakeup.mock.calls).toEqual([["application-active-probe"], ["network-changed"]]);
   unsubscribe();
 });
 

@@ -7,7 +7,10 @@ No cached identity authorizes a replacement session.
 
 Transient failures use jittered exponential backoff, capped at 15 seconds. An
 explicit retry, application return or network change wakes that wait. Returning
-online resets the retry ladder. Authentication and configuration failures remain
+online resets the retry ladder. If discovery loses the primary server and then
+finds it again during backoff, the client retries immediately. Further successful
+discovery polls do not interrupt backoff if the WebSocket still cannot connect.
+Authentication and configuration failures remain
 blocked rather than being retried continuously.
 
 Background timer throttling is not treated as a dead server. Ping timeouts are
@@ -24,8 +27,9 @@ socket.
 Browser focus, visibility and page-restoration events are coalesced within 500 ms.
 After 30 seconds in the background, a restored page requests the long-resume
 probe instead of the ordinary foreground probe. Browser freeze/resume and
-persisted page restoration also select that path. A mobile short foreground
-return selects the existing `application-active-probe` path. Visible network
+persisted page restoration also select that path. A short background return on
+desktop or mobile selects `application-active-probe`; focus alone still uses
+the ordinary foreground probe. Visible network
 changes, including supported Wi-Fi/cellular change events, request a quick
 health check; quality-only changes within the same network type are filtered
 out. A healthy session is retained; a stalled setup can be cancelled and
@@ -40,7 +44,7 @@ allowed before a foreground socket counts as dead is one ping interval plus two
 timeouts, between 15 and 45 seconds.
 
 A socket that died while the app was suspended gives no close event, so a
-long-background return, desktop or mobile, whose probe is still unanswered after
+background return, desktop or mobile, whose probe is still unanswered after
 500 ms connects a replacement beside it. The replacement races the original
 probe: a successful fresh HTTP descriptor or raw WebSocket open does not
 constitute takeover, and a failed speculative replacement before the probe

@@ -76,8 +76,6 @@ const layerConnectivity = Connectivity.layer({
 export function subscribeToApplicationWakeups(
   onWakeup: (reason: Wakeups.ConnectionWakeup) => void,
 ): () => void {
-  const deviceType = currentClientMetadata().deviceType;
-  const mobileOrTablet = deviceType === "mobile" || deviceType === "tablet";
   let hiddenAt = document.visibilityState === "hidden" ? Date.now() : undefined;
   let resumedWhileHidden = false;
   let lastWakeupAt = -Infinity;
@@ -144,7 +142,7 @@ export function subscribeToApplicationWakeups(
       ? "application-active-long"
       : networkChangedWhileHidden
         ? "network-changed"
-        : mobileOrTablet && backgroundReturn
+        : backgroundReturn
           ? "application-active-probe"
           : "application-active";
     networkChangedWhileHidden = false;

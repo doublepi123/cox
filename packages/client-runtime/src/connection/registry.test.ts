@@ -14,7 +14,11 @@ import * as Wakeups from "./wakeups.ts";
 import * as Driver from "./driver.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import { PrimaryConnectionRegistration } from "./catalog.ts";
-import { PrimaryConnectionTarget, type PreparedConnection } from "./model.ts";
+import {
+  ConnectionTransientError,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+} from "./model.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { target } from "./localTestFixtures.ts";
 
@@ -46,7 +50,7 @@ function awaitRef<A>(ref: SubscriptionRef.SubscriptionRef<A>, predicate: (value:
   );
 }
 
-const makeHarness = Effect.fn("TestRegistryHarness.make")(function* () {
+const makeHarness = Effect.fn("TestRegistryHarness.make")(function* (failures = 0) {
   const connectedEntries = yield* SubscriptionRef.make<ReadonlyArray<ConnectionCatalogEntry>>([]);
   const connectivitySubscriptions = yield* SubscriptionRef.make(0);
   const wakeupSubscriptions = yield* SubscriptionRef.make(0);
@@ -85,6 +89,10 @@ const makeHarness = Effect.fn("TestRegistryHarness.make")(function* () {
     connect: (entry, reportProgress) =>
       Effect.gen(function* () {
         yield* SubscriptionRef.update(connectedEntries, (entries) => [...entries, entry]);
+        if ((yield* SubscriptionRef.get(connectedEntries)).length <= failures) {
+          yield* Effect.sleep("1 millis");
+          return yield* new ConnectionTransientError({ reason: "network", detail: "Offline" });
+        }
         const prepared = preparedFor(entry);
         yield* reportProgress({ stage: "preparing" });
         yield* reportProgress({ stage: "opening", prepared });
@@ -159,6 +167,29 @@ describe("local connection registry", () => {
       yield* registry.reconcilePlatform([new PrimaryConnectionRegistration({ target })]);
       expect(yield* SubscriptionRef.get(harness.connectedEntries)).toHaveLength(1);
       expect(yield* SubscriptionRef.get(harness.wakeupReleases)).toBe(0);
+    }),
+  );
+  it.effect("wakes backoff only once when the same server becomes reachable again", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(2);
+      const registry = yield* Registry.make.pipe(Effect.provide(harness.dependencies));
+      const registrations = [new PrimaryConnectionRegistration({ target })];
+      yield* registry.reconcilePlatform(registrations);
+      yield* TestClock.adjust(1);
+      expect((yield* registry.state(target.environmentId)).phase).toBe("backoff");
+
+      yield* registry.reconcilePlatform(registrations);
+      yield* TestClock.adjust(1);
+      expect(yield* SubscriptionRef.get(harness.connectedEntries)).toHaveLength(1);
+      yield* registry.reconcilePlatform([]);
+      yield* registry.reconcilePlatform(registrations);
+      yield* TestClock.adjust(1);
+      expect(yield* SubscriptionRef.get(harness.connectedEntries)).toHaveLength(2);
+      yield* registry.reconcilePlatform(registrations);
+      yield* TestClock.adjust(1);
+      expect(yield* SubscriptionRef.get(harness.connectedEntries)).toHaveLength(2);
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* registry.state(target.environmentId)).phase).toBe("connected");
     }),
   );
   it.effect("rebinds mounted followers after same-ID supervisor replacement", () =>

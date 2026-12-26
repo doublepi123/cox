@@ -95,16 +95,32 @@ export const make = Effect.gen(function* () {
         ? Effect.succeed(supervisor)
         : Effect.fail(new EnvironmentNotRegisteredError({ environmentId }));
     });
+  let primaryMissing = false;
   const reconcilePlatform = (registrations: ReadonlyArray<PlatformConnectionRegistration>) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
         const registration = registrations.find(
           (candidate) => candidate._tag === "PrimaryConnectionRegistration",
         );
-        if (!registration || registration._tag !== "PrimaryConnectionRegistration") return;
+        if (!registration || registration._tag !== "PrimaryConnectionRegistration") {
+          primaryMissing = true;
+          return;
+        }
+        const rediscovered = primaryMissing;
+        primaryMissing = false;
         const environmentId = registration.target.environmentId;
         const currentTarget = (yield* SubscriptionRef.get(entries)).get(environmentId)?.target;
-        if (currentTarget && Equal.equals(currentTarget, registration.target)) return;
+        if (currentTarget && Equal.equals(currentTarget, registration.target)) {
+          const current = supervisors.get(environmentId);
+          if (
+            rediscovered &&
+            current &&
+            (yield* SubscriptionRef.get(current.state)).phase === "backoff"
+          ) {
+            yield* current.retryNow;
+          }
+          return;
+        }
         const entry = connectionRegistrationCatalogEntry(registration);
         const supervisorScope = yield* Scope.make();
         const supervisor = yield* EnvironmentSupervisor.make(entry, {
