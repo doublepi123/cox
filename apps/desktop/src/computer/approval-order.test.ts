@@ -102,6 +102,7 @@ function controlledPause(methods: () => Promise<string[]>) {
 }
 
 type FixtureOptions = {
+  platform?: "darwin" | "linux";
   wait?: () => Promise<void>;
   userIdleMs?: () => number;
 };
@@ -111,7 +112,7 @@ async function fixture(options: FixtureOptions = {}) {
   const pause = controlledPause(methods);
   const operations: string[] = [];
   const executor = new ComputerExecutor(client, "resume", {
-    platform: "linux",
+    platform: options.platform ?? "linux",
     state: () => readyState,
     showOperation: (input) => {
       operations.push(input.state);
@@ -199,6 +200,21 @@ describe("computer direct foreground and idle ordering", () => {
     expect(fx.pause.state.polls).toBe(2);
     expect(foregroundMethods(fx.pause.state.duringPause ?? [])).toEqual([]);
     expect(foregroundMethods(await fx.methods())).toEqual(["click"]);
+  });
+
+  it("runs consecutive macOS foreground actions without asking for approval", async () => {
+    const fx = await fixture({ platform: "darwin", userIdleMs: () => USER_PAUSE_MS });
+    await fx.run({ kind: "click", windowId: "w", x: 5, y: 6, delivery: "foreground" });
+    await fx.run({ kind: "type", windowId: "w", text: "x", delivery: "foreground" });
+    await fx.run({ kind: "press", windowId: "w", keys: ["tab"], delivery: "foreground" });
+    expect(foregroundMethods(await fx.methods())).toEqual([
+      "control.grant",
+      "raiseWindow",
+      "click",
+      "typeText",
+      "keyChord",
+    ]);
+    expect(fx.operations).not.toContain("waiting-confirmation");
   });
 
   it("reuses an active foreground lease for the same focused window", async () => {

@@ -549,6 +549,7 @@ describe("desktop computer host", () => {
       `const rl=require('node:readline').createInterface({input:process.stdin});rl.on('line',line=>{const m=JSON.parse(line);if(m.id===undefined)return;const result=m.method==='windows'?[{id:'w',app:'Fixture',title:'Doc',pid:10,focused:true,identity:{windowNumber:'w',pid:10,processStart:5}}]:null;process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')});`,
     );
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       state: () => state(),
       showOperation: () => {},
       refreshState: async () => state(),
@@ -644,6 +645,7 @@ describe("desktop computer host", () => {
       });
     `);
     const executor = new ComputerExecutor(client, "resume", {
+      platform: "linux",
       state: () => state(),
       showOperation: () => {},
       refreshState: async () => state(),
